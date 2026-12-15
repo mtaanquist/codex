@@ -3,7 +3,6 @@ import type { Database } from '../../auth.ts';
 import { embeddingIndexes, stories, users } from '../../db/schema.ts';
 import { decryptSecret } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
-import { NOT_CHANGED } from '../config.ts';
 import { normaliseProfileModels, profileServer, updateProfile } from '../../connection-profiles.ts';
 import {
 	embeddingPreset,
@@ -232,8 +231,6 @@ export type SaveEmbeddingsInput = {
 	// The profile the form was shown with ('' for none). The model is that
 	// profile's, so a save shown for another one is refused.
 	shownProfileId?: string;
-	// See SaveAccountInput.signal.
-	signal?: AbortSignal;
 };
 
 // stale: the form was shown for another profile than the one in use, so the
@@ -268,7 +265,6 @@ export async function saveEmbeddingsConfig(
 		if (input.model !== undefined && !profileId) {
 			return { ok: false, reason: 'Pick an embeddings connection first.' };
 		}
-		if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
 		const use = {
 			enabled: input.enabled ?? now.enabled,
 			// On by default for a writer setting up embeddings for the first time.
@@ -305,7 +301,9 @@ export async function embeddingsMove(
 	before: EmbeddingsSettings,
 	after: EmbeddingsSettings
 ): Promise<{ moved?: true; indexStale?: true }> {
-	if (!before.model || (before.model === after.model && before.server === after.server)) return {};
+	// Judged even when the old settings had no model: an index made before then
+	// may still be current for the new ones.
+	if (before.model === after.model && before.server === after.server) return {};
 	const [stale] = await db
 		.select({ universeId: embeddingIndexes.universeId })
 		.from(embeddingIndexes)

@@ -409,6 +409,12 @@ describe('indexing a universe', () => {
 		expect(await stale(back)).toBe(false);
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
 		expect(await stale(model('other-embed'))).toBe(true);
+		// From settings with no model at all, too.
+		await back();
+		await model('')();
+		expect(
+			await stale(() => seedEmbeddings(db, userId, { endpoint: 'http://other.test/v1' }))
+		).toBe(true);
 	});
 
 	it('sends nothing to a server the writer moved to while a full index ran (#1918)', async () => {

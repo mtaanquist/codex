@@ -55,9 +55,14 @@
 		}
 		form.requestSubmit();
 	}
+	// A connection added in use answers like a pick: its notice shows here.
 	const status = $derived(
-		page.form?.scope === 'connection-use' && page.form.type === type ? page.form : null
+		(page.form?.scope === 'connection-use' || page.form?.scope === 'connection-create') &&
+			page.form.type === type
+			? page.form
+			: null
 	);
+	const landed = $derived(!!status && (!!status.saved || !!status.created));
 </script>
 
 <div class="connection-picker">
@@ -84,8 +89,10 @@
 						{/each}
 					</select>
 					<FormStatus
-						error={status?.message && !status.saved ? String(status.message) : null}
-						success={status?.saved ? String(status.message ?? 'Saved.') : null}
+						error={status?.message && !landed ? String(status.message) : null}
+						success={landed && (status?.saved || status?.message)
+							? String(status?.message ?? 'Saved.')
+							: null}
 					/>
 				</div>
 			</div>

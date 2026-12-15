@@ -68,7 +68,11 @@ export async function recordAssistantUsage(db: Database, entry: UsageEntry): Pro
 			storyId: entry.storyId ?? null,
 			role: entry.role,
 			provider: entry.provider ?? null,
-			profileId: entry.profileId ?? null,
+			// Null when the profile was deleted while the request ran, so the paid
+			// row is still kept.
+			profileId: entry.profileId
+				? sql`(select id from connection_profiles where id = ${entry.profileId})`
+				: null,
 			model: entry.model,
 			promptTokens: entry.usage?.promptTokens ?? null,
 			completionTokens: entry.usage?.completionTokens ?? null,

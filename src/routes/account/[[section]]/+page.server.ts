@@ -316,6 +316,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
 	);
 	const picks = await embeddingsPicks(db, user.id);
+	const embeddingsIndexCurrent = embeddingIndexes.some((index) => index.state === 'current');
 
 	return {
 		displayName: user.displayName,
@@ -380,7 +381,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		embeddings,
 		// The Embeddings profiles a switch to would leave a current search index
 		// out of date: they run another model or server. The page asks first.
-		embeddingsSwitchStales: embeddingIndexes.some((index) => index.state === 'current')
+		embeddingsSwitchStales: embeddingsIndexCurrent
 			? embeddingProfiles
 					.filter(
 						(c) =>
@@ -388,6 +389,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 					)
 					.map((c) => c.id)
 			: [],
+		// A finished index is current for the Embeddings connection in use, so
+		// moving or deleting that connection asks first.
+		embeddingsIndexCurrent,
 		// The writer's connection profiles, without keys (whole on Connections,
 		// the slim list for the Embeddings picker on Assistant, see
 		// connectionsData), and what each type can be made with.
@@ -786,16 +790,25 @@ export const actions: Actions = {
 	createConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const type = profileType(data);
-		const result = await createProfile(db, locals.user!.id, {
-			type,
-			provider: formText(data, 'provider'),
-			name: formText(data, 'name'),
-			endpoint: formText(data, 'endpoint'),
-			apiKey: formText(data, 'apiKey'),
-			use: data.get('use') === '1'
-		});
+		const userId = locals.user!.id;
+		// Added in use, an Embeddings connection switches embeddings to it.
+		const { result, notice } = await embeddingsChange(userId, () =>
+			createProfile(db, userId, {
+				type,
+				provider: formText(data, 'provider'),
+				name: formText(data, 'name'),
+				endpoint: formText(data, 'endpoint'),
+				apiKey: formText(data, 'apiKey'),
+				use: data.get('use') === '1'
+			})
+		);
 		if (!result.ok) return fail(400, { scope: 'connection-create', type, message: result.reason });
-		return { scope: 'connection-create', type, created: result.id };
+		return {
+			scope: 'connection-create',
+			type,
+			created: result.id,
+			...(notice ? { message: notice } : {})
+		};
 	},
 	useConnection: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -868,11 +881,11 @@ export const actions: Actions = {
 		const replacement = picked === 'none' ? null : picked || undefined;
 		const userId = locals.user!.id;
 		// Deleting the one in use switches embeddings to the replacement.
-		const { result } = await embeddingsChange(userId, () =>
+		const { result, notice } = await embeddingsChange(userId, () =>
 			deleteProfile(db, userId, formText(data, 'id'), replacement)
 		);
 		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
-		return { scope: 'connection-delete', deleted: true };
+		return { scope: 'connection-delete', deleted: true, ...(notice ? { message: notice } : {}) };
 	},
 	testConnection: async ({ request, locals }) => {
 		const data = await request.formData();

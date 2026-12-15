@@ -42,6 +42,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { accountLlmView } = await import('#lib/server/llm/config');
 const { embeddingsView } = await import('#lib/server/llm/embeddings');
 const { encryptSecret } = await import('#lib/server/crypto');
+const { createProfile } = await import('#lib/server/connection-profiles');
 const { actions } = await import('../../src/routes/account/[[section]]/+page.server');
 
 let userId: string;
@@ -1238,6 +1239,48 @@ describe('saveEmbeddings', () => {
 			type: 'embeddings',
 			saved: true
 		});
+		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
+	});
+
+	it('stops running index jobs when a connection added in use runs elsewhere, and says so', async () => {
+		await indexed();
+		await useConnection(profileId);
+		cancelEmbeddingsJobs.mockClear();
+		const form = new FormData();
+		form.set('type', 'embeddings');
+		form.set('provider', 'custom');
+		form.set('name', 'Elsewhere');
+		form.set('endpoint', 'http://other-server/v1');
+		form.set('use', '1');
+		const result = (await call('createConnection', form)) as { message: string };
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.message).toMatch(/Your search index was made with another model or server/);
+	});
+
+	it('stops no index jobs on a switch of the Assistant or Narration connection', async () => {
+		await indexed();
+		await useConnection(profileId);
+		cancelEmbeddingsJobs.mockClear();
+		for (const [type, provider] of [
+			['assistant', 'custom'],
+			['narration', 'openai-compatible']
+		]) {
+			const made = await createProfile(db, userId, {
+				type: type as 'assistant' | 'narration',
+				provider,
+				name: `A ${type}`,
+				endpoint: 'http://other-server/v1'
+			});
+			if (!made.ok) throw new Error(made.reason);
+			const form = new FormData();
+			form.set('type', type);
+			form.set('profileId', made.id);
+			expect(await call('useConnection', form)).toEqual({
+				scope: 'connection-use',
+				type,
+				saved: true
+			});
+		}
 		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
 	});
 

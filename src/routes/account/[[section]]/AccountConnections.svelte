@@ -184,11 +184,19 @@
 			'If the new address is on another server, the saved key is cleared. The prices you typed are kept, so check them for the new server.'
 	};
 
+	// The Embeddings connection in use carries the current search index.
+	const INDEX_NOTE =
+		' Embeddings then run elsewhere, so your search index goes out of date and indexing that is running stops. Indexing again takes a while and, on a paid service, costs money.';
+	const indexNote = () =>
+		selected?.type === 'embeddings' && selected.inUse && data.embeddingsIndexCurrent
+			? INDEX_NOTE
+			: '';
+
 	const confirmMove = press('url', {
 		ask: () =>
 			askConfirm({
 				title: 'Change the base URL?',
-				body: moveBody[selected!.type],
+				body: moveBody[selected!.type] + indexNote(),
 				confirmLabel: 'Change base URL'
 			})
 	});
@@ -204,7 +212,7 @@
 		ask: () =>
 			askConfirm({
 				title: `Delete ${selected!.name}?`,
-				body: 'Its key and model settings go with it. This cannot be undone.',
+				body: `Its key and model settings go with it. This cannot be undone.${indexNote()}`,
 				confirmLabel: 'Delete connection',
 				danger: true
 			}),

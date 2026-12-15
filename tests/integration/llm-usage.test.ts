@@ -15,6 +15,7 @@ import {
 	type Provider
 } from '../../src/lib/server/llm/providers/types';
 import { saveModelPricing } from './llm-seed';
+import { seedEmbeddings } from './seed';
 
 const { accountLlmView, saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD, cacheReadRate, usageRowCostUsd } =
@@ -386,6 +387,22 @@ describe('estimate-vs-actual token accounting', () => {
 			actual: 500,
 			ratio: 0.85
 		});
+	});
+});
+
+describe('recordAssistantUsage and the connection profile', () => {
+	it('keeps the row, with no profile, when the profile was deleted while the request ran', async () => {
+		const profileId = await seedEmbeddings(db, userId);
+		const usage = { promptTokens: 10, completionTokens: 0 };
+		await recordAssistantUsage(db, { userId, role: 'embeddings', model: 'm', profileId, usage });
+		await pool.query(`delete from connection_profiles where id = $1`, [profileId]);
+		await recordAssistantUsage(db, { userId, role: 'embeddings', model: 'm', profileId, usage });
+		const { rows } = await pool.query(
+			`select profile_id from assistant_usage where user_id = $1 order by created_at`,
+			[userId]
+		);
+		// The first row's profile is cleared by the foreign key, the second written without one.
+		expect(rows).toEqual([{ profile_id: null }, { profile_id: null }]);
 	});
 });
 
