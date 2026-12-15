@@ -100,3 +100,85 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await expect(assistant.locator('.list-row')).toContainText('Home server copy');
 	await expect(assistant.locator('.list-row')).toContainText('In use');
 });
+
+// #2416: every change of the Embeddings connection asks first, as it stops
+// indexing that is running, and the note after it says how the index stands.
+test('connections: embeddings changes ask first and say how the index stands', async ({ page }) => {
+	const EMAIL = 'connections-e2e@example.com';
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	// The model picked under each Embeddings connection, as the Assistant page saves it.
+	const pickModel = (name: string) =>
+		pool.query(
+			`update users set llm_config = coalesce(llm_config, '{}') || jsonb_build_object('byProfile',
+			   coalesce(llm_config->'byProfile', '{}') || jsonb_build_object(
+			     (select id::text from connection_profiles cp where cp.user_id = users.id and cp.name = $2),
+			     '{"model":"nomic-embed-text"}'::jsonb))
+			 where email = $1`,
+			[EMAIL, name]
+		);
+	try {
+		await pool.query(
+			`delete from connection_profiles where type = 'embeddings' and user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		await pool.query(
+			`delete from universes where owner_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		// A finished index made on the first connection's server.
+		await pool.query(
+			`with u as (insert into universes (owner_id, name, slug)
+			   select id, 'Indexed', 'indexed' from users where email = $1 returning id, owner_id)
+			 insert into embedding_indexes (user_id, universe_id, model, server, completed_at)
+			 select owner_id, id, 'nomic-embed-text', 'custom http://embed-one.invalid', now() from u`,
+			[EMAIL]
+		);
+
+		await gotoReady(page, '/account/connections');
+		const embeddings = page.locator('#connections-embeddings');
+		const detail = page.locator('#connection-detail');
+		const prompt = page.getByRole('alertdialog');
+
+		// The first one, added with none in use, is put in use after asking.
+		await embeddings.getByLabel('Provider').selectOption('custom');
+		await embeddings.getByLabel('Name').fill('Embed one');
+		await embeddings.getByLabel('Base URL').fill('http://embed-one.invalid/v1');
+		await embeddings.getByRole('button', { name: 'Add connection' }).click();
+		await expect(prompt).toContainText('search by meaning needs a new index');
+		await confirmPrompt(page, 'Use connection');
+		await expect(embeddings.locator('.list-row', { hasText: 'Embed one' })).toContainText('In use');
+
+		// A second one is only saved.
+		await embeddings.getByRole('button', { name: 'Add a connection' }).click();
+		await embeddings.getByLabel('Provider').selectOption('custom');
+		await embeddings.getByLabel('Name').fill('Embed two');
+		await embeddings.getByLabel('Base URL').fill('http://embed-two.invalid/v1');
+		await embeddings.getByRole('button', { name: 'Add connection' }).click();
+		await expect(embeddings.locator('.list-row', { hasText: 'Embed two' })).not.toContainText(
+			'In use'
+		);
+		await pickModel('Embed one');
+		await pickModel('Embed two');
+
+		// A new path on the same server asks, and the index stays current.
+		await embeddings.getByRole('link', { name: 'Embed one' }).click();
+		await detail.getByLabel('Base URL', { exact: true }).fill('http://embed-one.invalid/v2');
+		await detail.getByRole('button', { name: 'Change base URL' }).click();
+		await expect(prompt).toContainText('search by meaning needs a new index');
+		await confirmPrompt(page, 'Change base URL');
+		await expect(detail.getByText('Your search index is current.')).toBeVisible();
+
+		// Deleting it for one on another server asks, and the list says the
+		// index is out of date.
+		await detail.getByLabel('Use instead').selectOption({ label: 'Embed two' });
+		await detail.getByRole('button', { name: 'Delete connection' }).click();
+		await expect(prompt).toContainText('search by meaning needs a new index');
+		await confirmPrompt(page, 'Delete connection');
+		await expect(page).not.toHaveURL(/connection=/);
+		await expect(embeddings.locator('.fs-ok')).toContainText(
+			'Your search index was made with another model or server'
+		);
+	} finally {
+		await pool.end();
+	}
+});
