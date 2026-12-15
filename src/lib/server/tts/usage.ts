@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { advisoryLock } from '../row-locks.ts';
 import type { Database } from '../auth.ts';
 import { speechUsage } from '../db/schema.ts';
 import { USAGE_PAGE_SIZE, USAGE_TOTALS_DAYS } from '../llm/usage.ts';
@@ -82,9 +83,7 @@ export async function reserveSpeech(
 	const cost = price === undefined ? null : speechCostUsd(input.characters, price);
 	return db.transaction(async (tx) => {
 		if (cost !== null && cap !== undefined) {
-			await tx.execute(
-				sql`select pg_advisory_xact_lock(hashtext(${`speech-spend:${input.userId}`}))`
-			);
+			await advisoryLock(tx, 'speech-spend', input.userId);
 			// Read after the lock: under read committed this statement sees every
 			// reservation committed by a request that held the lock before.
 			const spent = await spentThisMonth(tx, input.userId, input.timeZone);

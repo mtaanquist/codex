@@ -1,4 +1,5 @@
 import { and, eq, isNull, like, ne, or, sql, type SQL } from 'drizzle-orm';
+import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { publications, slugHistory, stories, universes } from './db/schema.ts';
@@ -105,7 +106,7 @@ async function reservedSlugs(
 // and released at its end. Creates do not take it; the live unique index
 // catches a clash with one.
 async function lockSlugs(tx: Tx, ownerId: string) {
-	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`slugs:${ownerId}`}))`);
+	await advisoryLock(tx, 'slugs', ownerId);
 }
 
 // Whether a slug a row moves off is worth reserving. A story's is, once the

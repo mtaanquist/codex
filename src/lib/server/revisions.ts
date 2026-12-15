@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
 	entityCategories,
@@ -104,7 +105,7 @@ export async function recordRevision(
 	// both write. A per-entity transaction-scoped advisory lock serialises them,
 	// so the second save sees the first's result.
 	return await db.transaction(async (tx) => {
-		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${entityType}:${entityId}`}))`);
+		await advisoryLock(tx, entityType, entityId);
 		const [latest] = await tx
 			.select({
 				id: revisions.id,

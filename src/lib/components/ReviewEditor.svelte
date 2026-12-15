@@ -30,7 +30,9 @@
 	import {
 		createSceneSaver,
 		MAX_BASE_HASHES,
+		SCENE_GONE_NOTICE,
 		SCENE_IN_TRASH_NOTICE,
+		SceneGoneError,
 		SceneInTrashError,
 		watchStoredScene,
 		type SceneConflict
@@ -149,6 +151,8 @@
 	let notSent = $state<NotSent>(false);
 	// Set when a save was refused because the scene is in the trash.
 	let inTrash = $state(false);
+	// Set when a save found the scene deleted for good: nothing keeps the text.
+	let gone = $state(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -179,9 +183,10 @@
 				await saver.save({ keepalive, bodyMd: body });
 			} catch (err) {
 				if (err instanceof SceneInTrashError) inTrash = true;
+				if (err instanceof SceneGoneError) gone = true;
 				throw err;
 			}
-			inTrash = false;
+			inTrash = gone = false;
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
@@ -689,7 +694,7 @@
 			{:else if kept !== null}
 				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}
-			<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
+			<FormStatus error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
 			<ReviewSceneHead
 				{chapterTitle}
 				sceneTitle={scene.title}

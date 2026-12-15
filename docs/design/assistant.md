@@ -237,6 +237,18 @@ this. They exist now and are inert (`{}`) in v1.
   into the stored settings), so a stale tab cannot put back an old model
   (#2511).
 
+The connection itself (provider, base URL, key, what is known of the
+models, tested capabilities, cache lifetime, web search, extra request
+settings) is moving to a **connection profile** (#2412,
+`connection_profiles`, see schema.md): the Assistant, embeddings and
+narration each point at a profile of their own type
+(`users.*_profile_id`), and switching profiles clears nothing, since the
+picks are kept per profile id (`llm_config.byProfile`). Migration 0158
+carried every configured connection over; the old keys above stay, unread,
+for one release. `#lib/server/connection-profiles.ts` lists, creates,
+updates, duplicates and deletes profiles and resolves a use's profile with
+its key; no view and no tool ever carries the key.
+
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
 overrides. A "test connection" probe mirrors the SMTP relay's
@@ -982,7 +994,8 @@ full stack. A review-thread reply has its own assembly
 (`assembleReviewReplyContext`), since guests read the reply and write part of
 the thread: the story frame without the world description, and the guest quick
 cards (summary, aliases, first three details) of the entities mentioned in the
-story's live scenes. No relationships and no full records. The passage under
+story's live scenes. No relationships and no full records; the reply reads a
+whole entry with `get_entity` when it needs one (#2564). The passage under
 discussion is already excerpted into its task message.
 
 The world context budget, and the side panel's transcript budget, are shares
@@ -2962,7 +2975,10 @@ calls the gateway, which proxies through the egress guard.
 - [built] The review-reply turn posts where guest reviewers can read it and
   carries their comments, so its reads are held to the thread's own story:
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
-  story only), and no `get_entity`, `find_appearances`, or `search_text`.
+  story only), `get_entity` for a whole entry beyond the quick card, held to
+  the entries those quick cards show and their links among them (#2564:
+  guests may read what the reply quotes from it, as people the writer
+  invited), and no `find_appearances` or `search_text`.
 - [built] Review-thread replies run as a background job (#2275): queue
   `assistant-reply`, policy `stately`, `singletonKey` `reply:<threadId>`
   (one thread; an edit of a pattern note has a thread of its own), grouped by

@@ -379,8 +379,9 @@ export async function assembleStoryFrame(
 // reviewers can read it and the thread carries their words, so this holds only
 // what the guest review page itself shows: the story frame without the world
 // description, and the quick cards of the entities mentioned in the story's
-// live scenes (summary, aliases, the first few details; no relationships and
-// no full records). Null when the story is not the user's.
+// live scenes (id, summary, aliases, the first few details; no relationships and
+// no full records). The reply reads a whole entry with get_entity when it
+// needs one (reviewReplyToolNames). Null when the story is not the user's.
 export async function assembleReviewReplyContext(
 	db: Database,
 	options: { userId: string; storyId: string }
@@ -853,7 +854,7 @@ function renderQuickCards(entities: MentionEntity[]): string {
 	const lines = ['## Characters, places, and lore mentioned in this story'];
 	for (const entity of entities) {
 		const kind = entity.type === 'lore_entry' ? 'lore' : entity.type;
-		lines.push(`### ${entity.name} (${kind})`);
+		lines.push(`### ${entity.name} (${kind}, entity id: ${entity.id})`);
 		if (entity.summaryMd) lines.push(entity.summaryMd);
 		if (entity.aliases.length) lines.push(`Also known as: ${entity.aliases.join(', ')}`);
 		for (const detail of entity.details ?? []) lines.push(`- ${detail.label}: ${detail.value}`);

@@ -84,3 +84,10 @@ insert into publications (id, story_id, owner_id, handle, title, content, publis
 	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000a1', 'upgrader', 'The Long Tide', '{"chapters":[{"title":null,"scenes":[{"title":"Landfall","bodyMd":"They came ashore."}]},{"title":"","scenes":[{"title":"Inland","bodyMd":"The road climbed."}]}],"unfiled":[{"title":"Chart","bodyMd":"The chart: ![chart](/assets/00000000-0000-4000-8000-0000000000ab)"}]}', now() - interval '40 days');
 insert into publication_assets (publication_id, asset_id) values
 	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000ab');
+
+-- All three connections set up, as the release stored them; each becomes a
+-- connection profile (migration 0158). Keys under the test's APP_SECRET.
+update users set
+	llm_config = '{"enabled":true,"provider":"custom","endpoint":"https://api.example.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","embeddings":{"enabled":true,"provider":"openai","endpoint":"https://api.openai.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","keyServer":"openai","model":"text-embedding-3-small"}}',
+	voice_config = '{"provider":"elevenlabs","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","voice":{"id":"v1","name":"Vera"}}'
+where id = '00000000-0000-4000-8000-0000000000a1';

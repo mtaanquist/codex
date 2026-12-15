@@ -42,6 +42,7 @@ const { accountLimits } = await import('../../src/lib/server/quotas');
 const { NO_LIMITS } = await import('../../src/lib/quota');
 const { publicEdition, isPublicAsset } = await import('../../src/lib/server/publish');
 const { sweepUnusedAssets } = await import('../../src/lib/server/unused-assets');
+const { listProfiles } = await import('../../src/lib/server/connection-profiles');
 
 const id = (suffix: string) => `00000000-0000-4000-8000-0000000000${suffix}`;
 const USER = id('a1');
@@ -151,6 +152,15 @@ afterAll(async () => {
 describe('upgrading from the previous release', () => {
 	it('keeps every piece of the writer text through the migrations', async () => {
 		expect(await writing()).toEqual(before);
+	});
+
+	it('turns each connection into a profile the use points at, key kept', async () => {
+		const views = await listProfiles(db, USER);
+		expect(views.map((view) => [view.type, view.name, view.hasKey, view.inUse])).toEqual([
+			['assistant', 'Assistant - Custom endpoint', true, true],
+			['embeddings', 'Embeddings - OpenAI', true, true],
+			['narration', 'Voice - ElevenLabs', true, true]
+		]);
 	});
 
 	it('continues the capped review without reviewing its scenes again', async () => {
