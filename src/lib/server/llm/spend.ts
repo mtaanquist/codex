@@ -21,7 +21,7 @@ export const CAP_NOT_APPLIED_MESSAGE =
 // The same, when the model with no price is the embeddings model (see
 // recordEmbeddings), whose price is entered in its own place.
 export const CAP_NOT_APPLIED_EMBEDDINGS_MESSAGE =
-	'A spend cap is set but the embeddings model has no price, so it was not applied. Enter its price under Embeddings in your Assistant settings.';
+	'A spend cap is set but the embeddings model has no price, so it was not applied. Enter its price on the embeddings connection, under Connections in your account.';
 
 // The other reason a priced run cannot be metered: the endpoint answered at
 // least one request without reporting how many tokens it billed, so that

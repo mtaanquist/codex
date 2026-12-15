@@ -12,7 +12,7 @@
 	import { confirmEmbeddingsSwitch } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
-	import type { LeaveState } from '#lib/saved-form.svelte';
+	import { urlParts, type LeaveState } from '#lib/saved-form.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -119,15 +119,15 @@
 	function press(
 		name: string,
 		opts: {
-			ask?: () => Promise<boolean>;
+			ask?: (data: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
 			reset?: boolean;
 		} = {}
 	): SubmitFunction {
-		return async ({ cancel, formElement }) => {
+		return async ({ cancel, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
 			busy.add(name);
-			if (opts.ask && !(await opts.ask())) {
+			if (opts.ask && !(await opts.ask(formData))) {
 				busy.delete(name);
 				return cancel();
 			}
@@ -184,19 +184,32 @@
 			'If the new address is on another server, the saved key is cleared. The prices you typed are kept, so check them for the new server.'
 	};
 
-	// The Embeddings connection in use carries the current search index.
+	// Said when a change moves the search index of the Embeddings connection in
+	// use to another model or server, as the server judges it (see
+	// embeddingsSwitchStales).
 	const INDEX_NOTE =
 		' Embeddings then run elsewhere, so your search index goes out of date and indexing that is running stops. Indexing again takes a while and, on a paid service, costs money.';
-	const indexNote = () =>
-		selected?.type === 'embeddings' && selected.inUse && data.embeddingsIndexCurrent
+	const embeddingsInUse = () => selected?.type === 'embeddings' && selected.inUse;
+	const origin = (url: string) => urlParts(url)?.origin ?? '';
+	const moveNote = (posted: FormData) =>
+		embeddingsInUse() &&
+		data.embeddingsIndexed &&
+		origin(String(posted.get('endpoint') ?? '')) !== origin(selected!.endpoint)
 			? INDEX_NOTE
 			: '';
+	const deleteNote = (posted: FormData) => {
+		const replacement = String(posted.get('replacement') ?? '');
+		return embeddingsInUse() &&
+			data.embeddingsSwitchStales.includes(replacement === 'none' ? '' : replacement)
+			? INDEX_NOTE
+			: '';
+	};
 
 	const confirmMove = press('url', {
-		ask: () =>
+		ask: (posted) =>
 			askConfirm({
 				title: 'Change the base URL?',
-				body: moveBody[selected!.type] + indexNote(),
+				body: moveBody[selected!.type] + moveNote(posted),
 				confirmLabel: 'Change base URL'
 			})
 	});
@@ -209,10 +222,10 @@
 	});
 
 	const confirmDelete = press('delete', {
-		ask: () =>
+		ask: (posted) =>
 			askConfirm({
 				title: `Delete ${selected!.name}?`,
-				body: `Its key and model settings go with it. This cannot be undone.${indexNote()}`,
+				body: `Its key and model settings go with it. This cannot be undone.${deleteNote(posted)}`,
 				confirmLabel: 'Delete connection',
 				danger: true
 			}),

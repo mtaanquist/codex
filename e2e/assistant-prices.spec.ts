@@ -75,6 +75,8 @@ async function seedEmbeddingsUse(
 	await pool.query(`delete from connection_profiles where user_id = $1 and type = 'embeddings'`, [
 		ownerId
 	]);
+	// Each test starts with no index, whatever ran before it.
+	await pool.query(`delete from embedding_indexes where user_id = $1`, [ownerId]);
 	const ids: string[] = [];
 	for (const [n, profile] of profiles.entries()) {
 		const made = await pool.query<{ id: string }>(
@@ -483,7 +485,7 @@ test('switching to an embeddings connection on another server asks first, and sw
 
 	// The same machine under another name is another server: it asks first.
 	await pick.selectOption({ label: 'Embeddings 2' });
-	await expect(prompt).toContainText('your search index goes out of date');
+	await expect(prompt).toContainText('reads as out of date');
 	await prompt.getByRole('button', { name: 'Cancel' }).click();
 	await expect(pick).toHaveValue(/./);
 	await expect(pick.locator('option:checked')).toHaveText('Embeddings 1');
@@ -497,11 +499,11 @@ test('switching to an embeddings connection on another server asks first, and sw
 	);
 	await expect(row.locator('.list-sub')).toContainText('another embeddings model or server');
 
-	// Back on the first connection the index is current again, without asking.
-	const back = page.waitForResponse(/\?\/useConnection$/);
+	// Back on the first connection the index is current again.
 	await pick.selectOption({ label: 'Embeddings 1' });
+	const back = page.waitForResponse(/\?\/useConnection$/);
+	await confirmPrompt(page, 'Switch connection');
 	await back;
-	await expect(prompt).toHaveCount(0);
 	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
 });
 

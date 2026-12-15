@@ -316,7 +316,11 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
 	);
 	const picks = await embeddingsPicks(db, user.id);
-	const embeddingsIndexCurrent = embeddingIndexes.some((index) => index.state === 'current');
+	// An index started or finished: a move of model or server leaves it out of
+	// date or stops its run.
+	const embeddingsIndexed = embeddingIndexes.some(
+		(index) => index.state !== 'off' && index.state !== 'deleted'
+	);
 
 	return {
 		displayName: user.displayName,
@@ -379,19 +383,22 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			docsUrl: p.docsUrl
 		})),
 		embeddings,
-		// The Embeddings profiles a switch to would leave a current search index
-		// out of date: they run another model or server. The page asks first.
-		embeddingsSwitchStales: embeddingsIndexCurrent
-			? embeddingProfiles
-					.filter(
-						(c) =>
-							(picks[c.id] ?? '') !== embeddings.model || embeddingsServer(c) !== embeddings.server
-					)
-					.map((c) => c.id)
+		// The Embeddings profiles ('' for none) a switch to would move to another
+		// model or server while an index exists: the server then marks it out of
+		// date or stops its run, so the page asks first.
+		embeddingsSwitchStales: embeddingsIndexed
+			? [
+					...(embeddings.model ? [''] : []),
+					...embeddingProfiles
+						.filter(
+							(c) =>
+								(picks[c.id] ?? '') !== embeddings.model ||
+								embeddingsServer(c) !== embeddings.server
+						)
+						.map((c) => c.id)
+				]
 			: [],
-		// A finished index is current for the Embeddings connection in use, so
-		// moving or deleting that connection asks first.
-		embeddingsIndexCurrent,
+		embeddingsIndexed,
 		// The writer's connection profiles, without keys (whole on Connections,
 		// the slim list for the Embeddings picker on Assistant, see
 		// connectionsData), and what each type can be made with.
@@ -627,6 +634,9 @@ async function embeddingsChange<T extends { ok: boolean }>(
 	userId: string,
 	change: () => Promise<T>
 ): Promise<{ result: T; notice?: string }> {
+	// shortcut: before and after are read outside the users row lock, so a save
+	// landing in between can skew the notice (runs still stop on their own
+	// check of model and server); read them under the change's lock if that matters.
 	const before = await embeddingsSettings(db, userId);
 	const result = await change();
 	if (!result.ok) return { result };
@@ -881,11 +891,13 @@ export const actions: Actions = {
 		const replacement = picked === 'none' ? null : picked || undefined;
 		const userId = locals.user!.id;
 		// Deleting the one in use switches embeddings to the replacement.
-		const { result, notice } = await embeddingsChange(userId, () =>
+		// Its notice is not shown: the page leaves for the list, and the confirm
+		// already said what goes out of date.
+		const { result } = await embeddingsChange(userId, () =>
 			deleteProfile(db, userId, formText(data, 'id'), replacement)
 		);
 		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
-		return { scope: 'connection-delete', deleted: true, ...(notice ? { message: notice } : {}) };
+		return { scope: 'connection-delete', deleted: true };
 	},
 	testConnection: async ({ request, locals }) => {
 		const data = await request.formData();

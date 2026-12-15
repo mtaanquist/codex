@@ -55,10 +55,12 @@
 		}
 		form.requestSubmit();
 	}
-	// A connection added in use answers like a pick: its notice shows here.
+	// A connection added in use answers like a pick: its notice shows here. A
+	// refused add shows in the add form only.
 	const status = $derived(
-		(page.form?.scope === 'connection-use' || page.form?.scope === 'connection-create') &&
-			page.form.type === type
+		page.form?.type === type &&
+			(page.form.scope === 'connection-use' ||
+				(page.form.scope === 'connection-create' && page.form.created))
 			? page.form
 			: null
 	);
