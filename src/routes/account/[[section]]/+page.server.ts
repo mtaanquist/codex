@@ -532,7 +532,8 @@ async function saveVoiceForm(userId: string, data: FormData) {
 		model: posted('voiceModel'),
 		format: posted('voiceFormat'),
 		spendCapUsd: cap,
-		shownProfileId: posted('voiceShownProfile')
+		shownProfileId: posted('voiceShownProfile'),
+		shownEndpoint: posted('voiceShownEndpoint')
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
