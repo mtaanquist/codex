@@ -27,6 +27,7 @@
 			service: { label: string; connected: boolean } | null;
 			savedStale: boolean;
 			profileId: string;
+			endpoint: string;
 			connection: string | null;
 			otherPicks: boolean;
 			sharedDevice: 'shown' | 'behind' | null;
@@ -72,14 +73,19 @@
 	let choice = $state(first.choice);
 	let deviceName = $state(first.deviceName);
 	let typedId = $state('');
-	// The connection in use changed (a 409 reloads the data after a switch
+	// The connection and its server: a new base URL on the same connection
+	// can make the saved voice one of another server.
+	function connectionKey(from: typeof settings): string {
+		return `${from.profileId} ${from.endpoint}`;
+	}
+	// The connection in use or its server changed (a 409 reloads the data after a switch
 	// elsewhere): the pick shown is then the one saved for the new connection,
 	// so a voice of the old service is never saved under the new one.
 	// svelte-ignore state_referenced_locally
-	let shownProfile = settings.profileId;
+	let shownFor = connectionKey(settings);
 	$effect.pre(() => {
-		if (settings.profileId === shownProfile) return;
-		shownProfile = settings.profileId;
+		if (connectionKey(settings) === shownFor) return;
+		shownFor = connectionKey(settings);
 		({ start, onService: startsOnService, choice, deviceName } = shown(settings));
 		typedId = '';
 	});
@@ -87,17 +93,17 @@
 	type Listed = { id: string; name: string; category: string };
 	let listed = $state<Listed[]>([]);
 	let listError = $state<string | null>(null);
-	// Asked again for the voices of the connection in use after a switch.
-	let askedFor: string | null = null;
+	// The connection the list was asked for (null: none set up to ask), so it
+	// is asked again after a switch, a new base URL, or once it is set up.
+	let askedFor: string | null | undefined;
 	$effect(() => {
-		const profileId = settings.profileId;
-		if (!active || askedFor === profileId) return;
-		if (askedFor !== null) {
-			listed = [];
-			listError = null;
-		}
-		if (!settings.service?.connected) return;
-		askedFor = profileId;
+		if (!active) return;
+		const key = settings.service?.connected ? connectionKey(settings) : null;
+		if (askedFor === key) return;
+		askedFor = key;
+		listed = [];
+		listError = null;
+		if (key === null) return;
 		const controller = new AbortController();
 		fetch('/api/speech/voices', {
 			signal: controller.signal,
@@ -107,12 +113,12 @@
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { voices: Listed[]; message?: string };
 				// A late reply for the connection before.
-				if (askedFor !== profileId) return;
+				if (askedFor !== key) return;
 				listed = body.voices;
 				listError = body.message ?? null;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted && askedFor === profileId) {
+				if (!controller.signal.aborted && askedFor === key) {
 					listError = 'The voice list could not be loaded.';
 				}
 			});

@@ -194,6 +194,8 @@ test('account voice: a story voice picker follows a switch of connection made el
 	const saved = page.waitForResponse((response) => response.url().includes('saveVoice'));
 	await select.selectOption('service:voice_one');
 	expect((await saved).ok()).toBe(true);
+	// The reload after the save must finish before the switch, or it reads the new connection.
+	await expect(page.getByText('Saved.')).toBeVisible();
 
 	// Switched in another tab: the next save is refused, and the picker then
 	// shows the new connection's (empty) pick and its voices, not the old ones.
