@@ -32,7 +32,7 @@ import {
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
-import { noteIsLive, storyIsLive } from './universe-scope.ts';
+import { noteIsLive, storyIsLive, storyLive } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
 
 export type RevisionEntityType =
@@ -364,6 +364,12 @@ export async function ownedEntityBody(
 	return null;
 }
 
+export const SCENE_IN_TRASH: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason: 'This scene is in the trash. Restore it from the trash first, then try again.'
+};
+
 const ITEM_NOT_FOUND: ActionFailure = {
 	ok: false,
 	code: 'not_found',
@@ -565,8 +571,15 @@ export async function restoreRevision(
 		return await db.transaction(async (tx) => {
 			// Gone since the check above (deleted for good): nothing to restore,
 			// and no History to leave behind.
-			const current = await lockRevisable(tx, entityType, entityId);
+			const [current] = await tx
+				.select({ bodyMd: scenes.bodyMd, storyId: scenes.storyId, deletedAt: scenes.deletedAt })
+				.from(scenes)
+				.where(eq(scenes.id, entityId))
+				.for('update');
 			if (!current) return ITEM_NOT_FOUND;
+			// Checked under the lock: the scene, its story or universe may have gone
+			// to the trash (or the scene into a merge) since the check above.
+			if (current.deletedAt || !(await storyLive(tx, current.storyId))) return SCENE_IN_TRASH;
 			// Already this text: writing it again would only mark the scene's
 			// summary out of date and pay for the same summary twice.
 			if (current.bodyMd === revision.bodyMd) return { ok: true as const };
