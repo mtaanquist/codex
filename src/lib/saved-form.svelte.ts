@@ -1,7 +1,7 @@
 import { browser } from '$app/env';
 import { page } from '$app/state';
 import type { ActionResult, SubmitFunction } from '$app/forms';
-import { afterNavigate, goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
+import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 import { askConfirm } from '#lib/confirm.svelte';
 import { onDestroy, tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -236,6 +236,8 @@ export function savedForm(opts: {
 					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 				} finally {
 					saving = false;
+					// This discard already took what a discard asked meanwhile would.
+					discardAfterSave = false;
 				}
 			}
 			void rebuild();
@@ -254,6 +256,8 @@ export function savedForm(opts: {
 				return;
 			}
 			note = null;
+			// A new save: the writer edited after any leave that asked for a discard.
+			discardAfterSave = false;
 			prune(formElement);
 			const unchecked = [...edited].filter((name) => {
 				const field = formElement.elements.namedItem(name);
@@ -331,15 +335,15 @@ export function holdsConnection(
 		holders.push(holder);
 		onDestroy(() => (holders = holders.filter((h) => h !== holder)));
 	}
-	return () => saved.saving || switching.has(type);
+	return () => saved.saving || connectionSwitching(type);
 }
 
 // The uses whose change of connection is on its way.
-const switching = new SvelteSet<string>();
-export const connectionSwitching = (type: string) => switching.has(type);
+// Counted, so one of two overlapping changes landing does not end the wait.
+const switching = new SvelteMap<string, number>();
+export const connectionSwitching = (type: string) => (switching.get(type) ?? 0) > 0;
 export function markSwitching(type: string, on: boolean) {
-	if (on) switching.add(type);
-	else switching.delete(type);
+	switching.set(type, (switching.get(type) ?? 0) + (on ? 1 : -1));
 }
 
 // The one gate for every change of a use's connection made on the page (a
@@ -444,21 +448,11 @@ export function leaveGuard(
 	} = {}
 ) {
 	let confirmed = false;
-	// The writer chose to leave: onLeave runs once the navigation has happened
-	// (another handler may still hold it).
-	let leaving = false;
-	if (options.onLeave) {
-		afterNavigate(() => {
-			if (leaving) options.onLeave?.();
-			leaving = false;
-		});
-	}
 	return function holdsLeaving(navigation: BeforeNavigate): boolean {
 		if (confirmed) {
 			confirmed = false;
 			return false;
 		}
-		leaving = false;
 		const { unsaved, saving } = state();
 		if (!unsaved) return false;
 		// (On Back, location already shows where the browser is going.)
@@ -497,7 +491,8 @@ export function leaveGuard(
 						}
 				));
 			if (!go) return;
-			leaving = true;
+			// shortcut: a navigation another handler then holds keeps the writer here with the edits gone; run it after the navigation lands if that bites.
+			options.onLeave?.();
 			confirmed = true;
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
