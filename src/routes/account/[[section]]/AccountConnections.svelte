@@ -12,7 +12,7 @@
 	import { confirmEmbeddingsSwitch, INDEX_NOTE } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
-	import type { LeaveState } from '#lib/saved-form.svelte';
+	import { connectionHeld, type LeaveState } from '#lib/saved-form.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -204,14 +204,22 @@
 				: undefined
 	});
 
+	// Deleting the one in use switches the use, so it waits as a pick does.
+	let deleteAsked = $state<string>();
+	const deleteHeld = $derived(
+		selected?.inUse && deleteAsked === selected.id ? connectionHeld(selected.type) : null
+	);
 	const confirmDelete = press('delete', {
-		ask: () =>
-			askConfirm({
+		ask: async () => {
+			deleteAsked = selected!.id;
+			if (deleteHeld) return false;
+			return askConfirm({
 				title: `Delete ${selected!.name}?`,
 				body: `Its key and model settings go with it. This cannot be undone.${indexNote()}`,
 				confirmLabel: 'Delete connection',
 				danger: true
-			}),
+			});
+		},
 		done: async (result) => {
 			// The profile is gone, and its unsaved edits with it.
 			dirty.clear();
@@ -664,7 +672,7 @@
 						</div>
 					{/if}
 					<div class="settings-actions">
-						<FormStatus error={message('connection-delete')} />
+						<FormStatus error={deleteHeld ?? message('connection-delete')} />
 						<button type="submit" class="btn btn-danger" aria-disabled={busy.has('delete')}>
 							Delete connection
 						</button>

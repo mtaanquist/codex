@@ -3,7 +3,8 @@
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
-	import { connectionHeld } from '#lib/saved-form.svelte';
+	import { connectionHeld, markSwitching } from '#lib/saved-form.svelte';
+	import type { SubmitFunction } from '$app/forms';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
 	import FormStatus from './FormStatus.svelte';
 
@@ -36,10 +37,9 @@
 		// Offers running on no profile, under this label ("The device voice"),
 		// once there is a profile to pick.
 		noneLabel?: string;
-		// Whether a profile added here becomes the one in use. The first one of
-		// the type always does; a later one added while none is in use (the
-		// writer chose none) does not, unless this is set (#2608).
-		useNew?: boolean;
+		// Whether a profile added here becomes the one in use; 'none-in-use':
+		// only while none is. The first one of the type always does (#2608).
+		useNew?: boolean | 'none-in-use';
 		// Asked before a pick is saved, or a connection added in use; false
 		// puts the select back or leaves the form as it is. first: none is in
 		// use yet.
@@ -52,11 +52,26 @@
 	let adding = $state(false);
 	// Why a change of connection waits: a form on the page holds edits it
 	// would drop, or is saving (see holdsConnection).
-	let held = $state<string | null>(null);
+	let asked = $state(false);
+	// Goes once the form is saved or discarded.
+	const held = $derived(asked ? connectionHeld(type) : null);
 	function holds(): boolean {
-		held = connectionHeld(type);
-		return held !== null;
+		asked = connectionHeld(type) !== null;
+		return asked;
 	}
+	// The forms that use this connection wait until the pick has landed.
+	const submitPick: SubmitFunction = async (input) => {
+		const after = await autosaveSubmit(input);
+		if (!after) return after;
+		markSwitching(type, true);
+		return async (result) => {
+			try {
+				await after(result);
+			} finally {
+				markSwitching(type, false);
+			}
+		};
+	};
 	const confirmUse = async () => !holds() && (!confirmPick || (await confirmPick(!current)));
 	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
@@ -98,7 +113,7 @@
 		<form
 			method="POST"
 			action={ownAction('useConnection')}
-			use:enhance={autosaveSubmit}
+			use:enhance={submitPick}
 			onchange={pick}
 		>
 			<input type="hidden" name="type" value={type} />
@@ -127,7 +142,7 @@
 				{type}
 				{providers}
 				{secretsAvailable}
-				use={useNew}
+				use={useNew === 'none-in-use' ? !current : useNew}
 				{confirmUse}
 				taken={options.map((c) => c.name)}
 				oncreated={() => (adding = false)}

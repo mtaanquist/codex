@@ -54,7 +54,10 @@
 		return () => markTyped(me, false);
 	});
 	const onTyped = (event: Event & { currentTarget: HTMLInputElement }) => {
-		if (event.currentTarget.value) typed = true;
+		const form = event.currentTarget.form;
+		typed = ['endpoint', 'apiKey'].some(
+			(name) => !!form?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value
+		);
 	};
 
 	const submit: SubmitFunction = async ({ cancel }) => {

@@ -217,9 +217,10 @@
 		bound: { names: (name) => roleIds.has(name.split('-')[0]), note: ASSISTANT_MOVED },
 		onCleared: () => (tuneEdits = {})
 	});
-	// A pick of another connection waits for these (see holdsConnection).
-	holdsConnection('assistant', 'Assistant: Connection', endpointSave);
-	holdsConnection('assistant', 'Assistant: Models per role', modelsSave);
+	// A pick of another connection waits for these, and they for it (see
+	// holdsConnection).
+	const endpointWaits = holdsConnection('assistant', 'Assistant: Connection', endpointSave);
+	const modelsWaits = holdsConnection('assistant', 'Assistant: Models per role', modelsSave);
 	// Another connection in use: what was typed for the one before goes.
 	onConnectionChange(
 		() => data.assistant.profileId ?? '',
@@ -294,7 +295,7 @@
 	};
 	const connectionHref = (id: string) =>
 		withQuery(resolve('/account/[[section]]', { section: 'connections' }), { connection: id });
-	holdsConnection('embeddings', 'Assistant: Embeddings', embeddingsSave);
+	const embeddingsWaits = holdsConnection('embeddings', 'Assistant: Embeddings', embeddingsSave);
 	onConnectionChange(
 		() => data.embeddings.profileId ?? '',
 		() => embeddingsSave.dropBound()
@@ -597,7 +598,7 @@
 				{@render enterSaves()}
 				<!-- A save shown for another connection than the one in use is refused. -->
 				<input type="hidden" name="shownProfile" value={data.assistant.profileId ?? ''} />
-				<div class="settings-wait" inert={endpointSave.saving} aria-busy={endpointSave.saving}>
+				<div class="settings-wait" inert={endpointWaits()} aria-busy={endpointWaits()}>
 					<!-- Built again when another connection is in use or a save is refused with a 409. -->
 					{#key endpointSave.rebuilt}
 						{#if anthropicShown}
@@ -798,7 +799,7 @@
 					{#each Object.entries(tuneEdits) as [name, value] (name)}
 						<input type="hidden" {name} {value} />
 					{/each}
-					<div class="settings-wait" inert={modelsSave.saving} aria-busy={modelsSave.saving}>
+					<div class="settings-wait" inert={modelsWaits()} aria-busy={modelsWaits()}>
 						{#if knownModels.length > 20}
 							<div class="field">
 								<label for="model_filter">Filter models</label>
@@ -928,7 +929,7 @@
 					connections={data.connections}
 					providers={data.connectionProviders.embeddings}
 					secretsAvailable={data.secretsAvailable}
-					useNew={false}
+					useNew="none-in-use"
 					confirmPick={confirmEmbeddingsSwitch}
 				/>
 			{/if}
@@ -947,7 +948,7 @@
 					name="embeddingsShownProfile"
 					value={data.embeddings.profileId ?? ''}
 				/>
-				<div class="settings-wait" inert={embeddingsSave.saving} aria-busy={embeddingsSave.saving}>
+				<div class="settings-wait" inert={embeddingsWaits()} aria-busy={embeddingsWaits()}>
 					{#key embeddingsSave.rebuilt}
 						<div class="field">
 							<label class="check-row">

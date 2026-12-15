@@ -76,6 +76,11 @@ test('account voice: pick a connection, save its voice, and switch back to find 
 	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
 	await voiceBox.fill('my_clone');
 	await voice.getByLabel('Audio format', { exact: true }).selectOption('wav');
+	// A pick waits for the unsaved voice, which it would drop (#2607).
+	await connection.selectOption({ label: 'E2E ElevenLabs' });
+	await expect(page.getByText('Save or discard your changes under Voice first')).toBeVisible();
+	await expect(connection.locator('option:checked')).toHaveText('E2E speech server');
+	await expect(voiceBox).toHaveValue('my_clone');
 	// The picker's own "Saved." may still show, and a pick waits while this
 	// save is under way (#2607), so wait for its answer.
 	const saved = page.waitForResponse((response) => response.url().includes('saveVoice'));

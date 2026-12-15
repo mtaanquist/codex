@@ -55,9 +55,9 @@
 		!!data.voice.voice && !voices.some((voice) => voice.id === data.voice.voice?.id)
 	);
 
-	// The whole form goes with the device voice, so any unsaved edit holds a
-	// pick of another connection (see holdsConnection).
-	holdsConnection('narration', 'Voice', voiceSave, true);
+	// Only while the form is shown: on the device voice there is nothing to
+	// save or discard (see holdsConnection).
+	const voiceWaits = holdsConnection('narration', 'Voice', voiceSave, () => !!data.voice.profileId);
 	onConnectionChange(
 		() => data.voice.profileId ?? '',
 		() => {
@@ -143,7 +143,7 @@
 			>
 				<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
 				<input type="hidden" name="voiceShownProfile" value={data.voice.profileId} />
-				<div class="settings-wait" inert={voiceSave.saving} aria-busy={voiceSave.saving}>
+				<div class="settings-wait" inert={voiceWaits()} aria-busy={voiceWaits()}>
 					{#key voiceSave.rebuilt}
 						{#if preset.voiceTyped}
 							<div class="field">

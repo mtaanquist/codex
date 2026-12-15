@@ -288,17 +288,30 @@ type Holder = { type: string; title: string; holds: () => 'saving' | 'unsaved' |
 let holders: Holder[] = [];
 
 // Registers, for the component's life, a form a change of `type`'s connection
-// would take edits from. `all`: any unsaved edit counts (a form that goes
-// away with the connection), not only the bound ones.
-export function holdsConnection(type: string, title: string, saved: SavedForm, all = false) {
+// would take edits from, while `shown` (a form that goes away with the
+// connection is not there to save or discard). Returns whether the form
+// waits: its own save, or a pick of another connection on its way.
+export function holdsConnection(
+	type: string,
+	title: string,
+	saved: SavedForm,
+	shown: () => boolean = () => true
+): () => boolean {
 	const holder: Holder = {
 		type,
 		title,
-		holds: () =>
-			saved.saving ? 'saving' : (all ? saved.dirty : saved.boundDirty) ? 'unsaved' : null
+		holds: () => (!shown() ? null : saved.saving ? 'saving' : saved.boundDirty ? 'unsaved' : null)
 	};
 	holders.push(holder);
 	onDestroy(() => (holders = holders.filter((h) => h !== holder)));
+	return () => saved.saving || switching.has(type);
+}
+
+// The uses whose pick of another connection is on its way.
+const switching = new SvelteSet<string>();
+export function markSwitching(type: string, on: boolean) {
+	if (on) switching.add(type);
+	else switching.delete(type);
 }
 
 // Why a pick of another connection for `type` waits, or null.
