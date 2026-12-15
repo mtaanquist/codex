@@ -661,6 +661,81 @@ test('a model pick refused for a changed profile resets the chip', async ({ page
 	await expect(page.getByText(message)).toBeVisible();
 });
 
+// A new chat's first send refused because its model pick was for another
+// Assistant profile (#2583): the message goes back in the chat box with its
+// passage and context, and the chip takes the profile in use.
+test('a first send refused for a changed profile comes back with its passage and context', async ({
+	page
+}) => {
+	const title = `Gatehouse ${Date.now()}`;
+	const { panel } = await freshStoryPanel(page, 'Profile send', title);
+	await page.route('**/api/assistant/models*', (route) =>
+		route.fulfill({
+			json: { models: ['big-model', 'small-model'], complete: true, profileId: null }
+		})
+	);
+	const posted: { settings?: unknown; profileId?: unknown }[] = [];
+	const message = 'The Assistant profile was changed in another window.';
+	await page.route('**/api/assistant/chat', (route) => {
+		posted.push(route.request().postDataJSON());
+		return route.fulfill({
+			status: 409,
+			headers: { 'x-chat-stored': '0' },
+			json: {
+				message,
+				profileId: null,
+				model: { model: 'other-default', effort: null, claude: false }
+			}
+		});
+	});
+
+	// A passage from the scene, and the whole book as context.
+	await page.getByRole('button', { name: 'New chapter' }).click();
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
+	await page.getByRole('button', { name: 'New scene' }).click();
+	await expect(page).toHaveURL(/scene=/);
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('The gate stood open.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.locator('.cm-content').click({ button: 'right' });
+	await page.locator('.sel-menu').getByRole('menuitem', { name: 'Assistant' }).hover();
+	await page
+		.locator('.sel-submenu')
+		.getByRole('menuitem', { name: 'Ask the Assistant about this' })
+		.click();
+	await panel.getByRole('button', { name: 'Add context' }).click();
+	await page.getByLabel('Search for context to add').fill(title);
+	await expect(page.getByRole('option', { name: new RegExp(title) })).toBeVisible();
+	await page.keyboard.press('Enter');
+	await page.getByRole('option', { name: /Whole book/ }).click();
+	const chips = panel.locator('.composer .context-chip');
+	await expect(chips).toHaveCount(2);
+
+	const chip = panel.getByRole('button', { name: /Model for this chat/ });
+	await chip.click();
+	await page
+		.getByRole('menu', { name: 'Model for this chat' })
+		.getByRole('menuitemradio', { name: 'small-model' })
+		.click();
+	await expect(chip).toContainText('small-model');
+
+	const composer = page.getByPlaceholder('Ask about your story', { exact: false });
+	await composer.fill('Who left it open?');
+	await composer.press('Enter');
+	await expect(panel.locator('.msg.assistant-msg').last()).toContainText(
+		`Your message was not sent. ${message}`
+	);
+	await expect(composer).toHaveValue('Who left it open?');
+	await expect(chips).toHaveCount(2);
+	await expect(chips.first()).toContainText('The gate stood open.');
+	await expect(chips.last()).toContainText(`${title} (whole book)`);
+	await expect(panel.locator('.msg.user')).toHaveCount(0);
+	await expect(chip).toContainText('other-default');
+	// The pick went with the profile its list came from.
+	expect(posted[0]).toMatchObject({ settings: { model: 'small-model' }, profileId: null });
+});
+
 // A reply the server did not store stays on screen, with a note when some of
 // it arrived (which can still be inserted), and the next question does not
 // send it back as part of the chat: a stream that ends in an error partway, one that closes without

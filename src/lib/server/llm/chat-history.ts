@@ -132,29 +132,34 @@ export async function setChatSettings(
 	settings: ChatModelSettings,
 	profileId?: string | null
 ): Promise<boolean> {
-	if (Object.keys(settings).length > 0 && profileId !== undefined) {
-		const [user] = await db
-			.select({ profileId: users.assistantProfileId })
-			.from(users)
-			.where(eq(users.id, userId));
-		if ((user?.profileId ?? null) !== profileId) return false;
-	}
+	const picked = Object.keys(settings).length > 0;
+	const checked = picked && profileId !== undefined;
+	if (checked && profileId !== null && !isUuid(profileId)) return false;
+	const inUse = sql`(select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})`;
 	// Saved with the Assistant profile in use, which the model pick is for.
-	const value =
-		Object.keys(settings).length > 0
-			? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', (select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})))`
-			: sql`null::jsonb`;
-	await db
+	const value = picked
+		? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', ${inUse}))`
+		: sql`null::jsonb`;
+	const written = await db
 		.update(assistantChats)
 		.set({ settings: value })
 		.where(
 			and(
 				eq(assistantChats.id, chatId),
 				eq(assistantChats.userId, userId),
-				sql`${assistantChats.settings} is distinct from ${value}`
+				sql`${assistantChats.settings} is distinct from ${value}`,
+				// In the same statement, so a profile switch cannot land between check and write.
+				checked ? sql`${inUse} is not distinct from ${profileId ?? null}::uuid` : undefined
 			)
-		);
-	return true;
+		)
+		.returning({ id: assistantChats.id });
+	if (written.length > 0 || !checked) return true;
+	// Nothing written: the same setting is stored already, or the profile changed.
+	const [user] = await db
+		.select({ profileId: users.assistantProfileId })
+		.from(users)
+		.where(eq(users.id, userId));
+	return (user?.profileId ?? null) === profileId;
 }
 
 export const CHAT_PROFILE_CHANGED =

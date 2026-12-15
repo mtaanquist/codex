@@ -1042,6 +1042,20 @@ describe('chats over the endpoints', () => {
 		expect(body.model.model).toBe('chat-model');
 		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ model: 'x' });
 		expect((await patch({ settings: { model: 'y' }, profileId: null })).status).toBe(409);
+		expect((await patch({ settings: { model: 'y' }, profileId: 'not-a-uuid' })).status).toBe(409);
+		// The same pick again under the profile in use writes nothing and is fine.
+		expect((await patch({ settings: { model: 'x' }, profileId: profile })).status).toBe(200);
+		// The effort alone and clearing the pick are not checked: neither names a model.
+		expect((await patch({ effort: 'high' })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({
+			model: 'x',
+			effort: 'high'
+		});
+		expect((await patch({ settings: {}, profileId: stale })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({});
+		// A tab from before the check sends no profile id and saves as before.
+		expect((await patch({ settings: { model: 'z' } })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ model: 'z' });
 
 		// A new chat's first send with such a pick stores nothing and leaves no chat.
 		const before = (await listChats(db, userId, { storyId })).length;
@@ -1056,6 +1070,16 @@ describe('chats over the endpoints', () => {
 		expect(sent.headers.get('x-chat-stored')).toBe('0');
 		expect((await sent.json()).profileId).toBe(profile);
 		expect(await listChats(db, userId, { storyId })).toHaveLength(before);
+		// With no model picked there is nothing to check: the send goes ahead.
+		const plain = await chatPost({
+			storyId,
+			newChatId: '55555555-5555-4555-8555-555555555555',
+			messages: [{ role: 'user', content: 'Hi.' }],
+			settings: {},
+			profileId: stale
+		});
+		expect(plain.status).toBe(200);
+		await plain.text();
 	});
 
 	it("refuses to save the model on another writer's chat", async () => {
@@ -1113,9 +1137,17 @@ describe('the model list', () => {
 				return [{ id: 'b-model' }, { id: 'a-model' }];
 			}
 		};
+		// With the Assistant profile the list is for, which a pick from it carries (#2583).
+		const {
+			rows: [{ profile }]
+		} = await pool.query<{ profile: string }>(
+			'select assistant_profile_id as profile from users where id = $1',
+			[userId]
+		);
 		expect(await (await getModels()).json()).toEqual({
 			models: ['a-model', 'b-model', 'chat-model'],
-			complete: true
+			complete: true,
+			profileId: profile
 		});
 	});
 
@@ -1126,7 +1158,10 @@ describe('the model list', () => {
 				throw new Error('no listing');
 			}
 		};
-		expect(await (await getModels()).json()).toEqual({ models: ['chat-model'], complete: false });
+		expect(await (await getModels()).json()).toMatchObject({
+			models: ['chat-model'],
+			complete: false
+		});
 	});
 
 	it('refuses while the Assistant is off', async () => {

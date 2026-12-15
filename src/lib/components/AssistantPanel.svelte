@@ -417,8 +417,8 @@
 	}
 
 	// The message of a refused request, or '' when its body is not JSON. A
-	// model pick refused because the Assistant profile changed comes with the
-	// profile now in use: the chip takes it, and the pick goes.
+	// model pick refused because the Assistant profile changed (409) comes with
+	// the profile now in use and its usual model, which the chip takes.
 	async function errorMessage(response: Response): Promise<string> {
 		try {
 			const body = (await response.json()) as {
@@ -429,7 +429,6 @@
 			if (response.status === 409 && body.model && body.profileId !== undefined) {
 				profileId = body.profileId;
 				modelInfo = body.model;
-				chatSettings = chatSettings.effort ? { effort: chatSettings.effort } : {};
 			}
 			return typeof body.message === 'string' ? body.message : '';
 		} catch {
@@ -504,6 +503,9 @@
 				else startedIn = storedIn;
 			}
 			const failure = response.ok ? '' : await errorMessage(response);
+			// The new chat's model pick was for another Assistant profile: it goes.
+			if (response.status === 409 && creating && chatId === null)
+				chatSettings = effortOnly(chatSettings);
 			if (response.status === 404 && failure === CHAT_MISSING) {
 				// The open chat was deleted elsewhere (another tab).
 				const gone = chatId;
@@ -1250,26 +1252,34 @@
 			composer?.focus();
 		}
 	});
-	function changeSettings(next: ChatModelSettings, only?: 'effort') {
+	function changeSettings(next: ChatModelSettings, only?: 'effort', listProfile?: string | null) {
 		if (settingsLocked) return;
 		const previous = chatSettings;
 		chatSettings = next;
+		// The pick is for the profile its list came from.
+		if (listProfile !== undefined) profileId = listProfile;
 		if (chatId) saveSettings(next, previous, only);
 	}
+	const effortOnly = (settings: ChatModelSettings): ChatModelSettings =>
+		settings.effort ? { effort: settings.effort } : {};
 	// only: send just that setting, so the stored model is kept even if this
 	// tab has not seen a newer pick.
 	function saveSettings(next: ChatModelSettings, previous: ChatModelSettings, only?: 'effort') {
 		const savingFor = chatId;
+		// Taken now: a save queued behind a refused one is still for this profile.
+		const pickProfile = profileId;
 		// A save queued behind one in flight starts from an unsaved pick, so the
 		// stored choice is the one from before the first of them.
 		if (!settingsSaving || storedFor !== savingFor) {
 			storedSettings = previous;
 			storedFor = savingFor;
 		}
-		const failed = (reason?: string) => {
+		// reason: the server's, for a pick refused because the profile changed;
+		// then the stored model goes too, as it was for that other profile.
+		const failed = (reason = '') => {
 			if (settingsSaving !== saving) return;
-			if (chatId === savingFor && !reason)
-				chatSettings = (storedFor === savingFor && storedSettings) || previous;
+			const stored = (storedFor === savingFor && storedSettings) || previous;
+			if (chatId === savingFor) chatSettings = reason ? effortOnly(stored) : stored;
 			flashActivity(
 				'failed',
 				'Could not save the model',
@@ -1281,15 +1291,16 @@
 				fetch(`/api/assistant/chats/${savingFor}`, {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify(only ? { effort: next.effort } : { settings: next, profileId })
+					body: JSON.stringify(
+						only ? { effort: next.effort } : { settings: next, profileId: pickProfile }
+					)
 				})
 			)
 			.then(async (response) => {
-				// 409: the Assistant profile changed; errorMessage already reset the chip.
 				if (!response.ok) failed(response.status === 409 ? await errorMessage(response) : '');
 				else if (storedFor === savingFor) storedSettings = next;
 			})
-			.catch(failed)
+			.catch(() => failed())
 			.finally(() => {
 				if (settingsSaving === saving) settingsSaving = null;
 			});
