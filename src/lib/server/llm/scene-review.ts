@@ -1,16 +1,10 @@
 import { storyLanguage } from '../language.ts';
-import { storyAssistantPreferences, universePreferences } from '../assistant-preferences.ts';
-import type { PreferenceSetting } from '../../assistant-preferences.ts';
+import { storyAssistantPreferences } from '../assistant-preferences.ts';
 import { IN_CONTEXT } from './prompts/format.ts';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, not, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { dbNowText } from '../db-clock.ts';
-import { proposal, withdrawnFollowUp } from '../review.ts';
 import {
-	reviewComments,
-	reviewSuggestions,
-	reviewThreads,
-	revisions,
 	scenes,
 	stories,
 	universes,
@@ -41,74 +35,65 @@ import {
 	assembleSceneDelta,
 	assembleStoryFrame,
 	buildSystemMessage,
-	estimateTokens,
 	type AssembledContext
 } from './context/assemble.ts';
 import {
-	contextBudgetTokens,
-	DEFAULT_BUDGET_TOKENS,
-	tokensForChars,
-	windowBudget
-} from './context/budgets.ts';
-import { MAX_CHUNK_CHARS } from './embeddings/chunks.ts';
-import {
-	buildConfirmMessage,
 	buildReviewMessage,
 	priorForPass,
 	queriesOnly,
 	QUERIES_ONLY_WITHOUT,
-	buildSurveyMessage,
-	parseCandidates,
-	splitSurveyChunks,
-	SURVEY_RETRY_MESSAGE,
-	type ContinuityCandidate,
 	newestNotesWithin,
 	relatedPassagesBlock,
-	relatedPassageText,
-	REVIEW_RELATED_END,
-	REVIEW_RELATED_HEADING,
 	type PriorNote,
-	type RelatedPassage,
 	type SurveyScene
 } from './prompts/review.ts';
-import {
-	relatedBudgetTokens,
-	relatedIndexReady,
-	relatedPassages,
-	sceneRelatedQuery
-} from './enrich-context.ts';
-import { PASSAGE_EMBED_TIMEOUT_MS } from '../mcp/constants.ts';
 import {
 	runPatternScope,
 	isFullReview,
 	type PatternScope,
 	type ReviewCategory
 } from '../../review-shape.ts';
-import {
-	sceneSummaryToSend,
-	summaryIsCurrent,
-	type SceneSummarySource
-} from '../summary-currency.ts';
-import {
-	completeDetailed,
-	keepNotesStagedBefore,
-	notesStagedBefore,
-	REQUEST_TOOL_BUDGET_CEILING,
-	type GatewayDeps
-} from './gateway.ts';
-import {
-	DEFAULT_REVIEW_AREA_BUDGET,
-	modelContextWindow,
-	resolveLlmConfig,
-	type ResolvedConfig
-} from './config.ts';
+import { summaryIsCurrent } from '../summary-currency.ts';
+import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
+import { modelContextWindow, resolveLlmConfig, type ResolvedConfig } from './config.ts';
 import { CAP_NOT_APPLIED_MESSAGE, SpendCapError, spentFields, type SpendMeter } from './spend.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import { errorFields, logEvent } from '../log.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { storyAssistantOn, storyIsLive } from '../universe-scope.ts';
 import { seriesPlaceLine, seriesPlaces, storyReadingOrder } from '../series.ts';
-import type { IndexScope } from './embeddings/scene-index.ts';
+import {
+	sendsRelated,
+	type RelatedRun,
+	newRelatedRun,
+	sceneRelated
+} from './scene-review-related.ts';
+import {
+	surveyBudgetTokens,
+	type ScenePassResult,
+	type ConsistencyScope,
+	type ConsistencyPassResult,
+	runConsistencyPass,
+	storySurveyScenes,
+	surveyScene,
+	reviewStoryConsistency
+} from './scene-review-consistency.ts';
+import {
+	turnedDownAssistantNotes,
+	openAssistantNotes,
+	priorNotesBudget
+} from './scene-review-notes.ts';
+export { countAssistantNotes, TURNED_DOWN_CAP, priorNotesBudget } from './scene-review-notes.ts';
+
+export { surveyBudgetTokens, type ScenePassResult } from './scene-review-consistency.ts';
+
+export {
+	sendsRelated,
+	relatedWhere,
+	type RelatedRun,
+	newRelatedRun,
+	sceneRelatedTokens
+} from './scene-review-related.ts';
 
 // Tool budgets for the exhaustive passes. A focused or full pass stages one
 // tool call per note plus the scene read, so the account's conservative
@@ -181,275 +166,11 @@ export function chapterPatternUnits(
 	return [...units.values()].filter((unit) => unit.scenes.length > 1);
 }
 
-// Passages from other scenes help only a pass that can raise continuity: the
-// general pass, or one with the lore category. A queries pass checks against
-// the real world or canon, not the other scenes.
-export function sendsRelated(categories: ReviewCategory[]): boolean {
-	return categories.length === 0 || categories.includes('lore');
-}
-
 export function reviewTiers(categories: ReviewCategory[]): readonly string[] | undefined {
 	if (categories.length === 0 || categories.includes('lore') || categories.includes('queries')) {
 		return undefined;
 	}
 	return LEAN_REVIEW_TIERS;
-}
-// The continuity pass runs in two stages (see prompts/review.ts). The numbers
-// below size each one; like the context budgets they are provisional.
-//
-// The survey listing takes about half the reviewer model's context window,
-// leaving the other half for the persona, the story frame, and the reply; where
-// the window is unknown, the same provisional default the context assembly
-// uses. A listing that overruns it is split into sequential chunks.
-const SURVEY_WINDOW_SHARE = 0.5;
-// Confirm rounds carry the full text of the scenes a candidate names, so each
-// body is capped at a quarter of the same budget (four scenes' worth of room).
-const CONFIRM_SCENE_SHARE = 4;
-// The most candidates one pass will confirm. A confirm round costs a request
-// each, so a survey that flags everything is cut off rather than run for hours;
-// the result reports that it was capped.
-const MAX_CANDIDATES = 24;
-// A confirm round reads no scenes (the text is in the message) and stages at
-// most a note or two, so a small budget is enough.
-const CONFIRM_TOOL_BUDGET = 6;
-// Only the two note-staging tools are offered; nothing else has a job here.
-const CONFIRM_TOOL_NAMES = ['leave_comment', 'suggest_edit'];
-
-export function surveyBudgetTokens(contextWindow: number | undefined): number {
-	return windowBudget(contextWindow, SURVEY_WINDOW_SHARE, DEFAULT_BUDGET_TOKENS);
-}
-
-function confirmBodyChars(budgetTokens: number): number {
-	return Math.floor((budgetTokens * 4) / CONFIRM_SCENE_SHARE);
-}
-
-// Where a pass looks for related passages: the whole universe, or only the
-// story when it sits in the owner's standalone universe, which holds one-off
-// stories that have nothing to do with each other. Null when there is nowhere
-// to look (a story that is gone, or a universe pass over a standalone one).
-type RelatedWhere = { universeId: string; scope: IndexScope };
-
-export async function relatedWhere(
-	db: Database,
-	scope: { storyId: string } | { universeId: string }
-): Promise<RelatedWhere | null> {
-	const [row] = await db
-		.select({ universeId: universes.id, standalone: universes.standalone })
-		.from(universes)
-		.where(
-			'storyId' in scope
-				? eq(
-						universes.id,
-						sql`(select ${stories.universeId} from ${stories} where ${stories.id} = ${scope.storyId})`
-					)
-				: eq(universes.id, scope.universeId)
-		);
-	if (!row) return null;
-	// Passages found here are shown to the review as evidence, so for a book
-	// of a series the later books stay out: they have not happened yet for it.
-	if (!row.standalone) {
-		return {
-			universeId: row.universeId,
-			scope:
-				'storyId' in scope
-					? { universeId: row.universeId, canonFor: scope.storyId }
-					: { universeId: row.universeId }
-		};
-	}
-	return 'storyId' in scope ? { universeId: row.universeId, scope } : null;
-}
-
-// The heading and closing line of the passages block, which a confirm round's
-// leftover budget pays for on top of the passages.
-const RELATED_FRAME_TOKENS = estimateTokens(`${REVIEW_RELATED_HEADING}\n\n${REVIEW_RELATED_END}`);
-// Below this (one whole passage and its markers) a pass does not ask for
-// passages, since none would fit.
-const MIN_RELATED_TOKENS = tokensForChars(MAX_CHUNK_CHARS) + 32;
-
-// A passage as a lookup returns it: with the id of the scene it is from.
-type FoundPassage = RelatedPassage & { id: string };
-
-// What a run has looked up by meaning: the passages each scene was sent, with
-// the database time just before the lookup, and whether the lookups are off
-// for the rest of the run because one failed or timed out, so a stalled
-// embeddings server holds up one request, not each.
-export type RelatedRun = {
-	byScene: Map<string, { passages: FoundPassage[]; at: string }>;
-	off: boolean;
-};
-
-export function newRelatedRun(): RelatedRun {
-	return { byScene: new Map(), off: false };
-}
-
-// relatedWhere for a lookup: a database error leaves the passages out, as a
-// failed lookup does, and turns the run's lookups off, rather than failing the
-// pass.
-async function lookupWhere(
-	db: Database,
-	scope: { storyId: string } | { universeId: string },
-	run: RelatedRun,
-	userId: string
-): Promise<RelatedWhere | null> {
-	if (run.off) return null;
-	try {
-		return await relatedWhere(db, scope);
-	} catch (err) {
-		logEvent('warn', 'assistant.review_related_failed', { userId, ...errorFields(err) });
-		run.off = true;
-		return null;
-	}
-}
-
-// Whether any of these scenes was edited or deleted since at, so passages
-// taken from them may no longer read as they did. Known gap: a save stamps
-// updated_at with its transaction's start, so one that started before at and
-// committed after the lookup read the old text is not seen here. The window is
-// one save's length, and the next run looks the passages up afresh.
-async function scenesChangedSince(db: Database, ids: string[], at: string): Promise<boolean> {
-	if (ids.length === 0) return false;
-	const unique = [...new Set(ids)];
-	const [row] = await db
-		.select({ n: sql<number>`count(*)::int` })
-		.from(scenes)
-		.where(
-			and(
-				inArray(scenes.id, unique),
-				isNull(scenes.deletedAt),
-				sql`${scenes.updatedAt} <= ${at}::timestamptz`
-			)
-		);
-	return (row?.n ?? 0) < unique.length;
-}
-
-// Passages closest in meaning to query, from scenes not in the request, when
-// the universe has a finished index on the writer's current embeddings model
-// and server; none otherwise. One embeddings request, on the pass's meter. A
-// failure leaves them out rather than failing the pass (see relatedPassages).
-// The index covers only the writer's own live, unmuted stories, and only
-// passages of a scene as it is now are used, so a contradiction since fixed is
-// not shown as evidence. One per scene, so a long scene cannot fill them.
-async function reviewRelated(
-	db: Database,
-	opts: {
-		userId: string;
-		where: RelatedWhere | null;
-		query: string;
-		exclude: string[];
-		budgetTokens: number;
-		run: RelatedRun;
-		meter?: SpendMeter;
-		signal?: AbortSignal;
-	},
-	deps: GatewayDeps
-): Promise<FoundPassage[]> {
-	if (!opts.where || opts.run.off) return [];
-	return await relatedPassages(
-		db,
-		{
-			userId: opts.userId,
-			scope: opts.where.scope,
-			universeId: opts.where.universeId,
-			query: opts.query,
-			exclude: new Set(opts.exclude),
-			budgetTokens: opts.budgetTokens,
-			meter: opts.meter,
-			signal: opts.signal,
-			feature: 'review',
-			embedTimeoutMs: deps.embedTimeoutMs ?? PASSAGE_EMBED_TIMEOUT_MS,
-			onePerScene: true,
-			currentOnly: true,
-			// Each passage with its markers and the blank line before it.
-			passageTokens: (passage) => estimateTokens(relatedPassageText(passage)) + 1,
-			onFailure: () => {
-				opts.run.off = true;
-			}
-		},
-		deps.embeddings
-	);
-}
-
-// What a scene pass may spend on passages: a quarter of the context budget, or
-// 0 when that cannot fit even one passage (a small context window).
-function sceneRelatedBudget(contextWindow: number | undefined): number {
-	const budget = relatedBudgetTokens(contextBudgetTokens(contextWindow));
-	return budget < MIN_RELATED_TOKENS ? 0 : budget;
-}
-
-// The most a scene pass of these categories may spend on passages found by
-// meaning, for the estimate: their budget and framing when the pass asks for
-// them, one fits, and the story's universe has a finished index, otherwise 0.
-export async function sceneRelatedTokens(
-	db: Database,
-	opts: {
-		userId: string;
-		storyId: string;
-		categories: ReviewCategory[];
-		contextWindow: number | undefined;
-	}
-): Promise<number> {
-	if (!sendsRelated(opts.categories)) return 0;
-	const budget = sceneRelatedBudget(opts.contextWindow);
-	if (budget === 0) return 0;
-	const where = await relatedWhere(db, { storyId: opts.storyId });
-	if (!where || !(await relatedIndexReady(db, opts.userId, where.universeId))) return 0;
-	return budget + RELATED_FRAME_TOKENS;
-}
-
-// The passages a scene pass sends: the closest to the scene itself, within a
-// quarter of the context budget. A run passes related, so a scene reviewed
-// again after a budget stop in the same run reuses what its first pass found
-// instead of asking the embeddings model again, unless a scene those passages
-// came from has been edited since.
-async function sceneRelated(
-	db: Database,
-	opts: {
-		userId: string;
-		storyId: string;
-		sceneId: string;
-		contextWindow: number | undefined;
-		run: RelatedRun;
-		meter?: SpendMeter;
-		signal?: AbortSignal;
-	},
-	deps: GatewayDeps
-): Promise<RelatedPassage[]> {
-	const budgetTokens = sceneRelatedBudget(opts.contextWindow);
-	if (budgetTokens === 0) return [];
-	const known = opts.run.byScene.get(opts.sceneId);
-	if (
-		known &&
-		!(await scenesChangedSince(
-			db,
-			known.passages.map((p) => p.id),
-			known.at
-		))
-	) {
-		return known.passages;
-	}
-	const at = await dbNowText(db);
-	const [row] = await db
-		.select({ title: scenes.title, summaryMd: scenes.summaryMd, bodyMd: scenes.bodyMd })
-		.from(scenes)
-		.where(eq(scenes.id, opts.sceneId));
-	const found = row
-		? await reviewRelated(
-				db,
-				{
-					userId: opts.userId,
-					where: await lookupWhere(db, { storyId: opts.storyId }, opts.run, opts.userId),
-					query: sceneRelatedQuery(row),
-					exclude: [opts.sceneId],
-					budgetTokens,
-					run: opts.run,
-					meter: opts.meter,
-					signal: opts.signal
-				},
-				deps
-			)
-		: [];
-	opts.run.byScene.set(opts.sceneId, { passages: found, at });
-	return found;
 }
 
 // The Assistant-as-reviewer run, shared by the inline single-scene endpoint and
@@ -457,185 +178,6 @@ async function sceneRelated(
 // asks the reviewer to leave its notes through the staging tools, and runs the
 // gateway. Nothing here touches the prose: suggest_edit / leave_comment stage
 // review suggestions and comments the author later accepts or rejects.
-
-// The Assistant's pending notes on a scene, for reporting how many a run added.
-export async function countAssistantNotes(db: Database, sceneId: string): Promise<number> {
-	const [suggestions] = await db
-		.select({ n: sql<number>`count(*)::int` })
-		.from(reviewSuggestions)
-		.where(
-			and(
-				eq(reviewSuggestions.sceneId, sceneId),
-				eq(reviewSuggestions.assistant, true),
-				eq(reviewSuggestions.status, 'pending')
-			)
-		);
-	const [comments] = await db
-		.select({ n: sql<number>`count(*)::int` })
-		.from(reviewComments)
-		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-		.where(and(eq(reviewThreads.sceneId, sceneId), eq(reviewComments.assistant, true)));
-	return (suggestions?.n ?? 0) + (comments?.n ?? 0);
-}
-
-// The Assistant's notes on a scene, staged since a time, that the writer has
-// rejected or resolved: its rejected suggestions (as proposed, not in any
-// wording of the writer's, and not follow-ups an undo withdrew), and its standalone threads
-// (opened by it, judged by their first comment) that are now resolved. Shown to
-// a pass after a stopped one, so it does not raise again what the writer has
-// just dismissed. At most TURNED_DOWN_CAP of each kind, the newest, so a scene
-// with many dismissed notes cannot crowd the scene out of the request.
-export const TURNED_DOWN_CAP = 40;
-
-async function turnedDownAssistantNotes(
-	db: Database,
-	sceneId: string,
-	since: string
-): Promise<PriorNote[]> {
-	const first = db
-		.selectDistinctOn([reviewComments.threadId], {
-			body: reviewComments.bodyMd,
-			assistant: reviewComments.assistant,
-			openedAt: reviewThreads.createdAt
-		})
-		.from(reviewComments)
-		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-		.where(
-			and(
-				eq(reviewThreads.sceneId, sceneId),
-				isNull(reviewThreads.suggestionId),
-				isNotNull(reviewThreads.resolvedAt),
-				sql`${reviewThreads.createdAt} >= ${since}::timestamptz`
-			)
-		)
-		.orderBy(reviewComments.threadId, asc(reviewComments.createdAt))
-		.as('first');
-	const firsts = await db
-		.select({ body: first.body })
-		.from(first)
-		.where(eq(first.assistant, true))
-		.orderBy(desc(first.openedAt))
-		.limit(TURNED_DOWN_CAP);
-	const suggestions = await db
-		.select({
-			rangeStart: reviewSuggestions.rangeStart,
-			rangeEnd: reviewSuggestions.rangeEnd,
-			replacement: proposal(),
-			baseBody: revisions.bodyMd
-		})
-		.from(reviewSuggestions)
-		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
-		.where(
-			and(
-				eq(reviewSuggestions.sceneId, sceneId),
-				eq(reviewSuggestions.assistant, true),
-				eq(reviewSuggestions.status, 'rejected'),
-				not(withdrawnFollowUp()),
-				sql`${reviewSuggestions.createdAt} >= ${since}::timestamptz`
-			)
-		)
-		.orderBy(desc(reviewSuggestions.createdAt))
-		.limit(TURNED_DOWN_CAP);
-	return [
-		...firsts.map((c) => ({ kind: 'comment' as const, body: c.body })),
-		...suggestions.map((s) => ({
-			kind: 'suggestion' as const,
-			quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
-			body: s.replacement
-		}))
-	];
-}
-
-// The Assistant's still-open notes on a scene, carried into the next review
-// run so it does not stage the same observations twice: its comments on
-// unresolved standalone threads, and its pending suggestions with the passage
-// each was anchored to. With since, only those staged at or after it. Oldest
-// first across both kinds, so a pass can keep the newest that fit (see
-// newestNotesWithin).
-async function openAssistantNotes(
-	db: Database,
-	sceneId: string,
-	since?: string
-): Promise<PriorNote[]> {
-	const after = (column: typeof reviewComments.createdAt | typeof reviewSuggestions.createdAt) =>
-		since === undefined ? undefined : sql`${column} >= ${since}::timestamptz`;
-	const comments = await db
-		.select({ body: reviewComments.bodyMd, createdAt: reviewComments.createdAt })
-		.from(reviewComments)
-		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-		.where(
-			and(
-				eq(reviewThreads.sceneId, sceneId),
-				isNull(reviewThreads.resolvedAt),
-				isNull(reviewThreads.suggestionId),
-				eq(reviewComments.assistant, true),
-				after(reviewComments.createdAt)
-			)
-		)
-		.orderBy(asc(reviewComments.createdAt));
-	const suggestions = await db
-		.select({
-			rangeStart: reviewSuggestions.rangeStart,
-			rangeEnd: reviewSuggestions.rangeEnd,
-			replacement: reviewSuggestions.replacement,
-			baseBody: revisions.bodyMd,
-			createdAt: reviewSuggestions.createdAt
-		})
-		.from(reviewSuggestions)
-		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
-		.where(
-			and(
-				eq(reviewSuggestions.sceneId, sceneId),
-				eq(reviewSuggestions.assistant, true),
-				eq(reviewSuggestions.status, 'pending'),
-				after(reviewSuggestions.createdAt)
-			)
-		)
-		.orderBy(asc(reviewSuggestions.createdAt));
-	const notes: { note: PriorNote; at: number }[] = [
-		...comments.map((c) => ({
-			note: { kind: 'comment' as const, body: c.body },
-			at: c.createdAt.getTime()
-		})),
-		...suggestions.map((s) => ({
-			note: {
-				kind: 'suggestion' as const,
-				quote: s.baseBody.slice(s.rangeStart, s.rangeEnd),
-				body: s.replacement
-			},
-			at: s.createdAt.getTime()
-		}))
-	];
-	return notes.sort((a, b) => a.at - b.at).map((n) => n.note);
-}
-
-// The most a pass may spend listing its carried notes: a share of the model's
-// whole window, so they are trimmed only where they would crowd it. An unknown
-// window has no context guard, so it gets a fixed budget, sized so a full
-// review's first two passes (min(3 x A, 200) + A notes, with A the lookups per
-// review area) still fit in the compact line: 12,000 tokens for the 256 notes
-// at the default 64.
-const PRIOR_NOTES_WINDOW_SHARE = 0.15;
-const UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS = 12_000;
-const UNKNOWN_WINDOW_NOTES_AT_DEFAULT = 3 * DEFAULT_REVIEW_AREA_BUDGET + DEFAULT_REVIEW_AREA_BUDGET;
-
-export function priorNotesBudget(
-	contextWindow: number | undefined,
-	perArea = DEFAULT_REVIEW_AREA_BUDGET
-): number {
-	if (contextWindow) return Math.floor(contextWindow * PRIOR_NOTES_WINDOW_SHARE);
-	const notes = Math.min(3 * perArea, REQUEST_TOOL_BUDGET_CEILING) + perArea;
-	return Math.ceil((UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS / UNKNOWN_WINDOW_NOTES_AT_DEFAULT) * notes);
-}
-
-// What one pass produced: the notes it staged, and why it had to stop calling
-// tools when it did not finish on its own.
-export type ScenePassResult = {
-	notes: number;
-	stopped?: 'context' | 'budget';
-	// Set when the run's spend ceiling stopped the pass part-way.
-	spendCapped?: boolean;
-};
 
 // The text a caught error contributes to a failure list. Long provider messages
 // are cut so a notification title stays readable.
@@ -815,368 +357,6 @@ export async function reviewOneScene(
 		deps
 	);
 	return { notes: result.notes, ...(result.stopped ? { stopped: result.stopped } : {}) };
-}
-
-// The world context both stages sit on. The survey judges continuity from the
-// summaries in its own message, so the frame (story, world, style) and the
-// entities (the names, titles, and facts that drift) are what help; the outline
-// would only repeat the listing, and the notes and the universe backbone say
-// nothing about whether two scenes disagree.
-const CONSISTENCY_TIERS = ['frame', 'entities'] as const;
-const UNIVERSE_CONSISTENCY_TIERS = ['universe-frame', 'entities'] as const;
-
-type ConsistencyScope = { storyId: string } | { universeId: string };
-
-function scopeIds(scope: ConsistencyScope) {
-	return 'storyId' in scope ? { storyId: scope.storyId } : { universeId: scope.universeId };
-}
-
-// What a consistency pass produced: the notes it staged, how many candidate
-// contradictions the survey raised, whether the candidate cap cut it short, and
-// whether a confirm round had to stop calling tools before it was done.
-type ConsistencyPassResult = {
-	notes: number;
-	candidates: number;
-	capped: boolean;
-	stopped?: 'context' | 'budget';
-	// Set when the run's spend ceiling was reached and the remaining candidates
-	// were left unconfirmed.
-	spendCapped?: boolean;
-};
-
-// Stage A over one chunk of the listing: no tools, structured output, and one
-// corrective retry when the reply does not parse. Throws when the second reply
-// is unreadable too, so the run fails loudly rather than reporting a clean pass
-// it never made.
-async function surveyChunk(
-	db: Database,
-	opts: {
-		userId: string;
-		scope: ConsistencyScope;
-		system: ChatMessage | null;
-		scenes: SurveyScene[];
-		chunk?: { index: number; total: number };
-		meter?: SpendMeter;
-		signal?: AbortSignal;
-	},
-	deps: GatewayDeps
-): Promise<ContinuityCandidate[]> {
-	const task: ChatMessage = {
-		role: 'user',
-		content: buildSurveyMessage(opts.scenes, {
-			scope: 'storyId' in opts.scope ? 'story' : 'universe',
-			chunk: opts.chunk
-		})
-	};
-	const messages: ChatMessage[] = opts.system ? [opts.system, task] : [task];
-	const request = {
-		userId: opts.userId,
-		...scopeIds(opts.scope),
-		role: 'reviewer' as const,
-		meter: opts.meter,
-		signal: opts.signal
-	};
-	const first = await completeDetailed(db, { ...request, messages }, deps);
-	const parsed = parseCandidates(first.content);
-	if (parsed) return parsed;
-	const retry = await completeDetailed(
-		db,
-		{
-			...request,
-			messages: [
-				...messages,
-				{ role: 'assistant', content: first.content },
-				{ role: 'user', content: SURVEY_RETRY_MESSAGE }
-			]
-		},
-		deps
-	);
-	const reparsed = parseCandidates(retry.content);
-	if (reparsed) return reparsed;
-	throw new Error(
-		'The continuity survey did not answer with the JSON it was asked for, twice in a row. Nothing was staged.'
-	);
-}
-
-// The shared body of every consistency pass, in two stages: survey the scene
-// summaries for candidate contradictions (no tools, one request per chunk of
-// the listing), then confirm each candidate against the full text of the scenes
-// it names (the note-staging tools only). The scope drives the assembled
-// context and the gateway's retrieval reach (a story focus, or the whole
-// universe). Throws on gateway failure, like reviewOneScene.
-async function runConsistencyPass(
-	db: Database,
-	opts: {
-		userId: string;
-		scope: ConsistencyScope;
-		scenes: SurveyScene[];
-		// A story run's style notes as read when it opened; read now when unset.
-		styleNotes?: string | null;
-		// The Assistant preferences as read when the run opened; read now when
-		// unset (the story's, or the universe's for a universe pass).
-		preferences?: PreferenceSetting;
-		// The run's lookups by meaning, so a failure earlier in a story run
-		// keeps the confirm rounds from asking again; a fresh one when unset.
-		related?: RelatedRun;
-		meter?: SpendMeter;
-		signal?: AbortSignal;
-	},
-	deps: GatewayDeps = {}
-): Promise<ConsistencyPassResult> {
-	const story = 'storyId' in opts.scope ? opts.scope.storyId : undefined;
-	const preferences =
-		opts.preferences ??
-		('storyId' in opts.scope
-			? await storyAssistantPreferences(db, opts.scope.storyId, opts.userId)
-			: await universePreferences(db, opts.scope.universeId, opts.userId));
-	const resolved = await resolveLlmConfig(db, opts.userId, opts.scope);
-	const budgetTokens = surveyBudgetTokens(modelContextWindow(resolved.config, 'reviewer'));
-
-	const context = story
-		? await assembleStoryFrame(db, {
-				userId: opts.userId,
-				storyId: story,
-				includeTiers: CONSISTENCY_TIERS,
-				styleNotes: opts.styleNotes
-			})
-		: await assembleContext(db, {
-				userId: opts.userId,
-				universeId: (opts.scope as { universeId: string }).universeId,
-				includeTiers: UNIVERSE_CONSISTENCY_TIERS
-			});
-	// Both stages carry the world context without the tool hint: the survey has
-	// no tools at all, and the confirm rounds are handed the scene text already.
-	const system = context ? buildSystemMessage(context) : null;
-
-	const chunks = splitSurveyChunks(opts.scenes, budgetTokens);
-	const candidates: ContinuityCandidate[] = [];
-	let spendCapped = false;
-	for (const [i, chunk] of chunks.entries()) {
-		opts.signal?.throwIfAborted();
-		// Between chunks, like between candidates below: the survey has staged
-		// nothing yet, so stopping here loses only the chunks not yet listed.
-		if (opts.meter?.capReached) {
-			spendCapped = true;
-			break;
-		}
-		try {
-			candidates.push(
-				...(await surveyChunk(
-					db,
-					{
-						userId: opts.userId,
-						scope: opts.scope,
-						system,
-						scenes: chunk,
-						...(chunks.length > 1 ? { chunk: { index: i + 1, total: chunks.length } } : {}),
-						meter: opts.meter,
-						signal: opts.signal
-					},
-					deps
-				))
-			);
-		} catch (err) {
-			if (!(err instanceof SpendCapError)) throw err;
-			spendCapped = true;
-			break;
-		}
-	}
-
-	const capped = candidates.length > MAX_CANDIDATES;
-	if (capped) {
-		logEvent('info', 'assistant.continuity.capped', {
-			userId: opts.userId,
-			...scopeIds(opts.scope),
-			candidates: candidates.length,
-			cap: MAX_CANDIDATES
-		});
-	}
-
-	const byId = new Map(opts.scenes.map((scene) => [scene.id, scene]));
-	const bodyChars = confirmBodyChars(budgetTokens);
-	const relatedRun = opts.related ?? newRelatedRun();
-	const where = await lookupWhere(db, opts.scope, relatedRun, opts.userId);
-	let notes = 0;
-	let stopped: ConsistencyPassResult['stopped'];
-	// Whatever stops the pass part-way (a cancel, a failed request or lookup),
-	// the notes earlier rounds staged stay on their scenes; they go out with the
-	// error for the run to count.
-	try {
-		for (const candidate of candidates.slice(0, MAX_CANDIDATES)) {
-			opts.signal?.throwIfAborted();
-			// Between candidates is the boundary where stopping stages nothing partial.
-			if (opts.meter?.capReached) {
-				spendCapped = true;
-				break;
-			}
-			// A scene id the survey invented is dropped; a candidate that names none
-			// we know is skipped entirely.
-			const involved = [...new Set(candidate.sceneIds)]
-				.map((id) => byId.get(id))
-				.filter((scene): scene is SurveyScene => Boolean(scene));
-			if (involved.length < candidate.sceneIds.length) {
-				logEvent('info', 'assistant.continuity.unknown-scene', {
-					userId: opts.userId,
-					...scopeIds(opts.scope),
-					named: candidate.sceneIds.length,
-					known: involved.length
-				});
-			}
-			if (!involved.length) continue;
-			// One embeddings request per candidate, at most MAX_CANDIDATES a pass.
-			// The scene bodies are cut to the survey budget, so the passages get what
-			// is left of it after the block's framing, at most their usual share, and
-			// none are asked for when not even one would fit.
-			const left =
-				budgetTokens -
-				estimateTokens(buildConfirmMessage(candidate.claim, involved, bodyChars, preferences)) -
-				RELATED_FRAME_TOKENS;
-			const relatedBudget = Math.min(relatedBudgetTokens(budgetTokens), left);
-			const related =
-				relatedBudget < MIN_RELATED_TOKENS
-					? []
-					: await reviewRelated(
-							db,
-							{
-								userId: opts.userId,
-								where,
-								query: candidate.claim,
-								exclude: involved.map((scene) => scene.id),
-								budgetTokens: relatedBudget,
-								run: relatedRun,
-								meter: opts.meter,
-								signal: opts.signal
-							},
-							deps
-						);
-			opts.signal?.throwIfAborted();
-			const task: ChatMessage = {
-				role: 'user',
-				content: buildConfirmMessage(candidate.claim, involved, bodyChars, preferences, related)
-			};
-			let result: Awaited<ReturnType<typeof completeDetailed>>;
-			try {
-				result = await completeDetailed(
-					db,
-					{
-						userId: opts.userId,
-						...scopeIds(opts.scope),
-						role: 'reviewer',
-						enableTools: true,
-						toolNames: CONFIRM_TOOL_NAMES,
-						toolBudget: CONFIRM_TOOL_BUDGET,
-						messages: system ? [system, task] : [task],
-						meter: opts.meter,
-						signal: opts.signal
-					},
-					deps
-				);
-			} catch (err) {
-				notes += notesStagedBefore(err);
-				if (!(err instanceof SpendCapError)) throw err;
-				spendCapped = true;
-				break;
-			}
-			notes += result.notes;
-			stopped ??= result.stopped;
-		}
-	} catch (err) {
-		keepNotesStagedBefore(err, notes);
-		throw err;
-	}
-	return {
-		notes,
-		candidates: candidates.length,
-		capped,
-		...(stopped ? { stopped } : {}),
-		...(spendCapped ? { spendCapped: true } : {})
-	};
-}
-
-// The story's scenes in order, owner-scoped, with what both stages need: the
-// summary (or the body it falls back to) for the survey, the full body for the
-// confirm rounds.
-async function storySurveyScenes(
-	db: Database,
-	userId: string,
-	storyId: string
-): Promise<SurveyScene[]> {
-	const rows = await db
-		.select({
-			id: scenes.id,
-			title: scenes.title,
-			summaryMd: scenes.summaryMd,
-			summaryGeneratedAt: scenes.summaryGeneratedAt,
-			updatedAt: scenes.updatedAt,
-			bodyMd: scenes.bodyMd
-		})
-		.from(scenes)
-		.innerJoin(stories, eq(scenes.storyId, stories.id))
-		.where(
-			and(
-				eq(scenes.storyId, storyId),
-				eq(stories.ownerId, userId),
-				storyIsLive(),
-				isNull(scenes.deletedAt)
-			)
-		)
-		.orderBy(asc(scenes.globalPosition));
-	return rows.map(surveyScene);
-}
-
-// A scene as the survey lists it, with an out-of-date summary labelled.
-function surveyScene(row: SceneSummarySource & Omit<SurveyScene, 'summaryMd'>): SurveyScene {
-	return {
-		id: row.id,
-		title: row.title,
-		summaryMd: sceneSummaryToSend(row),
-		bodyMd: row.bodyMd,
-		storyTitle: row.storyTitle,
-		storySeries: row.storySeries,
-		storySeriesId: row.storySeriesId,
-		storyId: row.storyId
-	};
-}
-
-// The cross-scene pass of a full story review: the two-stage continuity run
-// over every scene, looking only for issues that span scenes. Anchors its notes
-// like any other review note. Returns how many notes it staged, and why the run
-// stopped calling tools when it was cut short. Throws on gateway failure, like
-// reviewOneScene.
-async function reviewStoryConsistency(
-	db: Database,
-	opts: {
-		userId: string;
-		storyId: string;
-		styleNotes?: string | null;
-		preferences?: PreferenceSetting;
-		related?: RelatedRun;
-		meter?: SpendMeter;
-		signal?: AbortSignal;
-	},
-	deps: GatewayDeps = {}
-): Promise<ScenePassResult> {
-	const surveyScenes = await storySurveyScenes(db, opts.userId, opts.storyId);
-	if (surveyScenes.length < 2) return { notes: 0 };
-	const result = await runConsistencyPass(
-		db,
-		{
-			userId: opts.userId,
-			scope: { storyId: opts.storyId },
-			scenes: surveyScenes,
-			styleNotes: opts.styleNotes,
-			preferences: opts.preferences,
-			related: opts.related,
-			meter: opts.meter,
-			signal: opts.signal
-		},
-		deps
-	);
-	return {
-		notes: result.notes,
-		...(result.stopped ? { stopped: result.stopped } : {}),
-		...(result.spendCapped ? { spendCapped: true } : {})
-	};
 }
 
 // Scenes whose summary is missing or out of date, by the same rule the summary
