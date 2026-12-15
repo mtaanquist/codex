@@ -14,10 +14,10 @@ import {
 	type HttpRequest,
 	type Provider
 } from '../../src/lib/server/llm/providers/types';
-import { saveModelPricing } from './llm-seed';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 import { seedEmbeddings } from './seed';
 
-const { accountLlmView, saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
+const { accountLlmView } = await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD, cacheReadRate, usageRowCostUsd } =
 	await import('../../src/lib/assistant-cost');
 const { complete, completeDetailed, stream } = await import('../../src/lib/server/llm/gateway');
@@ -648,6 +648,17 @@ describe('usage provider (#1373)', () => {
 		const { recent, byModel } = await recentAssistantUsage(db, userId);
 		expect(recent[0]).toMatchObject({ provider: 'deepseek', model: 'chat-model' });
 		expect(byModel).toEqual([expect.objectContaining({ provider: 'deepseek' })]);
+	});
+
+	it('records the connection the request went through (#2415)', async () => {
+		await configureProvider('deepseek');
+		await complete(
+			db,
+			{ userId, role: 'chat', messages: [] },
+			{ provider: cachedProvider, http: noHttp }
+		);
+		const [{ profileName }] = (await recentAssistantUsage(db, userId)).recent;
+		expect(profileName).toBe('Assistant - DeepSeek');
 	});
 
 	it('prices a row by its recorded provider after the saved one changes', async () => {

@@ -162,6 +162,40 @@ describe('a story in the trash', () => {
 		);
 		expect(await sceneBody()).toBe(BODY);
 	});
+
+	it('is named when a suggestion in it is decided or an accept undone (#2584)', async () => {
+		const accepted = await suggestion();
+		expect(await decideSuggestion(db, ownerId, storyId, accepted, true)).toMatchObject({
+			ok: true
+		});
+		const body = await sceneBody();
+		const start = body.indexOf('swift');
+		const made = await createSuggestion(db, {
+			storyId,
+			sceneId,
+			author: { assistant: true },
+			range: { start, end: start + 'swift'.length },
+			replacement: 'fast'
+		});
+		if (!made.ok) throw new Error(made.reason);
+		const pending = made.suggestionId;
+		const seen = (await listSuggestions(db, storyId)).find((s) => s.id === accepted)!.stamp;
+		await db
+			.update(stories)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(stories.id, storyId));
+		const refused = { ok: false, reason: STORY_IN_TRASH.reason };
+		expect(await decideSuggestion(db, ownerId, storyId, pending, true)).toEqual(refused);
+		expect(
+			await reviseAcceptedSuggestion(db, ownerId, storyId, accepted, { undo: true }, seen)
+		).toEqual(refused);
+		// Not the owner: still nothing to see.
+		expect(await decideSuggestion(db, crypto.randomUUID(), storyId, pending, true)).toEqual({
+			ok: false,
+			reason: 'That suggestion does not exist.'
+		});
+		expect(await sceneBody()).toBe(body);
+	});
 });
 
 describe('a story trashed while the writer waits on the scene (#2572)', () => {

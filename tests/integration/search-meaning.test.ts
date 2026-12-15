@@ -7,6 +7,7 @@ import { assistantUsage, scenes, stories, universes } from '../../src/lib/server
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Search by meaning (#1787), through its endpoint against the test database.
 // Only the embeddings provider is stubbed: a text's vector counts a few
@@ -66,8 +67,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { EmbeddingsDisabledError, EmbeddingsKeyError } =
 	await import('../../src/lib/server/llm/embeddings');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =

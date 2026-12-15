@@ -12,8 +12,8 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-progress-test-secret'
 
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes, TURNED_DOWN_CAP } =
 	await import('../../src/lib/server/llm/scene-review');
 const {
@@ -1030,7 +1030,8 @@ describe('the tool budget of a scene pass (#2187)', () => {
 
 	it('lists the open notes shorter, then only the newest, on a small window', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":8000}}'::jsonb where id = $1`,
+			`update connection_profiles set models = '{"review-model":{"contextManual":8000}}'::jsonb
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const storyId = await seedStory(1);

@@ -15,6 +15,7 @@ import type { Database } from '../../src/lib/server/auth';
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The review window's two choices before a background review starts (#2234,
 // #2235): carry on from a run that stopped at the spend cap or start over,
@@ -46,7 +47,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
 const {
 	adoptCappedRun,

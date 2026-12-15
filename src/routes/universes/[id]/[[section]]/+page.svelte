@@ -1042,6 +1042,9 @@
 						modelsQuery="universeId={data.universe.id}"
 						active={active === 'assistant'}
 						saved={form?.action === 'assistant-models' && form.saved}
+						error={form?.action === 'assistant-models' && 'message' in form
+							? (form.message ?? null)
+							: null}
 					/>
 				{/key}
 			</div>

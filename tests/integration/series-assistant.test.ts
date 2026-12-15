@@ -16,6 +16,7 @@ import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase } from './test-db';
 import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // What the Assistant and the MCP endpoint know of a book series: the reading
 // order, each story's series and number, and the rule that the earlier books
@@ -38,7 +39,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig, saveStoryLlmOverride } = await import('#lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('#lib/server/llm/config');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex, nearestChunks } =
 	await import('#lib/server/llm/embeddings/scene-index');
 const { embed } = await import('#lib/server/llm/embeddings/embed');

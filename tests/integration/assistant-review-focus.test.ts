@@ -25,8 +25,8 @@ import type {
 	ProviderToolCall
 } from '../../src/lib/server/llm/providers/types';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
 const { createThread } = await import('../../src/lib/server/review');
 

@@ -12,6 +12,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The search index route on the account page, and the scene save that queues
 // a story's upkeep, against the test database with the queue stubbed.
@@ -48,7 +49,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const route = await import('../../src/routes/api/assistant/embeddings-index/+server');
 const sceneRoute = await import('../../src/routes/api/scenes/[id=uuid]/+server');

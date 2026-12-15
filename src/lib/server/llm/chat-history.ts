@@ -4,6 +4,7 @@ import {
 	assistantChatMessages,
 	assistantChats,
 	assistantChatSummaries,
+	users,
 	type AssistantChatMeta
 } from '../db/schema';
 import { ENTITY_TYPES, entityTable } from '../entity-lookups.ts';
@@ -97,16 +98,25 @@ export async function getChat(
 			title: assistantChats.title,
 			settings: assistantChats.settings,
 			storyId: assistantChats.storyId,
-			universeId: assistantChats.universeId
+			universeId: assistantChats.universeId,
+			profileId: users.assistantProfileId
 		})
 		.from(assistantChats)
+		.innerJoin(users, eq(users.id, assistantChats.userId))
 		.where(and(eq(assistantChats.id, chatId), eq(assistantChats.userId, userId)));
 	if (!row) return null;
+	// A model pick belongs to the Assistant profile it was made under
+	// (setChatSettings): under another the chat runs on the usual model, and
+	// the pick is kept for when that profile is in use again.
+	const settings = readChatSettings(row.settings);
+	if (((row.settings as { profileId?: unknown } | null)?.profileId ?? null) !== row.profileId) {
+		delete settings.model;
+	}
 	return {
 		id: row.id,
 		title: row.title,
 		scope: row.storyId ? { storyId: row.storyId } : { universeId: row.universeId! },
-		settings: readChatSettings(row.settings)
+		settings
 	};
 }
 
@@ -119,7 +129,11 @@ export async function setChatSettings(
 	chatId: string,
 	settings: ChatModelSettings
 ): Promise<void> {
-	const value = Object.keys(settings).length > 0 ? settings : null;
+	// Saved with the Assistant profile in use, which the model pick is for.
+	const value =
+		Object.keys(settings).length > 0
+			? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', (select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})))`
+			: sql`null::jsonb`;
 	await db
 		.update(assistantChats)
 		.set({ settings: value })
@@ -127,7 +141,7 @@ export async function setChatSettings(
 			and(
 				eq(assistantChats.id, chatId),
 				eq(assistantChats.userId, userId),
-				sql`${assistantChats.settings} is distinct from ${value === null ? null : JSON.stringify(value)}::jsonb`
+				sql`${assistantChats.settings} is distinct from ${value}`
 			)
 		);
 }

@@ -10,10 +10,11 @@ import { assistantUsage, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-embeddings-test-secret';
 
-const { saveAccountLlmConfig, accountLlmView } = await import('../../src/lib/server/llm/config');
+const { accountLlmView } = await import('../../src/lib/server/llm/config');
 const { embed, testEmbeddings, EmbeddingsDisabledError, EMBED_BATCH_SIZE, embeddingsView } =
 	await import('../../src/lib/server/llm/embeddings');
 const { saveEmbeddingsConfig, saveEmbeddingsDimensions } =

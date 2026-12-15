@@ -15,7 +15,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { Provider, StreamEvent } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
-import { saveModelPricing } from './llm-seed';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // The shared assistant endpoint wrapper: the SSE pump persists a reply only
 // when the turn ends cleanly, and the gates refuse a muted story or a muted
@@ -46,7 +46,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { saveAccountLlmConfig, saveStoryLlmOverride, saveUniverseModels } =
+const { saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
 const { deleteChat, listChat, listChats, resolveChat } =
 	await import('../../src/lib/server/llm/chat-history');
@@ -280,11 +280,17 @@ describe('assistantSseResponse', () => {
 			enabled: true,
 			assistantName: '',
 			persona: 'balanced',
-			endpoint: 'http://127.0.0.1:9/v1',
+			endpoint: 'https://llm.example.com/v1',
 			apiKey: 'sk',
 			models: { chat: 'chat-model' },
 			toolCallBudget: 8
 		});
+		// Saving refuses a loopback address, so the connection is moved there by hand.
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://127.0.0.1:9/v1'
+			 where id = (select assistant_profile_id from users where id = $1)`,
+			[userId]
+		);
 		// The stub sends through the real guarded transport, which the default
 		// policy refuses for a loopback address before connecting.
 		providerSlot.current = {
@@ -977,7 +983,8 @@ describe('chats over the endpoints', () => {
 	it('drops a new chat again when a step before its first turn fails', async () => {
 		// A stored key that no longer decrypts makes the config unreadable.
 		await pool.query(
-			`update users set llm_config = llm_config || '{"apiKeyEnc":"not-a-secret"}'::jsonb where id = $1`,
+			`update connection_profiles set api_key_enc = 'not-a-secret'
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const before = (await listChats(db, userId, { storyId })).length;
@@ -992,7 +999,8 @@ describe('chats over the endpoints', () => {
 
 	it('says the message was not stored when a step before storing it fails', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"apiKeyEnc":"not-a-secret"}'::jsonb where id = $1`,
+			`update connection_profiles set api_key_enc = 'not-a-secret'
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const response = await chatPost({

@@ -18,6 +18,7 @@ import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/t
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Suggest details with an embeddings index (#1786): the read of the scenes
 // that mention an entity also sends the passages closest in meaning to what is
@@ -29,8 +30,7 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'entity-enrich-related-test-s
 const { enrichEntityFromText, estimateEntityEnrich } =
 	await import('../../src/lib/server/llm/enrich');
 const { RELATED_HEADING } = await import('../../src/lib/server/llm/enrich-context');
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { enableEmbeddingIndex, completeEmbeddingIndex, indexScenes } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');
 const { SpendMeter } = await import('../../src/lib/server/llm/spend');

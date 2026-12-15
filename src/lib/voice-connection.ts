@@ -1,7 +1,7 @@
 // What a change of voice service or base URL can clear on the account, shared
 // by the account page (which asks first, and posts what it asked about) and
 // the server (which refuses a change that would clear anything else, and
-// names what it cleared). Like #lib/assistant-connection.
+// names what it cleared).
 export const VOICE_CLEARS = ['key', 'voice', 'model', 'price'] as const;
 export type VoiceClear = (typeof VOICE_CLEARS)[number];
 

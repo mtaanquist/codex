@@ -1114,6 +1114,13 @@
 			"when": 1797328589322,
 			"tag": "0158_connection-profiles",
 			"breakpoints": true
+		},
+		{
+			"idx": 159,
+			"version": "7",
+			"when": 1797342294728,
+			"tag": "0159_assistant-profile-picks",
+			"breakpoints": true
 		}
 	]
 }

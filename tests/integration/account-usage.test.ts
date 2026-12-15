@@ -43,12 +43,19 @@ async function configure() {
 	await pool.query(`update users set llm_config = $2 where id = $1`, [
 		userId,
 		JSON.stringify({
-			enabled: true,
-			provider: 'custom',
-			endpoint: 'https://api.example.com/v1',
-			modelPricingManual: { 'shared-model': { prompt: 0.000002, completion: 0.00001 } }
+			enabled: true
 		})
 	]);
+	await pool.query(
+		`with made as (
+		   insert into connection_profiles (type, user_id, name, provider, endpoint, models)
+		   values ('assistant', $1, 'Assistant', 'custom', 'https://api.example.com/v1', $2) returning id)
+		 update users set assistant_profile_id = made.id from made where users.id = $1`,
+		[
+			userId,
+			JSON.stringify({ 'shared-model': { priceManual: { prompt: 0.000002, completion: 0.00001 } } })
+		]
+	);
 	await seedEmbeddings(db, userId, {
 		endpoint: 'https://embed.example.com/v1',
 		model: 'shared-model',
@@ -63,6 +70,18 @@ function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {
 }
 
 describe('accountUsage', () => {
+	it('names the connection of an Assistant request, or the provider of an older row', async () => {
+		await configure();
+		const profileId = (
+			await pool.query('select assistant_profile_id as id from users where id = $1', [userId])
+		).rows[0].id;
+		await recordAssistantUsage(db, { userId, role: 'chat', provider: 'deepseek', model: 'm' });
+		await recordAssistantUsage(db, { userId, role: 'chat', profileId, model: 'm' });
+		await recordAssistantUsage(db, { userId, role: 'chat', model: 'm' });
+		const rows = source(await accountUsage(db, userId), 'assistant').rows;
+		expect(rows.map((r) => r.connection).sort()).toEqual(['Assistant', 'DeepSeek', null].sort());
+	});
+
 	it('lists Assistant and embeddings requests apart, each with its own totals', async () => {
 		await configure();
 		await recordAssistantUsage(db, {
