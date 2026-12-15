@@ -43,8 +43,7 @@ const { changePassword } = await import('#lib/server/account');
 const { requestPasswordReset, resetPassword } = await import('#lib/server/password-reset');
 const { scheduleAccountDeletion } = await import('#lib/server/account-deletion');
 const { setUserSuspended } = await import('#lib/server/admin');
-const { findClient, registerClient, resetClientDocumentFailures } =
-	await import('#lib/server/mcp/clients');
+const { findClient, registerClient } = await import('#lib/server/mcp/clients');
 const {
 	createAuthorizationCode,
 	createPersonalToken,
@@ -163,7 +162,6 @@ beforeEach(async () => {
 	await pool.query('truncate table users, oauth_clients cascade');
 	await pool.query(`delete from app_settings where key = 'mcp'`);
 	resetRateLimits();
-	resetClientDocumentFailures();
 	alice = await addUser('alice@example.com');
 	bob = await addUser('bob@example.com');
 	sessionOf.clear();
@@ -886,7 +884,13 @@ describe('disconnecting', () => {
 });
 
 describe('clients', () => {
-	const URL_ID = 'https://desk.example/oauth/client.json';
+	// A fresh address per test, so a failed fetch remembered by one test does
+	// not answer for the next.
+	let URL_ID = '';
+	let clientCount = 0;
+	beforeEach(() => {
+		URL_ID = `https://desk.example/oauth/client-${++clientCount}.json`;
+	});
 	const doc = (extra: Record<string, unknown> = {}) => ({
 		client_id: URL_ID,
 		client_name: 'Desk',
@@ -969,10 +973,16 @@ describe('clients', () => {
 			throw new Error('unreachable');
 		};
 		expect(await findClient(db, URL_ID, failing)).toBeNull();
-		resetClientDocumentFailures();
-		const first = await findClient(db, URL_ID, async () => doc());
-		await db.update(oauthClients).set({ fetchedAt: new Date(Date.now() - 2 * 86400_000) });
-		expect((await findClient(db, URL_ID, failing))?.id).toBe(first?.id);
+		// Past the minute a failed fetch is remembered for.
+		const later = Date.now() + 61_000;
+		const now = vi.spyOn(Date, 'now').mockImplementation(() => later);
+		try {
+			const first = await findClient(db, URL_ID, async () => doc());
+			await db.update(oauthClients).set({ fetchedAt: new Date(later - 2 * 86400_000) });
+			expect((await findClient(db, URL_ID, failing))?.id).toBe(first?.id);
+		} finally {
+			now.mockRestore();
+		}
 	});
 
 	it('does not fetch a failing document again for a minute', async () => {

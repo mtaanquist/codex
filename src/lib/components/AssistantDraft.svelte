@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { apiErrorMessage } from '#lib/format';
+	import {
+		draftCost,
+		readDraftState,
+		readSurely,
+		revealCard,
+		stepKeepingFocus
+	} from '#lib/draft-card';
 	import { post } from '#lib/api';
 	import { pollPause, trackedJobs } from '#lib/activity.svelte';
 	import { followSceneDraft, startSceneDraft } from '#lib/assistant-actions';
@@ -148,47 +154,15 @@
 		return { storyId, sceneId };
 	}
 
-	// The scene's undecided draft, null when it has none, undefined when it
-	// could not be read (offline, a server fault): not the same as none.
-	async function readDraft(): Promise<SceneDraftView | null | undefined> {
-		try {
-			const query = new URLSearchParams(scope());
-			const response = await fetch(`/api/assistant/draft?${query}`);
-			if (!response.ok) return undefined;
-			return ((await response.json()) as { draft: SceneDraftView | null }).draft;
-		} catch {
-			return undefined;
-		}
-	}
-
-	// Reads the draft, trying again until there is an answer. Null also when
-	// the card has gone meanwhile; callers check `alive`.
-	async function readDraftSurely(): Promise<SceneDraftView | null> {
-		const startedAt = Date.now();
-		for (;;) {
-			const found = await readDraft();
-			if (!alive) return null;
-			if (found !== undefined) {
-				unread = false;
-				return found;
-			}
-			unread = true;
-			await pollPause(startedAt);
-			if (!alive) return null;
-		}
-	}
-
-	// Runs a change to what the card shows, and keeps keyboard focus when the
-	// control that had it went away: on the card while it still shows, else
-	// back with the panel.
-	async function step(change: () => void) {
-		const inside = card?.contains(document.activeElement) ?? false;
-		change();
-		await tick();
-		if (!inside || card?.contains(document.activeElement)) return;
-		if (card) card.focus();
-		else onClose?.();
-	}
+	// The scene's undecided draft (see readDraftState).
+	const readDraft = () => readDraftState<SceneDraftView>('/api/assistant/draft', scope(), 'draft');
+	const readDraftSurely = () =>
+		readSurely(
+			readDraft,
+			() => alive,
+			(value) => (unread = value)
+		);
+	const step = (change: () => void) => stepKeepingFocus(() => card, change, onClose);
 
 	function close() {
 		return step(() => {
@@ -361,10 +335,7 @@
 		return found.sceneTitle ? `"${found.sceneTitle}"` : 'this scene';
 	}
 
-	async function reveal() {
-		await tick();
-		card?.scrollIntoView({ block: 'nearest' });
-	}
+	const reveal = () => revealCard(() => card);
 
 	// Opens the brief form with what the scene suggests, or with the brief of a
 	// draft that failed, to try again. Only the latest call applies, so words
@@ -372,7 +343,7 @@
 	let opening = 0;
 	async function openForm(typed: string, from?: SceneDraftView) {
 		const mine = ++opening;
-		counts += 1;
+		cost.drop();
 		error = '';
 		estimate = null;
 		if (from) {
@@ -524,32 +495,23 @@
 		else if (guard.allows(event)) void run();
 	}
 
-	// Counts what the draft would send before anything runs. Counts are
-	// numbered: one that comes back after the form was opened again, or for a
-	// form that has changed, is the cost of something else.
-	let counts = 0;
+	const cost = draftCost<SceneDraftEstimate>('/api/assistant/draft');
 	async function checkCost() {
 		if (!formReady || working) return;
 		working = true;
 		error = '';
 		estimate = null;
-		const mine = ++counts;
-		const counting = JSON.stringify(formBody());
 		try {
-			const response = await fetch('/api/assistant/draft', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ ...formBody(), estimate: true })
-			});
-			if (response.ok) {
-				const counted = (await response.json()) as SceneDraftEstimate;
-				if (mine === counts && view === 'form' && JSON.stringify(formBody()) === counting) {
-					estimate = counted;
-					guard.shown();
-				}
-			} else error = await apiErrorMessage(response, 'The Assistant could not count the draft.');
-		} catch {
-			error = 'Something went wrong reaching the Assistant.';
+			const counting = JSON.stringify(formBody());
+			const counted = await cost.count(
+				formBody(),
+				() => view === 'form' && JSON.stringify(formBody()) === counting
+			);
+			if (counted.error) error = counted.error;
+			if (counted.estimate) {
+				estimate = counted.estimate;
+				guard.shown();
+			}
 		} finally {
 			working = false;
 		}

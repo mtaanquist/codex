@@ -95,11 +95,6 @@ function noteFailure(clientId: string, keep: boolean): void {
 	}
 }
 
-// Forgets failed fetches. For tests; not used by the app.
-export function resetClientDocumentFailures(): void {
-	failures.clear();
-}
-
 async function clientFromDocument(
 	db: Database,
 	clientId: string,

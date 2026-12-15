@@ -35,6 +35,19 @@ async function ownedStoryEntity(
 	return entity ? { storyId: story.id, entityId: entity.id } : null;
 }
 
+// One membership table per kind, keyed by the entity and the story.
+function membershipTable(kind: MemberKind) {
+	return kind === 'character'
+		? { table: characterStoryMemberships, member: characterStoryMemberships.characterId }
+		: { table: placeStoryMemberships, member: placeStoryMemberships.placeId };
+}
+
+const GONE: ActionFailure = {
+	ok: false,
+	code: 'not_found',
+	reason: 'That character, place or story no longer exists.'
+};
+
 export async function declareMembership(
 	db: Database,
 	userId: string,
@@ -42,13 +55,7 @@ export async function declareMembership(
 	entityId: string,
 	storyId: string
 ): Promise<{ ok: true } | ActionFailure> {
-	const scope = await ownedStoryEntity(db, userId, kind, entityId, storyId);
-	if (!scope)
-		return {
-			ok: false,
-			code: 'not_found',
-			reason: 'That character, place or story no longer exists.'
-		};
+	if (!(await ownedStoryEntity(db, userId, kind, entityId, storyId))) return GONE;
 	if (kind === 'character') {
 		await db
 			.insert(characterStoryMemberships)
@@ -70,29 +77,9 @@ export async function removeMembership(
 	entityId: string,
 	storyId: string
 ): Promise<{ ok: true } | ActionFailure> {
-	const scope = await ownedStoryEntity(db, userId, kind, entityId, storyId);
-	if (!scope)
-		return {
-			ok: false,
-			code: 'not_found',
-			reason: 'That character, place or story no longer exists.'
-		};
-	if (kind === 'character') {
-		await db
-			.delete(characterStoryMemberships)
-			.where(
-				and(
-					eq(characterStoryMemberships.characterId, entityId),
-					eq(characterStoryMemberships.storyId, storyId)
-				)
-			);
-	} else {
-		await db
-			.delete(placeStoryMemberships)
-			.where(
-				and(eq(placeStoryMemberships.placeId, entityId), eq(placeStoryMemberships.storyId, storyId))
-			);
-	}
+	if (!(await ownedStoryEntity(db, userId, kind, entityId, storyId))) return GONE;
+	const { table, member } = membershipTable(kind);
+	await db.delete(table).where(and(eq(member, entityId), eq(table.storyId, storyId)));
 	return { ok: true };
 }
 
@@ -102,26 +89,11 @@ export async function removeMembership(
 export async function storyEntityLists(db: Database, universeId: string, storyId: string) {
 	const memberList = (kind: MemberKind) => {
 		const table = entityTable(kind);
-		const membership =
-			kind === 'character'
-				? db
-						.select({ one: characterStoryMemberships.characterId })
-						.from(characterStoryMemberships)
-						.where(
-							and(
-								eq(characterStoryMemberships.characterId, table.id),
-								eq(characterStoryMemberships.storyId, storyId)
-							)
-						)
-				: db
-						.select({ one: placeStoryMemberships.placeId })
-						.from(placeStoryMemberships)
-						.where(
-							and(
-								eq(placeStoryMemberships.placeId, table.id),
-								eq(placeStoryMemberships.storyId, storyId)
-							)
-						);
+		const { table: memberships, member } = membershipTable(kind);
+		const membership = db
+			.select({ one: member })
+			.from(memberships)
+			.where(and(eq(member, table.id), eq(memberships.storyId, storyId)));
 		return db
 			.select({
 				id: table.id,
@@ -169,27 +141,11 @@ export async function membershipStatus(
 	entityId: string,
 	storyId: string
 ): Promise<MembershipStatus> {
-	let member: boolean;
-	if (kind === 'character') {
-		const [row] = await db
-			.select({ characterId: characterStoryMemberships.characterId })
-			.from(characterStoryMemberships)
-			.where(
-				and(
-					eq(characterStoryMemberships.characterId, entityId),
-					eq(characterStoryMemberships.storyId, storyId)
-				)
-			);
-		member = Boolean(row);
-	} else {
-		const [row] = await db
-			.select({ placeId: placeStoryMemberships.placeId })
-			.from(placeStoryMemberships)
-			.where(
-				and(eq(placeStoryMemberships.placeId, entityId), eq(placeStoryMemberships.storyId, storyId))
-			);
-		member = Boolean(row);
-	}
+	const { table, member } = membershipTable(kind);
+	const [row] = await db
+		.select({ one: member })
+		.from(table)
+		.where(and(eq(member, entityId), eq(table.storyId, storyId)));
 	const [mention] = await db
 		.select({ id: entityMentions.id })
 		.from(entityMentions)
@@ -203,5 +159,5 @@ export async function membershipStatus(
 			)
 		)
 		.limit(1);
-	return { member, mentioned: Boolean(mention) };
+	return { member: Boolean(row), mentioned: Boolean(mention) };
 }

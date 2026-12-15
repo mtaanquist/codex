@@ -44,13 +44,14 @@ import {
 	completeDetailed,
 	MAX_IMAGE_BYTES_PER_TURN
 } from '../../src/lib/server/llm/gateway';
-import { saveAccountLlmConfig, saveModelContext } from '../../src/lib/server/llm/config';
+import { saveAccountLlmConfig } from '../../src/lib/server/llm/config';
 import type {
 	ChatMessage,
 	Provider,
 	ProviderToolCall
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveModelContext } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'entity-gallery-test-secret';
 
