@@ -6,6 +6,8 @@
 // afterword. Returns HTML fragments; the caller converts them to markdown.
 // Expects the well-formed XHTML an EPUB carries. Pure, no I/O.
 
+import { decodeXml, XML_ENTITIES } from './import-odt';
+
 export type Ao3Chapter = {
 	title: string | null;
 	summaryHtml: string | null;
@@ -138,25 +140,11 @@ function attrOf(el: El, name: string): string | null {
 	return match ? (match[1] ?? match[2]) : null;
 }
 
-// A reference to a code point that cannot be stored (NUL, a surrogate, or past
-// U+10FFFF) reads as U+FFFD, as an HTML parser does.
-export function decodeCharRefs(text: string): string {
-	return text.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (_, hex, dec) => {
-		const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
-		return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
-			? '\ufffd'
-			: String.fromCodePoint(code);
-	});
-}
+// HTML's non-breaking space as well, read as a plain space.
+const HTML_ENTITIES = { ...XML_ENTITIES, nbsp: ' ' };
 
 function decode(text: string): string {
-	return decodeCharRefs(text)
-		.replace(/&nbsp;/g, ' ')
-		.replace(/&lt;/g, '<')
-		.replace(/&gt;/g, '>')
-		.replace(/&quot;/g, '"')
-		.replace(/&apos;/g, "'")
-		.replace(/&amp;/g, '&');
+	return decodeXml(text, HTML_ENTITIES);
 }
 
 function textOf(html: string): string {
