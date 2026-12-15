@@ -50,20 +50,26 @@
 	// already chosen somewhere, so a pick is never dropped from its own list.
 	let listed = $state<string[]>([]);
 	let complete = $state(true);
-	let asked = false;
+	// Asked again once the Assistant is on another connection (after a 409).
+	let askedFor: string | null = null;
 	$effect(() => {
-		if (!active || asked) return;
-		asked = true;
+		const profileId = settings.profileId;
+		if (!active || askedFor === profileId) return;
+		if (askedFor !== null) listed = [];
+		askedFor = profileId;
+		complete = true;
 		const controller = new AbortController();
 		fetch(`/api/assistant/models?${modelsQuery}`, { signal: controller.signal })
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { models: string[]; complete: boolean };
+				// A late reply for the connection before.
+				if (askedFor !== profileId) return;
 				listed = body.models;
 				complete = body.complete;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) complete = false;
+				if (!controller.signal.aborted && askedFor === profileId) complete = false;
 			});
 	});
 	const options = $derived(

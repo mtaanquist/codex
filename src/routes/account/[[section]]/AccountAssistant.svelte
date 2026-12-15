@@ -105,17 +105,27 @@
 
 	// What the connection in use lists, as ScopeModels fetches it: a local
 	// server reports its models by id only, with nothing for Connections to keep.
-	let listed = $state<string[]>([]);
+	// Fetched again only when the connection or section changes, not on every
+	// reload of the page data; a failed fetch keeps what was listed for it.
+	let fetched = $state<{ profileId: string; models: string[] } | null>(null);
+	const listFor = $derived(
+		page.params.section === 'assistant' ? (data.assistant.profileId ?? null) : null
+	);
 	$effect(() => {
-		listed = [];
-		if (!data.assistant.profileId || page.params.section !== 'assistant') return;
+		const profileId = listFor;
+		if (!profileId) return;
 		const controller = new AbortController();
 		fetch('/api/assistant/models', { signal: controller.signal })
-			.then((response) => (response.ok ? response.json() : { models: [] }))
-			.then((body: { models: string[] }) => (listed = body.models))
+			.then((response) => (response.ok ? response.json() : null))
+			.then((body: { models: string[] } | null) => {
+				if (body) fetched = { profileId, models: body.models };
+			})
 			.catch(() => {});
 		return () => controller.abort();
 	});
+	const listed = $derived(
+		fetched && fetched.profileId === data.assistant.profileId ? fetched.models : []
+	);
 
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
