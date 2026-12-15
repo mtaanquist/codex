@@ -331,10 +331,10 @@ describe('saving the voice for a universe and a story', () => {
 	});
 });
 
-describe('migration 0164 (universe and story voices per connection)', () => {
+describe('migration 0160 (universe and story voices per connection)', () => {
 	// Run again on rows in the shape before it: only rows with a top-level voice change.
 	async function runMigration() {
-		const sql = readFileSync('drizzle/0164_scope-voices-by-profile.sql', 'utf8');
+		const sql = readFileSync('drizzle/0160_scope-voices-by-profile.sql', 'utf8');
 		for (const statement of sql.split('--> statement-breakpoint')) await pool.query(statement);
 	}
 
