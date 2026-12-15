@@ -237,7 +237,7 @@ test('a story can choose the device voice that reads it', async ({ page }) => {
 
 // Either wording, as the account reads with a connection or the device voice.
 const STALE_HINT =
-	/belongs to another server than your voice connection uses now|is from a voice service, and your account reads with the device voice/;
+	/belongs to another server than your voice connection uses now|is from a voice service, and your account reads with the device/;
 
 test('a voice from a server the account no longer uses can be cleared', async ({ page }) => {
 	const name = `Stale voice ${Date.now()}`;

@@ -35,12 +35,12 @@ test('command palette: search jumps to a story, commands create a scene', async 
 	await expect(page).toHaveURL(/scene=/);
 
 	// Narrate opens the same prompt as the chapter menu, which says why it
-	// cannot start without a voice service.
+	// cannot start without a voice connection.
 	await page.keyboard.press('ControlOrMeta+k');
 	await page.getByLabel('Search everything').fill('narrate');
 	await page.getByRole('option', { name: 'Command Narrate the story' }).click();
 	const narrate = page.getByRole('dialog', { name: `Narrate "${storyTitle}"` });
-	await expect(narrate.getByText(/needs a voice service/)).toBeVisible();
+	await expect(narrate.getByText(/needs a voice connection/)).toBeVisible();
 	await expect(narrate.getByRole('button', { name: 'Narrate', exact: true })).toHaveAttribute(
 		'aria-disabled',
 		'true'
