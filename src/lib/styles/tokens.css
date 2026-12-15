@@ -144,34 +144,6 @@
 	--shadow: 0 18px 44px -24px rgba(20, 20, 40, 0.28);
 	--pane-shadow: rgba(20, 20, 45, 0.13);
 	--select-caret: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%236e6e76' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'><path d='M3 4.5 6 7.5 9 4.5'/></svg>");
-	--accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
-	--accent-line: color-mix(in oklab, var(--accent) 36%, transparent);
-	--accent-ink: color-mix(in oklab, var(--accent) 75%, black);
-	--ink-share: 75%;
-
-	--status-draft: #b07b34;
-	--status-revised: #7d5fe0;
-	--status-final: #1f8a5b;
-	--status-final-ink: #12623f;
-	--status-draft-ink: #825a24;
-	--status-revised-ink: #6c52c3;
-	--status-outline: #8a8a93;
-	--danger: #c8384f;
-	--danger-ink: #ae2f44;
-	--danger-fill: var(--danger);
-	--danger-soft: color-mix(in oklab, var(--danger) 9%, transparent);
-
-	--cat-violet: #7d5fe0;
-	--cat-rose: #c2557a;
-	--cat-green: #3f9a4f;
-	--cat-blue: #3b5bdb;
-	--cat-amber: #b07b34;
-	--cat-red: #cf463b;
-	--cat-lime: #7f9e2c;
-	--cat-teal: #1f9685;
-	--cat-cyan: #1f87a8;
-	--cat-fuchsia: #a843b0;
-	color-scheme: light;
 }
 
 /* ---------- WARM (a warmer light, in the spirit of a sunlit paper) ---------- */
@@ -192,6 +164,11 @@
 	--shadow: 0 18px 44px -24px rgba(70, 50, 25, 0.3);
 	--pane-shadow: rgba(70, 50, 25, 0.15);
 	--select-caret: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%236b604f' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'><path d='M3 4.5 6 7.5 9 4.5'/></svg>");
+}
+
+/* ---------- LIGHT AND WARM (the shared part of the two light themes) ---------- */
+[data-theme='light'],
+[data-theme='warm'] {
 	--accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
 	--accent-line: color-mix(in oklab, var(--accent) 36%, transparent);
 	--accent-ink: color-mix(in oklab, var(--accent) 75%, black);
