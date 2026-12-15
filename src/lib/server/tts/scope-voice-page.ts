@@ -1,5 +1,6 @@
 import type { Database } from '../auth.ts';
 import { speechPreset } from './presets.ts';
+import { listProfiles } from '../connection-profiles.ts';
 import {
 	layerVoice,
 	scopeKey,
@@ -43,10 +44,14 @@ export async function scopeVoiceSettings(
 	scope: VoiceScope
 ): Promise<ScopeVoiceSettings> {
 	const view = await voiceView(db, userId);
-	const [chosen, keys] = await Promise.all([
+	const [chosen, keys, profiles] = await Promise.all([
 		scopeVoices(db, userId, scope, view.profileId),
-		scopePickKeys(db, scope)
+		scopePickKeys(db, scope),
+		listProfiles(db, userId, 'narration')
 	]);
+	// Picks kept for a profile since deleted do not count.
+	const others = new Set(['none', ...profiles.map((p) => p.id)]);
+	others.delete(scopeKey(view.profileId));
 	const account = accountVoice(view);
 	const forStory = 'storyId' in scope;
 	const above = layerVoice(account, forStory ? chosen.universe : null, null);
@@ -59,6 +64,6 @@ export async function scopeVoiceSettings(
 		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account),
 		profileId: view.profileId ?? '',
 		connection: view.profileName,
-		otherPicks: !saved && keys.some((key) => key !== scopeKey(view.profileId))
+		otherPicks: !saved && keys.some((key) => others.has(key))
 	};
 }

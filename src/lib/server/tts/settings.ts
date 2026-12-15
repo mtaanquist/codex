@@ -280,34 +280,6 @@ export type SaveVoiceResult = { ok: true } | { ok: false; reason: string; stale?
 
 export const DEVICE_VOICE = 'device';
 
-const MAX_ENDPOINT_LENGTH = 2000;
-
-// A base URL as stored, or why it is refused. Plain http is allowed, since a
-// server on the writer's own network rarely has a certificate.
-export function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
-	const endpoint = raw.trim();
-	if (!endpoint) return { endpoint };
-	if (endpoint.length > MAX_ENDPOINT_LENGTH) return { reason: 'That base URL is too long.' };
-	let url: URL;
-	try {
-		url = new URL(endpoint);
-	} catch {
-		return { reason: 'Enter the base URL as a web address, such as http://localhost:8880/v1.' };
-	}
-	if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-		return { reason: 'The base URL must start with http:// or https://.' };
-	}
-	if (url.username || url.password) {
-		return { reason: 'Put the key in the API key box, not in the base URL.' };
-	}
-	// Request paths are added to the end, so anything after ? or # would
-	// swallow them.
-	if (url.search || url.hash || /[?#]/.test(endpoint)) {
-		return { reason: 'Enter the base URL without anything after a ? or #.' };
-	}
-	return { endpoint };
-}
-
 export async function saveVoiceSettings(
 	db: Database,
 	userId: string,

@@ -173,8 +173,13 @@
 				</p>
 			{:else if settings.otherPicks}
 				<p class="field-hint">
-					No voice is chosen here for {settings.connection ?? 'the device voice'} yet, so the voice from
-					{above} reads. The voices chosen for your other connections are kept.
+					{#if settings.connection}
+						No voice is chosen here for {settings.connection} yet, so the voice from {above} reads.
+					{:else}
+						No voice is chosen here while your account reads with the device voice, so the voice
+						from {above} reads.
+					{/if}
+					The voices chosen for your other connections are kept.
 				</p>
 			{:else if settings.service && !settings.service.connected}
 				<p class="field-hint">

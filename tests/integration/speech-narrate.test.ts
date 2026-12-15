@@ -31,6 +31,8 @@ import {
 	CHAPTER_DELETED_MESSAGE,
 	estimateNarration,
 	narrate,
+	narrationExpect,
+	narrationSetup,
 	NO_BASE_URL_MESSAGE,
 	NO_BUCKET_MESSAGE,
 	NO_KEY_MESSAGE,
@@ -200,7 +202,7 @@ function run(
 		chapter?: boolean;
 		signal?: AbortSignal;
 		store?: SpeechAudioStore | null;
-		expect?: { voiceKey: string; price: number | null };
+		expect?: { voiceKey: string; price: number | null; profileId?: string };
 	} = {}
 ) {
 	return narrate(
@@ -495,6 +497,20 @@ describe('narrate', () => {
 		).toMatchObject({ outcome: 'changed', message: CHANGED_MESSAGE, made: 0 });
 		expect(speechCalls()).toHaveLength(0);
 		expect(await savedRows()).toHaveLength(0);
+	});
+
+	it('holds a job, and a retry of it, to the voice connection it was started on', async () => {
+		const ready = await narrationSetup(db, ownerId, storyId, { audio });
+		if (!ready.ok) throw new Error(ready.message);
+		const started = narrationExpect(ready);
+		expect(started.profileId).toBeTruthy();
+		expect(await run({ expect: { ...started, profileId: randomUUID() } })).toMatchObject({
+			outcome: 'changed',
+			message: CONNECTION_CHANGED_MESSAGE,
+			made: 0
+		});
+		expect(speechCalls()).toHaveLength(0);
+		expect(await run({ expect: started })).toMatchObject({ outcome: 'done' });
 	});
 
 	// Runs the whole story, calling change once the first scene is done.

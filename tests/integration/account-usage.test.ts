@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 
 import type { Database } from '../../src/lib/server/auth';
+import { reserveSpeech } from '../../src/lib/server/tts/usage';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
 
@@ -102,6 +104,24 @@ describe('accountUsage', () => {
 		expect(embeddings.rows[0].costUsd).toBeCloseTo(0.05);
 		expect(embeddings.costPhrase).toBe('about $0.05');
 		expect(source(usage, 'voice')).toMatchObject({ rows: [], costPhrase: null });
+	});
+
+	it('records no connection for one deleted since it was read', async () => {
+		const reserved = await reserveSpeech(db, {
+			userId,
+			sceneId: null,
+			profileId: randomUUID(),
+			provider: 'elevenlabs',
+			model: 'm',
+			voiceId: 'v',
+			characters: 10,
+			timeZone: 'UTC'
+		});
+		expect(reserved.ok).toBe(true);
+		const { rows } = await pool.query('select profile_id from speech_usage where user_id = $1', [
+			userId
+		]);
+		expect(rows).toEqual([{ profile_id: null }]);
 	});
 
 	it('names the voice connection a request went to', async () => {

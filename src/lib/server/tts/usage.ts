@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { advisoryLock } from '../row-locks.ts';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import type { Database } from '../auth.ts';
 import { connectionProfiles, speechUsage } from '../db/schema.ts';
 import { USAGE_PAGE_SIZE, USAGE_TOTALS_DAYS } from '../llm/usage.ts';
@@ -83,39 +84,50 @@ export async function reserveSpeech(
 	if (cap !== undefined && price === undefined)
 		return { ok: false, reason: 'no-price', capUsd: cap };
 	const cost = price === undefined ? null : speechCostUsd(input.characters, price);
-	return db.transaction(async (tx) => {
-		if (cost !== null && cap !== undefined) {
-			await advisoryLock(tx, 'speech-spend', input.userId);
-			// Read after the lock: under read committed this statement sees every
-			// reservation committed by a request that held the lock before.
-			const spent = await spentThisMonth(tx, input.userId, input.timeZone);
-			if (spent.costUsd + cost > cap + 1e-9) {
-				return {
-					ok: false,
-					reason: 'cap',
-					spentUsd: spent.costUsd,
-					capUsd: cap,
-					overCap: cost > cap + 1e-9
-				};
+	// The profile may be deleted since it was read: the row then names none.
+	const hold = (profileId: string | null): Promise<SpeechReservation> =>
+		db.transaction(async (tx) => {
+			if (cost !== null && cap !== undefined) {
+				await advisoryLock(tx, 'speech-spend', input.userId);
+				// Read after the lock: under read committed this statement sees every
+				// reservation committed by a request that held the lock before.
+				const spent = await spentThisMonth(tx, input.userId, input.timeZone);
+				if (spent.costUsd + cost > cap + 1e-9) {
+					return {
+						ok: false,
+						reason: 'cap',
+						spentUsd: spent.costUsd,
+						capUsd: cap,
+						overCap: cost > cap + 1e-9
+					};
+				}
 			}
-		}
-		const [row] = await tx
-			.insert(speechUsage)
-			.values({
-				userId: input.userId,
-				sceneId: input.sceneId,
-				profileId: input.profileId,
-				provider: input.provider,
-				model: input.model,
-				voiceId: input.voiceId,
-				characters: input.characters,
-				estimated: true,
-				pricePer1kCharsUsd: price ?? null,
-				costUsd: cost
-			})
-			.returning({ id: speechUsage.id });
-		return { ok: true as const, id: row.id };
-	});
+			const [row] = await tx
+				.insert(speechUsage)
+				.values({
+					userId: input.userId,
+					sceneId: input.sceneId,
+					profileId: profileId
+						? sql`(select ${connectionProfiles.id} from ${connectionProfiles} where ${connectionProfiles.id} = ${profileId})`
+						: null,
+					provider: input.provider,
+					model: input.model,
+					voiceId: input.voiceId,
+					characters: input.characters,
+					estimated: true,
+					pricePer1kCharsUsd: price ?? null,
+					costUsd: cost
+				})
+				.returning({ id: speechUsage.id });
+			return { ok: true as const, id: row.id };
+		});
+	try {
+		return await hold(input.profileId);
+	} catch (err) {
+		// Deleted between the look-up and the commit: once more, naming none.
+		if (input.profileId && isForeignKeyViolation(err)) return hold(null);
+		throw err;
+	}
 }
 
 // The service answered: record what it billed, priced at the price the row

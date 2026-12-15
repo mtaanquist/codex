@@ -51,7 +51,10 @@ export type NarrationScope = { storyId: string; chapterId?: string };
 // What the writer saw in the estimate: the voice (as its key, which covers
 // the service, server, voice, model and format) and the price. The job reads
 // nothing once the settings no longer match.
-export type NarrationExpect = { voiceKey: string; price: number | null };
+// profileId: the Narration profile the estimate was made with, kept in the
+// job's data so a retried job is held to it too. Absent on a job queued
+// before it was recorded.
+export type NarrationExpect = { voiceKey: string; price: number | null; profileId?: string };
 
 const MAX_PREVIOUS_IDS = 3;
 
@@ -149,7 +152,11 @@ export async function narrationSetup(
 }
 
 export function narrationExpect(ready: Ready): NarrationExpect {
-	return { voiceKey: voiceKey(ready.voice), price: ready.pricePer1kCharsUsd ?? null };
+	return {
+		voiceKey: voiceKey(ready.voice),
+		price: ready.pricePer1kCharsUsd ?? null,
+		profileId: ready.profileId
+	};
 }
 
 export function sameExpect(a: NarrationExpect, b: unknown): boolean {
@@ -527,10 +534,11 @@ export async function narrate(
 	// whole story. The cap, the price and the key are also read before each
 	// paragraph bought (see below).
 	let expect = input.expect;
-	// The run keeps to the connection it started on: one switched or deleted
-	// meanwhile stops it.
-	const setup = async (started?: string): Promise<Ready | NarrationResult> => {
+	// The run keeps to the connection it was started on (and a retry of it):
+	// one switched or deleted meanwhile stops it.
+	const setup = async (): Promise<Ready | NarrationResult> => {
 		const fresh = await narrationSetup(db, userId, scope.storyId, { audio: deps.audio });
+		const started = expect?.profileId;
 		if (
 			started !== undefined &&
 			(fresh.ok ? fresh.profileId : (await voiceView(db, userId)).profileId) !== started
@@ -565,7 +573,7 @@ export async function narrate(
 	for (const [index, sceneId] of sceneIds.entries()) {
 		if (signal?.aborted) return end('stopped');
 		if (index > 0) {
-			const fresh = await setup(first.profileId);
+			const fresh = await setup();
 			if (!('ok' in fresh)) return result;
 			ready = fresh;
 		}

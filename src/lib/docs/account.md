@@ -573,7 +573,10 @@ You can also use a voice server you run yourself (see below).
   story's settings. Like the default voice, that pick is kept for the
   connection it was made with: after a switch, the universe or story reads
   with the account's voice until you pick one for the new connection, and
-  switching back brings the earlier pick back.
+  switching back brings the earlier pick back. That holds for Device voice
+  too: a universe or story set to Device voice while your account uses the
+  device voice reads in the account's service voice once you pick a
+  connection, until you set it to Device voice again.
 - **Model** and **Audio format**: leave them empty for the defaults
   (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
   type its name as the service writes it, or pick one from the suggestions.
