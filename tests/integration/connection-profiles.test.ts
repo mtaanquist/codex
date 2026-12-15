@@ -166,6 +166,36 @@ describe('connection profiles', () => {
 		expect(view.models.m).toEqual({ priceManual: { prompt: 1, completion: 2 }, vision: true });
 	});
 
+	it('hands a patch sent with a new base URL the cleaned models, not the old server ones', async () => {
+		const made = await custom(wren);
+		if (!made.ok) throw new Error(made.reason);
+		await profiles.updateProfile(db, wren, made.id, {
+			endpoint: 'http://other.example/v1',
+			patch: (stored) => {
+				expect(stored.endpoint).toBe('http://other.example/v1');
+				return { models: { ...stored.models, n: { contextManual: 4000 } } };
+			}
+		});
+		const [view] = await profiles.listProfiles(db, wren);
+		expect(view.models).toEqual({
+			m: { priceManual: { prompt: 1, completion: 2 }, vision: true },
+			n: { contextManual: 4000 }
+		});
+	});
+
+	it('drops carried-over discovered data when the first base URL is entered', async () => {
+		const made = await profiles.createProfile(db, wren, {
+			type: 'embeddings',
+			name: 'Emptied',
+			provider: 'custom',
+			models: { e: { pricePerToken: 0.1, dimensions: 768 } }
+		});
+		if (!made.ok) throw new Error(made.reason);
+		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://new.example/v1' });
+		const [view] = await profiles.listProfiles(db, wren);
+		expect(view.models).toEqual({ e: { pricePerToken: 0.1 } });
+	});
+
 	it('gives a key saved before any base URL to the first one entered', async () => {
 		const made = await custom(wren, 'Later', '');
 		if (!made.ok) throw new Error(made.reason);
@@ -306,7 +336,7 @@ describe('migration 0158 (connection profiles)', () => {
 		await user(
 			'empty',
 			{ provider: 'custom', endpoint: '', apiKeyEnc: enc() },
-			{ provider: 'openai-compatible', endpoint: '' }
+			{ provider: 'openai-compatible', endpoint: '', model: '  ' }
 		);
 		const { rows } = await migPool.query(
 			`insert into universes (owner_id, name, llm_config) values ($1, 'U', '{"models":{"chat":"claude-z"}}') returning id`,
@@ -408,5 +438,11 @@ describe('migration 0158 (connection profiles)', () => {
 			['assistant', 'custom', '', true],
 			['narration', 'openai-compatible', '', false]
 		]);
+		const { rows } = await migPool.query(
+			'select voice_config, narration_profile_id as id from users where id = $1',
+			[ids.empty]
+		);
+		// A blank model is no pick.
+		expect(rows[0].voice_config.byProfile[rows[0].id]).toEqual({});
 	});
 });

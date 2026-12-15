@@ -27,6 +27,8 @@ ALTER TABLE "users" ADD COLUMN "narration_profile_type" text DEFAULT 'narration'
 ALTER TABLE "connection_profiles" ADD CONSTRAINT "connection_profiles_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "assistant_usage" ADD CONSTRAINT "assistant_usage_profile_id_connection_profiles_id_fk" FOREIGN KEY ("profile_id") REFERENCES "public"."connection_profiles"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "speech_usage" ADD CONSTRAINT "speech_usage_profile_id_connection_profiles_id_fk" FOREIGN KEY ("profile_id") REFERENCES "public"."connection_profiles"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+-- Only the profile id is cleared when a profile goes; the type column is a
+-- constant, so these three foreign keys are hand-written (drizzle cannot say it).
 ALTER TABLE "users" ADD CONSTRAINT "users_assistant_profile_fk" FOREIGN KEY ("assistant_profile_id","assistant_profile_type") REFERENCES "public"."connection_profiles"("id","type") ON DELETE SET NULL ("assistant_profile_id") ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_embeddings_profile_fk" FOREIGN KEY ("embeddings_profile_id","embeddings_profile_type") REFERENCES "public"."connection_profiles"("id","type") ON DELETE SET NULL ("embeddings_profile_id") ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_narration_profile_fk" FOREIGN KEY ("narration_profile_id","narration_profile_type") REFERENCES "public"."connection_profiles"("id","type") ON DELETE SET NULL ("narration_profile_id") ON UPDATE no action;--> statement-breakpoint
@@ -35,8 +37,6 @@ CREATE INDEX "speech_usage_profile_idx" ON "speech_usage" USING btree ("profile_
 ALTER TABLE "users" ADD CONSTRAINT "users_assistant_profile_type_check" CHECK ("users"."assistant_profile_type" = 'assistant');--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_embeddings_profile_type_check" CHECK ("users"."embeddings_profile_type" = 'embeddings');--> statement-breakpoint
 ALTER TABLE "users" ADD CONSTRAINT "users_narration_profile_type_check" CHECK ("users"."narration_profile_type" = 'narration');--> statement-breakpoint
--- Only the profile id is cleared when a profile goes; the type column is a
--- constant, so the foreign keys above are hand-written (drizzle cannot say it).
 CREATE TRIGGER "clear_asset_marks" AFTER INSERT OR UPDATE ON "connection_profiles" FOR EACH ROW EXECUTE FUNCTION "clear_asset_marks"();--> statement-breakpoint
 -- One profile per connection a writer set up, named for its provider, with
 -- its key (still encrypted), key server and what Codex knew of its models;
@@ -141,7 +141,7 @@ UPDATE "users" u SET
 		coalesce(u."voice_config"->'byProfile', '{}') || jsonb_build_object(m."id"::text,
 			jsonb_strip_nulls(jsonb_build_object(
 				'voice', u."voice_config"->'voice',
-				'model', u."voice_config"->'model',
+				'model', nullif(btrim(u."voice_config"->>'model'), ''),
 				'format', u."voice_config"->'format'))))
 FROM "made" m WHERE u."id" = m."user_id";--> statement-breakpoint
 -- The models picked on a writer's universes and stories, under the profile

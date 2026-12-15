@@ -363,8 +363,8 @@ export type UpdateProfileInput = {
 	// A custom server's new base URL. A key saved for another server is
 	// dropped, as is what the old server reported about its models.
 	endpoint?: string;
-	// Worked out from the stored profile under the lock, so a save of some
-	// entries keeps those another save wrote meanwhile.
+	// Worked out under the lock from the profile as this call leaves it, so a
+	// save of some entries keeps those another save wrote meanwhile.
 	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings };
 };
 
@@ -395,7 +395,8 @@ export async function updateProfile(
 			if ('reason' in checked) return { ok: false, reason: checked.reason };
 			endpoint = checked.endpoint;
 			const server = profileServer({ ...row, endpoint });
-			if (row.endpoint && server !== profileServer(row)) models = withoutDiscovered(models);
+			// From an empty base URL too: what is stored then came from an unknown server.
+			if (server !== profileServer(row)) models = withoutDiscovered(models);
 			// A key saved before any base URL was entered is for the first one.
 			const forNoServer = keyFor(row) === profileServer({ ...row, endpoint: '' });
 			if (apiKeyEnc && keyFor(row) !== server && !(forNoServer && endpoint)) {
@@ -409,7 +410,7 @@ export async function updateProfile(
 			keyServer = profileServer({ ...row, endpoint });
 			keyDropped = false;
 		}
-		const patched = input.patch?.(toProfile(row));
+		const patched = input.patch?.({ ...toProfile(row), endpoint, models });
 		const update = {
 			name: named?.name ?? row.name,
 			endpoint,
