@@ -13,12 +13,26 @@ import { seedStory, seedUser } from './seed';
 // forms and read back the way the player and the settings page read it.
 
 vi.mock('#lib/server/db', () => import('./mock-db'));
+// Set to make the next scope save find the connection switched (see saveScopeVoice).
+const race = vi.hoisted(() => ({ switched: false }));
+vi.mock('#lib/server/tts/scope-voice', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../../src/lib/server/tts/scope-voice')>();
+	return {
+		...actual,
+		saveScopeVoice: (...args: Parameters<typeof actual.saveScopeVoice>) => {
+			if (!race.switched) return actual.saveScopeVoice(...args);
+			race.switched = false;
+			return Promise.resolve(false);
+		}
+	};
+});
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { scopeVoices } = await import('../../src/lib/server/tts/scope-voice');
+const { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoices } =
+	await import('../../src/lib/server/tts/scope-voice');
 const { scopeVoiceSettings } = await import('../../src/lib/server/tts/scope-voice-page');
 const { resolveVoiceSettings } = await import('../../src/lib/server/tts/settings');
 const { deleteProfile, setUseProfile } = await import('../../src/lib/server/connection-profiles');
@@ -241,12 +255,13 @@ describe('saving the voice for a universe and a story', () => {
 			voice: { kind: 'device', name: 'Samantha' },
 			from: 'story'
 		});
-		expect((await scopeVoiceSettings(db, user.id, { storyId })).saved).toEqual({
-			kind: 'device',
-			name: 'Samantha'
+		expect(await scopeVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			saved: { kind: 'device', name: 'Samantha' },
+			sharedDevice: 'shown'
 		});
 		// A pick of its own for the connection wins, and clearing it shows the device pick again.
 		await saveStory({ voice: 'service:mine', voiceName: 'Mine' });
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).sharedDevice).toBe('behind');
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toMatchObject({
 			id: 'mine'
 		});
@@ -260,6 +275,27 @@ describe('saving the voice for a universe and a story', () => {
 			voice: { kind: 'provider', id: 'acct' },
 			from: 'account'
 		});
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).sharedDevice).toBeNull();
+	});
+
+	it('answers 409 when the connection is switched between reading the form and saving', async () => {
+		for (const save of [saveStory, saveUniverse]) {
+			race.switched = true;
+			expect(await save({ voice: 'device' })).toMatchObject({
+				status: 409,
+				data: { message: SCOPE_VOICE_STALE }
+			});
+		}
+	});
+
+	it('stores nothing when the connection was switched after the form was read', async () => {
+		await setUseProfile(db, user.id, 'narration', null);
+		expect(await saveScopeVoice(db, { storyId }, profileId, { kind: 'device', name: 'Late' })).toBe(
+			false
+		);
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, null)).story).toBeNull();
+		expect(await saveScopeVoice(db, { storyId }, null, { kind: 'device' })).toBe(true);
 	});
 
 	it('refuses a save from a page shown for another connection', async () => {
@@ -342,7 +378,8 @@ describe('saving the voice for a universe and a story', () => {
 			savedStale: false,
 			profileId,
 			connection: 'Voice elevenlabs',
-			otherPicks: false
+			otherPicks: false,
+			sharedDevice: null
 		});
 		expect(await scopeVoiceSettings(db, user.id, { universeId })).toMatchObject({
 			saved: { kind: 'device', name: 'Daniel' },

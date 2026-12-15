@@ -37,7 +37,7 @@ export const MODEL_CHANGED_MESSAGE =
 	'The embeddings model or server changed while indexing. Index again to use the new one.';
 // The writer changed the price after starting a full index: it runs only on
 // the price they saw in the estimate.
-export const PRICE_CHANGED_MESSAGE =
+const PRICE_CHANGED_MESSAGE =
 	'The embeddings price changed after indexing started. Check the new estimate and index again.';
 export class ModelChangedError extends Error {
 	constructor(message = MODEL_CHANGED_MESSAGE) {

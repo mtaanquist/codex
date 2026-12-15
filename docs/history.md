@@ -10,6 +10,23 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
+A writer's Assistant, embeddings and narration connections became saved
+profiles, one type each, picked by pointer; the picks made under each are kept
+by profile id, so a switch clears nothing. This retired the provider-switch
+actions of #2002 (`switchAssistantConnection`, `switchEmbeddingsConnection`,
+`switchVoiceConnection`), the counted `mayClear` list, the key box bound to the
+shown connection (`keyBox`) and the base URL helpers in `saved-form`: a
+profile's connection never changes under a use, and a base URL change on the
+Connections page is its own confirmed step that drops the key when the server
+changes. Embeddings went through several confirm designs in review (a
+per-case prediction of which index goes out of date was wrong for switching
+back); the shipped one asks one plain question on every Embeddings change and
+lets the server's notice say whether the index is current. A Device voice
+pick made while no narration connection was in use still applies under any
+connection that has no pick of its own at that level, so a story kept free
+stays free.
+
 UI and lifecycle, staging review round 3 (2026-12-10, `fix/v4-3-x-r3-ui`).
 Accepted edits in Account > Activity are grouped when the log is read (a
 gaps-and-islands window over each item's events: an edit continues a run only

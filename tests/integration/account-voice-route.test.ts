@@ -307,6 +307,18 @@ describe('Voice settings', () => {
 		expect((await voiceView(db, userId)).spendCapUsd).toBe(4);
 	});
 
+	it('names a connection whose service it cannot read with', async () => {
+		await connectElevenLabs();
+		await db
+			.update(connectionProfiles)
+			.set({ provider: 'unknown' })
+			.where(eq(connectionProfiles.userId, userId));
+		const refused = (await save({ voice: 'v-1' })) as Refusal;
+		expect(refused.data?.message).toBe(
+			'The voice connection in use names a service Codex cannot read with. Pick another voice connection.'
+		);
+	});
+
 	it('reports a key that no longer decrypts', async () => {
 		await setVoiceConfig(db, userId, { provider: 'elevenlabs', apiKeyEnc: 'a:b:c' });
 		await expect(resolveVoiceSettings(db, userId)).rejects.toBeInstanceOf(ProfileKeyError);
@@ -367,6 +379,24 @@ describe('Test connection', () => {
 	function json(res: ServerResponse, status: number, body: unknown) {
 		res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 	}
+
+	it('sends nothing when the connection was switched since the form was shown', async () => {
+		const tested = (await test({ voiceShownProfile: '' })) as { message?: string };
+		expect(tested.message).toMatch(/^Not tested, because the voice connection was changed/);
+		expect(seenKeys).toEqual([]);
+	});
+
+	it('names a connection whose service it cannot read with', async () => {
+		await db
+			.update(connectionProfiles)
+			.set({ provider: 'unknown' })
+			.where(eq(connectionProfiles.userId, userId));
+		const tested = (await test()) as { message?: string };
+		expect(tested.message).toBe(
+			'The voice connection in use names a service Codex cannot read with. Pick another voice connection.'
+		);
+		expect(seenKeys).toEqual([]);
+	});
 
 	it('lists the voices on the service', async () => {
 		handler = (_req, res) =>

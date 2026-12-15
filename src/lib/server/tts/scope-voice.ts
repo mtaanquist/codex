@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { stories, universes } from '../db/schema.ts';
+import { stories, universes, users } from '../db/schema.ts';
 import type { SpeechProviderId } from './index.ts';
 import { normaliseSpeechProviderId, speechPreset } from './presets.ts';
 import { sameSpeechServer } from '../../speech-server.ts';
@@ -194,29 +194,40 @@ export async function scopeVoices(
 	return { universe: pickFor(row?.universeVoice, row?.universeNone), story: null };
 }
 
-// The keys of the profiles a voice is chosen for at this level (see scopeKey).
-export async function scopePickKeys(db: Database, scope: VoiceScope): Promise<string[]> {
+// The keys of the profiles a voice is chosen for at this level (see scopeKey),
+// and whether the pick under 'none' is a device voice (see pickFor).
+export async function scopePicks(
+	db: Database,
+	scope: VoiceScope
+): Promise<{ keys: string[]; noneDevice: boolean }> {
 	const table = 'storyId' in scope ? stories : universes;
 	const id = 'storyId' in scope ? scope.storyId : scope.universeId;
 	const [row] = await db
 		.select({ picks: sql<unknown>`${table.voiceConfig} -> 'byProfile'` })
 		.from(table)
 		.where(eq(table.id, id));
-	const picks = row?.picks;
-	return picks && typeof picks === 'object' ? Object.keys(picks) : [];
+	const picks =
+		row?.picks && typeof row.picks === 'object'
+			? (row.picks as Record<string, { voice?: unknown } | undefined>)
+			: {};
+	return {
+		keys: Object.keys(picks),
+		noneDevice: normaliseScopeVoice(picks.none?.voice)?.kind === 'device'
+	};
 }
 
 // Sets the voice for a universe or a story under one Narration profile, or
 // with null clears it so the level above applies again for that profile:
 // its own pick, or with none the device voice under 'none' it was showing
 // (see pickFor). The picks for other profiles stay. The caller checks
-// ownership.
+// ownership. False when the owner no longer uses that profile, checked in
+// the same statement, so a switch since the form was read stores nothing.
 export async function saveScopeVoice(
 	db: Database,
 	scope: VoiceScope,
 	profileId: string | null | undefined,
 	voice: ScopeVoice | null
-): Promise<void> {
+): Promise<boolean> {
 	const clean = normaliseScopeVoice(voice);
 	const table = 'storyId' in scope ? stories : universes;
 	const id = 'storyId' in scope ? scope.storyId : scope.universeId;
@@ -227,14 +238,25 @@ export async function saveScopeVoice(
 		: sql`case when ${picks} ? ${key}::text then ${picks} - ${key}::text
 			when ${picks} #>> '{none,voice,kind}' = 'device' then ${picks} - 'none'
 			else ${picks} end`;
-	await db
+	const saved = await db
 		.update(table)
 		.set({
 			voiceConfig: sql`${table.voiceConfig} || jsonb_build_object('byProfile', ${next})`,
 			updatedAt: sql`${table.updatedAt}`
 		})
-		.where(eq(table.id, id));
+		.where(
+			and(
+				eq(table.id, id),
+				sql`exists (select 1 from ${users} where ${users.id} = ${table.ownerId}
+					and ${users.narrationProfileId} is not distinct from ${profileId ?? null}::uuid)`
+			)
+		)
+		.returning({ id: table.id });
+	return saved.length > 0;
 }
+
+export const SCOPE_VOICE_STALE =
+	'Not saved, because your voice connection was changed somewhere else, such as in another tab. Check the voice and pick it again.';
 
 // The voice a settings form posted, in `voice`: '' to use the level above,
 // 'device' (with an optional `deviceVoiceName`), 'service:<id>' for a voice
@@ -258,8 +280,7 @@ export function scopeVoiceFromForm(
 		return {
 			ok: false,
 			stale: true,
-			reason:
-				'Not saved, because your voice connection was changed somewhere else, such as in another tab. Check the voice and pick it again.'
+			reason: SCOPE_VOICE_STALE
 		};
 	}
 	const choice = field('voice');

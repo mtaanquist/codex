@@ -9,7 +9,15 @@ import {
 	type Synthesis,
 	type SynthesisRequest
 } from './types.ts';
-import { abortReason, audioStream, readErrorBody, sendRequest } from './stream.ts';
+import {
+	abortReason,
+	audioStream,
+	failIfNotOk,
+	readErrorBody,
+	looksLikeAudio,
+	plainErrorBody,
+	sendRequest
+} from './stream.ts';
 
 // The OpenAI-compatible speech adapter: POST {base}/v1/audio/speech with
 // {model, input, voice, response_format, speed}. OpenAI is one base URL among
@@ -77,8 +85,7 @@ function parseErrorBody(text: string): { code?: string; message?: string } {
 	} catch {
 		// Not JSON: fall through to the raw text.
 	}
-	const trimmed = text.trim();
-	return trimmed ? { message: trimmed.slice(0, 300) } : {};
+	return plainErrorBody(text);
 }
 
 function errorFromReply(status: number, text: string): SpeechProviderError {
@@ -97,22 +104,6 @@ function errorFromReply(status: number, text: string): SpeechProviderError {
 		kind = 'voice-not-found';
 	else kind = 'rejected';
 	return new SpeechProviderError(kind, { status, detail: message });
-}
-
-async function failIfNotOk(res: HttpResponse, signal?: AbortSignal): Promise<void> {
-	if (res.status >= 200 && res.status < 300) return;
-	let text = '';
-	try {
-		text = await readErrorBody(res);
-	} catch {
-		if (signal?.aborted) throw abortReason(signal);
-	}
-	throw errorFromReply(res.status, text);
-}
-
-function looksLikeAudio(contentType: string | undefined): boolean {
-	if (!contentType) return true;
-	return !/json|html|^text\//i.test(contentType);
 }
 
 // The reply's own type when it names one, else the format's. A bare
@@ -192,7 +183,7 @@ async function discoverVoices(
 		await readErrorBody(res).catch(() => '');
 		return null;
 	}
-	await failIfNotOk(res, signal);
+	await failIfNotOk(res, errorFromReply, signal);
 	let text: string;
 	try {
 		text = await res.text();
@@ -236,7 +227,7 @@ async function synthesize(
 		}),
 		signal
 	});
-	await failIfNotOk(res, signal);
+	await failIfNotOk(res, errorFromReply, signal);
 	const replyType = res.headers['content-type'];
 	if (!looksLikeAudio(replyType)) {
 		let detail: string | undefined;

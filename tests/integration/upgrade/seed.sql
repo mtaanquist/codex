@@ -86,8 +86,18 @@ insert into publication_assets (publication_id, asset_id) values
 	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000ab');
 
 -- All three connections set up, as the release stored them; each becomes a
--- connection profile (migration 0158). Keys under the test's APP_SECRET.
+-- connection profile (migrations 0158 to 0160). Keys under the test's APP_SECRET.
 update users set
-	llm_config = '{"enabled":true,"provider":"custom","endpoint":"https://api.example.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","embeddings":{"enabled":true,"provider":"openai","endpoint":"https://api.openai.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","keyServer":"openai","model":"text-embedding-3-small"}}',
-	voice_config = '{"provider":"elevenlabs","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","voice":{"id":"v1","name":"Vera"}}'
+	llm_config = '{"enabled":true,"provider":"custom","endpoint":"https://api.example.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","models":{"reviewer":"review-model"},"tuning":{"reviewer":{"temperature":0.2}},"modelPricingManual":{"review-model":{"prompt":0.000001,"completion":0.000002}},"extraParams":{"top_p":0.9},"toolProfile":"minimal","embeddings":{"enabled":true,"provider":"openai","endpoint":"https://api.openai.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","keyServer":"openai","model":"text-embedding-3-small","pricePerToken":0.00000002}}',
+	voice_config = '{"provider":"elevenlabs","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","voice":{"id":"v1","name":"Vera"},"model":"eleven_turbo_v2","format":"mp3_44100_128","pricePer1kCharsUsd":0.3}'
 where id = '00000000-0000-4000-8000-0000000000a1';
+
+-- A co-author model picked on the Harbour universe and a continuation model
+-- on The Long Tide, kept under the Assistant profile after the upgrade, and a
+-- device voice picked for The Long Tide, kept under the Narration profile.
+update universes set llm_config = '{"models":{"coauthor":"harbour-model"}}'
+where id = '00000000-0000-4000-8000-0000000000b1';
+update stories set
+	llm_config = '{"models":{"continuation":"tide-model"}}',
+	voice_config = '{"voice":{"kind":"device","name":"Wren"}}'
+where id = '00000000-0000-4000-8000-0000000000c1';

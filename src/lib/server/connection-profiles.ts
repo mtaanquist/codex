@@ -97,7 +97,8 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 const MAX_NAME_LENGTH = 200;
 const NOT_FOUND = 'That connection profile no longer exists.';
 
-function asObject(raw: unknown): Record<string, unknown> {
+// A stored JSON object, or {} for anything else.
+export function asObject(raw: unknown): Record<string, unknown> {
 	return raw && typeof raw === 'object' && !Array.isArray(raw)
 		? (raw as Record<string, unknown>)
 		: {};
@@ -186,7 +187,7 @@ function checkEndpoint(raw: string): { endpoint: string } | { reason: string } {
 function presetEndpoint(type: ProfileType, provider: string): string | undefined {
 	if (type === 'assistant') return providerPreset(provider as ProviderId)?.baseUrl;
 	if (type === 'embeddings') return embeddingPreset(provider as EmbeddingProviderId)?.baseUrl;
-	return speechPreset(provider as SpeechProviderId).endpoint || undefined;
+	return speechPreset(provider as SpeechProviderId)?.endpoint || undefined;
 }
 
 // Which server a key is for: a preset, or a custom server by its origin (by

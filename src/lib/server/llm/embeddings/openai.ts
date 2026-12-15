@@ -1,6 +1,7 @@
 import { baseV1 } from '../providers/openai.ts';
 import {
 	EndpointReplyError,
+	truncate,
 	type Connection,
 	type HttpRequest,
 	type TokenUsage
@@ -12,7 +13,7 @@ import {
 // usage }. Only the fields every one of them accepts are sent, so no
 // encoding_format (Voyage spells its values differently) and no dimensions.
 
-export type EmbeddingRequest = { model: string; input: string[] };
+type EmbeddingRequest = { model: string; input: string[] };
 
 export type EmbeddingResponse = {
 	// One vector per input, in input order.
@@ -41,11 +42,6 @@ export function embeddingsUrl(endpoint: string): string {
 		? trimmed.slice(0, trimmed.length - '/embeddings'.length)
 		: baseV1(trimmed);
 	return `${base}/embeddings`;
-}
-
-function truncate(text: string, max = 300): string {
-	const clean = text.replace(/\s+/g, ' ').trim();
-	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
 }
 
 // OpenAI, Ollama and LM Studio report prompt_tokens; Voyage reports only

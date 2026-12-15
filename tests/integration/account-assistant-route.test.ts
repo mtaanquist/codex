@@ -574,11 +574,58 @@ describe('testAssistant', () => {
 	it('does not test when the connection shown is no longer the one in use, and saves the cap', async () => {
 		const other = await addProfile('Claude', 'anthropic', 'https://api.anthropic.com');
 		await pool.query('update users set assistant_profile_id = $2 where id = $1', [userId, other]);
-		const result = (await call('testAssistant', endpointForm({ spendCapUsd: '4' }))) as Refusal;
-		expect(result.status).toBe(409);
+		// As the real form posts: the tool profile and lookup boxes as shown.
+		const { toolCallBudget, reviewAreaBudget } = await stored();
+		const shown = {
+			toolProfile: 'full',
+			toolCallLimit: String(toolCallBudget),
+			reviewAreaLimit: String(reviewAreaBudget)
+		};
+		for (const action of ['testAssistant', 'saveAssistantEndpoint'] as const) {
+			await pool.query(`update users set llm_config = llm_config - 'spendCapUsd' where id = $1`, [
+				userId
+			]);
+			const result = (await call(action, endpointForm({ ...shown, spendCapUsd: '4' }))) as Refusal;
+			expect(result.status).toBe(409);
+			// The cap is the Assistant's, whatever the connection, so it is saved.
+			expect((await stored()).spendCapUsd).toBe(4);
+			expect(result.data?.message).toContain('Your other changes were saved.');
+
+			// Unchanged boxes saved nothing to mention.
+			const unchanged = (await call(
+				action,
+				endpointForm({ ...shown, spendCapUsd: '4' })
+			)) as Refusal;
+			expect(unchanged.status).toBe(409);
+			expect(unchanged.data?.message).not.toContain('Your other changes were saved.');
+		}
 		expect(testedWith).toEqual([]);
-		// The cap is the Assistant's, whatever the connection, so it is saved.
-		expect((await stored()).spendCapUsd).toBe(4);
+	});
+
+	it('does not test when the page showed no connection and one is in use now', async () => {
+		// With no connection shown, the form has no Tools offered box to post.
+		const { toolCallBudget, reviewAreaBudget } = await stored();
+		const shown = {
+			shownProfile: '',
+			toolCallLimit: String(toolCallBudget),
+			reviewAreaLimit: String(reviewAreaBudget)
+		};
+		const saved = (await call(
+			'testAssistant',
+			endpointForm({ ...shown, spendCapUsd: '6' })
+		)) as Refusal;
+		expect(saved.status).toBe(409);
+		expect(saved.data?.message).toMatch(/^Not tested, .* Your other changes were saved\./);
+		expect((await stored()).spendCapUsd).toBe(6);
+
+		const unchanged = (await call(
+			'testAssistant',
+			endpointForm({ ...shown, spendCapUsd: '6' })
+		)) as Refusal;
+		expect(unchanged.status).toBe(409);
+		expect(unchanged.data?.message).toMatch(/^Not tested, /);
+		expect(unchanged.data?.message).not.toContain('Your other changes were saved.');
+		expect(testedWith).toEqual([]);
 	});
 });
 

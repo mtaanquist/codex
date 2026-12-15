@@ -4,6 +4,8 @@
 // before the discriminator existed. Pure data, safe to hand to the page load;
 // the adapters themselves are picked in ./index.ts.
 
+import { cacheWriteRate } from '../../../assistant-cost.ts';
+
 export const PROVIDER_IDS = [
 	'custom',
 	'anthropic',
@@ -85,4 +87,11 @@ export function providerPreset(id: ProviderId): ProviderPreset | undefined {
 
 export function adapterKind(id: ProviderId): AdapterKind {
 	return providerPreset(id)?.adapter ?? 'openai-compatible';
+}
+
+// What text sent for the first time bills at, as a multiple of the plain
+// prompt price: Claude caches every request, so it bills such text at the
+// cache-write rate (see cacheWriteRate); the other adapters at the plain price.
+export function firstReadRate(config: { provider: ProviderId; cacheTtl: '5m' | '1h' }): number {
+	return adapterKind(config.provider) === 'anthropic' ? cacheWriteRate(config.cacheTtl) : 1;
 }

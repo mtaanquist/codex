@@ -15,7 +15,7 @@ import { listUserExports, markExportFailed, requestExport } from '#lib/server/us
 import { queueUserExport } from '#lib/server/jobs';
 import { exportLimit, importLimit } from '#lib/server/rate-limit';
 import { formText } from '#lib/server/validation';
-import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
 import { assistantLayout, saveUniverseModels } from '#lib/server/llm/config';
@@ -472,7 +472,9 @@ export const actions: Actions = {
 			return fail(read.stale ? 409 : 400, { action: 'voice' as const, message: read.reason });
 		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
 		if ('unchanged' in read) return { action: 'voice' as const, saved: false };
-		await saveScopeVoice(db, { universeId: universe.id }, account.profileId, read.voice);
+		if (!(await saveScopeVoice(db, { universeId: universe.id }, account.profileId, read.voice))) {
+			return fail(409, { action: 'voice' as const, message: SCOPE_VOICE_STALE });
+		}
 		return { action: 'voice' as const, saved: true };
 	},
 	delete: async ({ params, locals }) => {

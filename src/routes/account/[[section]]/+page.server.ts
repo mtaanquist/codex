@@ -478,7 +478,9 @@ const TOKENS_PER_MILLION = 1_000_000;
 
 // Save the Endpoint form; null when it saved. Test connection submits the
 // same form and saves it first, so the test runs against what is on screen.
-async function saveEndpointForm(userId: string, data: FormData) {
+// test: for Test connection, which must not run on a connection the writer
+// was not shown.
+async function saveEndpointForm(userId: string, data: FormData, test = false) {
 	const profile = formText(data, 'toolProfile');
 	// An empty box clears the figure (null), rather than being left out, so the
 	// writer can remove a cap they set earlier. Anything that is not a
@@ -552,6 +554,12 @@ async function saveEndpointForm(userId: string, data: FormData) {
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
+	}
+	if (test && result.elsewhere) {
+		return fail(409, {
+			scope: 'assistant-endpoint',
+			message: `Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab.${result.elsewhere.savedSome ? ' Your other changes were saved.' : ''} Check the settings and test again.`
+		});
 	}
 	return null;
 }
@@ -1097,24 +1105,8 @@ export const actions: Actions = {
 		return { scope: 'assistant-models', saved: true };
 	},
 	testAssistant: async ({ request, locals }) => {
-		const data = await request.formData();
-		const refused = await saveEndpointForm(locals.user!.id, data);
+		const refused = await saveEndpointForm(locals.user!.id, await request.formData(), true);
 		if (refused) return refused;
-		// The Assistant's own fields saved, but the test would run on a
-		// connection the writer was not shown.
-		const { profileId: shown } = shownAssistantProfile(data);
-		if (
-			shown !== undefined &&
-			shown !== ((await accountLlmView(db, locals.user!.id)).profileId ?? '')
-		) {
-			const saved = ['spendCapUsd', 'spendWarnUsd', 'toolCallLimit', 'reviewAreaLimit'].some(
-				(name) => data.has(name)
-			);
-			return fail(409, {
-				scope: 'assistant-endpoint',
-				message: `Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab.${saved ? ' Your other changes were saved.' : ''} Check the settings and test again.`
-			});
-		}
 		const result = await testAccountConnection(db, locals.user!.id);
 		// The save landed even when the test failed, so the page counts it saved.
 		if (!result.ok) {
@@ -1151,11 +1143,14 @@ export const actions: Actions = {
 	// Lists the service's voices, which also shows whether the key works. A
 	// server checked by trying it also reads a short sample (see probeSummary).
 	testVoice: async ({ request, locals, cookies }) => {
-		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		const data = await request.formData();
+		const refused = await saveVoiceForm(locals.user!.id, data);
 		if (refused) return refused;
 		const result = await testVoiceConnection(db, locals.user!.id, {
 			signal: request.signal,
-			timeZone: requestTimeZone(cookies)
+			timeZone: requestTimeZone(cookies),
+			// Tests the connection the form was saved for, not one switched to since.
+			profileId: data.has('voiceShownProfile') ? formText(data, 'voiceShownProfile') : undefined
 		});
 		const voices = (result.voices ?? []).map((voice) => ({
 			id: voice.id,
