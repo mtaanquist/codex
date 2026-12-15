@@ -133,7 +133,8 @@ export async function setChatSettings(
 	profileId?: string | null
 ): Promise<boolean> {
 	const picked = Object.keys(settings).length > 0;
-	const checked = picked && profileId !== undefined;
+	// Only a model belongs to a profile: an effort alone, or Default, is not checked.
+	const checked = settings.model !== undefined && profileId !== undefined;
 	if (checked && profileId !== null && !isUuid(profileId)) return false;
 	const inUse = sql`(select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})`;
 	// Saved with the Assistant profile in use, which the model pick is for.

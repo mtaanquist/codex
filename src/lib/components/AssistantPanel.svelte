@@ -418,8 +418,9 @@
 
 	// The message of a refused request, or '' when its body is not JSON. A
 	// model pick refused because the Assistant profile changed (409) comes with
-	// the profile now in use and its usual model, which the chip takes.
-	async function errorMessage(response: Response): Promise<string> {
+	// the profile now in use and its usual model, which the chip takes; then
+	// profileChanged runs.
+	async function errorMessage(response: Response, profileChanged?: () => void): Promise<string> {
 		try {
 			const body = (await response.json()) as {
 				message?: unknown;
@@ -429,6 +430,7 @@
 			if (response.status === 409 && body.model && body.profileId !== undefined) {
 				profileId = body.profileId;
 				modelInfo = body.model;
+				profileChanged?.();
 			}
 			return typeof body.message === 'string' ? body.message : '';
 		} catch {
@@ -502,10 +504,12 @@
 				if (storesTurnFirst || existed || chatId === storedIn) adopt(storedIn);
 				else startedIn = storedIn;
 			}
-			const failure = response.ok ? '' : await errorMessage(response);
 			// The new chat's model pick was for another Assistant profile: it goes.
-			if (response.status === 409 && creating && chatId === null)
-				chatSettings = effortOnly(chatSettings);
+			const failure = response.ok
+				? ''
+				: await errorMessage(response, () => {
+						if (creating && chatId === null) chatSettings = effortOnly(chatSettings);
+					});
 			if (response.status === 404 && failure === CHAT_MISSING) {
 				// The open chat was deleted elsewhere (another tab).
 				const gone = chatId;
@@ -1297,8 +1301,13 @@
 				})
 			)
 			.then(async (response) => {
-				if (!response.ok) failed(response.status === 409 ? await errorMessage(response) : '');
-				else if (storedFor === savingFor) storedSettings = next;
+				if (response.ok) {
+					if (storedFor === savingFor) storedSettings = next;
+					return;
+				}
+				let changed = false;
+				const reason = await errorMessage(response, () => (changed = true));
+				failed(changed ? reason : '');
 			})
 			.catch(() => failed())
 			.finally(() => {

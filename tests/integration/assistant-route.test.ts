@@ -1053,6 +1053,9 @@ describe('chats over the endpoints', () => {
 		});
 		expect((await patch({ settings: {}, profileId: stale })).status).toBe(200);
 		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({});
+		// An effort with no model (Default) is not a pick from the list either.
+		expect((await patch({ settings: { effort: 'low' }, profileId: stale })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ effort: 'low' });
 		// A tab from before the check sends no profile id and saves as before.
 		expect((await patch({ settings: { model: 'z' } })).status).toBe(200);
 		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ model: 'z' });
@@ -1070,7 +1073,8 @@ describe('chats over the endpoints', () => {
 		expect(sent.headers.get('x-chat-stored')).toBe('0');
 		expect((await sent.json()).profileId).toBe(profile);
 		expect(await listChats(db, userId, { storyId })).toHaveLength(before);
-		// With no model picked there is nothing to check: the send goes ahead.
+		// With no model picked there is nothing to check: the send goes ahead,
+		// and an effort alone is saved.
 		const plain = await chatPost({
 			storyId,
 			newChatId: '55555555-5555-4555-8555-555555555555',
@@ -1080,6 +1084,17 @@ describe('chats over the endpoints', () => {
 		});
 		expect(plain.status).toBe(200);
 		await plain.text();
+		const effortChat = '66666666-6666-4666-8666-666666666666';
+		const effortOnly = await chatPost({
+			storyId,
+			newChatId: effortChat,
+			messages: [{ role: 'user', content: 'Hi.' }],
+			settings: { effort: 'high' },
+			profileId: stale
+		});
+		expect(effortOnly.status).toBe(200);
+		await effortOnly.text();
+		expect((await (await onChat('GET', effortChat)).json()).settings).toEqual({ effort: 'high' });
 	});
 
 	it("refuses to save the model on another writer's chat", async () => {
