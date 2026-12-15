@@ -18,7 +18,7 @@ failed) and you stay on the page with your text if it does not go through. If
 you close the tab or reload first, your browser asks you to confirm.
 
 The Assistant and Voice sections are different: each part of them (Identity,
-Endpoint, Models per role, Embeddings, Voice) has its own Save button. Make
+Connection, Models per role, Embeddings, Voice) has its own Save button. Make
 your changes, then press Save, or press Enter in a text box. While it saves,
 that part waits and the button says "Saving...". A "Saved." note confirms it.
 Discard changes puts back what is saved. If you leave the page, or go to another section, with
@@ -33,19 +33,16 @@ changes you have not saved, you are asked first.
 - Saving only sends the settings you changed, so a page left open in another
   tab never puts back an older setting you did not touch there. If you change
   the same setting in two tabs, the one saved last is kept.
-- If the provider or base URL (or the voice service) was changed somewhere
-  else (in another tab, for example), your save is not made. The page then shows the settings as they
-  are saved now and says so; check them and make your change again. An API key
-  you typed is emptied from its box, so enter it again if the new provider
-  needs one. A key is only ever saved for the provider and base URL shown when
-  you typed it.
+- If another connection was put in use somewhere else (in another tab, for
+  example), your save is not made. The page then shows the settings as they
+  are saved now and says so; check them and make your change again.
 - If the page learns of such a change some other way, for example when you
-  save another part of the page, unsaved model picks, prices and extra
-  settings (or, under Embeddings, the model and price) are put back to what is
-  saved, and a note says so. Other changes you have not saved stay.
-- If a setting you changed is no longer on the page, for example the price of
-  a model that another tab took off every role, your change to it is dropped
-  and a note says so.
+  save another part of the page, unsaved model picks and extra settings (or,
+  under Embeddings, the model) are put back to what is saved, and a note says
+  so. Other changes you have not saved stay.
+- If a setting you changed is no longer on the page, for example a model that
+  another tab took off every role, your change to it is dropped and a note
+  says so.
 
 On a large window, the sidebar lists the parts of Security, Assistant and
 Usage under their menu item. Pick one to jump to it. Use the arrow next to the item
@@ -96,30 +93,21 @@ contacts a model on its own.
   below are dimmed while the Assistant is off.
 - **Identity**: give the Assistant a name and pick a style for how it writes back.
   The name shows wherever the Assistant appears.
-- **Endpoint**: pick a provider from the list and paste an API key from that
-  provider's website; the link under the picker takes you to the right page to
-  create one. The base URL fills in by itself for these. Leave the key blank to
-  keep the one already saved. Changing the provider clears the saved key, the
-  models picked for each role, the models chosen for your universes and
-  stories, the models picked for single chats (also in the trash), any prices you typed, the models you marked as able to read
-  images, and any extra request settings (including
-  those in a role's Tune window), and asks first when there is something to
-  clear. Save or discard your other changes on Endpoint and Models per role
-  first; the page asks you to. The rest of the section, and Models per role,
-  wait until the change is done. Then paste the new provider's key, press
-  Save, select Discover models, and pick again. For a custom endpoint, the new
-  base URL is used once you leave the box (or press Enter). If the page asks
-  you to save or discard other changes first, the box goes back to the saved
-  address and the message shows the one you typed, so you can copy it and
-  enter it again once you have saved or discarded. Any change of address clears
-  its key, even only a new port or a switch between http and https; the prices
-  you typed and the "Can read images" ticks are cleared only when the server's
-  name changes. Either change
-  asks first when there is something to clear. If you switch from a custom
-  endpoint to a provider and back without leaving the page, the custom base
-  URL you had is filled in again.
+- **Connection**: the model service the Assistant sends to, one of your
+  Assistant connections (see [Connections](/docs/connections)). With none yet,
+  add one right here: pick a provider, keep or change the name, and paste an
+  API key from that provider's website. The base URL fills in by itself for
+  these. Add more with Add a connection here or under Connections, and
+  change a connection's key, base URL, prices and models under Connections.
+  Switching to another connection clears nothing: the models picked for each
+  role and their Tune settings, Tools offered, Extra request settings, Keep
+  repeated text ready for, web search, and the models chosen
+  for your universes, stories and single chats are kept for each connection,
+  and come back when you switch back. The lookups, spend cap and Warn above
+  belong to the Assistant and stay whichever connection it uses.
   Select Test connection to send a short message and see the model reply; it
-  saves your changes first, and tests with the Rubber duck model.
+  saves your changes first, and tests with the Rubber duck model. Where to
+  get a key:
   - **Claude (Anthropic)**: create a key in the Anthropic console. A Claude.ai
     subscription (Pro or Max) is not an API key; API use is billed separately
     through the console, where you add credit first.
@@ -135,7 +123,8 @@ contacts a model on its own.
   - **Custom endpoint**: enter the base URL of any OpenAI-compatible endpoint
     yourself, such as a local Ollama server (for example
     `http://localhost:11434/v1`). Local endpoints usually need no key, and your
-    text never leaves your machine.
+    text never leaves your machine. If the site admin limits which servers
+    Codex may reach, a server on your own network may need their approval.
 - **Tools offered**: while it works, the Assistant can read scenes from your
   stories and hand back suggested edits and comments. Leave this on All tools for
   a large hosted model. Pick Fewer tools if your model is small or runs on your
@@ -177,8 +166,10 @@ contacts a model on its own.
   shows what it will send and, where a price is known, what that costs. Above this
   figure it asks you to confirm again. Leave the box empty for the default of
   2.00.
-- **Models per role**: pick which model handles each kind of help. Select Discover
-  models to fill the lists from your endpoint, then choose one per role. The roles
+- **Models per role**: pick which model handles each kind of help. The lists
+  hold the models of the connection in use: select Discover models on the
+  connection under Connections to fill them from your endpoint, then choose
+  one per role here. The roles
   are Rubber duck (the side panel), Co-author (passages you can insert),
   Continuation (inline suggestions), Reviewer (suggested edits on a draft), and
   Background work (scene and chapter summaries, suggested entity details, the
@@ -197,49 +188,31 @@ contacts a model on its own.
   as extra settings that are not a JSON object, Done points at that box.
   Cancel, Escape, or a click outside asks before it discards your changes in
   the window.
-- **Prices**: each model a role runs on gets two price boxes under
-  the role list, next to its context window: dollars per million tokens sent
-  (in) and received (out). Most providers, Claude and ChatGPT among them, do
-  not report prices to Codex, so look them up on your provider's pricing page
-  and type both in. Cost estimates, the review estimate, and the spend cap all
-  need them. What you type is kept when you discover models again and is used
-  instead of a price the endpoint reports. Leave both boxes empty to go back
-  to what the endpoint reports. Check the boxes again when your provider
-  changes its prices. If you fill only one of a model's two boxes, the rest of
-  the form still saves and a message asks you to finish that price or empty
-  both boxes. That price stays as you typed it, not saved yet. Press Save
-  under Models per role to save prices, context windows and model picks. If
-  you switch provider, or move a custom endpoint to another server, the prices
-  you typed are cleared, so enter them again.
-- **Can read images**: tick this beside a model that accepts pictures (most
-  recent Claude, GPT and Gemini models do; many models you run yourself do
-  not). The Assistant is then shown the images in your entries' galleries when
-  it looks at one. With the box clear, it reads each image's caption and
-  description instead. Some servers that run models themselves (Mistral
-  models, for example) turn down a picture in the middle of a conversation; if
-  that happens, the Assistant goes on with the caption and description. The
-  list holds every model you use, also one picked only for a universe, a
-  story or a single chat. If you
-  switch provider, or move a custom endpoint to another server, these ticks
-  are cleared, so tick them again for the new models.
+- **Prices**, **Context window** and **Can read images**: set for each model
+  on the connection, under Connections (see
+  [Connections](/docs/connections)). Most providers, Claude and
+  ChatGPT among them, do not report prices to Codex, so look them up on your
+  provider's pricing page and type them in: cost estimates, the review
+  estimate and the spend cap all need them. A connection keeps its own, so
+  switching connections never clears them. If you move a custom connection to
+  another server, what that server reported is cleared; what you typed is
+  kept.
+  A model's context window is how much text it takes in one request, counted
+  in tokens. If you run the model yourself, enter the size you started the
+  server with (llama.cpp calls this the context size), not the largest the
+  model could handle. The window also sets how much the Assistant reads on
+  each request: a bigger window lets Rubber duck keep more of your
+  conversation, and lets Rubber duck and Co-author carry more of your world
+  (characters, lore, notes) into each answer, up to a fixed limit that keeps
+  the cost of a long conversation down. Without a number, they use a fixed
+  default. With "Can read images" ticked for a model, the Assistant is shown
+  the images in your entries' galleries; otherwise it reads each image's
+  caption and description.
 - **Keep repeated text ready for** (Claude only): Claude charges much less for
   text it was sent a short while ago, such as your story notes going out again
   with each message. Normally it remembers that text for 5 minutes. Choose 1
   hour if you often pause longer than that between messages. With 1 hour, new
   text costs about twice the normal price the first time it is sent.
-- **Context window**: how much text a model can take in one request, counted in
-  tokens. Each model a role runs on gets a box under the role list.
-  Discover models fills the number in when your endpoint reports one, and the
-  number shows next to the model in the lists. Type your own number to override
-  it; what you type is kept the next time you discover models. Empty the box to
-  go back to the reported value. If you run the model yourself, enter the size
-  you started the server with (llama.cpp calls this the context size), not the
-  largest the model could handle: that setting is what actually applies.
-  The window also sets how much the Assistant reads on each request: a bigger
-  window lets Rubber duck keep more of your conversation, and lets Rubber duck
-  and Co-author carry more of your world (characters, lore, notes) into each
-  answer, up to a fixed limit that keeps the cost of a long conversation down.
-  Without a number, they use a fixed default.
 - **Thinking**: in a role's Tune window, a Thinking list with three settings. On asks the
   model to reason before it answers: noticeably better reviews and feedback, at
   the cost of more tokens and a slower reply. Off tells the endpoint to skip that
@@ -281,13 +254,14 @@ contacts a model on its own.
   the searches. See [writing in an established setting](/docs/established-settings)
   for what this helps with and what it does not.
 - **Extra request settings**: some endpoints take settings Codex has no box for,
-  and each server spells them its own way. The box under Endpoint holds JSON that
+  and each server spells them its own way. The box under Connection holds JSON that
   is sent with every request, for example `{"top_p": 0.9}`. Each role's Tune
   window has a box of its own too, laid over the endpoint one, for when a single
   role needs something different, such as a switch that turns reasoning off for
   the Reviewer. Check
   your server's documentation for what it accepts, and leave both empty if you are
-  not sure: nothing here is needed for a normal setup. Test connection sends what
+  not sure: nothing here is needed for a normal setup. These settings are
+  kept for each connection. Test connection sends what
   a Rubber duck request would send, so it checks the endpoint settings and that
   role's own together. Codex sets the model,
   messages, tools, reply length, and streaming itself, so those cannot be
@@ -364,37 +338,49 @@ account's. Work that covers a whole universe, such as a universe chat, `/enrich`
 or a character arc, uses the universe's models. To go back, set the row to
 "Default" again.
 
-The other settings for a kind of work (reply length, temperature, thinking),
-prices and context windows stay the ones on this page. A model you choose for a
-universe or story gets its own "Context window" and "Prices" boxes above, so you
-can fill them in when your endpoint does not report them. If you switch provider,
-the choices on your universes and stories, and the models picked for single
-chats, are cleared along with your account's, since they name the old provider's
-models.
+The other settings for a kind of work (reply length, temperature, thinking)
+stay the ones on this page, and a model's price and context window are the
+ones set on the connection, under Connections. The choices on a universe or
+story are kept for each Assistant connection: after a switch, a universe or
+story uses your account's models until you choose for the new connection, and
+switching back brings the earlier choices back. A model picked for a single
+chat works the same way.
 
 ### Embeddings
 
 An embeddings model turns a passage of your writing into a list of numbers that
 stands for what it means, so passages about the same thing end up close together
 even when they use different words. It is a separate model from the one that
-writes replies, with its own provider and key, so you can use it with any
-Assistant provider, Claude included. Embeddings are off until you turn them on.
-They stay off while the Assistant's kill switch is on, and a story you turned
-the Assistant off for is never sent.
+writes replies, on an Embeddings connection of its own (see
+[Connections](/docs/connections)), so you can use it with any Assistant
+provider, Claude included. Embeddings are off until you turn them on. They stay
+off while the Assistant is off, and a story you turned the Assistant off for is
+never sent.
 
-1. Under Embeddings on the Assistant page, pick a provider. For OpenAI or Voyage
-   AI, paste an API key from that provider; the link under the picker takes you
-   to the right page. For a model on your own machine, pick Custom endpoint and
-   enter the server's base URL. The new base URL is used once you leave the box.
-   The rest of the form waits while the provider or base URL changes. Save or
-   discard your other changes under Embeddings first.
-2. Type the model's name exactly as your provider lists it.
-3. Enter its price in dollars per million tokens, from your provider's pricing
-   page, or 0 for a model on your own machine. The spend cap needs a price to
-   count these requests.
+1. Under Connections, add an Embeddings connection: pick OpenAI or Voyage AI
+   and paste an API key from that provider, or pick Custom endpoint for a
+   model on your own machine and enter the server's base URL. Enter the
+   model's price there too, in dollars per million tokens, from your
+   provider's pricing page, or 0 for a model on your own machine. The spend
+   cap needs a price to count these requests.
+2. Under Embeddings on the Assistant page, pick that connection.
+3. Type the model's name exactly as your provider lists it.
 4. Select Test embeddings. It saves what you typed, sends one short sentence,
    and tells you how many numbers each passage becomes.
 5. Turn on "Use embeddings" and press Save.
+
+The model is kept for each connection, so switching to another connection and
+back brings it back.
+
+Any change of what embeddings run on asks one question first: picking another
+Embeddings connection (or none), adding one that is put in use, changing the
+base URL of the one in use or deleting it, and saving another model. Indexing
+that is running stops, and if embeddings then run on another model or server,
+search by meaning needs a new index. Once the change is made, a note says
+whether your search index is still current or out of date (see Search index
+below). A search index stays with the model and server it was made with, not
+with the connection: two connections to the same server share one, and
+switching back to the one it was made with makes it current again.
 
 "Index universes automatically", under "Use embeddings", lets Codex index your
 universes without you selecting Index for each one (see Search index below).
@@ -414,20 +400,11 @@ Models that work well, as a place to start:
 
 Providers rename and replace their models, so check their own lists for a newer
 one of the same kind. Each request shows under Embeddings on the Usage page
-(see Usage, below). A saved key is only ever sent to the provider or server you
-saved it for. If you change the provider, or move a custom endpoint to another
-address, the key is not used there: enter that server's key if it needs one. Go
-back and the saved key works again, unless you entered a new one meanwhile. The
-same server under another address, such as `127.0.0.1` in place of `localhost`,
-counts as another server. A new provider also clears the model name, and Codex
-asks first. If a key you just typed is still in its box when you change the
-provider or base URL, the question says the key is for the settings shown, not
-for the new ones. Switching from Custom endpoint to a provider and back on the
-same page fills in the custom base URL you had. Changing the provider or the
-server clears the price you typed, and so does changing the model: enter the
-new model's price after changing the model. If you clear the base URL box,
-embeddings stop until you enter one again. Your key and your search index are
-kept. OpenAI and Voyage AI need a saved key before embeddings run.
+(see Usage, below). A saved key is only ever sent to the server you saved it
+for: moving a connection to another server clears its key, so enter that
+server's key if it needs one. The same server under another address, such as
+`127.0.0.1` in place of `localhost`, counts as another server. OpenAI and
+Voyage AI need a saved key before embeddings run.
 
 ### Search index
 
@@ -516,11 +493,11 @@ embeddings, then select Continue. If your server is only busy or unreachable for
 a while, the change is tried again a few minutes later. If you change your
 embeddings model or server, each universe reads "Indexed with another embeddings
 model or server" and is not searched until you select Index again, since
-passages made with the old one cannot be searched with the new one. Changing the
-model or the server also stops any indexing that is running, and the save
-message says so. Changing the price stops indexing you started with Index or
-Continue, as in step 2. Turning the Assistant off with the kill switch stops all
-indexing at once. Any change that leaves embeddings without something they
+passages made with the old one cannot be searched with the new one. Any
+change of the Embeddings connection in use, its base URL or the model also
+stops any indexing that is running, and the note after it says so. Changing
+the price stops indexing you started with Index or
+Continue, as in step 2. Turning the Assistant off stops all indexing at once. Any change that leaves embeddings without something they
 need, such as turning them off or clearing the base URL, the model name, or a
 key the provider needs, also stops indexing, and the save message says so.
 Nothing is deleted when you change: go back to the old model and server and the

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { withDb } from './database';
 import { gotoReady } from './navigate';
+import { seedStory, seedUniverse } from './library';
 
 // Runs as an account of its own: connecting a voice service on the shared
 // account would change what the listening and palette specs see.
@@ -87,6 +88,68 @@ test('account voice: pick a connection, save its voice, and switch back to find 
 	// The device voice needs no connection.
 	await connection.selectOption({ label: 'The device voice' });
 	await expect(voice.getByLabel('Default voice')).toHaveCount(0);
+});
+
+// #2417: the player reads with the voice picked for the connection in use,
+// and a switch on the Voice page changes it without anything else.
+test('account voice: listening after a switch uses the voice of the new connection', async ({
+	page
+}) => {
+	const EMAIL = 'voice-e2e@example.com';
+	await withDb(async (pool) => {
+		await pool.query(
+			`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		await pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'narration', u.id, v.name, 'openai-compatible', v.endpoint
+			 from users u, (values ('Speech one', 'http://speech-one.test:8880/v1'),
+			   ('Speech two', 'http://speech-two.test:8880/v1')) as v(name, endpoint)
+			 where u.email = $1`,
+			[EMAIL]
+		);
+	});
+	const universe = await seedUniverse(`Switch ${Date.now()}`, EMAIL);
+	const { slug, sceneId } = await seedStory(universe.id, 'Switched', { scene: true });
+	const scenePath = `/stories/${slug}?scene=${sceneId}`;
+
+	await gotoReady(page, '/account/voice');
+	const voice = page.locator('#voice-service');
+	const connection = voice.getByLabel('Connection', { exact: true });
+	const pick = async (name: string, shows: string) => {
+		const used = page.waitForResponse((response) => response.url().includes('useConnection'));
+		await connection.selectOption({ label: name });
+		await used;
+		await expect(connection.locator('option:checked')).toHaveText(name);
+		await expect(voice.getByLabel('Default voice')).toHaveValue(shows);
+	};
+	for (const [name, voiceName] of [
+		['Speech one', 'voice_one'],
+		['Speech two', 'voice_two']
+	]) {
+		await pick(name, '');
+		await voice.getByLabel('Default voice').fill(voiceName);
+		// The picker's own "Saved." may still show, so wait for this save's answer.
+		const saved = page.waitForResponse((response) => response.url().includes('saveVoice'));
+		await voice.getByRole('button', { name: 'Save' }).click();
+		expect((await saved).ok()).toBe(true);
+		await expect(voice.getByRole('button', { name: /^(Save|Saving\.\.\.)$/ })).toHaveText('Save');
+	}
+
+	const serviceVoice = async () => {
+		await gotoReady(page, scenePath);
+		await page.getByRole('button', { name: 'Listen', exact: true }).click();
+		return page
+			.getByRole('region', { name: 'Listen to this scene' })
+			.getByLabel('Voice')
+			.locator('option[value="service"]');
+	};
+	await expect(await serviceVoice()).toHaveText('voice_two');
+
+	await gotoReady(page, '/account/voice');
+	await pick('Speech one', 'voice_one');
+	await expect(await serviceVoice()).toHaveText('voice_one');
 });
 
 // #2248: Voice sits under Workspace in the sidebar, and what the voice service
