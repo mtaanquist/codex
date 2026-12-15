@@ -48,7 +48,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
-const { deleteChat, listChat, listChats, resolveChat } =
+const { CHAT_PROFILE_CHANGED, deleteChat, listChat, listChats, resolveChat } =
 	await import('../../src/lib/server/llm/chat-history');
 const {
 	assistantSseResponse,
@@ -1012,6 +1012,50 @@ describe('chats over the endpoints', () => {
 		expect(response.headers.get('x-chat-stored')).toBe('0');
 		expect((await response.json()).message).toMatch(/before your message was stored/);
 		expect(await listChat(db, userId, chatId)).toEqual([]);
+	});
+
+	it('refuses a model pick made under an Assistant profile no longer in use (#2583)', async () => {
+		const {
+			rows: [{ profile }]
+		} = await pool.query<{ profile: string }>(
+			'select assistant_profile_id as profile from users where id = $1',
+			[userId]
+		);
+		const patch = (body: unknown) =>
+			chatsRoute.PATCH({
+				params: { id: chatId },
+				request: new Request('http://localhost', {
+					method: 'PATCH',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(body)
+				}),
+				locals: { user: { id: userId } }
+			} as unknown as Parameters<typeof chatsRoute.PATCH>[0]);
+		expect((await patch({ settings: { model: 'x' }, profileId: profile })).status).toBe(200);
+
+		// The panel's model list came from another profile (switched in another tab).
+		const stale = '33333333-3333-4333-8333-333333333333';
+		const refused = await patch({ settings: { model: 'y' }, profileId: stale });
+		expect(refused.status).toBe(409);
+		const body = await refused.json();
+		expect(body).toMatchObject({ message: CHAT_PROFILE_CHANGED, profileId: profile });
+		expect(body.model.model).toBe('chat-model');
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ model: 'x' });
+		expect((await patch({ settings: { model: 'y' }, profileId: null })).status).toBe(409);
+
+		// A new chat's first send with such a pick stores nothing and leaves no chat.
+		const before = (await listChats(db, userId, { storyId })).length;
+		const sent = await chatPost({
+			storyId,
+			newChatId: '44444444-4444-4444-8444-444444444444',
+			messages: [{ role: 'user', content: 'Hi.' }],
+			settings: { model: 'y' },
+			profileId: stale
+		});
+		expect(sent.status).toBe(409);
+		expect(sent.headers.get('x-chat-stored')).toBe('0');
+		expect((await sent.json()).profileId).toBe(profile);
+		expect(await listChats(db, userId, { storyId })).toHaveLength(before);
 	});
 
 	it("refuses to save the model on another writer's chat", async () => {

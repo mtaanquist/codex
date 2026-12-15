@@ -31,6 +31,7 @@
 		summarised: boolean;
 		settings: ChatModelSettings;
 		model: ChatModelInfo;
+		profileId: string | null;
 	};
 </script>
 
@@ -310,7 +311,11 @@
 	// svelte-ignore state_referenced_locally
 	let chatSettings = $state<ChatModelSettings>(chat?.settings ?? {});
 	// svelte-ignore state_referenced_locally
-	const modelInfo: ChatModelInfo = chat?.model ?? { model: '', effort: null, claude: false };
+	let modelInfo = $state<ChatModelInfo>(chat?.model ?? { model: '', effort: null, claude: false });
+	// The Assistant profile the model chip's list is for, sent with a pick so
+	// the server can refuse it once another profile is in use (409).
+	// svelte-ignore state_referenced_locally
+	let profileId = $state<string | null>(chat?.profileId ?? null);
 	const chipModel = $derived(chatSettings.model ?? modelInfo.model);
 	const chipEffort = $derived(chatEffort(chatSettings, modelInfo));
 	let input = $state('');
@@ -411,10 +416,21 @@
 		}
 	}
 
-	// The message of a refused request, or '' when its body is not JSON.
+	// The message of a refused request, or '' when its body is not JSON. A
+	// model pick refused because the Assistant profile changed comes with the
+	// profile now in use: the chip takes it, and the pick goes.
 	async function errorMessage(response: Response): Promise<string> {
 		try {
-			const body = (await response.json()) as { message?: unknown };
+			const body = (await response.json()) as {
+				message?: unknown;
+				profileId?: string | null;
+				model?: ChatModelInfo;
+			};
+			if (response.status === 409 && body.model && body.profileId !== undefined) {
+				profileId = body.profileId;
+				modelInfo = body.model;
+				chatSettings = chatSettings.effort ? { effort: chatSettings.effort } : {};
+			}
 			return typeof body.message === 'string' ? body.message : '';
 		} catch {
 			return '';
@@ -653,7 +669,7 @@
 					})),
 				// A stored chat keeps its choice through the chip's own save, so a
 				// stale tab cannot overwrite it; a new chat sends it to be stored.
-				...(chatId ? {} : { settings: $state.snapshot(chatSettings) })
+				...(chatId ? {} : { settings: $state.snapshot(chatSettings), profileId })
 			},
 			chatTitle(question),
 			true
@@ -1250,14 +1266,14 @@
 			storedSettings = previous;
 			storedFor = savingFor;
 		}
-		const failed = () => {
+		const failed = (reason?: string) => {
 			if (settingsSaving !== saving) return;
-			if (chatId === savingFor)
+			if (chatId === savingFor && !reason)
 				chatSettings = (storedFor === savingFor && storedSettings) || previous;
 			flashActivity(
 				'failed',
 				'Could not save the model',
-				'The chat keeps its earlier model. Try again in a moment.'
+				reason || 'The chat keeps its earlier model. Try again in a moment.'
 			);
 		};
 		const saving: Promise<void> = (settingsSaving ?? Promise.resolve())
@@ -1265,11 +1281,12 @@
 				fetch(`/api/assistant/chats/${savingFor}`, {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify(only ? { effort: next.effort } : { settings: next })
+					body: JSON.stringify(only ? { effort: next.effort } : { settings: next, profileId })
 				})
 			)
-			.then((response) => {
-				if (!response.ok) failed();
+			.then(async (response) => {
+				// 409: the Assistant profile changed; errorMessage already reset the chip.
+				if (!response.ok) failed(response.status === 409 ? await errorMessage(response) : '');
 				else if (storedFor === savingFor) storedSettings = next;
 			})
 			.catch(failed)
