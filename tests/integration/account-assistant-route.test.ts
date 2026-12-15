@@ -454,6 +454,15 @@ describe('saveAssistantEndpoint lookups per review area', () => {
 // #2415: a form names the connection it was shown for; switching is a
 // pointer change, and a save made for the one before is refused.
 describe('saves for another connection', () => {
+	it('saves only the Assistant fields edited, as Saved, once the connection changed elsewhere (#2602)', async () => {
+		const other = await addProfile('Claude', 'anthropic', 'https://api.anthropic.com');
+		await pool.query('update users set assistant_profile_id = $2 where id = $1', [userId, other]);
+		// Shown for the connection before; only the cap was edited.
+		const result = await saveEndpoint({ spendCapUsd: '7' });
+		expect(result).toEqual({ scope: 'assistant-endpoint', saved: true });
+		expect((await stored()).spendCapUsd).toBe(7);
+	});
+
 	it('refuses picks and settings shown for the connection the account has since left', async () => {
 		await storeConfig({ models: { chat: 'local-model' }, extraParams: { min_p: 0.1 } });
 		const other = await addProfile('Claude', 'anthropic', 'https://api.anthropic.com');
