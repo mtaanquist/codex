@@ -17,13 +17,16 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { seedUser } from './seed';
+import { seedEmbeddings, seedUser } from './seed';
 import { saveAccountLlmConfig } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'embeddings-index-test-secret';
 
 const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
+const { saveEmbeddingsConfig, embeddingsSettings, embeddingsMove } =
+	await import('../../src/lib/server/llm/embeddings/config');
+const { setUseProfile, updateProfile, useProfile } =
+	await import('../../src/lib/server/connection-profiles');
 const { EMBED_BATCH_SIZE } = await import('../../src/lib/server/llm/embeddings/embed');
 const { encryptSecret } = await import('../../src/lib/server/crypto');
 const {
@@ -97,15 +100,21 @@ async function makeUser(email: string) {
 		apiKey: 'sk-ant',
 		models: {}
 	});
-	await saveEmbeddingsConfig(db, user.id, {
-		enabled: true,
-		provider: 'custom',
+	await seedEmbeddings(db, user.id, {
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
-		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
 	return user.id;
+}
+
+// The price of the model in use, on the profile in use.
+async function priceIs(pricePerToken: number | null) {
+	const { id } = (await useProfile(db, userId, 'embeddings'))!;
+	await updateProfile(db, userId, id, {
+		patch: () => ({
+			models: { 'fake-embed': pricePerToken === null ? {} : { pricePerToken } }
+		})
+	});
 }
 
 async function makeStory(ownerId: string, inUniverse: string, title = 'Tides') {
@@ -144,7 +153,7 @@ async function storeUnreadableKey(id: string) {
 	const sealed = encryptSecret('sk-embed');
 	process.env.APP_SECRET = secret;
 	await pool.query(
-		`update users set llm_config = jsonb_set(llm_config, '{embeddings,apiKeyEnc}', to_jsonb($1::text)) where id = $2`,
+		`update connection_profiles set api_key_enc = $1 where user_id = $2 and type = 'embeddings'`,
 		[sealed, id]
 	);
 }
@@ -235,12 +244,7 @@ describe('indexing a universe', () => {
 		const id = await makeScene(storyId, 'The sea.');
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed-2'
-		});
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed-2' });
 		inputs = [];
 		expect(await run()).toMatchObject({ scenes: 1, embedded: 1, reused: 0 });
 		expect(inputs).toEqual([['The sea.']]);
@@ -256,12 +260,7 @@ describe('indexing a universe', () => {
 			async embed(request) {
 				calls += 1;
 				if (calls === 1) {
-					await saveEmbeddingsConfig(db, userId, {
-						enabled: true,
-						endpoint: 'http://embeddings.test/v1',
-						apiKey: '',
-						model: 'fake-embed-2'
-					});
+					await saveEmbeddingsConfig(db, userId, { model: 'fake-embed-2' });
 				}
 				return provider.embed(request, { endpoint: '', apiKey: '' }, undefined as never);
 			}
@@ -288,12 +287,7 @@ describe('indexing a universe', () => {
 			async embed(request) {
 				calls += 1;
 				if (calls === 1) {
-					await saveEmbeddingsConfig(db, userId, {
-						enabled: true,
-						endpoint: 'http://elsewhere.test/v1',
-						apiKey: '',
-						model: 'fake-embed'
-					});
+					await seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' });
 				}
 				return provider.embed(request, { endpoint: '', apiKey: '' }, undefined as never);
 			}
@@ -314,13 +308,7 @@ describe('indexing a universe', () => {
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
-		const save = (endpoint: string) =>
-			saveEmbeddingsConfig(db, userId, {
-				enabled: true,
-				endpoint,
-				apiKey: '',
-				model: 'fake-embed'
-			});
+		const save = (endpoint: string) => seedEmbeddings(db, userId, { endpoint });
 		const sea = {
 			model: 'fake-embed',
 			server: 'custom http://embeddings.test',
@@ -371,76 +359,62 @@ describe('indexing a universe', () => {
 		expect(await nearestChunks(db, userId, { universeId }, sea)).toEqual([]);
 	});
 
-	it('keeps the index when the base URL is emptied (#1917)', async () => {
+	it('keeps the index when the base URL is emptied, current again once it is back (#1917)', async () => {
 		const scene = await makeScene(storyId, 'The sea.');
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
-		const emptied = await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: '',
-			apiKey: '',
-			model: 'fake-embed'
-		});
-		expect(emptied.ok).toBe(true);
-		expect(emptied).not.toHaveProperty('moved');
-		expect(emptied).not.toHaveProperty('indexStale');
+		const { id } = (await useProfile(db, userId, 'embeddings'))!;
+		expect((await updateProfile(db, userId, id, { endpoint: '' })).ok).toBe(true);
 		expect(await chunksOf(scene)).toHaveLength(1);
-		// While the box is empty the index reads as made with the last server set.
+		expect((await embeddingsSettings(db, userId)).ready).toBe(false);
+		await updateProfile(db, userId, id, { endpoint: 'http://embeddings.test/v1' });
 		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
 			state: 'current',
 			indexed: 1
 		});
-		const save = (endpoint: string) =>
-			saveEmbeddingsConfig(db, userId, {
-				enabled: true,
-				endpoint,
-				apiKey: '',
-				model: 'fake-embed'
-			});
-		// Back to the same server: nothing moved (#1930).
-		expect(await save('http://embeddings.test/v1')).toEqual({ ok: true });
-		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
-		// Emptied, then another server: a move that leaves the index stale.
-		await save('');
-		expect(await save('http://elsewhere.test/v1')).toMatchObject({
-			ok: true,
-			moved: true,
-			indexStale: true
-		});
-		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('model-changed');
 	});
 
-	it('says when a save leaves a finished index on the old model or server, and only then', async () => {
+	it('says when a change leaves a finished index on another model or server, and only then', async () => {
 		await makeScene(storyId, 'The sea.');
-		const stale = async (fields: { endpoint?: string; model?: string }) => {
-			const result = await saveEmbeddingsConfig(db, userId, {
-				enabled: true,
-				endpoint: 'http://embeddings.test/v1',
-				apiKey: '',
-				model: 'fake-embed',
-				...fields
-			});
-			expect(result.ok).toBe(true);
-			return 'indexStale' in result && result.indexStale === true;
+		const first = (await useProfile(db, userId, 'embeddings'))!.id;
+		const stale = async (change: () => Promise<unknown>) => {
+			const before = await embeddingsSettings(db, userId);
+			await change();
+			const move = await embeddingsMove(db, userId, before, await embeddingsSettings(db, userId));
+			return move.indexStale === true;
 		};
+		const model = (name: string) => () => saveEmbeddingsConfig(db, userId, { model: name });
+		const back = () => setUseProfile(db, userId, 'embeddings', first);
 		// Nothing indexed yet.
-		expect(await stale({ endpoint: 'http://elsewhere.test/v1' })).toBe(false);
-		await stale({});
+		expect(
+			await stale(() => seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' }))
+		).toBe(false);
+		await back();
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
 		// Not finished yet.
-		expect(await stale({ model: 'other-embed' })).toBe(false);
-		await stale({});
+		expect(await stale(model('other-embed'))).toBe(false);
+		await model('fake-embed')();
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
-		// The same server under a new path.
-		expect(await stale({ endpoint: 'http://embeddings.test/v2' })).toBe(false);
-		// The same machine under another name is another server.
-		expect(await stale({ endpoint: 'http://127.0.0.1:9/v1' })).toBe(true);
-		// Moving on again from a server the index was not made on.
-		expect(await stale({ endpoint: 'http://elsewhere.test/v1' })).toBe(false);
-		await stale({});
-		expect(await stale({ model: 'other-embed' })).toBe(true);
+		// Another profile on the same server shares the index.
+		expect(
+			await stale(() => seedEmbeddings(db, userId, { endpoint: 'http://embeddings.test/v2' }))
+		).toBe(false);
+		// Another server.
+		expect(
+			await stale(() => seedEmbeddings(db, userId, { endpoint: 'http://other.test/v1' }))
+		).toBe(true);
+		// Switching back makes it current again.
+		expect(await stale(back)).toBe(false);
+		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
+		expect(await stale(model('other-embed'))).toBe(true);
+		// From settings with no model at all, too.
+		await back();
+		await model('')();
+		expect(
+			await stale(() => seedEmbeddings(db, userId, { endpoint: 'http://other.test/v1' }))
+		).toBe(true);
 	});
 
 	it('sends nothing to a server the writer moved to while a full index ran (#1918)', async () => {
@@ -470,12 +444,7 @@ describe('indexing a universe', () => {
 						const result = await target.transaction(...args);
 						writes += 1;
 						if (writes === firstBatch) {
-							await saveEmbeddingsConfig(db, userId, {
-								enabled: true,
-								endpoint: 'http://elsewhere.test/v1',
-								apiKey: '',
-								model: 'fake-embed'
-							});
+							await seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' });
 						}
 						return result;
 					};
@@ -506,13 +475,7 @@ describe('indexing a universe', () => {
 				requests += 1;
 				if (requests === 1) {
 					sent = request.input.length;
-					await saveEmbeddingsConfig(db, userId, {
-						enabled: true,
-						endpoint: 'http://embeddings.test/v1',
-						apiKey: '',
-						model: 'fake-embed',
-						pricePerToken: 0.00001
-					});
+					await priceIs(0.00001);
 				}
 				return provider.embed(request, connection, undefined as never);
 			}
@@ -551,13 +514,7 @@ describe('indexing a universe', () => {
 				requests += 1;
 				if (requests === 1) {
 					expect(request.input).toHaveLength(EMBED_BATCH_SIZE);
-					await saveEmbeddingsConfig(db, userId, {
-						enabled: true,
-						endpoint: 'http://embeddings.test/v1',
-						apiKey: '',
-						model: 'fake-embed',
-						pricePerToken: 0.00001
-					});
+					await priceIs(0.00001);
 				}
 				return provider.embed(request, connection, undefined as never);
 			}
@@ -575,18 +532,21 @@ describe('indexing a universe', () => {
 		expect(await allChunks()).toHaveLength(0);
 	});
 
-	it('says when a provider switch cleared the model name (#1903)', async () => {
-		const result = await saveEmbeddingsConfig(db, userId, { provider: 'openai', endpoint: '' });
-		expect(result).toMatchObject({ ok: true, modelCleared: true });
-		// A name typed for the new provider in the same save is kept.
-		const typed = await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			provider: 'voyage',
-			endpoint: '',
-			apiKey: 'pa-new',
-			model: 'voyage-3.5'
+	it('remembers the model picked under each profile', async () => {
+		const first = (await useProfile(db, userId, 'embeddings'))!.id;
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed-2' });
+		await seedEmbeddings(db, userId, { provider: 'voyage', apiKey: 'pa-new', model: 'voyage-3.5' });
+		expect(await embeddingsSettings(db, userId)).toMatchObject({
+			model: 'voyage-3.5',
+			server: 'voyage',
+			ready: true
 		});
-		expect(typed).toEqual({ ok: true, moved: true });
+		await setUseProfile(db, userId, 'embeddings', first);
+		expect(await embeddingsSettings(db, userId)).toMatchObject({
+			model: 'fake-embed-2',
+			server: 'custom http://embeddings.test',
+			price: undefined
+		});
 	});
 
 	it('stores nothing from the old server when the move lands after the last check (#1908)', async () => {
@@ -601,12 +561,7 @@ describe('indexing a universe', () => {
 				if (prop === 'transaction' && !moved) {
 					return async (...args: Parameters<Database['transaction']>) => {
 						moved = true;
-						await saveEmbeddingsConfig(db, userId, {
-							enabled: true,
-							endpoint: 'http://elsewhere.test/v1',
-							apiKey: '',
-							model: 'fake-embed'
-						});
+						await seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' });
 						return target.transaction(...args);
 					};
 				}
@@ -625,12 +580,7 @@ describe('indexing a universe', () => {
 		await enableEmbeddingIndex(db, userId, universeId);
 		const result = await run();
 		expect(result.complete).toBe(true);
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://elsewhere.test/v1',
-			apiKey: '',
-			model: 'fake-embed'
-		});
+		await seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' });
 		expect(await completeEmbeddingIndex(db, userId, universeId, result.model, result.server)).toBe(
 			false
 		);
@@ -643,12 +593,7 @@ describe('indexing a universe', () => {
 		await enableEmbeddingIndex(db, userId, universeId);
 		await run();
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed-2'
-		});
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed-2' });
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('model-changed');
 		// Starting the index again: a run that stops early reads as one to
 		// continue, as its stop reason says.
@@ -998,12 +943,7 @@ describe('keeping the index current', () => {
 		expect(await storiesBehindIndex(db)).toEqual([]);
 
 		// Another model needs a full index the writer starts.
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed-2'
-		});
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed-2' });
 		expect(await storyIndexOwner(db, storyId)).toBeNull();
 		expect(await storiesBehindIndex(db)).toEqual([]);
 	});
@@ -1035,12 +975,7 @@ describe('keeping the index current', () => {
 		await completeEmbeddingIndex(db, userId, universeId, 'fake-embed');
 		expect((await embeddingIndexStatus(db, userId))[0].state).toBe('current');
 		expect((await estimateEmbeddingIndex(db, userId, { universeId })).scenes).toBe(0);
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed-2'
-		});
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed-2' });
 		expect((await embeddingIndexStatus(db, userId))[0]).toMatchObject({
 			state: 'model-changed',
 			indexed: 0
@@ -1278,12 +1213,7 @@ describe('the worker job', () => {
 			services: {
 				indexScenes: async (d, opts) => {
 					const result = await indexScenes(d, { ...opts, deps });
-					await saveEmbeddingsConfig(db, userId, {
-						enabled: true,
-						endpoint: 'http://elsewhere.test/v1',
-						apiKey: '',
-						model: 'fake-embed'
-					});
+					await seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' });
 					return result;
 				}
 			}
@@ -1305,12 +1235,7 @@ describe('the worker job', () => {
 			universeId,
 			expect: { model: 'fake-embed', server: 'custom http://embeddings.test' }
 		});
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://elsewhere.test/v1',
-			apiKey: '',
-			model: 'fake-embed'
-		});
+		await seedEmbeddings(db, userId, { endpoint: 'http://elsewhere.test/v1' });
 		await handlers.embeddingsIndex([queued]);
 		expect(inputs).toEqual([]);
 		expect(await allChunks()).toEqual([]);
@@ -1329,13 +1254,7 @@ describe('the worker job', () => {
 			expect: { model: 'fake-embed', server: 'custom http://embeddings.test', price: 0.000001 }
 		});
 		// The price is cleared: the run would go unmetered.
-		await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
-			model: 'fake-embed',
-			pricePerToken: null
-		});
+		await priceIs(null);
 		await handlers.embeddingsIndex([queued]);
 		expect(inputs).toEqual([]);
 		expect(completed).toEqual([
@@ -1365,13 +1284,7 @@ describe('the worker job', () => {
 		await handlers.embeddingsIndex([job({ userId, universeId })]);
 		expect(await storyIndexOwner(db, storyId)).toBe(userId);
 		await db.update(scenes).set({ bodyMd: 'The fire.' }).where(eq(scenes.id, id));
-		const save = (endpoint: string) =>
-			saveEmbeddingsConfig(db, userId, {
-				enabled: true,
-				endpoint,
-				apiKey: '',
-				model: 'fake-embed'
-			});
+		const save = (endpoint: string) => seedEmbeddings(db, userId, { endpoint });
 		const moving = createHandlers({
 			db,
 			boss: { async complete() {} } as unknown as WorkerDeps['boss'],

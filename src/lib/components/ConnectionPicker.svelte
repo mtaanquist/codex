@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
+	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
 	import FormStatus from './FormStatus.svelte';
@@ -20,7 +20,8 @@
 		providers,
 		secretsAvailable,
 		noneLabel,
-		useNew = true
+		useNew = true,
+		confirmPick
 	}: {
 		type: ProfileType;
 		// The select's label ("Connection").
@@ -37,27 +38,54 @@
 		// Whether a profile added here becomes the one in use. One added while
 		// none is in use always does.
 		useNew?: boolean;
+		// Asked before a pick is saved, or a connection added in use; false
+		// puts the select back or leaves the form as it is. first: none is in
+		// use yet.
+		confirmPick?: (first: boolean) => Promise<boolean>;
 	} = $props();
 
 	const uid = $props.id();
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
+	const confirmUse = $derived(confirmPick && (() => confirmPick(!current)));
+	let asking = false;
+	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
+		const form = event.currentTarget;
+		const select = event.target as HTMLSelectElement;
+		const picked = select.value;
+		if (confirmPick) {
+			// A change made while the question is open is not asked about.
+			if (asking) return;
+			asking = true;
+			const yes = await confirmPick(!current).finally(() => (asking = false));
+			select.value = yes ? picked : current;
+			if (!yes) return;
+		}
+		form.requestSubmit();
+	}
+	// A connection added in use answers like a pick: its notice shows here. A
+	// refused add shows in the add form only.
 	const status = $derived(
-		page.form?.scope === 'connection-use' && page.form.type === type ? page.form : null
+		page.form?.type === type &&
+			(page.form.scope === 'connection-use' ||
+				(page.form.scope === 'connection-create' && page.form.created))
+			? page.form
+			: null
 	);
+	const landed = $derived(!!status && (!!status.saved || !!status.created));
 </script>
 
 <div class="connection-picker">
 	{#if options.length === 0}
 		<p class="field-hint">Add a connection to a model service to use here.</p>
-		<ConnectionCreateForm {type} {providers} {secretsAvailable} use />
+		<ConnectionCreateForm {type} {providers} {secretsAvailable} use {confirmUse} />
 	{:else}
 		<form
 			method="POST"
 			action={ownAction('useConnection')}
 			use:enhance={autosaveSubmit}
-			onchange={autosubmitForm}
+			onchange={pick}
 		>
 			<input type="hidden" name="type" value={type} />
 			<div class="field">
@@ -72,8 +100,10 @@
 						{/each}
 					</select>
 					<FormStatus
-						error={status?.message ? String(status.message) : null}
-						success={status?.saved ? 'Saved.' : null}
+						error={status?.message && !landed ? String(status.message) : null}
+						success={landed && (status?.saved || status?.message)
+							? String(status?.message ?? 'Saved.')
+							: null}
 					/>
 				</div>
 			</div>
@@ -84,6 +114,7 @@
 				{providers}
 				{secretsAvailable}
 				use={useNew || !current}
+				{confirmUse}
 				taken={options.map((c) => c.name)}
 				oncreated={() => (adding = false)}
 				oncancel={() => (adding = false)}

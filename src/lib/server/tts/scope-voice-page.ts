@@ -1,14 +1,17 @@
 import type { Database } from '../auth.ts';
 import { speechPreset } from './presets.ts';
+import { listProfiles } from '../connection-profiles.ts';
 import {
 	layerVoice,
+	scopeKey,
+	scopePickKeys,
 	scopeVoices,
 	type LayeredVoice,
 	type ScopeVoice,
 	type VoiceScope,
 	voiceOnService
 } from './scope-voice.ts';
-import { voiceView } from './settings.ts';
+import { accountVoice, voiceView } from './settings.ts';
 
 // What the Voice section on a universe's or a story's settings page shows.
 export type ScopeVoiceSettings = {
@@ -19,9 +22,15 @@ export type ScopeVoiceSettings = {
 	// The account's voice service, for its voices; null with none picked.
 	// connected: set up enough to ask (a base URL, and a key if it needs one).
 	service: { label: string; connected: boolean } | null;
-	// The saved voice belongs to a service the account no longer uses, so it
-	// is passed over.
+	// The saved voice belongs to another server than the connection uses now,
+	// so it is passed over.
 	savedStale: boolean;
+	// The Narration connection in use ('' and null for the device voice): the
+	// picks are kept per connection, and a save names the one it was made for.
+	profileId: string;
+	connection: string | null;
+	// No voice is chosen here for this connection, but one is for another.
+	otherPicks: boolean;
 };
 
 function voiceLabel(voice: LayeredVoice['voice'], serviceLabel: string | null): string {
@@ -34,12 +43,16 @@ export async function scopeVoiceSettings(
 	userId: string,
 	scope: VoiceScope
 ): Promise<ScopeVoiceSettings> {
-	const [view, chosen] = await Promise.all([voiceView(db, userId), scopeVoices(db, userId, scope)]);
-	const account = {
-		provider: view.provider,
-		endpoint: view.endpoint,
-		voice: view.voice ? { kind: 'provider' as const, ...view.voice } : { kind: 'device' as const }
-	};
+	const view = await voiceView(db, userId);
+	const [chosen, keys, profiles] = await Promise.all([
+		scopeVoices(db, userId, scope, view.profileId),
+		scopePickKeys(db, scope),
+		listProfiles(db, userId, 'narration')
+	]);
+	// Picks kept for a profile since deleted do not count.
+	const others = new Set(['none', ...profiles.map((p) => p.id)]);
+	others.delete(scopeKey(view.profileId));
+	const account = accountVoice(view);
 	const forStory = 'storyId' in scope;
 	const above = layerVoice(account, forStory ? chosen.universe : null, null);
 	const saved = forStory ? chosen.story : chosen.universe;
@@ -48,6 +61,9 @@ export async function scopeVoiceSettings(
 		saved,
 		inherited: voiceLabel(above.voice, serviceLabel),
 		service: serviceLabel ? { label: serviceLabel, connected: view.connected } : null,
-		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account)
+		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account),
+		profileId: view.profileId ?? '',
+		connection: view.profileName,
+		otherPicks: !saved && keys.some((key) => others.has(key))
 	};
 }

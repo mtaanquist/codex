@@ -11,6 +11,7 @@ import { suggestedModel } from './llm/providers/model-guide.ts';
 import type { ProviderId } from './llm/providers/presets.ts';
 import type { ModelInfo } from './llm/providers/types.ts';
 import { testEmbeddingsConnection, type EmbedDeps } from './llm/embeddings/embed.ts';
+import { saveEmbeddingsDimensions } from './llm/embeddings/config.ts';
 import { checkSpeechConnection } from './tts/settings.ts';
 import type { SpeechProviderId } from './tts/index.ts';
 import type { HttpRequest } from './tts/types.ts';
@@ -65,17 +66,12 @@ export async function testProfile(
 		const chosen = model.trim();
 		const result = await testEmbeddingsConnection(db, conn, chosen, deps.embeddings);
 		if (!result.ok) return result;
-		await updateProfile(db, userId, id, {
-			patch: (stored) =>
-				stored.endpoint === profile.endpoint
-					? {
-							models: {
-								...stored.models,
-								[chosen]: { ...stored.models[chosen], dimensions: result.dimensions }
-							}
-						}
-					: {}
-		});
+		await saveEmbeddingsDimensions(
+			db,
+			userId,
+			{ profileId: id, endpoint: profile.endpoint, model: chosen },
+			result.dimensions
+		);
 		return {
 			ok: true,
 			message: `${chosen} works. Each of its vectors holds ${result.dimensions} numbers.`

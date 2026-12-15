@@ -4,7 +4,14 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { refusedEdits, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import {
+	refusedEdits,
+	reviewSuggestions,
+	scenes,
+	stories,
+	universes,
+	users
+} from '../../src/lib/server/db/schema';
 import {
 	recordRevision,
 	restoreRevision,
@@ -196,6 +203,11 @@ describe('a story in the trash', () => {
 			reason: 'That suggestion does not exist.'
 		});
 		expect(await sceneBody()).toBe(body);
+		const [still] = await db
+			.select({ status: reviewSuggestions.status })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.id, pending));
+		expect(still.status).toBe('pending');
 	});
 
 	it('is named when its universe is in the trash and a suggestion is decided', async () => {

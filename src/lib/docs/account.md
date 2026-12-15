@@ -548,18 +548,17 @@ It does not depend on the Assistant: it works the same with the Assistant on or
 off.
 
 Your device's own voice needs no setup and costs nothing. To use voices from a
-voice service instead, such as ones you made yourself on ElevenLabs, connect the
-service with your own API key. The text you listen to is then sent to that
-service, and the service charges you for it. You can also use a voice server
-you run yourself (see below).
+voice service instead, such as ones you made yourself on ElevenLabs, pick a
+Narration connection: it holds the service, its base URL, your own API key and
+the price of each model (see [Connections](/docs/connections)). The text you
+listen to is then sent to that service, and the service charges you for it.
+You can also use a voice server you run yourself (see below).
 
-- **Voice service**: pick the service, or "None" to use only your device's
-  voice. Switching to another service, or to None, clears the saved key, the
-  default voice, the model and format, and the price, so you are asked first.
-  The spend cap stays.
-- **API key**: get one from the service (the link under the box goes to the
-  right page) and paste it in. It is kept encrypted and is never shown again;
-  the box says when a key is saved. Leave it blank to keep the saved key.
+- **Connection**: the Narration connection that reads, or "The device voice".
+  With none yet, add one right here. Switching clears nothing: the default
+  voice, model and format are kept for each connection, so switching back
+  brings them back. The spend cap belongs to Voice and stays whichever
+  connection reads.
 - **Test connection**: saves your changes, then asks the service for your
   voices. If it works, it says how many it found and lists them under Default
   voice. If not, it says what went wrong, for example that the key was not
@@ -571,24 +570,28 @@ you run yourself (see below).
   [Listening to a scene](/docs/editor)). With a service voice here, the player
   starts with it, and you can still pick a device voice there. A universe or a
   story can use another voice: pick it under Voice in the universe's or the
-  story's settings.
+  story's settings. Like the default voice, that pick is kept for the
+  connection it was made with: after a switch, the universe or story reads
+  with the account's voice until you pick one for the new connection, and
+  switching back brings the earlier pick back. Device voice is the exception:
+  a universe or story set to Device voice while your account uses the device
+  voice keeps the device voice after you pick a connection, so a story you
+  keep free stays free. Pick another voice for it under the new connection to
+  change that, or choose "Use the voice from above" to clear it.
 - **Model** and **Audio format**: leave them empty for the defaults
   (eleven_multilingual_v2 and mp3_44100_64 on ElevenLabs). To use another,
   type its name as the service writes it, or pick one from the suggestions.
   Higher quality formats may need a paid plan with the service.
-- **Price per 1,000 characters**: what your plan charges, in US dollars. Look
-  it up on the service's pricing page. Every character counts, spaces and
-  punctuation included. Leave it empty if you do not know it and have no
-  spend cap. For a server that costs nothing, enter 0.
+- **Price**: the page shows the price per 1,000 characters of the model
+  picked, as entered on the connection. Enter or change it on the connection.
 - **Monthly spend cap**: the most listening may cost in one calendar month,
   in US dollars. Before each paragraph is sent, Codex adds its cost to what
   listening has cost so far this month, and the player stops instead of going
   over. The month starts on the 1st in your own time zone. It needs a price:
   while a cap is set and the price is empty, nothing new is read in a service
-  voice and narrating is not offered, until you enter a price or empty the
-  cap; the page shows a warning under the cap while this is so. Switching to
-  another service or server clears the price (the prompt says the cap stays),
-  so enter the new one afterwards. The cap counts only what was read while a
+  voice and narrating is not offered, until you enter a price on the connection
+  or empty the cap; the page shows a warning under the cap while this is so.
+  The cap counts only what was read while a
   price was set: characters read with the price empty are counted but cost
   nothing toward it. A paragraph counts once it has been sent to the service,
   even if you stop before its audio arrives. It is separate from the Assistant's
@@ -609,20 +612,15 @@ room again, and the person who runs your Codex can raise the limit.
 
 ### Using your own voice server
 
-Pick "OpenAI-compatible speech server" to use any server that takes the same
-requests as OpenAI's speech service. That includes OpenAI itself and many voice
-servers you can run on your own computer or network, such as Kokoro-FastAPI,
-Speaches, LocalAI or openedai-speech. With a server on your own machine, your
-writing never leaves it, and listening costs nothing.
+Add a Narration connection with the provider "OpenAI-compatible speech
+server" to use any server that takes the same requests as OpenAI's speech
+service. That includes OpenAI itself and many voice servers you can run on your
+own computer or network, such as Kokoro-FastAPI, Speaches, LocalAI or
+openedai-speech. With a server on your own machine, your writing never leaves
+it, and listening costs nothing. Its base URL (for example
+`http://localhost:8880/v1`) and key, if it needs one, are set on the
+connection. On the Voice page:
 
-- **Base URL**: the server's address, for example `http://localhost:8880/v1`
-  for a server on the same machine as Codex, or `https://api.openai.com/v1` for
-  OpenAI. Your server's own documentation gives its address and port. The
-  address is used once you leave the box. Moving to another server (another
-  address, port or path) clears the saved key, the default voice, the model and
-  format, and the price, so you are asked first.
-- **API key**: many servers you run yourself need none, so leave it blank.
-  Enter one if your server asks for it. OpenAI always needs one.
 - **Default voice**: type the voice's name as your server writes it. If the
   server can list its voices, Test connection fills in suggestions as you type.
   Leave it empty to use your device's voice.

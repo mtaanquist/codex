@@ -12,7 +12,6 @@ export {
 	type TestEmbeddingsResult
 } from './embed.ts';
 export {
-	embeddingsReady,
 	embeddingsSettings,
 	embeddingsView,
 	resolveEmbeddings,

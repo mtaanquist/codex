@@ -4,8 +4,9 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { speechUsage, users } from '../../src/lib/server/db/schema';
+import { connectionProfiles, speechUsage, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { setVoiceConfig } from './voice-profile';
 import { ensureTestDatabase } from './test-db';
 
 // The Voice settings, called as the real account actions against the test
@@ -20,7 +21,9 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { resolveVoiceSettings, voiceView, VoiceKeyError } = await import('#lib/server/tts/settings');
+const { resolveVoiceSettings, voiceView } = await import('#lib/server/tts/settings');
+const { ProfileKeyError, setUseProfile } = await import('#lib/server/connection-profiles');
+const { encryptSecret } = await import('#lib/server/crypto');
 const { saveEgressPolicy } = await import('#lib/server/llm/egress');
 const { ELEVENLABS_BASE_URL } = await import('#lib/server/tts/elevenlabs');
 const { PROBE_TEXT } = await import('#lib/server/tts/openai-speech');
@@ -92,30 +95,14 @@ function call(
 	});
 }
 
-// The Voice form posts the service it was shown with, plus the edited fields.
-// Unless told otherwise, the page shows the stored service and its address.
+// The Voice form posts the connection it was shown with, plus the edited
+// fields. Unless told otherwise, the page shows the one in use.
 async function shownFields(shown?: string) {
-	const stored = await voiceView(db, userId);
-	const provider = shown ?? stored.provider ?? '';
-	const endpoint =
-		provider === (stored.provider ?? '')
-			? stored.endpoint
-			: provider === 'elevenlabs'
-				? ELEVENLABS_BASE_URL
-				: '';
-	return { voiceShownProvider: provider, voiceShownEndpoint: endpoint };
+	return { voiceShownProfile: shown ?? (await voiceView(db, userId)).profileId ?? '' };
 }
 
 async function save(fields: Record<string, string>, shown?: string) {
 	return call('saveVoice', { ...(await shownFields(shown)), ...fields });
-}
-
-async function switchProvider(provider: string, shown: string, mayClear?: string) {
-	return call('switchVoiceConnection', {
-		voiceProvider: provider,
-		...(await shownFields(shown)),
-		...(mayClear === undefined ? {} : { mayClear })
-	});
 }
 
 async function storedRaw() {
@@ -126,15 +113,39 @@ async function storedRaw() {
 	return row.voiceConfig as Record<string, unknown>;
 }
 
-async function connectElevenLabs() {
-	expect(await switchProvider('elevenlabs', '')).toEqual({ scope: 'voice', saved: true });
+// Points the Voice at a Narration profile for the service (see
+// setVoiceConfig), with the key and the price of the model read with.
+async function connect(
+	provider: string,
+	opts: { endpoint?: string; key?: string; price?: number } = {}
+): Promise<string> {
+	return (await setVoiceConfig(db, userId, {
+		provider,
+		endpoint: opts.endpoint,
+		apiKeyEnc: opts.key ? encryptSecret(opts.key) : null,
+		pricePer1kCharsUsd: opts.price
+	}))!;
+}
+
+const connectElevenLabs = (opts: { endpoint?: string; key?: string; price?: number } = {}) =>
+	connect('elevenlabs', opts);
+
+// The price per 1,000 characters on the profile in use, for one model.
+async function setPrice(model: string, price: number) {
+	const { profileId } = await voiceView(db, userId);
+	await db
+		.update(connectionProfiles)
+		.set({ models: { [model]: { pricePer1kCharsUsd: price } } })
+		.where(eq(connectionProfiles.id, profileId!));
 }
 
 type Refusal = { status?: number; data?: { scope?: string; message?: string } };
 
 describe('Voice settings', () => {
-	it('starts with no service and the device voice', async () => {
+	it('starts with no connection and the device voice', async () => {
 		expect(await voiceView(db, userId)).toEqual({
+			profileId: null,
+			profileName: null,
 			provider: null,
 			endpoint: '',
 			hasKey: false,
@@ -147,39 +158,43 @@ describe('Voice settings', () => {
 		expect(resolved).toMatchObject({ provider: null, connection: null, voice: { kind: 'device' } });
 	});
 
-	it('connects ElevenLabs with its defaults, and stores the key encrypted', async () => {
-		await connectElevenLabs();
+	it('reads the service, key and price from the Narration connection in use', async () => {
+		const profileId = await connectElevenLabs({ key: KEY, price: 0.1 });
 		expect(await voiceView(db, userId)).toMatchObject({
+			profileId,
 			provider: 'elevenlabs',
 			endpoint: ELEVENLABS_BASE_URL,
-			hasKey: false,
+			hasKey: true,
+			connected: true,
 			model: 'eleven_multilingual_v2',
-			format: 'mp3_44100_64'
+			format: 'mp3_44100_64',
+			pricePer1kCharsUsd: 0.1
 		});
-		const result = await save({ voiceApiKey: KEY });
-		expect(result).toEqual({ scope: 'voice', saved: true });
-		const raw = await storedRaw();
-		expect(JSON.stringify(raw)).not.toContain(KEY);
-		expect(typeof raw.apiKeyEnc).toBe('string');
-		expect((await voiceView(db, userId)).hasKey).toBe(true);
-		const resolved = await resolveVoiceSettings(db, userId);
-		expect(resolved.connection).toEqual({ endpoint: ELEVENLABS_BASE_URL, apiKey: KEY });
+		expect(await resolveVoiceSettings(db, userId)).toMatchObject({
+			profileId,
+			connection: { endpoint: ELEVENLABS_BASE_URL, apiKey: KEY }
+		});
 	});
 
-	it('saves the voice, model, format, price and cap, and writes only the posted fields', async () => {
-		await connectElevenLabs();
+	it('saves the voice, model, format and cap for the connection, and writes only the posted fields', async () => {
+		const profileId = await connectElevenLabs({ key: KEY });
+		// The old connection keys stay in place, unread.
+		await db
+			.update(users)
+			.set({ voiceConfig: { ...(await storedRaw()), provider: 'elevenlabs', apiKeyEnc: 'old' } })
+			.where(eq(users.id, userId));
+		await setPrice('eleven_flash_v2_5', 0.05);
 		await save({
-			voiceApiKey: KEY,
 			voice: 'v-1',
 			voiceName: 'Mine',
 			voiceModel: 'eleven_flash_v2_5',
 			voiceFormat: 'mp3_44100_128',
-			voicePrice: '0.1',
 			voiceSpendCap: '2.5'
 		});
-		// A later save of the price alone leaves the rest as stored.
-		await save({ voicePrice: '0.05' });
+		// A later save of the cap alone leaves the rest as stored.
+		await save({ voiceSpendCap: '3' });
 		expect(await resolveVoiceSettings(db, userId)).toEqual({
+			profileId,
 			provider: 'elevenlabs',
 			endpoint: ELEVENLABS_BASE_URL,
 			connection: { endpoint: ELEVENLABS_BASE_URL, apiKey: KEY },
@@ -187,142 +202,126 @@ describe('Voice settings', () => {
 			from: 'account',
 			model: 'eleven_flash_v2_5',
 			format: 'mp3_44100_128',
+			// The profile's price for the model picked.
 			pricePer1kCharsUsd: 0.05,
-			spendCapUsd: 2.5
+			spendCapUsd: 3
 		});
-		// Blank boxes put the defaults back and clear the figures.
-		await save({
-			voice: 'device',
-			voiceModel: '',
-			voiceFormat: '',
-			voicePrice: '',
-			voiceSpendCap: ''
-		});
-		const view = await voiceView(db, userId);
-		expect(view).toEqual({
+		expect(await storedRaw()).toEqual({
 			provider: 'elevenlabs',
-			endpoint: ELEVENLABS_BASE_URL,
-			hasKey: true,
-			connected: true,
+			apiKeyEnc: 'old',
+			spendCapUsd: 3,
+			byProfile: {
+				[profileId]: {
+					voice: { id: 'v-1', name: 'Mine' },
+					model: 'eleven_flash_v2_5',
+					format: 'mp3_44100_128'
+				}
+			}
+		});
+		// Blank boxes put the defaults back and clear the cap.
+		await save({ voice: 'device', voiceModel: '', voiceFormat: '', voiceSpendCap: '' });
+		expect(await voiceView(db, userId)).toMatchObject({
 			voice: null,
 			model: 'eleven_multilingual_v2',
-			format: 'mp3_44100_64'
+			format: 'mp3_44100_64',
+			spendCapUsd: undefined
 		});
+	});
+
+	it('remembers the picks per connection, so switching back restores them', async () => {
+		const first = await connectElevenLabs({ key: KEY });
+		await save({ voice: 'v-1', voiceName: 'Mine', voiceModel: 'eleven_v3', voiceSpendCap: '5' });
+		const [second] = await db
+			.insert(connectionProfiles)
+			.values({
+				type: 'narration',
+				userId,
+				name: 'Server',
+				provider: 'openai-compatible',
+				endpoint: 'http://kokoro.lan:8880/v1'
+			})
+			.returning();
+		await setUseProfile(db, userId, 'narration', second.id);
+		expect(await voiceView(db, userId)).toMatchObject({
+			profileId: second.id,
+			provider: 'openai-compatible',
+			voice: null,
+			model: 'tts-1',
+			// The cap is the use's, not the connection's.
+			spendCapUsd: 5
+		});
+		await save({ voice: 'af_bella' });
+		await setUseProfile(db, userId, 'narration', first);
+		expect(await voiceView(db, userId)).toMatchObject({
+			profileId: first,
+			voice: { id: 'v-1', name: 'Mine' },
+			model: 'eleven_v3',
+			hasKey: true
+		});
+		// To none: the device voice, with nothing cleared.
+		await setUseProfile(db, userId, 'narration', null);
+		expect((await resolveVoiceSettings(db, userId)).voice).toEqual({ kind: 'device' });
+		await setUseProfile(db, userId, 'narration', second.id);
+		expect((await voiceView(db, userId)).voice).toEqual({ id: 'af_bella', name: 'af_bella' });
 	});
 
 	it('keeps a cap of 0 as a cap, and a blank box as no cap', async () => {
 		await connectElevenLabs();
-		await save({ voicePrice: '0.1', voiceSpendCap: '0' });
+		await save({ voiceSpendCap: '0' });
 		expect((await voiceView(db, userId)).spendCapUsd).toBe(0);
 		expect((await resolveVoiceSettings(db, userId)).spendCapUsd).toBe(0);
 		await save({ voiceSpendCap: '' });
 		expect((await voiceView(db, userId)).spendCapUsd).toBeUndefined();
 	});
 
-	it('keeps the stored key when only spaces are typed, and trims a typed key', async () => {
-		await connectElevenLabs();
-		await save({ voiceApiKey: ` ${KEY} ` });
-		await save({ voiceApiKey: '   ' });
-		expect((await resolveVoiceSettings(db, userId)).connection?.apiKey).toBe(KEY);
-	});
-
 	it('stores the service default as no choice', async () => {
-		await connectElevenLabs();
+		const profileId = await connectElevenLabs();
 		await save({ voiceModel: 'eleven_multilingual_v2', voiceFormat: 'mp3_44100_64' });
-		const raw = await storedRaw();
-		expect(raw.model).toBeUndefined();
-		expect(raw.format).toBeUndefined();
+		expect((await storedRaw()).byProfile).toEqual({ [profileId]: {} });
 	});
 
-	it('refuses figures that are not amounts, and a malformed format', async () => {
+	it('refuses a cap that is not an amount, and a malformed format', async () => {
 		await connectElevenLabs();
-		const price = (await save({ voicePrice: 'cheap' })) as Refusal;
-		expect(price.status).toBe(400);
 		const cap = (await save({ voiceSpendCap: '-1' })) as Refusal;
 		expect(cap.status).toBe(400);
 		const format = (await save({ voiceFormat: 'mp3 44100' })) as Refusal;
 		expect(format.status).toBe(400);
 	});
 
-	it('takes no key or service voice before a service is picked', async () => {
-		const key = (await save({ voiceApiKey: KEY }, '')) as Refusal;
-		expect(key.status).toBe(400);
-		expect(key.data?.message).toBe('Pick a voice service first.');
+	it('takes no service voice before a connection is picked', async () => {
 		const voice = (await save({ voice: 'v-1' }, '')) as Refusal;
 		expect(voice.status).toBe(400);
-		// The device voice and a cap need no service.
-		expect(await save({ voice: 'device', voiceSpendCap: '3' }, '')).toEqual({
-			scope: 'voice',
-			saved: true
-		});
+		expect(voice.data?.message).toBe('Pick a voice connection first.');
+		// A cap needs no connection.
+		expect(await save({ voiceSpendCap: '3' }, '')).toEqual({ scope: 'voice', saved: true });
 		expect((await voiceView(db, userId)).spendCapUsd).toBe(3);
 	});
 
-	it('refuses a save made for another service than the stored one', async () => {
+	it('refuses a save made for another connection than the one in use', async () => {
 		await connectElevenLabs();
-		const stale = (await save({ voicePrice: '1' }, '')) as Refusal;
+		const stale = (await save({ voice: 'v-1' }, '')) as Refusal;
 		expect(stale.status).toBe(409);
-		expect((await voiceView(db, userId)).pricePer1kCharsUsd).toBeUndefined();
-	});
-
-	it('clears the key, voice, model and price when the service changes, and keeps the cap', async () => {
-		await connectElevenLabs();
-		await save({
-			voiceApiKey: KEY,
-			voice: 'v-1',
-			voiceName: 'Mine',
-			voiceModel: 'eleven_v3',
-			voicePrice: '0.1',
-			voiceSpendCap: '5'
-		});
-		const result = (await switchProvider('', 'elevenlabs', 'key,voice,model,price')) as {
-			message?: string;
-		};
-		expect(result.message).toBe(
-			'Saved. The saved API key, the default voice, the model and format, and the price you typed were cleared because the service or its address changed.'
-		);
-		expect(await storedRaw()).toEqual({
-			provider: null,
-			endpoint: '',
-			apiKeyEnc: null,
-			spendCapUsd: 5
-		});
-		expect(await resolveVoiceSettings(db, userId)).toMatchObject({
-			provider: null,
-			connection: null,
-			voice: { kind: 'device' },
-			spendCapUsd: 5
-		});
-	});
-
-	it('refuses a change of service that would clear more than the page asked about', async () => {
-		await connectElevenLabs();
-		// Another tab saved a key after this page asked (and counted nothing).
-		await save({ voiceApiKey: KEY });
-		const refused = (await switchProvider('', 'elevenlabs', '')) as Refusal;
-		expect(refused.status).toBe(409);
-		expect((await voiceView(db, userId)).hasKey).toBe(true);
-		// A change from a page showing another service is refused too.
-		const stale = (await switchProvider('', '', 'key')) as Refusal;
-		expect(stale.status).toBe(409);
+		expect((await voiceView(db, userId)).voice).toBeNull();
+		// The cap is the account's, so a cap-only edit still saves.
+		expect(await save({ voiceSpendCap: '4' }, '')).toEqual({ scope: 'voice', saved: true });
+		expect((await voiceView(db, userId)).spendCapUsd).toBe(4);
 	});
 
 	it('reports a key that no longer decrypts', async () => {
-		await connectElevenLabs();
-		await db
-			.update(users)
-			.set({ voiceConfig: { provider: 'elevenlabs', apiKeyEnc: 'a:b:c' } })
-			.where(eq(users.id, userId));
-		await expect(resolveVoiceSettings(db, userId)).rejects.toBeInstanceOf(VoiceKeyError);
+		await setVoiceConfig(db, userId, { provider: 'elevenlabs', apiKeyEnc: 'a:b:c' });
+		await expect(resolveVoiceSettings(db, userId)).rejects.toBeInstanceOf(ProfileKeyError);
 	});
 });
 
 describe('the key stays on the server', () => {
 	it('is not in the page data or any action result', async () => {
-		await connectElevenLabs();
-		const saved = await save({ voiceApiKey: KEY, voice: 'v-1', voiceName: 'Mine' });
+		await connectElevenLabs({ key: KEY });
+		const saved = await save({ voice: 'v-1', voiceName: 'Mine' });
 		expect(JSON.stringify(saved)).not.toContain(KEY);
-		const raw = await storedRaw();
+		const [profile] = await db
+			.select()
+			.from(connectionProfiles)
+			.where(eq(connectionProfiles.userId, userId));
 		const data = await (load as (event: unknown) => Promise<unknown>)({
 			locals: {
 				user: { id: userId, email: 'voice-form@example.com', displayName: 'V', role: 'user' },
@@ -334,7 +333,7 @@ describe('the key stays on the server', () => {
 		});
 		const text = JSON.stringify(data);
 		expect(text).not.toContain(KEY);
-		expect(text).not.toContain(raw.apiKeyEnc as string);
+		expect(text).not.toContain(profile.apiKeyEnc as string);
 		expect((data as { voice: unknown }).voice).toMatchObject({
 			provider: 'elevenlabs',
 			hasKey: true,
@@ -346,10 +345,7 @@ describe('the key stays on the server', () => {
 			res
 				.writeHead(200, { 'content-type': 'application/json' })
 				.end(JSON.stringify({ voices: [] }));
-		await db
-			.update(users)
-			.set({ voiceConfig: { ...raw, endpoint: fakeEndpoint } })
-			.where(eq(users.id, userId));
+		await connectElevenLabs({ key: KEY, endpoint: fakeEndpoint });
 		await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
 		const tested = await call('testVoice', await shownFields());
 		expect(JSON.stringify(tested)).not.toContain(KEY);
@@ -360,13 +356,7 @@ describe('the key stays on the server', () => {
 
 describe('Test connection', () => {
 	beforeEach(async () => {
-		await connectElevenLabs();
-		await save({ voiceApiKey: KEY });
-		const raw = await storedRaw();
-		await db
-			.update(users)
-			.set({ voiceConfig: { ...raw, endpoint: fakeEndpoint } })
-			.where(eq(users.id, userId));
+		await connectElevenLabs({ key: KEY, endpoint: fakeEndpoint });
 		await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
 	});
 
@@ -396,18 +386,12 @@ describe('Test connection', () => {
 		});
 	});
 
-	it('saves the edited fields first, so a new key is the one tested', async () => {
-		handler = (_req, res) => json(res, 200, { voices: [] });
-		await test({ voiceApiKey: 'sk_new' });
-		expect(seenKeys).toEqual(['sk_new']);
-	});
-
 	const cases: [string, number, unknown, string][] = [
 		[
 			'a bad key',
 			401,
 			{ detail: { status: 'invalid_api_key' } },
-			'The voice service did not accept your API key. Check the key in your Voice settings.'
+			'The voice service did not accept your API key. Check the key of your voice connection under Connections.'
 		],
 		[
 			'a busy service',
@@ -429,15 +413,11 @@ describe('Test connection', () => {
 		await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
 		const port = (closed.address() as AddressInfo).port;
 		await new Promise<void>((resolve) => closed.close(() => resolve()));
-		const raw = await storedRaw();
-		await db
-			.update(users)
-			.set({ voiceConfig: { ...raw, endpoint: `http://127.0.0.1:${port}` } })
-			.where(eq(users.id, userId));
+		await connectElevenLabs({ key: KEY, endpoint: `http://127.0.0.1:${port}` });
 		expect(await test()).toEqual({
 			scope: 'voice-test',
 			message:
-				'This Codex server could not reach the voice service. Check your Voice settings, or try again later.'
+				'This Codex server could not reach the voice service. Check the base URL of your voice connection under Connections, or try again later.'
 		});
 	});
 
@@ -449,27 +429,17 @@ describe('Test connection', () => {
 	});
 
 	it('asks for a key first when none is saved', async () => {
-		await switchProvider('', 'elevenlabs', 'key');
 		await connectElevenLabs();
-		expect(await test()).toEqual({ scope: 'voice-test', message: 'Enter your API key first.' });
+		expect(await test()).toEqual({
+			scope: 'voice-test',
+			message: "Enter the connection's API key under Connections first."
+		});
 	});
 });
 
 describe('an OpenAI-compatible speech server', () => {
-	async function connectServer(endpoint = fakeEndpoint + '/v1') {
-		expect(await switchProvider('openai-compatible', '')).toEqual({ scope: 'voice', saved: true });
-		return changeEndpoint(endpoint);
-	}
-
-	async function changeEndpoint(endpoint: string, mayClear?: string) {
-		const stored = await voiceView(db, userId);
-		return call('switchVoiceConnection', {
-			voiceProvider: stored.provider ?? '',
-			voiceEndpoint: endpoint,
-			voiceShownProvider: stored.provider ?? '',
-			voiceShownEndpoint: stored.endpoint,
-			...(mayClear === undefined ? {} : { mayClear })
-		});
+	async function connectServer(endpoint = fakeEndpoint + '/v1', key?: string) {
+		return connect('openai-compatible', { endpoint, key });
 	}
 
 	function body(req: IncomingMessage): Promise<string> {
@@ -497,8 +467,8 @@ describe('an OpenAI-compatible speech server', () => {
 		});
 	};
 
-	it('starts with no base URL, and needs no key once it has one', async () => {
-		expect(await switchProvider('openai-compatible', '')).toEqual({ scope: 'voice', saved: true });
+	it('needs no key once it has a base URL', async () => {
+		await connectServer('');
 		expect(await voiceView(db, userId)).toMatchObject({
 			provider: 'openai-compatible',
 			endpoint: '',
@@ -507,10 +477,7 @@ describe('an OpenAI-compatible speech server', () => {
 			format: 'mp3'
 		});
 		expect((await resolveVoiceSettings(db, userId)).connection).toBeNull();
-		expect(await changeEndpoint('http://kokoro.lan:8880/v1')).toEqual({
-			scope: 'voice',
-			saved: true
-		});
+		await connectServer('http://kokoro.lan:8880/v1');
 		expect(await voiceView(db, userId)).toMatchObject({
 			endpoint: 'http://kokoro.lan:8880/v1',
 			hasKey: false,
@@ -520,24 +487,6 @@ describe('an OpenAI-compatible speech server', () => {
 			endpoint: 'http://kokoro.lan:8880/v1',
 			apiKey: ''
 		});
-	});
-
-	it('refuses a base URL that is not a web address, or that holds a password', async () => {
-		await connectServer();
-		for (const bad of [
-			'kokoro',
-			'ftp://kokoro.lan/',
-			'http://me:secret@kokoro.lan/v1',
-			'http://kokoro.lan/v1?x=1',
-			'http://kokoro.lan/v1#top'
-		]) {
-			const refused = (await changeEndpoint(bad)) as Refusal;
-			expect(refused.status).toBe(400);
-		}
-		expect(((await changeEndpoint('http://me:secret@x/v1')) as Refusal).data?.message).toBe(
-			'Put the key in the API key box, not in the base URL.'
-		);
-		expect((await voiceView(db, userId)).endpoint).toBe(fakeEndpoint + '/v1');
 	});
 
 	it('saves a typed voice, the model and a format from the list only', async () => {
@@ -553,65 +502,6 @@ describe('an OpenAI-compatible speech server', () => {
 		// An empty voice is the device voice.
 		await save({ voice: '' });
 		expect((await voiceView(db, userId)).voice).toBeNull();
-	});
-
-	it('clears what belonged to the old server when the address moves to another one', async () => {
-		await connectServer('http://one.lan:8880/v1');
-		await save({ voiceApiKey: KEY, voice: 'af_bella', voiceModel: 'kokoro', voicePrice: '0' });
-		// The same server written another way keeps everything.
-		expect(await changeEndpoint('HTTP://ONE.lan:8880/v1/')).toEqual({
-			scope: 'voice',
-			saved: true
-		});
-		expect((await voiceView(db, userId)).hasKey).toBe(true);
-		// Another path is another server (see speechServer), as for story and
-		// universe voices; when the page asked about less, it is refused.
-		const path = (await changeEndpoint('http://one.lan:8880/kokoro/v1', 'key')) as Refusal;
-		expect(path.status).toBe(409);
-		const refused = (await changeEndpoint('http://two.lan:8000/v1', 'key')) as Refusal;
-		expect(refused.status).toBe(409);
-		expect((await voiceView(db, userId)).hasKey).toBe(true);
-		const moved = (await changeEndpoint('http://two.lan:8000/v1', 'key,voice,model,price')) as {
-			message?: string;
-		};
-		expect(moved.message).toBe(
-			'Saved. The saved API key, the default voice, the model and format, and the price you typed were cleared because the service or its address changed.'
-		);
-		expect(await storedRaw()).toEqual({
-			provider: 'openai-compatible',
-			endpoint: 'http://two.lan:8000/v1',
-			apiKeyEnc: null
-		});
-	});
-
-	it('refuses a save or an address change made from a page showing another address', async () => {
-		await connectServer('http://one.lan:8880/v1');
-		const stale = (await call('saveVoice', {
-			voiceShownProvider: 'openai-compatible',
-			voiceShownEndpoint: 'http://old.lan/v1',
-			voiceApiKey: KEY
-		})) as Refusal;
-		expect(stale.status).toBe(409);
-		expect((await voiceView(db, userId)).hasKey).toBe(false);
-		const change = (await call('switchVoiceConnection', {
-			voiceProvider: 'openai-compatible',
-			voiceEndpoint: 'http://new.lan/v1',
-			voiceShownProvider: 'openai-compatible',
-			voiceShownEndpoint: 'http://old.lan/v1'
-		})) as Refusal;
-		expect(change.status).toBe(409);
-		expect((await voiceView(db, userId)).endpoint).toBe('http://one.lan:8880/v1');
-	});
-
-	it('ignores a base URL posted for a service with its own address', async () => {
-		const result = await call('switchVoiceConnection', {
-			voiceProvider: 'elevenlabs',
-			voiceEndpoint: 'http://evil.lan',
-			voiceShownProvider: '',
-			voiceShownEndpoint: ''
-		});
-		expect(result).toEqual({ scope: 'voice', saved: true });
-		expect((await voiceView(db, userId)).endpoint).toBe(ELEVENLABS_BASE_URL);
 	});
 
 	describe('Test connection', () => {
@@ -668,13 +558,13 @@ describe('an OpenAI-compatible speech server', () => {
 		});
 
 		it('sends the key, and reports one the server refuses', async () => {
-			await connectServer();
+			await connectServer(undefined, KEY);
 			handler = (_req, res) => json(res, 401, { error: { message: 'Invalid API key' } });
-			const result = await test({ voiceApiKey: KEY });
+			const result = await test();
 			expect(result).toEqual({
 				scope: 'voice-test',
 				message:
-					'The voice service did not accept your API key. Check the key in your Voice settings.'
+					'The voice service did not accept your API key. Check the key of your voice connection under Connections.'
 			});
 			expect(seenAuth).toEqual([`Bearer ${KEY}`]);
 			expect(JSON.stringify(result)).not.toContain(KEY);
@@ -685,7 +575,8 @@ describe('an OpenAI-compatible speech server', () => {
 			handler = (_req, res) => json(res, 401, { detail: 'Not authenticated' });
 			expect(await test()).toEqual({
 				scope: 'voice-test',
-				message: 'The server asks for an API key. Enter it in your Voice settings, then test again.'
+				message:
+					'The server asks for an API key. Enter it for this connection under Connections, then test again.'
 			});
 		});
 
@@ -706,12 +597,14 @@ describe('an OpenAI-compatible speech server', () => {
 
 		it('counts the sample toward the month, and reads none once the cap is reached', async () => {
 			await connectServer();
-			await save({ voicePrice: '1', voiceSpendCap: '1' });
+			await setPrice('tts-1', 1);
+			await save({ voiceSpendCap: '1' });
 			handler = kokoro;
 			await test();
 			const [row] = await db.select().from(speechUsage).where(eq(speechUsage.userId, userId));
 			expect(row).toMatchObject({
 				sceneId: null,
+				profileId: (await voiceView(db, userId)).profileId,
 				provider: 'openai-compatible',
 				characters: Array.from(PROBE_TEXT).length,
 				estimated: true
@@ -733,7 +626,7 @@ describe('an OpenAI-compatible speech server', () => {
 
 		it('reads no sample with a cap and no price', async () => {
 			await connectServer();
-			await save({ voicePrice: '', voiceSpendCap: '1' });
+			await save({ voiceSpendCap: '1' });
 			handler = kokoro;
 			const result = (await test()) as { summary?: string };
 			expect(result.summary).toMatch(
@@ -745,7 +638,7 @@ describe('an OpenAI-compatible speech server', () => {
 
 		it('keeps the sample counted when Test connection is stopped while it is read', async () => {
 			await connectServer();
-			await save({ voicePrice: '1' });
+			await setPrice('tts-1', 1);
 			const controller = new AbortController();
 			handler = (req, res) => {
 				if (req.url === '/v1/audio/voices') return json(res, 200, { voices: ['af_bella'] });
@@ -762,13 +655,10 @@ describe('an OpenAI-compatible speech server', () => {
 		});
 
 		it('asks for the base URL first', async () => {
-			expect(await switchProvider('openai-compatible', '')).toEqual({
-				scope: 'voice',
-				saved: true
-			});
+			await connectServer('');
 			expect(await test()).toEqual({
 				scope: 'voice-test',
-				message: "Enter the server's base URL first."
+				message: "Enter the server's base URL under Connections first."
 			});
 		});
 
@@ -806,7 +696,8 @@ describe('an OpenAI-compatible speech server', () => {
 
 		it('lists the voices without reading a sample', async () => {
 			await connectServer();
-			await save({ voicePrice: '1', voiceSpendCap: '5' });
+			await setPrice('tts-1', 1);
+			await save({ voiceSpendCap: '5' });
 			const methods: string[] = [];
 			handler = (req, res) => {
 				methods.push(req.method ?? '');

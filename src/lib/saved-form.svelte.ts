@@ -1,76 +1,16 @@
 import { page } from '$app/state';
-import { applyAction, deserialize, type ActionResult, type SubmitFunction } from '$app/forms';
+import type { ActionResult, SubmitFunction } from '$app/forms';
 import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 import { askConfirm } from '#lib/confirm.svelte';
 import { tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import {
-	NOT_SAVED,
-	ownAction,
-	PRESS_TIME_LIMIT_MS,
-	reloadKeepingTyped,
-	SAVE_TIME_LIMIT_MS
-} from '#lib/autosave-form';
+import { PRESS_TIME_LIMIT_MS, reloadKeepingTyped, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
 import { editedNames, keepEdited } from '#lib/edited-fields';
-import { focusIsBeingRestored } from '#lib/enhance';
 import { limitTime } from '#lib/submit-time-limit';
 
 // The settings forms that save with a Save button and post only the fields
 // the writer edited (the account Assistant and Voice sections). See
 // "Forms" in docs/design/design-system.md for the behaviour they share.
-
-export type Connection = { provider: string; endpoint: string };
-const sameConnection = (a: Connection, b: Connection) =>
-	a.provider === b.provider && a.endpoint === b.endpoint;
-
-// The key box of a form whose fields belong to a connection. A key is for
-// the connection the page showed when the box was first typed into, and a
-// save that carries it posts that connection as the shown one (#2004), so
-// the server refuses it with a 409 if another is stored by then. Once the
-// page shows another stored connection, by any route, a key typed for
-// another one is emptied and the hint says so (#1990).
-export function keyBox(opts: {
-	name: string;
-	shownFields: [provider: string, endpoint: string];
-	shown: () => Connection;
-}) {
-	let typedFor: Connection | null = null;
-	// A key the writer typed was emptied: show the hint.
-	let cleared = $state(false);
-	return {
-		get cleared() {
-			return cleared;
-		},
-		// Typing over the whole box (a paste over a selected key) starts a
-		// new key, for the connection shown now.
-		onbeforeinput(event: Event & { currentTarget: HTMLInputElement }) {
-			const box = event.currentTarget;
-			if (box.selectionStart === 0 && box.selectionEnd === box.value.length) typedFor = null;
-		},
-		oninput(event: Event & { currentTarget: HTMLInputElement }) {
-			typedFor = event.currentTarget.value ? (typedFor ?? opts.shown()) : null;
-			cleared = false;
-		},
-		// A save carrying the key posts the connection it was typed for.
-		stamp(data: FormData) {
-			if (!typedFor || !data.get(opts.name)) return;
-			data.set(opts.shownFields[0], typedFor.provider);
-			data.set(opts.shownFields[1], typedFor.endpoint);
-		},
-		// Whether the box holds a key typed for another connection than the
-		// one shown now.
-		moved(box: HTMLInputElement | undefined): boolean {
-			return !!box?.value && !(typedFor && sameConnection(typedFor, opts.shown()));
-		},
-		// Empties the box; `hint` says the key typed there is not used.
-		empty(box: HTMLInputElement | undefined, hint: boolean) {
-			if (box) box.value = '';
-			typedFor = null;
-			if (hint) cleared = true;
-		}
-	};
-}
-export type KeyBox = ReturnType<typeof keyBox>;
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const isControl = (el: unknown): el is Control =>
@@ -99,8 +39,7 @@ const FIELDS_GONE =
 // - Saved (or a press whose save landed before its own step failed): the
 //   edits are done with, and the page data reloads.
 // - Refused with a 409 (the stored connection changed): the form is built
-//   again from what is stored, a key in its box is emptied with the hint,
-//   and the server's message says to make the change again.
+//   again from what is stored, and the server's message says to make the change again.
 // - Refused otherwise: the edits stay, with the server's message.
 // - No answer: the edits stay, and the form says to press Save again. It
 //   may have landed, so Discard reloads the page data before it rebuilds.
@@ -110,7 +49,6 @@ type Note = { error?: string; success?: string };
 export function savedForm(opts: {
 	form: () => HTMLFormElement | undefined;
 	always?: string[];
-	key?: { box: KeyBox; field: () => HTMLInputElement | undefined };
 	// The fields whose value belongs to the stored connection, and what the
 	// form says when another one came in and their edits went.
 	bound?: { names: (name: string) => boolean; note: string };
@@ -130,12 +68,10 @@ export function savedForm(opts: {
 	let rebuilt = $state(0);
 	// The last save had no answer.
 	let lost = false;
-	// The edits are done with. A key in the box goes with them: it was
-	// stored, or the form is built again without it.
+	// The edits are done with.
 	function clear() {
 		edited.clear();
 		left.clear();
-		opts.key?.box.empty(opts.key.field(), false);
 		opts.onCleared?.();
 	}
 	function restore() {
@@ -213,10 +149,7 @@ export function savedForm(opts: {
 		}
 		if (result.type === 'redirect') return update();
 		if (result.type === 'failure' && result.status === 409) {
-			const typed = !!opts.key?.field()?.value;
 			clear();
-			// The key was typed for the connection the page showed before.
-			if (typed) opts.key!.box.empty(undefined, true);
 			await invalidateAll();
 			await update({ reset: false });
 			await rebuild();
@@ -324,7 +257,6 @@ export function savedForm(opts: {
 				return field instanceof HTMLInputElement && field.type === 'checkbox' && !field.checked;
 			});
 			keepEdited(formData, edited, opts.always ?? [], unchecked);
-			opts.key?.box.stamp(formData);
 			// A press (Test connection) can wait on a slow model.
 			const press = submitter?.hasAttribute('formaction') === true;
 			limitTime(controller, press ? PRESS_TIME_LIMIT_MS : SAVE_TIME_LIMIT_MS);
@@ -350,120 +282,6 @@ export type Said = string | null | false | 0 | undefined;
 export function statusOf(saved: SavedForm, error: Said, success: Said, answer: Said = null) {
 	if (saved.note) return { error: saved.note.error ?? null, success: saved.note.success ?? null };
 	return { error: error || null, success: answer || (saved.dirty ? null : success) || null };
-}
-
-// A form's connection (its provider and base URL) changes on its own, never
-// with a save: the change posts only the new provider and base URL, with
-// the ones the page showed when the writer made the change (`shown`, read
-// before any question is asked, so a reload while the question is open
-// cannot have it apply to a connection it was not asked about), and the
-// server refuses it if those are no longer stored. The rest of the form
-// waits meanwhile, and the page data reloads after. A change with no
-// answer in time counts as not known: the page reloads to show what is
-// stored. The reload has the same time limit, so the form never stays held.
-// Returns 'changed', 'stale' (refused, the page now shows the stored
-// connection) or 'failed' (not known to have changed).
-export async function changeConnection(opts: {
-	action: string;
-	scope: string;
-	fields: Record<string, string>;
-	shown: Connection;
-	shownFields: [provider: string, endpoint: string];
-	// What the question counted (or that there was nothing to ask about):
-	// the server refuses a change that would clear anything else.
-	mayClear: string[];
-}): Promise<'changed' | 'stale' | 'failed'> {
-	const body = new FormData();
-	for (const [name, value] of Object.entries(opts.fields)) body.set(name, value);
-	body.set(opts.shownFields[0], opts.shown.provider);
-	body.set(opts.shownFields[1], opts.shown.endpoint);
-	body.set('mayClear', opts.mayClear.join(','));
-	const notSaved: ActionResult = {
-		type: 'failure',
-		status: 500,
-		location: page.url.href,
-		data: { scope: opts.scope, message: NOT_SAVED }
-	};
-	let result: ActionResult;
-	try {
-		const response = await fetch(ownAction(opts.action), {
-			method: 'POST',
-			headers: { accept: 'application/json', 'x-sveltekit-action': 'true' },
-			body,
-			signal: AbortSignal.timeout(SAVE_TIME_LIMIT_MS)
-		});
-		result = deserialize(await response.text());
-	} catch {
-		result = notSaved;
-	}
-	if (result.type === 'error' || result.type === 'redirect') result = notSaved;
-	const outcome =
-		result.type === 'success'
-			? 'changed'
-			: result.type === 'failure' && result.status === 409
-				? 'stale'
-				: 'failed';
-	await applyAction(result);
-	await reloadWithin(() => reloadKeepingTyped(invalidateAll));
-	return outcome;
-}
-
-// A base URL box's change event also fires when kit's focus reset blurs it
-// for a moment while another save lands; that is not the writer leaving the
-// box, so the change waits for the real blur.
-const heldBoxes = new WeakSet<HTMLInputElement>();
-export function onRealChange(box: HTMLInputElement, run: () => void) {
-	// A real change event covers a blur the box was waiting for.
-	heldBoxes.delete(box);
-	queueMicrotask(() => {
-		if (!focusIsBeingRestored(box)) {
-			run();
-			return;
-		}
-		if (heldBoxes.has(box)) return;
-		heldBoxes.add(box);
-		box.addEventListener('blur', () => heldBoxes.delete(box) && run(), { once: true });
-	});
-}
-
-// The origin and host of a URL; both empty for no URL, null for text that
-// is not one (the server refuses it, so nothing is cleared).
-export function urlParts(url: string): { origin: string; host: string } | null {
-	if (!url) return { origin: '', host: '' };
-	try {
-		// Read once and dropped, so nothing reactive is needed.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const { origin, hostname } = new URL(url);
-		return { origin, host: hostname };
-	} catch {
-		return null;
-	}
-}
-
-// A change of connection clears what belonged to the old one, so it waits
-// until the forms it clears hold no unsaved changes and no save is on its
-// way; the form it was made on says so.
-// `typed` is a base URL turned down: the box goes back to the stored one,
-// so the note names it for the writer to enter again.
-export function heldBy(
-	forms: { saved: SavedForm; title: string }[],
-	on: SavedForm,
-	typed?: string
-): boolean {
-	const held = forms.find(({ saved }) => saved.dirty || saved.saving);
-	if (!held) return false;
-	const first = held.saved.saving
-		? 'Wait for the save to finish'
-		: held.saved === on
-			? 'Save or discard your changes first'
-			: `Save or discard your changes under ${held.title} first`;
-	const then = typed
-		? `, then enter ${typed} again.`
-		: held.saved.saving
-			? ', then try again.'
-			: '.';
-	on.say({ error: first + then });
-	return true;
 }
 
 // "The stored connection changed" is one event on the page, however the

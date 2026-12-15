@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ActionResult, SubmitFunction } from '$app/forms';
+	import { applyAction, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -9,6 +9,7 @@
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { withQuery } from '#lib/href';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
+	import { confirmEmbeddingsSwitch, INDEX_NOTE } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
 	import type { LeaveState } from '#lib/saved-form.svelte';
@@ -118,15 +119,15 @@
 	function press(
 		name: string,
 		opts: {
-			ask?: () => Promise<boolean>;
+			ask?: (posted: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
 			reset?: boolean;
 		} = {}
 	): SubmitFunction {
-		return async ({ cancel, formElement }) => {
+		return async ({ cancel, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
 			busy.add(name);
-			if (opts.ask && !(await opts.ask())) {
+			if (opts.ask && !(await opts.ask(formData))) {
 				busy.delete(name);
 				return cancel();
 			}
@@ -183,11 +184,15 @@
 			'If the new address is on another server, the saved key is cleared. The prices you typed are kept, so check them for the new server.'
 	};
 
+	const indexNote = () => (selected?.type === 'embeddings' && selected.inUse ? INDEX_NOTE : '');
+
 	const confirmMove = press('url', {
-		ask: () =>
+		ask: (posted) =>
 			askConfirm({
 				title: 'Change the base URL?',
-				body: moveBody[selected!.type],
+				body:
+					moveBody[selected!.type] +
+					(String(posted.get('endpoint') ?? '').trim() === selected!.endpoint ? '' : indexNote()),
 				confirmLabel: 'Change base URL'
 			})
 	});
@@ -203,14 +208,19 @@
 		ask: () =>
 			askConfirm({
 				title: `Delete ${selected!.name}?`,
-				body: 'Its key and model settings go with it. This cannot be undone.',
+				body: `Its key and model settings go with it. This cannot be undone.${indexNote()}`,
 				confirmLabel: 'Delete connection',
 				danger: true
 			}),
-		done: () => {
+		done: async (result) => {
 			// The profile is gone, and its unsaved edits with it.
 			dirty.clear();
-			return goto(listHref);
+			await goto(listHref);
+			// Shown as the Embeddings picker shows a switch's notice.
+			if (result.type === 'success' && result.data?.notice) {
+				const data = { scope: 'connection-use', type: 'embeddings', saved: true };
+				await applyAction({ ...result, data: { ...data, message: result.data.notice } });
+			}
 		}
 	});
 
@@ -263,6 +273,7 @@
 				secretsAvailable={data.secretsAvailable}
 				noneLabel={type.none}
 				useNew={false}
+				confirmPick={type.id === 'embeddings' ? confirmEmbeddingsSwitch : undefined}
 			/>
 		</div>
 	{/each}

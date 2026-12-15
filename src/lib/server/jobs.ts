@@ -560,7 +560,7 @@ export async function queueNarration(input: {
 	userId: string;
 	storyId: string;
 	chapterId?: string;
-	expect: { voiceKey: string; price: number | null };
+	expect: { voiceKey: string; price: number | null; profileId?: string };
 	timeZone: string;
 }): Promise<string | 'coalesced' | null> {
 	try {

@@ -9,7 +9,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { assistantUsage, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { seedUser } from './seed';
+import { seedEmbeddings, seedUser } from './seed';
 import { saveAccountLlmConfig } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-embeddings-test-secret';
@@ -19,6 +19,7 @@ const { embed, testEmbeddings, EmbeddingsDisabledError, EMBED_BATCH_SIZE, embedd
 	await import('../../src/lib/server/llm/embeddings');
 const { saveEmbeddingsConfig, saveEmbeddingsDimensions } =
 	await import('../../src/lib/server/llm/embeddings/config');
+const { setUseProfile, updateProfile } = await import('../../src/lib/server/connection-profiles');
 const { ModelChangedError } = await import('../../src/lib/server/llm/embeddings/embed');
 const { egressHttpRequest } = await import('../../src/lib/server/llm/egress');
 const { SpendCapError, SpendMeter } = await import('../../src/lib/server/llm/spend');
@@ -120,24 +121,26 @@ async function assistantOn(enabled = true) {
 	});
 }
 
-async function setUp(fields: Partial<Parameters<typeof saveEmbeddingsConfig>[2]> = {}) {
-	const result = await saveEmbeddingsConfig(db, userId, {
-		enabled: true,
-		provider: 'custom',
+// An Embeddings profile on the fake server, put in use.
+async function setUp(
+	fields: Omit<NonNullable<Parameters<typeof seedEmbeddings>[2]>, 'pricePerToken'> & {
+		pricePerToken?: number | null;
+	} = {}
+) {
+	const { pricePerToken = 0.0000001, ...rest } = fields;
+	return seedEmbeddings(db, userId, {
 		endpoint: base,
 		apiKey: 'local-key',
 		model: 'nomic-embed-text',
-		pricePerToken: 0.0000001,
-		...fields
+		pricePerToken: pricePerToken ?? undefined,
+		...rest
 	});
-	expect(result.ok).toBe(true);
-	return result;
 }
 
 describe('the embeddings setting', () => {
 	it('is off by default and never exposes the key', async () => {
 		const view = await embeddingsView(db, userId);
-		expect(view).toMatchObject({ enabled: false, ready: false, hasKey: false });
+		expect(view).toMatchObject({ enabled: false, ready: false, hasKey: false, profileId: null });
 		await assistantOn();
 		await setUp();
 		const after = await embeddingsView(db, userId);
@@ -145,172 +148,63 @@ describe('the embeddings setting', () => {
 			enabled: true,
 			ready: true,
 			hasKey: true,
-			model: 'nomic-embed-text'
+			model: 'nomic-embed-text',
+			pricePerToken: 0.0000001
 		});
 		expect(JSON.stringify(after)).not.toContain('local-key');
 		const [row] = await db.select({ c: users.llmConfig }).from(users).where(eq(users.id, userId));
 		expect(JSON.stringify(row.c)).not.toContain('local-key');
 	});
 
-	it('sits beside the Assistant settings without either save undoing the other', async () => {
+	it("sits beside the Assistant settings without either save undoing the other, and stops with the Assistant's off switch", async () => {
 		await assistantOn();
 		await setUp();
 		await assistantOn(false);
-		expect((await embeddingsView(db, userId)).model).toBe('nomic-embed-text');
-		await setUp({ model: 'mxbai-embed-large' });
+		expect(await embeddingsView(db, userId)).toMatchObject({
+			model: 'nomic-embed-text',
+			ready: false
+		});
+		await saveEmbeddingsConfig(db, userId, { model: 'mxbai-embed-large' });
 		expect((await accountLlmView(db, userId)).provider).toBe('anthropic');
+		await assistantOn();
+		expect((await embeddingsView(db, userId)).model).toBe('mxbai-embed-large');
 	});
 
-	it('keeps the key for its own server on a switch, and drops a carried-over price on a new model', async () => {
+	it("sends a profile's key only to its server, and remembers the model picked under each profile", async () => {
 		await assistantOn();
-		await setUp();
-		const moved = await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: otherBase,
-			apiKey: '',
-			model: 'nomic-embed-text'
+		const first = await setUp();
+		await saveEmbeddingsConfig(db, userId, { model: 'mxbai-embed-large' });
+		await setUp({ endpoint: otherBase, apiKey: '', model: 'other-model' });
+		expect(await embeddingsView(db, userId)).toMatchObject({
+			hasKey: false,
+			model: 'other-model',
+			pricePerToken: 0.0000001
 		});
-		// Another port is another server, so the carried-over price goes too.
-		expect(moved).toEqual({ ok: true, priceCleared: true, moved: true });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		expect((await embeddingsView(db, userId)).hasKey).toBe(false);
-		// The key is not sent to the other server.
 		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
 		expect(requests.at(-1)).toMatchObject({ port: otherPort, authorization: undefined });
-		// Back on its own server it is used again.
-		await setUp({ apiKey: '' });
-		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
-		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
-		expect(requests.at(-1)?.authorization).toBe('Bearer local-key');
-		// A price carried over to another host is dropped.
-		expect(
-			await setUp({ endpoint: 'http://other.example/v1', apiKey: '', pricePerToken: undefined })
-		).toEqual({
-			ok: true,
-			priceCleared: true,
-			moved: true
-		});
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		// A price typed in the same save as the new model is kept.
-		await setUp({ endpoint: 'http://other.example/v1', pricePerToken: 0.0000002 });
-		const retyped = await saveEmbeddingsConfig(db, userId, {
-			enabled: true,
-			endpoint: 'http://other.example/v1',
-			apiKey: '',
+		// Back on the first profile: its key and its model.
+		await setUseProfile(db, userId, 'embeddings', first);
+		expect(await embeddingsView(db, userId)).toMatchObject({
+			hasKey: true,
 			model: 'mxbai-embed-large',
-			pricePerToken: 0.0000003
+			pricePerToken: undefined
 		});
-		expect(retyped).toEqual({ ok: true, moved: true });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000003);
-		// A price sent again unchanged with a new model was typed, so it stays.
-		const same = await saveEmbeddingsConfig(db, userId, {
-			endpoint: 'http://other.example/v1',
-			model: 'nomic-embed-text',
-			pricePerToken: 0.0000003
-		});
-		expect(same).toEqual({ ok: true, moved: true });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000003);
-	});
-
-	it('keeps the key through an empty base URL, and sends it only to its own server (#1917)', async () => {
-		await assistantOn();
-		await setUp();
-		expect(await setUp({ endpoint: '', apiKey: '' })).not.toHaveProperty('moved');
-		// Another server entered next does not get the key.
-		await setUp({ endpoint: otherBase, apiKey: '' });
-		expect((await embeddingsView(db, userId)).hasKey).toBe(false);
-		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
-		expect(requests.at(-1)).toMatchObject({ port: otherPort, authorization: undefined });
-		// Emptied again, then the key's own server: it is used.
-		await setUp({ endpoint: '', apiKey: '' });
-		await setUp({ apiKey: '' });
 		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
 		expect(requests.at(-1)?.authorization).toBe('Bearer local-key');
+		// Each usage row names the profile it went through.
+		const rows = await db.select().from(assistantUsage);
+		expect(rows.at(-1)?.profileId).toBe(first);
 	});
 
-	it('judges a server entered after an emptied base URL against the last one set (#1927, #1930)', async () => {
-		await assistantOn();
-		await setUp();
-		// Emptying the box keeps the price and is not a move.
-		expect(await setUp({ endpoint: '', apiKey: '', pricePerToken: undefined })).toEqual({
-			ok: true
-		});
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000001);
-		// Another server next: the carried-over price goes, and it is a move.
-		expect(await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: undefined })).toEqual({
-			ok: true,
-			priceCleared: true,
-			moved: true
-		});
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		// Emptied again and back to the same server: nothing changed.
-		await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: 0.0000002 });
-		expect(await setUp({ endpoint: '', apiKey: '', pricePerToken: undefined })).toEqual({
-			ok: true
-		});
-		expect(await setUp({ endpoint: otherBase, apiKey: '', pricePerToken: undefined })).toEqual({
-			ok: true
-		});
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
-	});
-
-	it('drops a price typed before any base URL on a switch to a preset provider (#1943)', async () => {
-		await assistantOn();
-		await setUp({ endpoint: '', apiKey: '', model: '', pricePerToken: 0 });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0);
-		const switched = await setUp({
-			provider: 'openai',
-			endpoint: '',
-			apiKey: '',
-			model: '',
-			pricePerToken: undefined
-		});
-		expect(switched).toMatchObject({ ok: true, priceCleared: true });
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-		// A price typed with the switch is kept.
-		await setUp({
-			provider: 'voyage',
-			endpoint: '',
-			apiKey: '',
-			model: '',
-			pricePerToken: 0.0000002
-		});
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000002);
-	});
-
-	it('gives a price typed while switching to an empty custom server to the first base URL entered (#1953)', async () => {
-		await assistantOn();
-		await setUp({
-			provider: 'openai',
-			endpoint: '',
-			apiKey: 'sk-openai',
-			model: 'text-embedding-3-small'
-		});
-		// The switch clears the carried model; the price is typed with it.
-		await setUp({ endpoint: '', apiKey: '', model: 'nomic-embed-text', pricePerToken: 0.0000004 });
-		const entered = await setUp({
-			endpoint: otherBase,
-			apiKey: '',
-			model: 'nomic-embed-text',
-			pricePerToken: undefined
-		});
-		expect(entered).not.toHaveProperty('priceCleared');
-		expect((await embeddingsView(db, userId)).pricePerToken).toBe(0.0000004);
-		// It is that server's price now: another one entered later does not take it.
-		await setUp({ endpoint: '', apiKey: '', pricePerToken: undefined });
-		expect(await setUp({ endpoint: base, apiKey: '', pricePerToken: undefined })).toMatchObject({
-			priceCleared: true
-		});
-		expect((await embeddingsView(db, userId)).pricePerToken).toBeUndefined();
-	});
-
-	it('gives a key saved before any base URL to the first one entered', async () => {
-		await assistantOn();
-		await setUp({ endpoint: '', apiKey: 'early-key' });
-		await setUp({ apiKey: '' });
-		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
-		await embed(db, userId, ['a'], {}, { http, sleep: noSleep });
-		expect(requests.at(-1)?.authorization).toBe('Bearer early-key');
+	it('refuses a model saved for another profile than the one in use', async () => {
+		const first = await setUp();
+		await setUp({ endpoint: otherBase });
+		expect(
+			await saveEmbeddingsConfig(db, userId, { model: 'x', shownProfileId: first })
+		).toMatchObject({ ok: false, stale: true });
+		await setUseProfile(db, userId, 'embeddings', null);
+		expect(await saveEmbeddingsConfig(db, userId, { model: 'x' })).toMatchObject({ ok: false });
+		expect(await saveEmbeddingsConfig(db, userId, { enabled: false })).toEqual({ ok: true });
 	});
 
 	it('refuses to send once the model or server is not the one a run expects (#1918)', async () => {
@@ -331,47 +225,37 @@ describe('the embeddings setting', () => {
 		expect(requests).toHaveLength(1);
 	});
 
-	it('keeps the key on a save to the same server, such as a new path', async () => {
-		await setUp();
-		await setUp({ endpoint: `${base}/`, apiKey: '' });
-		expect((await embeddingsView(db, userId)).hasKey).toBe(true);
-	});
-
-	it("clears the old provider's model on a switch", async () => {
-		await setUp();
-		const result = await saveEmbeddingsConfig(db, userId, { provider: 'openai', endpoint: '' });
-		expect(result).toMatchObject({ ok: true, modelCleared: true });
-		expect((await embeddingsView(db, userId)).model).toBe('');
-		// A model typed with the switch is kept.
-		await setUp({ provider: 'voyage', apiKey: '', model: 'voyage-3.5' });
-		expect((await embeddingsView(db, userId)).model).toBe('voyage-3.5');
-	});
-
 	it('is not ready on a preset provider until a key is saved', async () => {
 		await assistantOn();
-		await setUp({ provider: 'openai', apiKey: '', model: 'text-embedding-3-small' });
+		const id = await setUp({ provider: 'openai', apiKey: '', model: 'text-embedding-3-small' });
 		expect((await embeddingsView(db, userId)).ready).toBe(false);
-		await setUp({ provider: 'openai', apiKey: 'sk-x', model: 'text-embedding-3-small' });
+		await updateProfile(db, userId, id, { apiKey: 'sk-x' });
 		expect((await embeddingsView(db, userId)).ready).toBe(true);
 	});
 
-	it('stores a tested size only while the endpoint and model are the ones tested', async () => {
-		await setUp();
-		await saveEmbeddingsDimensions(db, userId, { endpoint: base, model: 'other-model' }, 8);
+	it('stores a tested size only while the base URL is the one tested, on the model tested', async () => {
+		const profileId = await setUp();
 		await saveEmbeddingsDimensions(
 			db,
 			userId,
-			{ endpoint: 'http://x.test/v1', model: 'nomic-embed-text' },
+			{ profileId, endpoint: 'http://x.test/v1', model: 'nomic-embed-text' },
 			8
 		);
 		expect((await embeddingsView(db, userId)).dimensions).toBeUndefined();
-		await saveEmbeddingsDimensions(db, userId, { endpoint: base, model: 'nomic-embed-text' }, 8);
+		await saveEmbeddingsDimensions(
+			db,
+			userId,
+			{ profileId, endpoint: base, model: 'other-model' },
+			8
+		);
+		expect((await embeddingsView(db, userId)).dimensions).toBeUndefined();
+		await saveEmbeddingsDimensions(
+			db,
+			userId,
+			{ profileId, endpoint: base, model: 'nomic-embed-text' },
+			8
+		);
 		expect((await embeddingsView(db, userId)).dimensions).toBe(8);
-	});
-
-	it('stores the preset URL for a preset, whatever the form sent', async () => {
-		await setUp({ provider: 'voyage', endpoint: 'http://evil.example', model: 'voyage-3.5' });
-		expect((await embeddingsView(db, userId)).endpoint).toBe('https://api.voyageai.com/v1');
 	});
 });
 

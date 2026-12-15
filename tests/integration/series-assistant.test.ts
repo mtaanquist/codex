@@ -15,7 +15,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase } from './test-db';
-import { seedUser } from './seed';
+import { seedEmbeddings, seedUser } from './seed';
 import { saveAccountLlmConfig } from './llm-seed';
 
 // What the Assistant and the MCP endpoint know of a book series: the reading
@@ -40,7 +40,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { saveStoryLlmOverride } = await import('#lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings/config');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex, nearestChunks } =
 	await import('#lib/server/llm/embeddings/scene-index');
 const { embed } = await import('#lib/server/llm/embeddings/embed');
@@ -129,11 +128,9 @@ beforeEach(async () => {
 		models: { chat: 'chat-model' },
 		toolCallBudget: 8
 	});
-	await saveEmbeddingsConfig(db, userId, {
+	await seedEmbeddings(db, userId, {
 		enabled: true,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});

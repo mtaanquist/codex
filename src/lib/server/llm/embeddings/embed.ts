@@ -217,6 +217,7 @@ async function embedBatch(
 				storyId: opts.storyId,
 				role: EMBEDDINGS_ROLE,
 				provider: config.provider,
+				profileId: config.profileId ?? undefined,
 				model: config.model,
 				usage: reply.usage,
 				price: config.price

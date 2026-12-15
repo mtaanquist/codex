@@ -389,7 +389,7 @@ export async function startNarration(opts: {
 	storyId: string;
 	chapterId?: string;
 	label: string;
-	expect: { voiceKey: string; price: number | null };
+	expect: { voiceKey: string; price: number | null; profileId?: string };
 	onJobId?: JobIdHandler;
 }): Promise<void> {
 	await launchJob({
