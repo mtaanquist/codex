@@ -22,6 +22,7 @@ import {
 } from '../../src/lib/server/llm/providers/types';
 import { cacheWriteRate } from '../../src/lib/assistant-cost';
 import { ensureTestDatabase } from './test-db';
+import { saveModelContext, saveModelPricing } from './llm-seed';
 
 // Scene drafts (#1168): the Assistant drafts one whole scene from the writer's
 // brief, in a background job, into a staged row. These tests hold the promise
@@ -59,7 +60,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { EndpointReplyError, withBilledUsage } =
 	await import('../../src/lib/server/llm/providers/types');
-const { saveAccountLlmConfig, saveModelContext, saveModelPricing, saveStoryLlmOverride } =
+const { saveAccountLlmConfig, saveStoryLlmOverride } =
 	await import('../../src/lib/server/llm/config');
 const {
 	estimateSceneDraft,

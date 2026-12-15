@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveModelContext, saveModelPricing } from './llm-seed';
 
 // The config decrypts the API key on resolve, so a secret must be set.
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-config-test-secret';
@@ -20,8 +21,6 @@ const {
 	roleExtraParams,
 	roleMaxTokens,
 	saveAccountLlmConfig,
-	saveModelContext,
-	saveModelPricing,
 	saveStoryLlmOverride,
 	saveUniverseModels,
 	scopeChosenModels,

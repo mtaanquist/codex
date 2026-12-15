@@ -12,9 +12,9 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'assistant-spend-test-secret'
 
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import type { ReviewCategory } from '../../src/lib/review-shape';
+import { saveModelPricing } from './llm-seed';
 
-const { accountLlmView, saveAccountLlmConfig, saveModelPricing } =
-	await import('../../src/lib/server/llm/config');
+const { accountLlmView, saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { countAssistantNotes, reviewStoryContinuity, reviewStoryScenes, SUMMARIES_CAPPED_MESSAGE } =
 	await import('../../src/lib/server/llm/scene-review');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
