@@ -82,25 +82,7 @@ jobs:
           path: node_modules/.vite/vitest
           key: vitest-results-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: vitest-results-
-      - name: DIAG start connection sampler
-        run: |
-          nohup bash -c 'while true; do
-            n=$(psql postgres://codex:codex@localhost:5432/postgres -Atc "select count(*) from pg_stat_activity where backend_type = '"'"'client backend'"'"'" 2>/dev/null)
-            echo "$(date +%T.%N | cut -c1-12) $n" >> /tmp/pgconn.log
-            if [ -n "$n" ] && [ "$n" -ge 50 ]; then
-              psql postgres://codex:codex@localhost:5432/postgres -Atc "select '"'"'SNAP '"'"' || now()::time || '"'"' '"'"' || coalesce(datname,'"'"'-'"'"') || '"'"' '"'"' || coalesce(state,'"'"'-'"'"') || '"'"' '"'"' || coalesce(wait_event,'"'"'-'"'"') || '"'"' '"'"' || client_port || '"'"' '"'"' || backend_start::time || '"'"' '"'"' || left(regexp_replace(query, '"'"'\s+'"'"', '"'"' '"'"', '"'"'g'"'"'), 80) from pg_stat_activity where backend_type = '"'"'client backend'"'"' order by datname, backend_start" >> /tmp/pgconn.log 2>&1
-            fi
-            sleep 0.3
-          done' > /dev/null 2>&1 &
       - run: npm run test:unit -- --run
-      - name: DIAG connection peaks
-        if: always()
-        run: |
-          sort -k2 -n /tmp/pgconn.log | grep -v SNAP | tail -5
-          grep -c SNAP /tmp/pgconn.log || true
-          awk '$1=="SNAP"{print $2}' /tmp/pgconn.log | cut -c1-8 | sort | uniq -c | sort -rn | head -5
-          t=$(awk '$1=="SNAP"{print $2}' /tmp/pgconn.log | cut -c1-8 | sort | uniq -c | sort -rn | head -1 | awk '{print $2}')
-          [ -n "$t" ] && grep "SNAP $t" /tmp/pgconn.log | head -150 || true
 
   e2e:
     name: End-to-end
