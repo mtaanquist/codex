@@ -1121,6 +1121,13 @@
 			"when": 1797342294728,
 			"tag": "0159_assistant-profile-picks",
 			"breakpoints": true
+		},
+		{
+			"idx": 160,
+			"version": "7",
+			"when": 1797342394728,
+			"tag": "0160_scope-voices-by-profile",
+			"breakpoints": true
 		}
 	]
 }

@@ -168,7 +168,7 @@ export async function writeSceneText(
 	return await recordRevision(tx, 'scene', sceneId, after, reason, { label });
 }
 
-export function isSnapshotType(type: RevisionEntityType): type is EntityType {
+function isSnapshotType(type: RevisionEntityType): type is EntityType {
 	return type === 'character' || type === 'place' || type === 'lore_entry';
 }
 
@@ -210,7 +210,7 @@ async function categoryNameById(db: Database, categoryId: string | null): Promis
 // notes a restore replaces. A note's or scene's title is not part of its
 // History, so a differing title rides in the label.
 export const REPLACED_LABEL = 'Replaced from another window';
-export const BEFORE_RESTORE_LABEL = 'Before restore';
+const BEFORE_RESTORE_LABEL = 'Before restore';
 
 export function labelWithTitle(label: string, title: string | null): string {
 	return `${label} (${title ? `title "${title}"` : 'no title'})`;

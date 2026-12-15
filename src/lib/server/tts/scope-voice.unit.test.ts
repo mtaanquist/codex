@@ -104,20 +104,29 @@ describe('layerVoice', () => {
 
 describe('voiceNotice', () => {
 	it('says nothing when the chosen voice is used', () => {
-		expect(voiceNotice(layerVoice(account, universe, story), true)).toBeNull();
+		expect(voiceNotice(layerVoice(account, universe, story), true, true)).toBeNull();
 	});
 
 	it('names the level passed over and what reads instead', () => {
-		expect(voiceNotice(layerVoice(account, null, stale), true)).toMatch(
-			/chosen for this story belongs to a voice service you no longer use, so your account voice/
+		expect(voiceNotice(layerVoice(account, null, stale), true, true)).toMatch(
+			/chosen for this story belongs to another server than your voice connection uses now, so your account voice/
 		);
-		expect(voiceNotice(layerVoice(account, universe, stale), true)).toMatch(
+		expect(voiceNotice(layerVoice(account, universe, stale), true, true)).toMatch(
 			/so the voice chosen for this universe reads instead/
 		);
 	});
 
+	it('says when a service voice is passed over because no connection is in use', () => {
+		const deviceOnly: AccountVoice = { provider: null, endpoint: '', voice: { kind: 'device' } };
+		expect(voiceNotice(layerVoice(deviceOnly, universe, null), false, false)).toMatch(
+			/chosen for this universe is from a voice service, and your account reads with the device voice/
+		);
+	});
+
 	it('says when a service voice cannot be used without a key', () => {
-		expect(voiceNotice(layerVoice(account, universe, null), false)).toMatch(/not fully set up/);
+		expect(voiceNotice(layerVoice(account, universe, null), false, true)).toMatch(
+			/not fully set up/
+		);
 	});
 });
 
@@ -158,7 +167,11 @@ describe('scopeVoiceFromForm', () => {
 		for (const [key, value] of Object.entries(fields)) data.set(key, value);
 		return data;
 	};
-	const service = { provider: 'elevenlabs' as const, endpoint: 'https://speech.example.com' };
+	const service = {
+		profileId: 'p1',
+		provider: 'elevenlabs' as const,
+		endpoint: 'https://speech.example.com'
+	};
 	const none = { provider: null, endpoint: '' };
 
 	it('reads each choice', () => {
@@ -174,18 +187,47 @@ describe('scopeVoiceFromForm', () => {
 			scopeVoiceFromForm(form({ voice: 'service:v-1', voiceName: 'Narrator' }), service)
 		).toEqual({
 			ok: true,
-			voice: { kind: 'provider', ...service, id: 'v-1', name: 'Narrator' }
+			voice: {
+				kind: 'provider',
+				provider: 'elevenlabs',
+				endpoint: service.endpoint,
+				id: 'v-1',
+				name: 'Narrator'
+			}
 		});
 		expect(scopeVoiceFromForm(form({ voice: 'typed', typedVoiceId: 'custom' }), service)).toEqual({
 			ok: true,
-			voice: { kind: 'provider', ...service, id: 'custom', name: 'custom' }
+			voice: {
+				kind: 'provider',
+				provider: 'elevenlabs',
+				endpoint: service.endpoint,
+				id: 'custom',
+				name: 'custom'
+			}
 		});
 	});
 
 	it("stores the service's own address when the account has none", () => {
 		expect(
-			scopeVoiceFromForm(form({ voice: 'service:v' }), { provider: 'elevenlabs', endpoint: '' })
+			scopeVoiceFromForm(form({ voice: 'service:v' }), {
+				profileId: 'p1',
+				provider: 'elevenlabs',
+				endpoint: ''
+			})
 		).toMatchObject({ voice: { endpoint: EL } });
+	});
+
+	it('refuses a post for another connection than the one in use', () => {
+		expect(
+			scopeVoiceFromForm(form({ voice: 'device', voiceShownProfile: 'p2' }), service)
+		).toMatchObject({ ok: false, stale: true });
+		expect(scopeVoiceFromForm(form({ voice: 'device', voiceShownProfile: 'p1' }), service)).toEqual(
+			{ ok: true, voice: { kind: 'device' } }
+		);
+		expect(scopeVoiceFromForm(form({ voice: 'device', voiceShownProfile: '' }), none)).toEqual({
+			ok: true,
+			voice: { kind: 'device' }
+		});
 	});
 
 	it('leaves the stored voice alone for a stale voice shown as is, or no id typed yet', () => {

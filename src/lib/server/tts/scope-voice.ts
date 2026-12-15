@@ -8,21 +8,32 @@ import { sameSpeechServer } from '../../speech-server.ts';
 // The voice a universe or a story is read in, laid over the account's default
 // voice the way Assistant models are (story over universe over account). An
 // override only names a voice: the service, its key, model and format stay on
-// the account. Kept in universes.voice_config and stories.voice_config as
-// { voice }, absent when the level uses the voice from the level above.
+// the account. Kept per Narration profile, like the Assistant's model picks,
+// in universes.voice_config and stories.voice_config as
+// { byProfile: { <profile id, or 'none' for the device voice>: { voice } } },
+// absent when the level uses the voice from the level above. So a switch of
+// profile shows that profile's picks, and switching back restores them. A
+// device voice chosen under 'none' also holds for any profile with no pick
+// of its own there, so a story kept free stays free after a paid one is
+// picked.
 
 // A device voice may name the voice it would like; voices differ per device,
 // so the name is only a hint the player looks for. A service voice remembers
-// which service and address it belongs to, so one chosen before the account
-// moved to another service or server is never sent to the new one.
+// which service and address it belongs to, so one chosen before the profile
+// moved to another server is never sent to the new one.
 export type ScopeVoice =
 	| { kind: 'device'; name?: string }
 	| { kind: 'provider'; provider: SpeechProviderId; endpoint: string; id: string; name: string };
 
 type ScopeLevel = 'account' | 'universe' | 'story';
 
-// The account's speech service, as an override is matched against it.
-export type AccountService = { provider: SpeechProviderId | null; endpoint: string };
+// The account's speech service (its Narration profile), as an override is
+// matched against it.
+export type AccountService = {
+	profileId?: string | null;
+	provider: SpeechProviderId | null;
+	endpoint: string;
+};
 
 // The voice the account settings give, before any override.
 export type AccountVoice = AccountService & {
@@ -112,34 +123,55 @@ export function layerVoice(
 const LEVEL_PHRASE = { story: 'this story', universe: 'this universe' } as const;
 
 // Why the player is not reading with the voice chosen for the scene's story or
-// universe, in plain words, or null when it is.
-export function voiceNotice(layered: LayeredVoice, usable: boolean): string | null {
+// universe, in plain words, or null when it is. inUse: a voice connection is
+// picked (with none, the account reads with the device voice).
+export function voiceNotice(layered: LayeredVoice, usable: boolean, inUse: boolean): string | null {
 	if (layered.voice.kind === 'provider' && !usable) {
-		return 'Your voice service is not fully set up (it needs its base URL), so a device voice reads instead. Finish it in your Voice settings.';
+		return 'Your voice connection is not fully set up (it needs its base URL), so a device voice reads instead. Finish it under Connections.';
 	}
 	if (!layered.skipped) return null;
 	const instead =
 		layered.from === 'account'
 			? 'your account voice'
 			: `the voice chosen for ${LEVEL_PHRASE[layered.from]}`;
-	return `The voice chosen for ${LEVEL_PHRASE[layered.skipped]} belongs to a voice service you no longer use, so ${instead} reads instead. Choose a new voice in its settings.`;
+	if (!inUse) {
+		return `The voice chosen for ${LEVEL_PHRASE[layered.skipped]} is from a voice service, and your account reads with the device voice, so ${instead} reads instead. Pick a voice connection in your Voice settings, or choose a new voice in its settings.`;
+	}
+	return `The voice chosen for ${LEVEL_PHRASE[layered.skipped]} belongs to another server than your voice connection uses now, so ${instead} reads instead. Choose a new voice in its settings.`;
 }
 
 export type VoiceScope = { storyId: string } | { universeId: string };
 
-// The voices chosen on the universe and on the story. A story brings its own
-// universe. Only the user's own universe and story count.
+// The key a level's picks are kept under for the Narration profile in use.
+export function scopeKey(profileId: string | null | undefined): string {
+	return profileId ?? 'none';
+}
+
+// A level's pick for a profile, or else its device voice under 'none'.
+function pickFor(own: unknown, none: unknown): ScopeVoice | null {
+	const shared = normaliseScopeVoice(none);
+	return normaliseScopeVoice(own) ?? (shared?.kind === 'device' ? shared : null);
+}
+
+// The voices chosen on the universe and on the story for one Narration
+// profile (null: none in use). A story brings its own universe. Only the
+// user's own universe and story count.
 export async function scopeVoices(
 	db: Database,
 	userId: string,
-	scope: VoiceScope
+	scope: VoiceScope,
+	profileId: string | null | undefined
 ): Promise<{ universe: ScopeVoice | null; story: ScopeVoice | null }> {
-	const universeVoice = sql<unknown>`${universes.voiceConfig} -> 'voice'`;
+	const path = `{byProfile,${scopeKey(profileId)},voice}`;
+	const universeVoice = sql<unknown>`${universes.voiceConfig} #> ${path}::text[]`;
+	const universeNone = sql<unknown>`${universes.voiceConfig} #> '{byProfile,none,voice}'`;
 	if ('storyId' in scope) {
 		const [row] = await db
 			.select({
-				storyVoice: sql<unknown>`${stories.voiceConfig} -> 'voice'`,
-				universeVoice
+				storyVoice: sql<unknown>`${stories.voiceConfig} #> ${path}::text[]`,
+				storyNone: sql<unknown>`${stories.voiceConfig} #> '{byProfile,none,voice}'`,
+				universeVoice,
+				universeNone
 			})
 			.from(stories)
 			.innerJoin(universes, eq(universes.id, stories.universeId))
@@ -151,46 +183,57 @@ export async function scopeVoices(
 				)
 			);
 		return {
-			universe: normaliseScopeVoice(row?.universeVoice),
-			story: normaliseScopeVoice(row?.storyVoice)
+			universe: pickFor(row?.universeVoice, row?.universeNone),
+			story: pickFor(row?.storyVoice, row?.storyNone)
 		};
 	}
 	const [row] = await db
-		.select({ universeVoice })
+		.select({ universeVoice, universeNone })
 		.from(universes)
 		.where(and(eq(universes.id, scope.universeId), eq(universes.ownerId, userId)));
-	return { universe: normaliseScopeVoice(row?.universeVoice), story: null };
+	return { universe: pickFor(row?.universeVoice, row?.universeNone), story: null };
 }
 
-// Sets the voice for a universe or a story, or with null clears it so the
-// level above applies again. The caller checks ownership.
+// The keys of the profiles a voice is chosen for at this level (see scopeKey).
+export async function scopePickKeys(db: Database, scope: VoiceScope): Promise<string[]> {
+	const table = 'storyId' in scope ? stories : universes;
+	const id = 'storyId' in scope ? scope.storyId : scope.universeId;
+	const [row] = await db
+		.select({ picks: sql<unknown>`${table.voiceConfig} -> 'byProfile'` })
+		.from(table)
+		.where(eq(table.id, id));
+	const picks = row?.picks;
+	return picks && typeof picks === 'object' ? Object.keys(picks) : [];
+}
+
+// Sets the voice for a universe or a story under one Narration profile, or
+// with null clears it so the level above applies again for that profile:
+// its own pick, or with none the device voice under 'none' it was showing
+// (see pickFor). The picks for other profiles stay. The caller checks
+// ownership.
 export async function saveScopeVoice(
 	db: Database,
 	scope: VoiceScope,
+	profileId: string | null | undefined,
 	voice: ScopeVoice | null
 ): Promise<void> {
 	const clean = normaliseScopeVoice(voice);
-	if ('storyId' in scope) {
-		await db
-			.update(stories)
-			.set({
-				voiceConfig: clean
-					? sql`${stories.voiceConfig} || ${JSON.stringify({ voice: clean })}::jsonb`
-					: sql`${stories.voiceConfig} - 'voice'`,
-				updatedAt: sql`${stories.updatedAt}`
-			})
-			.where(eq(stories.id, scope.storyId));
-		return;
-	}
+	const table = 'storyId' in scope ? stories : universes;
+	const id = 'storyId' in scope ? scope.storyId : scope.universeId;
+	const picks = sql`coalesce(${table.voiceConfig} -> 'byProfile', '{}'::jsonb)`;
+	const key = scopeKey(profileId);
+	const next = clean
+		? sql`${picks} || jsonb_build_object(${key}::text, ${JSON.stringify({ voice: clean })}::jsonb)`
+		: sql`case when ${picks} ? ${key}::text then ${picks} - ${key}::text
+			when ${picks} #>> '{none,voice,kind}' = 'device' then ${picks} - 'none'
+			else ${picks} end`;
 	await db
-		.update(universes)
+		.update(table)
 		.set({
-			voiceConfig: clean
-				? sql`${universes.voiceConfig} || ${JSON.stringify({ voice: clean })}::jsonb`
-				: sql`${universes.voiceConfig} - 'voice'`,
-			updatedAt: sql`${universes.updatedAt}`
+			voiceConfig: sql`${table.voiceConfig} || jsonb_build_object('byProfile', ${next})`,
+			updatedAt: sql`${table.updatedAt}`
 		})
-		.where(eq(universes.id, scope.universeId));
+		.where(eq(table.id, id));
 }
 
 // The voice a settings form posted, in `voice`: '' to use the level above,
@@ -198,18 +241,27 @@ export async function saveScopeVoice(
 // listed from the account's service (with its `voiceName`), or 'typed' with
 // the id in `typedVoiceId`. 'stale' (a voice from a service the account
 // left, shown as it is) and 'typed' with no id yet leave the stored voice
-// alone: unchanged.
+// alone: unchanged. `voiceShownProfile` is the profile the form was shown
+// for; a post for another one than is in use now is refused as stale.
 export function scopeVoiceFromForm(
 	data: FormData,
 	account: AccountService
 ):
 	| { ok: true; voice: ScopeVoice | null }
 	| { ok: true; unchanged: true }
-	| { ok: false; reason: string } {
+	| { ok: false; reason: string; stale?: true } {
 	const field = (name: string) => {
 		const value = data.get(name);
 		return typeof value === 'string' ? value.trim() : '';
 	};
+	if (data.has('voiceShownProfile') && field('voiceShownProfile') !== (account.profileId ?? '')) {
+		return {
+			ok: false,
+			stale: true,
+			reason:
+				'Not saved, because your voice connection was changed somewhere else, such as in another tab. Check the voice and pick it again.'
+		};
+	}
 	const choice = field('voice');
 	if (choice === '') return { ok: true, voice: null };
 	if (choice === 'stale' || (choice === 'typed' && !field('typedVoiceId'))) {
@@ -222,8 +274,8 @@ export function scopeVoiceFromForm(
 	}
 	const listed = choice.startsWith('service:');
 	if (!listed && choice !== 'typed') return { ok: false, reason: 'Pick a voice from the list.' };
-	if (!account.provider) {
-		return { ok: false, reason: 'Connect a voice service in your Voice settings first.' };
+	if (!account.provider || !account.profileId) {
+		return { ok: false, reason: 'Pick a voice connection in your Voice settings first.' };
 	}
 	const id = listed ? choice.slice('service:'.length).trim() : field('typedVoiceId');
 	const name = (listed && field('voiceName')) || id;
@@ -232,5 +284,8 @@ export function scopeVoiceFromForm(
 		return { ok: false, reason: 'That voice name is too long.' };
 	}
 	const endpoint = account.endpoint || speechPreset(account.provider).endpoint;
-	return { ok: true, voice: { kind: 'provider', provider: account.provider, endpoint, id, name } };
+	return {
+		ok: true,
+		voice: { kind: 'provider', provider: account.provider, endpoint, id, name }
+	};
 }

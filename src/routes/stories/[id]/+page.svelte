@@ -141,7 +141,7 @@
 	const LEAVE_UNSAVED =
 		'The latest changes to this scene could not be saved. Leave anyway and lose them? Cancel to stay on the scene.';
 	const LEAVE_KEPT_IN_TRASH =
-		'This scene, its story or its universe is in the trash, so the latest changes could not be saved to it. They are kept in its History. Leave anyway? Cancel to stay on the scene.';
+		'This scene, or its story or universe, is in the trash, so the latest changes could not be saved to it. They are kept in its History. Leave anyway? Cancel to stay on the scene.';
 	const uploading = () => openEditors().some((editor) => editor.isUploading());
 	const LEAVE_UPLOADING =
 		'An image is still uploading into this scene and may not be added if you leave now. Leave anyway? Cancel to stay until it is in.';

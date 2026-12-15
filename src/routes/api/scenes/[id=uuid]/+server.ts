@@ -19,7 +19,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
 		if (await sceneInTrash(db, locals.user!.id, params.id))
-			error(410, 'This scene is in the trash.');
+			error(410, 'This scene, or its story or universe, is in the trash.');
 		error(404, 'Scene not found');
 	}
 	if (url.searchParams.get('known') === storedFingerprint(row.title, row.bodyMd)) {
@@ -94,7 +94,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		if (result.inTrash)
 			error(
 				410,
-				'This scene, its story or its universe is in the trash. What was typed is kept in its History.'
+				'This scene, or its story or universe, is in the trash. What was typed is kept in its History.'
 			);
 		error(404, 'Scene not found');
 	}

@@ -34,7 +34,7 @@ export const SCENE_GONE_NOTICE =
 // What a scene editor shows once it learns its scene, story or universe is in
 // the trash (the save does not say which).
 export const SCENE_IN_TRASH_NOTICE =
-	'This scene, its story or its universe was moved to the trash, or the scene was merged into another scene. What you type here is not saved to it but kept in its History: restore it from the trash to get it back.';
+	'This scene, or its story or universe, was moved to the trash, or the scene was merged into another scene. What you type here is not saved to it but kept in its History: restore it from the trash to get it back.';
 
 export type SceneSaver = {
 	save: (opts: {
@@ -229,7 +229,7 @@ function storedTitle(title: string | null): string {
 // Returns check, to run it at another moment, and stop, which stops listening.
 // The window's own events check at most every RECHECK_AFTER_MS, so the
 // whole-story view's many editors do not each fetch on every return.
-export const RECHECK_AFTER_MS = 30_000;
+const RECHECK_AFTER_MS = 30_000;
 
 // One fingerprint for a scene's title and text.
 export function storedFingerprint(title: string | null, bodyMd: string): string {

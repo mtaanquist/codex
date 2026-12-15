@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 
 import type { Database } from '../../src/lib/server/auth';
+import { reserveSpeech } from '../../src/lib/server/tts/usage';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedEmbeddings, seedUser } from './seed';
 
@@ -121,6 +123,41 @@ describe('accountUsage', () => {
 		expect(source(usage, 'voice')).toMatchObject({ rows: [], costPhrase: null });
 	});
 
+	it('records no connection for one deleted since it was read', async () => {
+		const reserved = await reserveSpeech(db, {
+			userId,
+			sceneId: null,
+			profileId: randomUUID(),
+			provider: 'elevenlabs',
+			model: 'm',
+			voiceId: 'v',
+			characters: 10,
+			timeZone: 'UTC'
+		});
+		expect(reserved.ok).toBe(true);
+		const { rows } = await pool.query('select profile_id from speech_usage where user_id = $1', [
+			userId
+		]);
+		expect(rows).toEqual([{ profile_id: null }]);
+	});
+
+	it('names the voice connection a request went to', async () => {
+		const {
+			rows: [profile]
+		} = await pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 values ('narration', $1, 'My voices', 'elevenlabs', 'https://api.elevenlabs.io') returning id`,
+			[userId]
+		);
+		await pool.query(
+			`insert into speech_usage (user_id, profile_id, provider, model, voice_id, characters, estimated)
+			 values ($1, $2, 'elevenlabs', 'm', 'v', 10, false)`,
+			[userId, profile.id]
+		);
+		const voice = source(await accountUsage(db, userId), 'voice');
+		expect(voice.rows[0].connection).toBe('My voices');
+	});
+
 	// #2248: narration and listening, from speech_usage.
 	it('lists voice requests in characters, at the cost stored on each', async () => {
 		await pool.query(
@@ -137,7 +174,7 @@ describe('accountUsage', () => {
 			['priced', 2000, false, 0.3],
 			['old', 9000, false, 1.35]
 		]);
-		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null });
+		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null, connection: null });
 		// Thirty-day totals leave the 40-day-old row out.
 		expect(voice.totals).toMatchObject({ requests: 2, characters: 2500, estimatedRequests: 1 });
 		expect(voice.costPhrase).toBe('about $0.30, and some requests could not be priced');

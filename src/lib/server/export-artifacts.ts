@@ -35,7 +35,7 @@ import { storyPageSetup } from './page-setup.ts';
 // the asset bucket, the way a release carries assets. Everything here is
 // derived data; regeneration overwrites in place. Runs in the worker.
 
-export type ArtifactFormat = 'markdown' | 'epub' | 'pdf';
+type ArtifactFormat = 'markdown' | 'epub' | 'pdf';
 
 // A frozen edition reshaped for the shared export builders. Chapters get
 // synthetic ids; editions do not keep the original ones.

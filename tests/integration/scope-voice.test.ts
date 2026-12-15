@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { stories, universes, users } from '../../src/lib/server/db/schema';
+import { connectionProfiles, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { setVoiceConfig } from './voice-profile';
 import { ensureTestDatabase } from './test-db';
 import { seedStory, seedUser } from './seed';
 
@@ -19,6 +21,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { scopeVoices } = await import('../../src/lib/server/tts/scope-voice');
 const { scopeVoiceSettings } = await import('../../src/lib/server/tts/scope-voice-page');
 const { resolveVoiceSettings } = await import('../../src/lib/server/tts/settings');
+const { deleteProfile, setUseProfile } = await import('../../src/lib/server/connection-profiles');
 const universePage = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
@@ -49,8 +52,10 @@ const saveStory = (fields: Record<string, string>, as = user) =>
 const saveUniverse = (fields: Record<string, string>, as = user) =>
 	universePage.actions.saveVoice(post(fields, { id: universeId }, as));
 
+let profileId: string;
+
 async function setAccountVoice(config: Record<string, unknown>) {
-	await db.update(users).set({ voiceConfig: config }).where(eq(users.id, user.id));
+	return setVoiceConfig(db, user.id, config);
 }
 
 beforeAll(async () => {
@@ -69,12 +74,12 @@ beforeEach(async () => {
 	const story = await seedStory(db, user.id, { universeId, title: 'S' });
 	storyId = story.id;
 	// The account reads with a service voice; no key is needed to save choices.
-	await setAccountVoice({
+	profileId = (await setAccountVoice({
 		provider: 'elevenlabs',
 		endpoint: 'https://api.elevenlabs.io',
 		apiKeyEnc: null,
 		voice: { id: 'acct', name: 'Account' }
-	});
+	}))!;
 });
 
 afterAll(async () => {
@@ -87,8 +92,14 @@ describe('saving the voice for a universe and a story', () => {
 			action: 'voice',
 			saved: true
 		});
-		expect(await scopeVoices(db, user.id, { storyId })).toEqual({
-			universe: { kind: 'provider', provider: 'elevenlabs', endpoint: EL, id: 'uni', name: 'Uni' },
+		expect(await scopeVoices(db, user.id, { storyId }, profileId)).toEqual({
+			universe: {
+				kind: 'provider',
+				provider: 'elevenlabs',
+				endpoint: EL,
+				id: 'uni',
+				name: 'Uni'
+			},
 			story: null
 		});
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toEqual({
@@ -113,7 +124,7 @@ describe('saving the voice for a universe and a story', () => {
 			.select({ voiceConfig: stories.voiceConfig })
 			.from(stories)
 			.where(eq(stories.id, storyId));
-		expect(row.voiceConfig).toEqual({});
+		expect(row.voiceConfig).toEqual({ byProfile: {} });
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).from).toBe('universe');
 
 		await saveUniverse({ voice: '' });
@@ -130,12 +141,16 @@ describe('saving the voice for a universe and a story', () => {
 			.from(stories)
 			.where(eq(stories.id, storyId));
 		expect(row.voiceConfig).toEqual({
-			voice: {
-				kind: 'provider',
-				provider: 'elevenlabs',
-				endpoint: EL,
-				id: 'my-clone',
-				name: 'my-clone'
+			byProfile: {
+				[profileId]: {
+					voice: {
+						kind: 'provider',
+						provider: 'elevenlabs',
+						endpoint: EL,
+						id: 'my-clone',
+						name: 'my-clone'
+					}
+				}
 			}
 		});
 	});
@@ -147,8 +162,8 @@ describe('saving the voice for a universe and a story', () => {
 			data: { message: string };
 		};
 		expect(result.status).toBe(400);
-		expect(result.data.message).toMatch(/Connect a voice service/);
-		expect((await scopeVoices(db, user.id, { storyId })).story).toBeNull();
+		expect(result.data.message).toMatch(/Pick a voice connection/);
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
 	});
 
 	it('refuses a writer who does not own the story or universe', async () => {
@@ -156,23 +171,103 @@ describe('saving the voice for a universe and a story', () => {
 		await expect(saveUniverse({ voice: 'device' }, other)).rejects.toMatchObject({
 			status: 404
 		});
-		expect(await scopeVoices(db, user.id, { storyId })).toEqual({ universe: null, story: null });
+		expect(await scopeVoices(db, user.id, { storyId }, profileId)).toEqual({
+			universe: null,
+			story: null
+		});
 	});
 
-	it('passes over a saved voice once the account moves to another service', async () => {
-		await saveStory({ voice: 'service:old', voiceName: 'Old' });
-		await setAccountVoice({});
+	it('keeps the voices chosen per connection, and switching back restores them', async () => {
+		await saveStory({ voice: 'service:mine', voiceName: 'Mine' });
+		const [second] = await db
+			.insert(connectionProfiles)
+			.values({
+				type: 'narration',
+				userId: user.id,
+				name: 'Second',
+				provider: 'elevenlabs',
+				endpoint: EL
+			})
+			.returning();
+		// The same service and server: the voice chosen for the first is still not used.
+		await setUseProfile(db, user.id, 'narration', second.id);
 		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			profileId: second.id,
 			voice: { kind: 'device' },
-			from: 'account',
-			skipped: 'story'
+			from: 'account'
 		});
-		expect(await scopeVoiceSettings(db, user.id, { storyId })).toEqual({
-			saved: { kind: 'provider', provider: 'elevenlabs', endpoint: EL, id: 'old', name: 'Old' },
-			inherited: 'Device voice',
-			service: null,
-			savedStale: true
+		expect(await scopeVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			saved: null,
+			profileId: second.id,
+			connection: 'Second',
+			otherPicks: true
 		});
+		await saveStory({ voice: 'service:theirs', voiceName: 'Theirs', voiceShownProfile: second.id });
+		// And on the device voice, the story's device pick is its own.
+		await setUseProfile(db, user.id, 'narration', null);
+		await saveStory({ voice: 'device', deviceVoiceName: 'Samantha' });
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toEqual({
+			kind: 'device',
+			name: 'Samantha'
+		});
+		// Switching back restores each.
+		await setUseProfile(db, user.id, 'narration', profileId);
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'provider', id: 'mine' },
+			from: 'story'
+		});
+		await setUseProfile(db, user.id, 'narration', second.id);
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toMatchObject({
+			id: 'theirs'
+		});
+		// A pick kept for a connection since deleted is not counted as another's.
+		await setUseProfile(db, user.id, 'narration', profileId);
+		await saveStory({ voice: '' });
+		await deleteProfile(db, user.id, second.id);
+		await db
+			.update(stories)
+			.set({
+				voiceConfig: { byProfile: { [second.id]: { voice: { kind: 'device' } } } }
+			})
+			.where(eq(stories.id, storyId));
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).otherPicks).toBe(false);
+	});
+
+	it('keeps a story set to Device voice on the device voice after a connection is picked', async () => {
+		await setUseProfile(db, user.id, 'narration', null);
+		await saveStory({ voice: 'device', deviceVoiceName: 'Samantha' });
+		await setUseProfile(db, user.id, 'narration', profileId);
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'device', name: 'Samantha' },
+			from: 'story'
+		});
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).saved).toEqual({
+			kind: 'device',
+			name: 'Samantha'
+		});
+		// A pick of its own for the connection wins, and clearing it shows the device pick again.
+		await saveStory({ voice: 'service:mine', voiceName: 'Mine' });
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toMatchObject({
+			id: 'mine'
+		});
+		await saveStory({ voice: '' });
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toMatchObject({
+			kind: 'device'
+		});
+		// Clearing the device pick it shows lets the account voice read.
+		await saveStory({ voice: '' });
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'provider', id: 'acct' },
+			from: 'account'
+		});
+	});
+
+	it('refuses a save from a page shown for another connection', async () => {
+		const result = (await saveStory({ voice: 'service:v', voiceShownProfile: '' })) as {
+			status: number;
+		};
+		expect(result.status).toBe(409);
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
 	});
 
 	it('passes over a saved voice once the account points at another server', async () => {
@@ -191,7 +286,7 @@ describe('saving the voice for a universe and a story', () => {
 		expect((await scopeVoiceSettings(db, user.id, { storyId })).savedStale).toBe(true);
 		// A voice chosen now keeps the new address, and counts again.
 		await saveStory({ voice: 'service:clone', voiceName: 'Clone' });
-		expect((await scopeVoices(db, user.id, { storyId })).story).toMatchObject({
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toMatchObject({
 			endpoint: 'https://speech.example.com'
 		});
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).from).toBe('story');
@@ -199,11 +294,13 @@ describe('saving the voice for a universe and a story', () => {
 
 	it('clears a stale voice, and leaves the voice alone while it is only shown', async () => {
 		await saveStory({ voice: 'service:old', voiceName: 'Old' });
-		await setAccountVoice({});
+		await setAccountVoice({ provider: 'elevenlabs', endpoint: 'https://speech.example.com' });
 		expect(await saveStory({ voice: 'stale' })).toEqual({ action: 'voice', saved: false });
-		expect((await scopeVoices(db, user.id, { storyId })).story).toMatchObject({ id: 'old' });
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toMatchObject({
+			id: 'old'
+		});
 		expect(await saveStory({ voice: '' })).toEqual({ action: 'voice', saved: true });
-		expect((await scopeVoices(db, user.id, { storyId })).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
 	});
 
 	it('leaves the voice alone while the voice id box is still empty', async () => {
@@ -212,7 +309,7 @@ describe('saving the voice for a universe and a story', () => {
 			action: 'voice',
 			saved: false
 		});
-		expect((await scopeVoices(db, user.id, { storyId })).story).toEqual({
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toEqual({
 			kind: 'device',
 			name: 'Samantha'
 		});
@@ -242,7 +339,10 @@ describe('saving the voice for a universe and a story', () => {
 			saved: null,
 			inherited: 'Device voice: Daniel',
 			service: { label: 'ElevenLabs', connected: false },
-			savedStale: false
+			savedStale: false,
+			profileId,
+			connection: 'Voice elevenlabs',
+			otherPicks: false
 		});
 		expect(await scopeVoiceSettings(db, user.id, { universeId })).toMatchObject({
 			saved: { kind: 'device', name: 'Daniel' },
@@ -264,6 +364,69 @@ describe('saving the voice for a universe and a story', () => {
 
 	it("does not read another writer's choices into a scope", async () => {
 		await saveStory({ voice: 'device', deviceVoiceName: 'Samantha' });
-		expect(await scopeVoices(db, other.id, { storyId })).toEqual({ universe: null, story: null });
+		expect(await scopeVoices(db, other.id, { storyId }, profileId)).toEqual({
+			universe: null,
+			story: null
+		});
+	});
+});
+
+describe('migration 0160 (universe and story voices per connection)', () => {
+	// Run again on rows in the shape before it.
+	async function runMigration() {
+		const sql = readFileSync('drizzle/0160_scope-voices-by-profile.sql', 'utf8');
+		for (const statement of sql.split('--> statement-breakpoint')) await pool.query(statement);
+	}
+
+	it("copies each pick under the owner's Narration connection, or under none, keeping the old key", async () => {
+		const voice = {
+			kind: 'provider',
+			provider: 'elevenlabs',
+			endpoint: EL,
+			id: 'old',
+			name: 'Old'
+		};
+		await db.update(universes).set({ voiceConfig: { voice } }).where(eq(universes.id, universeId));
+		await db
+			.update(stories)
+			.set({ voiceConfig: { voice: { kind: 'device', name: 'Samantha' } } })
+			.where(eq(stories.id, storyId));
+		const [otherUniverse] = await db
+			.insert(universes)
+			.values({ ownerId: other.id, name: 'O', voiceConfig: { voice: { kind: 'device' } } })
+			.returning();
+		await runMigration();
+		const [universe] = await db
+			.select({ voiceConfig: universes.voiceConfig })
+			.from(universes)
+			.where(eq(universes.id, universeId));
+		expect(universe.voiceConfig).toEqual({ voice, byProfile: { [profileId]: { voice } } });
+		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toEqual({
+			kind: 'device',
+			name: 'Samantha'
+		});
+		const [moved] = await db
+			.select({ voiceConfig: universes.voiceConfig })
+			.from(universes)
+			.where(eq(universes.id, otherUniverse.id));
+		expect(moved.voiceConfig).toEqual({
+			voice: { kind: 'device' },
+			byProfile: { none: { voice: { kind: 'device' } } }
+		});
+		// A second run changes nothing, not even a pick made since for that connection.
+		await saveUniverse({ voice: 'device' });
+		const [since] = await db
+			.select({ voiceConfig: universes.voiceConfig })
+			.from(universes)
+			.where(eq(universes.id, universeId));
+		await runMigration();
+		const [again] = await db
+			.select({ voiceConfig: universes.voiceConfig })
+			.from(universes)
+			.where(eq(universes.id, universeId));
+		expect(again.voiceConfig).toEqual(since.voiceConfig);
+		expect((await scopeVoices(db, user.id, { universeId }, profileId)).universe).toEqual({
+			kind: 'device'
+		});
 	});
 });

@@ -33,7 +33,7 @@ type UsageListRow = {
 	// What the request was for: the Assistant role, or 'embeddings'.
 	role: string;
 	model: string;
-	// The Assistant connection the request went through: its profile's name,
+	// The connection the request went through: its profile's name,
 	// else the provider an older row recorded; null when neither is known.
 	connection: string | null;
 	promptTokens: number | null;
@@ -152,7 +152,7 @@ async function voiceSource(db: Database, userId: string, page: number): Promise<
 			id: row.id,
 			role: 'voice',
 			model: row.model,
-			connection: null,
+			connection: row.profileName,
 			promptTokens: null,
 			completionTokens: null,
 			estimated: row.estimated,
