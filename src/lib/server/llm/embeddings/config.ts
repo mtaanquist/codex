@@ -309,6 +309,12 @@ export async function embeddingsMove(
 	const moved = before.model !== after.model || before.server !== after.server;
 	const switched = before.profileId !== after.profileId || before.endpoint !== after.endpoint;
 	if (!moved && !switched) return {};
+	const flags = {
+		...(moved ? { moved: true as const } : {}),
+		...(switched ? { switched: true as const } : {})
+	};
+	// No model yet: nothing can be current, and the not-ready notice speaks.
+	if (!after.model) return flags;
 	const same = sql`(${embeddingIndexes.model} = ${after.model} and ${embeddingIndexes.server} = ${after.server})`;
 	const [index] = await db
 		.select({
@@ -318,8 +324,7 @@ export async function embeddingsMove(
 		.from(embeddingIndexes)
 		.where(and(eq(embeddingIndexes.userId, userId), isNotNull(embeddingIndexes.completedAt)));
 	return {
-		...(moved ? { moved: true } : {}),
-		...(switched ? { switched: true } : {}),
+		...flags,
 		...(index?.stale ? { indexStale: true } : index?.current ? { indexCurrent: true } : {})
 	};
 }

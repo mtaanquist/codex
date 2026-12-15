@@ -1243,10 +1243,11 @@ describe('saveEmbeddings', () => {
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 	});
 
-	it('stops running index jobs when a connection added in use runs elsewhere, and says so', async () => {
+	it('stops running index jobs when a connection is added in use, and says it is not set up yet', async () => {
 		await indexed();
 		await useConnection(profileId);
 		cancelEmbeddingsJobs.mockClear();
+		cancelEmbeddingsJobs.mockResolvedValueOnce(1);
 		const form = new FormData();
 		form.set('type', 'embeddings');
 		form.set('provider', 'custom');
@@ -1255,7 +1256,9 @@ describe('saveEmbeddings', () => {
 		form.set('use', '1');
 		const result = (await call('createConnection', form)) as { message: string };
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
-		expect(result.message).toMatch(/Your search index was made with another model or server/);
+		// No model yet: the not-ready notice speaks, not the index state.
+		expect(result.message).toMatch(/because embeddings are now turned off or not fully set up/);
+		expect(result.message).not.toMatch(/search index/);
 	});
 
 	it('stops no index jobs on a switch of the Assistant or Narration connection', async () => {
@@ -1308,6 +1311,56 @@ describe('saveEmbeddings', () => {
 		expect(result.deleted).toBe(true);
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 		expect(result.notice).toMatch(/Your search index was made with another model or server/);
+	});
+
+	it('stops running index jobs when embeddings are set to no connection', async () => {
+		await indexed();
+		cancelEmbeddingsJobs.mockClear();
+		await useConnection('');
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+	});
+
+	it('stops running index jobs on a base URL change on the same server, and says the index is current', async () => {
+		await indexed('custom http://other-server');
+		const other = await seedEmbeddings(db, userId, {
+			endpoint: 'http://other-server/v1',
+			model: 'nomic-embed-text'
+		});
+		cancelEmbeddingsJobs.mockClear();
+		const form = new FormData();
+		form.set('id', other);
+		form.set('endpoint', 'http://other-server/v2');
+		form.set('shownEndpoint', 'http://other-server/v1');
+		const result = (await call('moveConnection', form)) as { message: string };
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.message).toBe('Your search index is current.');
+	});
+
+	it('stops running index jobs when only the model changes, and says what is out of date', async () => {
+		await indexed();
+		cancelEmbeddingsJobs.mockClear();
+		const result = (await saveEmbeddings({ embeddingsModel: 'mxbai' })) as { message: string };
+		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
+		expect(result.message).toMatch(/Your search index was made with another model or server/);
+	});
+
+	it('stops nothing when an Embeddings connection not in use moves or is deleted', async () => {
+		await indexed();
+		const other = await seedEmbeddings(db, userId, { endpoint: 'http://other-server/v1' });
+		await useConnection(profileId);
+		cancelEmbeddingsJobs.mockClear();
+		const move = new FormData();
+		move.set('id', other);
+		move.set('endpoint', 'http://third-server/v1');
+		move.set('shownEndpoint', 'http://other-server/v1');
+		expect(await call('moveConnection', move)).toMatchObject({ saved: true });
+		const remove = new FormData();
+		remove.set('id', other);
+		expect(await call('deleteConnection', remove)).toEqual({
+			scope: 'connection-delete',
+			deleted: true
+		});
+		expect(cancelEmbeddingsJobs).not.toHaveBeenCalled();
 	});
 
 	// #2022: a save that leaves embeddings not ready stops a running index now.

@@ -5,6 +5,14 @@ import { askConfirm } from '#lib/confirm.svelte';
 export const INDEX_NOTE =
 	' Indexing that is running stops, and if embeddings then run on another model or server, search by meaning needs a new index. Indexing again takes a while and, on a paid service, costs money.';
 
+export function confirmEmbeddingsModel() {
+	return askConfirm({
+		title: 'Change the embeddings model?',
+		body: INDEX_NOTE.trim(),
+		confirmLabel: 'Change model'
+	});
+}
+
 // first: no Embeddings connection is in use yet.
 export function confirmEmbeddingsSwitch(first: boolean) {
 	return askConfirm({

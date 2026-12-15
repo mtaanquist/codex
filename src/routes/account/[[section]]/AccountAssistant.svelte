@@ -38,7 +38,7 @@
 	import RoleTuningModal from '#lib/components/RoleTuningModal.svelte';
 	import SearchIndexAsk from '#lib/components/SearchIndexAsk.svelte';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
-	import { confirmEmbeddingsSwitch } from '#lib/embeddings-switch';
+	import { confirmEmbeddingsModel, confirmEmbeddingsSwitch } from '#lib/embeddings-switch';
 	import { withQuery } from '#lib/href';
 	import type { ActionData, PageData } from './$types';
 
@@ -497,6 +497,21 @@
 			note: 'The embeddings connection was changed somewhere else, such as in another tab. The model you typed was dropped. Enter it again for the connection shown now.'
 		}
 	});
+	// A changed model stops indexing that is running, so it asks first.
+	const embeddingsSubmit: SubmitFunction = async (input) => {
+		const model = String(input.formData.get('embeddingsModel') ?? '').trim();
+		if (
+			!embeddingsSave.held &&
+			embeddingsSave.edits('embeddingsModel') &&
+			data.embeddings.model &&
+			model !== data.embeddings.model &&
+			!(await confirmEmbeddingsModel())
+		) {
+			input.cancel();
+			return;
+		}
+		return embeddingsSave.submit(input);
+	};
 	const connectionHref = (id: string) =>
 		withQuery(resolve('/account/[[section]]', { section: 'connections' }), { connection: id });
 	onConnectionChange(
@@ -1313,7 +1328,7 @@
 				method="POST"
 				action={ownAction('saveEmbeddings')}
 				bind:this={embeddingsForm}
-				use:enhance={embeddingsSave.submit}
+				use:enhance={embeddingsSubmit}
 				oninput={embeddingsSave.onedit}
 				onchange={embeddingsSave.onedit}
 			>
@@ -1361,7 +1376,9 @@
 									spellcheck="false"
 									autocomplete="off"
 									value={data.embeddings.model}
-									placeholder={data.embeddings.provider === 'custom' ? 'nomic-embed-text' : ''}
+									placeholder={data.connectionProviders.embeddings.find(
+										(p) => p.id === data.embeddings.provider
+									)?.suggestedModel ?? 'nomic-embed-text'}
 								/>
 								<p class="field-hint">
 									The embeddings model's name exactly as the connection's service lists it, kept for

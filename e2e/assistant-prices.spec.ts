@@ -28,6 +28,17 @@ async function save(page: Page, section: string) {
 	return response;
 }
 
+// Saves the Embeddings form with another model, which asks first.
+async function saveNewModel(page: Page) {
+	const answered = page.waitForResponse(/\?\/saveEmbeddings$/);
+	await page
+		.locator('#assistant-embeddings')
+		.getByRole('button', { name: 'Save', exact: true })
+		.click();
+	await confirmPrompt(page, 'Change model');
+	return answered;
+}
+
 // A custom endpoint with no key and no model picks, the given typed prices,
 // and no usage rows.
 async function seed(modelPricingManual: Record<string, unknown> = {}) {
@@ -568,7 +579,7 @@ test('the index question closes when the embeddings settings change, and a stale
 	await expect(question).toBeVisible();
 	// Another model saved: the estimate no longer holds, so the question goes.
 	await model.fill('mxbai-embed-large');
-	await save(page, '#assistant-embeddings');
+	await saveNewModel(page);
 	await expect(question).toHaveCount(0);
 
 	// A start the server refuses as stale shows why, and the new estimate.
@@ -1129,7 +1140,7 @@ test('an Embeddings save refused with a 409 shows the stored model', async ({ pa
 	await switchElsewhere();
 	const model = section.getByLabel('Embeddings model', { exact: true });
 	await model.fill('mxbai-embed-large');
-	expect((await save(page, '#assistant-embeddings')).status()).toBe(409);
+	expect((await saveNewModel(page)).status()).toBe(409);
 	await expect(model).toHaveValue('other-model');
 });
 
@@ -1236,6 +1247,8 @@ test('a pick hidden by the model filter stays picked and is saved', async ({ pag
 // discovery.
 test('Enter in a text box saves its form', async ({ page }) => {
 	await seedPicked();
+	// The model as stored, so its save asks nothing.
+	await withDb((pool) => seedEmbeddingsUse(pool, false));
 	await gotoReady(page, '/account/assistant');
 	const posts: string[] = [];
 	page.on('request', (request) => {

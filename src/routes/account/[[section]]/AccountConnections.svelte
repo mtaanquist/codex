@@ -119,15 +119,15 @@
 	function press(
 		name: string,
 		opts: {
-			ask?: () => Promise<boolean>;
+			ask?: (posted: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
 			reset?: boolean;
 		} = {}
 	): SubmitFunction {
-		return async ({ cancel, formElement }) => {
+		return async ({ cancel, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
 			busy.add(name);
-			if (opts.ask && !(await opts.ask())) {
+			if (opts.ask && !(await opts.ask(formData))) {
 				busy.delete(name);
 				return cancel();
 			}
@@ -187,10 +187,12 @@
 	const indexNote = () => (selected?.type === 'embeddings' && selected.inUse ? INDEX_NOTE : '');
 
 	const confirmMove = press('url', {
-		ask: () =>
+		ask: (posted) =>
 			askConfirm({
 				title: 'Change the base URL?',
-				body: moveBody[selected!.type] + indexNote(),
+				body:
+					moveBody[selected!.type] +
+					(String(posted.get('endpoint') ?? '').trim() === selected!.endpoint ? '' : indexNote()),
 				confirmLabel: 'Change base URL'
 			})
 	});
