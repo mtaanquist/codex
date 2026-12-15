@@ -54,14 +54,6 @@ export default defineConfig({
 		// tests/integration/test-db.ts), so their truncates do not race. Capped so
 		// a many-core machine stays inside Postgres's default 100 connections.
 		environment: 'node',
-		// The app's own pool (#lib/server/db) and the job queue read
-		// DATABASE_URL. Tests use their per-worker database instead (mock-db.ts),
-		// so code that still reaches those gets a refused connection at once.
-		// Left unset, they fell back to localhost:5432 with no password: in CI
-		// that is the test server, and every failed sign-in held a connection
-		// slot open for its 60 s authentication timeout (pg does not close the
-		// socket of a failed connect), which ran the server out of connections.
-		env: { DATABASE_URL: 'postgres://codex:codex@127.0.0.1:1/unused' },
 		maxWorkers: 4,
 		projects: [
 			{
