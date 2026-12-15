@@ -107,6 +107,20 @@
 		});
 	}
 
+	// What the connection in use lists, as ScopeModels fetches it: a local
+	// server reports its models by id only, with nothing for Connections to keep.
+	let listed = $state<string[]>([]);
+	$effect(() => {
+		listed = [];
+		if (!data.assistant.profileId || page.params.section !== 'assistant') return;
+		const controller = new AbortController();
+		fetch('/api/assistant/models', { signal: controller.signal })
+			.then((response) => (response.ok ? response.json() : { models: [] }))
+			.then((body: { models: string[] }) => (listed = body.models))
+			.catch(() => {});
+		return () => controller.abort();
+	});
+
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
 		const filter = modelFilter.trim().toLowerCase();
@@ -122,7 +136,7 @@
 			.filter((id): id is string => !!id);
 		// The filter hides options rather than removing them, so a pick not
 		// saved yet stays picked while the writer filters on.
-		return [...new Set([...knownModels, ...suggested, ...saved])].map((id) => ({
+		return [...new Set([...knownModels, ...listed, ...suggested, ...saved])].map((id) => ({
 			id,
 			hidden: !!filter && !saved.includes(id) && !id.toLowerCase().includes(filter)
 		}));

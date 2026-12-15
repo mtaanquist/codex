@@ -49,7 +49,7 @@ import {
 import { ownedStory } from '#lib/server/story-access';
 import { browseTagSuggestions, saveStoryVisibility } from '#lib/server/browse';
 import { browseEnabled } from '#lib/server/settings';
-import { assistantLayout, OTHER_PROFILE, saveStoryLlmOverride } from '#lib/server/llm/config';
+import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
 import {
 	modelsFromForm,
 	scopeModelSettings,
@@ -364,7 +364,9 @@ export const actions: Actions = {
 			{ models: modelsFromForm(data) },
 			shownProfileFromForm(data)
 		);
-		if (!saved) return fail(409, { action: 'assistant-models', message: OTHER_PROFILE });
+		if (!saved.ok) {
+			return fail(saved.stale ? 409 : 400, { action: 'assistant-models', message: saved.reason });
+		}
 		return { action: 'assistant-models', saved: true };
 	},
 	saveVoice: async ({ request, params, locals }) => {

@@ -72,6 +72,18 @@ function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {
 }
 
 describe('accountUsage', () => {
+	it('names the connection of an Assistant request, or the provider of an older row', async () => {
+		await configure();
+		const profileId = (
+			await pool.query('select assistant_profile_id as id from users where id = $1', [userId])
+		).rows[0].id;
+		await recordAssistantUsage(db, { userId, role: 'chat', provider: 'deepseek', model: 'm' });
+		await recordAssistantUsage(db, { userId, role: 'chat', profileId, model: 'm' });
+		await recordAssistantUsage(db, { userId, role: 'chat', model: 'm' });
+		const rows = source(await accountUsage(db, userId), 'assistant').rows;
+		expect(rows.map((r) => r.connection).sort()).toEqual(['Assistant', 'DeepSeek', null].sort());
+	});
+
 	it('lists Assistant and embeddings requests apart, each with its own totals', async () => {
 		await configure();
 		await recordAssistantUsage(db, {

@@ -1,9 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Database } from '../../src/lib/server/auth';
 import { connectionProfiles, users } from '../../src/lib/server/db/schema';
 import type {
 	ModelContextMap,
 	ModelPricing,
+	ModelVisionMap,
 	SaveAccountInput,
 	SaveResult
 } from '../../src/lib/server/llm/config';
@@ -33,7 +34,7 @@ export async function saveModelContext(
 async function seedDiscovered(
 	db: Database,
 	userId: string,
-	key: 'price' | 'context',
+	key: 'price' | 'context' | 'priceManual' | 'contextManual' | 'vision',
 	map: Record<string, unknown>
 ): Promise<void> {
 	const [row] = await db
@@ -62,9 +63,30 @@ async function seedDiscovered(
 export async function saveAccountLlmConfig(
 	db: Database,
 	userId: string,
-	input: SaveAccountInput & { provider?: ProviderId; endpoint?: string; apiKey?: string }
+	input: SaveAccountInput & {
+		provider?: ProviderId;
+		endpoint?: string;
+		apiKey?: string;
+		// What Account > Connections stores on the profile in use. A map
+		// replaces the field on every model; {} clears it.
+		supportsStreaming?: boolean;
+		supportsTools?: boolean;
+		modelContextManual?: ModelContextMap;
+		modelVision?: ModelVisionMap;
+		modelPricingManual?: ModelPricing;
+	}
 ): Promise<SaveResult> {
-	const { provider: given, endpoint: typed, apiKey, ...rest } = input;
+	const {
+		provider: given,
+		endpoint: typed,
+		apiKey,
+		supportsStreaming,
+		supportsTools,
+		modelContextManual,
+		modelVision,
+		modelPricingManual,
+		...rest
+	} = input;
 	const config = await import('../../src/lib/server/llm/config');
 	if (given !== undefined || typed !== undefined || apiKey?.trim()) {
 		const profiles = await import('../../src/lib/server/connection-profiles');
@@ -94,5 +116,28 @@ export async function saveAccountLlmConfig(
 			if (!same.inUse) await profiles.setUseProfile(db, userId, 'assistant', same.id);
 		}
 	}
-	return config.saveAccountLlmConfig(db, userId, rest);
+	const saved = await config.saveAccountLlmConfig(db, userId, rest);
+	if (!saved.ok) return saved;
+	const settings = Object.fromEntries(
+		Object.entries({ supportsStreaming, supportsTools }).filter(([, v]) => v !== undefined)
+	);
+	if (Object.keys(settings).length > 0) {
+		await db
+			.update(connectionProfiles)
+			.set({ settings: sql`${connectionProfiles.settings} || ${JSON.stringify(settings)}::jsonb` })
+			.where(
+				eq(
+					connectionProfiles.id,
+					sql`(select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})`
+				)
+			);
+	}
+	for (const [key, map] of [
+		['contextManual', modelContextManual],
+		['vision', modelVision],
+		['priceManual', modelPricingManual]
+	] as const) {
+		if (map) await seedDiscovered(db, userId, key, map);
+	}
+	return saved;
 }

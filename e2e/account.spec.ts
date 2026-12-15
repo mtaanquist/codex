@@ -275,6 +275,23 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 
 // Third in this file for the reason the second is second: it mutates the same
 // shared account Assistant state.
+// A local server (Ollama, LM Studio) reports its models by id only, with no
+// price or context window for Connections to keep: the role pickers still
+// offer them, from the connection's live list (#2415).
+test('assistant models: a connection that lists ids only offers them for each role', async ({
+	page
+}) => {
+	await page.route('**/api/assistant/models*', (route) =>
+		route.fulfill({ json: { models: ['llama3.2:3b', 'qwen2.5:7b'], complete: true } })
+	);
+	await useLocalConnection();
+	await gotoReady(page, '/account/assistant');
+	await setAssistant(page, true);
+	const duck = page.locator('#assistant-models').getByLabel('Rubber duck model', { exact: true });
+	await expect(duck.locator('option', { hasText: 'llama3.2:3b' })).toHaveCount(1);
+	await expect(duck.locator('option', { hasText: 'qwen2.5:7b' })).toHaveCount(1);
+});
+
 test('assistant role tuning: the modal holds its changes until Save', async ({ page }) => {
 	await gotoReady(page, '/account/assistant');
 	const killToggle = page.locator('label.toggle-xl');

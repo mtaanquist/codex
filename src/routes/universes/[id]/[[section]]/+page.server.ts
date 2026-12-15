@@ -18,7 +18,7 @@ import { formText } from '#lib/server/validation';
 import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
-import { assistantLayout, OTHER_PROFILE, saveUniverseModels } from '#lib/server/llm/config';
+import { assistantLayout, saveUniverseModels } from '#lib/server/llm/config';
 import {
 	modelsFromForm,
 	scopeModelSettings,
@@ -450,10 +450,17 @@ export const actions: Actions = {
 	saveAssistantModels: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		const data = await request.formData();
-		if (
-			!(await saveUniverseModels(db, universe.id, modelsFromForm(data), shownProfileFromForm(data)))
-		) {
-			return fail(409, { action: 'assistant-models' as const, message: OTHER_PROFILE });
+		const saved = await saveUniverseModels(
+			db,
+			universe.id,
+			modelsFromForm(data),
+			shownProfileFromForm(data)
+		);
+		if (!saved.ok) {
+			return fail(saved.stale ? 409 : 400, {
+				action: 'assistant-models' as const,
+				message: saved.reason
+			});
 		}
 		return { action: 'assistant-models' as const, saved: true };
 	},

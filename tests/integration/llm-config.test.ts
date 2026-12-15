@@ -841,14 +841,30 @@ describe('models per universe and story', () => {
 		const first = (await accountLlmView(db, userId)).profileId!;
 		await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
 		const before = await models(storyId);
-		expect(await saveUniverseModels(db, universeId, { utility: 'stale' }, first)).toBe(false);
-		expect(await saveStoryLlmOverride(db, storyId, { models: { chat: 'stale' } }, first)).toBe(
-			false
+		const stale = { ok: false, stale: true };
+		expect(await saveUniverseModels(db, universeId, { utility: 'stale' }, first)).toMatchObject(
+			stale
 		);
+		expect(
+			await saveStoryLlmOverride(db, storyId, { models: { chat: 'stale' } }, first)
+		).toMatchObject(stale);
 		expect(await models(storyId)).toEqual(before);
 		const now = (await accountLlmView(db, userId)).profileId!;
-		expect(await saveStoryLlmOverride(db, storyId, { models: { chat: 'fresh' } }, now)).toBe(true);
+		expect(await saveStoryLlmOverride(db, storyId, { models: { chat: 'fresh' } }, now)).toEqual({
+			ok: true
+		});
 		expect(pickModel(await models(storyId), 'chat')).toBe('fresh');
+
+		// With no connection there is nothing to keep picks for, so none is
+		// taken; a mute still is.
+		await db
+			.update(schema.users)
+			.set({ assistantProfileId: null })
+			.where(eq(schema.users.id, userId));
+		const none = { ok: false, reason: 'Pick a connection for the Assistant first.' };
+		expect(await saveUniverseModels(db, universeId, { utility: 'x' }, '')).toEqual(none);
+		expect(await saveStoryLlmOverride(db, storyId, { models: { chat: 'x' } })).toEqual(none);
+		expect(await saveStoryLlmOverride(db, storyId, { enabled: false })).toEqual({ ok: true });
 	});
 
 	it("a chat's model pick is kept for the connection it was made under (#2415)", async () => {

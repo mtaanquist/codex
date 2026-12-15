@@ -1118,17 +1118,19 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const refused = await saveEndpointForm(locals.user!.id, data);
 		if (refused) return refused;
-		// The spend fields saved, but the test would run on a connection the
-		// writer was not shown.
+		// The Assistant's own fields saved, but the test would run on a
+		// connection the writer was not shown.
 		const { profileId: shown } = shownAssistantProfile(data);
 		if (
 			shown !== undefined &&
 			shown !== ((await accountLlmView(db, locals.user!.id)).profileId ?? '')
 		) {
+			const saved = ['spendCapUsd', 'spendWarnUsd', 'toolCallLimit', 'reviewAreaLimit'].some(
+				(name) => data.has(name)
+			);
 			return fail(409, {
 				scope: 'assistant-endpoint',
-				message:
-					'Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab. Your other changes were saved. Check the settings and test again.'
+				message: `Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab.${saved ? ' Your other changes were saved.' : ''} Check the settings and test again.`
 			});
 		}
 		const result = await testAccountConnection(db, locals.user!.id);

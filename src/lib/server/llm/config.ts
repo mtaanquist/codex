@@ -270,22 +270,6 @@ export function effectivePricing(config: {
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-// The profile's models with one field replaced for all of them by the map.
-function withModelField(
-	models: ProfileModels,
-	key: keyof ProfileModel,
-	map: Record<string, unknown> | undefined
-): ProfileModels {
-	const out: Record<string, Record<string, unknown>> = {};
-	for (const [id, model] of Object.entries(models)) {
-		const rest: Record<string, unknown> = { ...model };
-		delete rest[key];
-		out[id] = rest;
-	}
-	for (const [id, value] of Object.entries(map ?? {})) out[id] = { ...out[id], [key]: value };
-	return out as ProfileModels;
-}
-
 // One field of the profile's models as a map by model id, or undefined when
 // no model has it.
 function modelField<T>(
@@ -782,13 +766,6 @@ export type SaveAccountInput = {
 	extraParams?: ExtraParams;
 	webSearch?: boolean;
 	cacheTtl?: CacheTtl;
-	supportsStreaming?: boolean;
-	supportsTools?: boolean;
-	// Per model, on the profile in use; absent keeps the stored map, {} clears
-	// it. Account > Connections edits these; kept here for tests.
-	modelContextManual?: ModelContextMap;
-	modelVision?: ModelVisionMap;
-	modelPricingManual?: ModelPricing;
 	// Absent keeps the stored limit (or the default, when none was ever set).
 	toolCallBudget?: number;
 	// Absent keeps the stored figure (or the default, when none was ever set).
@@ -822,6 +799,8 @@ export type SaveResult = { ok: true } | { ok: false; reason: string; stale?: tru
 // A change of connection the page gave up on before it was written.
 export const NOT_CHANGED = 'Not changed, because the request was stopped. Try again.';
 
+const NO_PROFILE = 'Pick a connection for the Assistant first.';
+
 export const OTHER_PROFILE =
 	'Not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab. Check the settings and make your change again.';
 
@@ -833,12 +812,7 @@ const PROFILE_FIELDS: [keyof SaveAccountInput, string][] = [
 	['toolProfile', 'tools offered'],
 	['extraParams', 'extra request settings'],
 	['webSearch', 'web search'],
-	['cacheTtl', 'how long repeated text is kept ready'],
-	['supportsStreaming', 'streaming'],
-	['supportsTools', 'tool calls'],
-	['modelContextManual', 'context windows'],
-	['modelVision', 'image reading'],
-	['modelPricingManual', 'prices']
+	['cacheTtl', 'how long repeated text is kept ready']
 ];
 
 // A save made for another profile than the one in use: the fields of the
@@ -963,22 +937,11 @@ async function writeAccountLlmConfig(
 	const settings = {
 		...(input.extraParams === undefined ? {} : { extraParams: input.extraParams }),
 		...(input.webSearch === undefined ? {} : { webSearch: input.webSearch === true }),
-		...(input.cacheTtl === undefined ? {} : { cacheTtl: input.cacheTtl }),
-		...(input.supportsStreaming === undefined
-			? {}
-			: { supportsStreaming: input.supportsStreaming }),
-		...(input.supportsTools === undefined ? {} : { supportsTools: input.supportsTools })
+		...(input.cacheTtl === undefined ? {} : { cacheTtl: input.cacheTtl })
 	};
-	const perModel = (
-		[
-			['contextManual', input.modelContextManual],
-			['vision', input.modelVision],
-			['priceManual', input.modelPricingManual]
-		] as const
-	).filter(([, map]) => map !== undefined);
-	const forProfile = Object.keys(picks).length + Object.keys(settings).length + perModel.length > 0;
+	const forProfile = Object.keys(picks).length + Object.keys(settings).length > 0;
 	if (forProfile && !profileId) {
-		return { ok: false, reason: 'Pick a connection for the Assistant first.' };
+		return { ok: false, reason: NO_PROFILE };
 	}
 
 	const value: Record<string, unknown> = {};
@@ -1016,14 +979,11 @@ async function writeAccountLlmConfig(
 			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(value)}::jsonb` })
 			.where(eq(users.id, userId));
 	}
-	if (profile && (Object.keys(settings).length > 0 || perModel.length > 0)) {
-		let models = profile.models;
-		for (const [key, map] of perModel) models = withModelField(models, key, map);
+	if (profile && Object.keys(settings).length > 0) {
 		await tx
 			.update(connectionProfiles)
 			.set({
 				settings: normaliseProfileSettings('assistant', { ...profile.settings, ...settings }),
-				models: normaliseProfileModels('assistant', models),
 				updatedAt: sql`now()`
 			})
 			.where(eq(connectionProfiles.id, profile.id));
@@ -1039,26 +999,46 @@ function profileModelsValue(column: AnyColumn, owner: AnyColumn, models: ModelMa
 	const byProfile = sql`coalesce(${column} -> 'byProfile', '{}'::jsonb)`;
 	const own = sql`(coalesce(${byProfile} -> ${profileId}, '{}'::jsonb) - 'models')`;
 	const value = JSON.stringify(Object.keys(models).length > 0 ? { models } : {});
-	return sql`case when ${profileId} is null then '{}'::jsonb else jsonb_build_object('byProfile', ${byProfile} || jsonb_build_object(${profileId}, ${own} || ${value}::jsonb)) end`;
+	return sql`jsonb_build_object('byProfile', ${byProfile} || jsonb_build_object(${profileId}, ${own} || ${value}::jsonb))`;
 }
 
-// True when the owner's Assistant profile is the one a form was shown for
-// ('' for none); undefined when the caller names none.
-function ownerProfileIs(owner: AnyColumn, shown: string | undefined): SQL | undefined {
-	if (shown === undefined) return undefined;
-	return sql`coalesce((select ${users.assistantProfileId}::text from ${users} where ${users.id} = ${owner}), '') = ${shown}`;
+// What a save of universe or story picks needs of the owner's Assistant
+// profile: one to keep the picks for, and the one the form was shown for
+// ('' for none; undefined when the caller names none).
+function ownerProfileIs(
+	owner: AnyColumn,
+	shown: string | undefined,
+	picks: boolean
+): SQL | undefined {
+	const profileId = sql`(select ${users.assistantProfileId}::text from ${users} where ${users.id} = ${owner})`;
+	return and(
+		shown === undefined ? undefined : sql`coalesce(${profileId}, '') = ${shown}`,
+		picks ? sql`${profileId} is not null` : undefined
+	);
+}
+
+// Why a save of universe or story picks wrote nothing, from the owner's
+// Assistant profile now.
+async function scopeRefusal(
+	owner: Promise<{ profileId: string | null }[]>,
+	shown: string | undefined
+): Promise<SaveResult> {
+	const [row] = await owner;
+	return !row?.profileId && !shown
+		? { ok: false, reason: NO_PROFILE }
+		: { ok: false, reason: OTHER_PROFILE, stale: true };
 }
 
 // Replaces the models chosen for a universe; an empty map clears them, so the
-// universe runs on the account's again. The caller checks ownership. False
-// when the owner's Assistant profile is no longer shownProfile (see
-// SaveAccountInput.profileId): nothing is saved.
+// universe runs on the account's again. The caller checks ownership. Nothing
+// is saved when the owner has no Assistant profile to keep them for, or it is
+// no longer shownProfile (stale, see SaveAccountInput.profileId).
 export async function saveUniverseModels(
 	db: Database,
 	universeId: string,
 	models: ModelMap,
 	shownProfile?: string
-): Promise<boolean> {
+): Promise<SaveResult> {
 	const value = profileModelsValue(universes.llmConfig, universes.ownerId, normaliseModels(models));
 	const saved = await db
 		.update(universes)
@@ -1066,9 +1046,17 @@ export async function saveUniverseModels(
 			llmConfig: sql`${universes.llmConfig} || ${value}`,
 			updatedAt: sql`${universes.updatedAt}`
 		})
-		.where(and(eq(universes.id, universeId), ownerProfileIs(universes.ownerId, shownProfile)))
+		.where(and(eq(universes.id, universeId), ownerProfileIs(universes.ownerId, shownProfile, true)))
 		.returning({ id: universes.id });
-	return saved.length > 0;
+	if (saved.length > 0) return { ok: true };
+	return scopeRefusal(
+		db
+			.select({ profileId: users.assistantProfileId })
+			.from(universes)
+			.innerJoin(users, eq(users.id, universes.ownerId))
+			.where(eq(universes.id, universeId)),
+		shownProfile
+	);
 }
 
 // Sets or clears a story's override: a value writes the key, null removes it so
@@ -1081,7 +1069,7 @@ export async function saveStoryLlmOverride(
 	patch: { enabled?: false | null; models?: ModelMap | null },
 	// As in saveUniverseModels.
 	shownProfile?: string
-): Promise<boolean> {
+): Promise<SaveResult> {
 	let expression: SQL =
 		patch.enabled === null
 			? sql`${stories.llmConfig} - 'enabled'`
@@ -1098,7 +1086,20 @@ export async function saveStoryLlmOverride(
 	const saved = await db
 		.update(stories)
 		.set({ llmConfig: expression })
-		.where(and(eq(stories.id, storyId), ownerProfileIs(stories.ownerId, shownProfile)))
+		.where(
+			and(
+				eq(stories.id, storyId),
+				ownerProfileIs(stories.ownerId, shownProfile, patch.models !== undefined)
+			)
+		)
 		.returning({ id: stories.id });
-	return saved.length > 0;
+	if (saved.length > 0) return { ok: true };
+	return scopeRefusal(
+		db
+			.select({ profileId: users.assistantProfileId })
+			.from(stories)
+			.innerJoin(users, eq(users.id, stories.ownerId))
+			.where(eq(stories.id, storyId)),
+		shownProfile
+	);
 }
