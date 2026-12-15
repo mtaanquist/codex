@@ -194,6 +194,93 @@ describe('Connections page actions', () => {
 		expect(narration.models).toEqual({ 'tts-1': { pricePer1kCharsUsd: 0.015 } });
 	});
 
+	describe('the Models form (#2620)', () => {
+		const models = async () => (await listProfiles(db, userId))[0].models;
+		const save = (id: string, fields: Record<string, string | string[]>) =>
+			call('saveConnectionModels', { id, type: 'assistant', ...fields });
+
+		it('stores prices typed per million tokens as per-token prices', async () => {
+			const id = await add('assistant');
+			await save(id, { model: 'm', 'price-in-m': '0.5', 'price-out-m': '1.25' });
+			const price = (await models()).m.priceManual!;
+			expect(price.prompt).toBeCloseTo(0.5e-6, 15);
+			expect(price.completion).toBeCloseTo(1.25e-6, 15);
+
+			const embed = await add('embeddings');
+			await call('saveConnectionModels', {
+				id: embed,
+				type: 'embeddings',
+				model: 'e',
+				'price-e': '0.02'
+			});
+			const embedModels = (await listProfiles(db, userId, 'embeddings'))[0].models;
+			expect(embedModels.e.pricePerToken).toBeCloseTo(0.02e-6, 15);
+		});
+
+		it('clears what the writer emptied in a rendered box, and keeps what discovery found', async () => {
+			const id = await add('assistant');
+			await call('discoverConnectionModels', { id });
+			await save(id, {
+				model: 'big',
+				'price-in-big': '3',
+				'price-out-big': '15',
+				'context-big': '8000',
+				'vision-big': 'on'
+			});
+			expect(
+				await save(id, { model: 'big', 'price-in-big': '', 'price-out-big': '', 'context-big': '' })
+			).toEqual({ scope: 'connection-models', saved: true });
+			expect((await models()).big).toEqual({
+				price: { prompt: 0.000002, completion: 0.00001 },
+				context: 64000
+			});
+		});
+
+		it('keeps the entries of models the form did not render', async () => {
+			const id = await add('assistant');
+			await save(id, {
+				model: ['a', 'b'],
+				'price-in-a': '1',
+				'price-out-a': '2',
+				'price-in-b': '3',
+				'price-out-b': '4',
+				'context-b': '9000',
+				'vision-b': 'on'
+			});
+			const before = (await models()).b;
+			await save(id, { model: 'a', 'price-in-a': '', 'price-out-a': '' });
+			const after = await models();
+			expect(after.a?.priceManual).toBeUndefined();
+			expect(after.b).toEqual(before);
+		});
+
+		it('refuses half a price, either half, a negative or a non-number, and writes nothing', async () => {
+			const id = await add('assistant');
+			await save(id, { model: ['a', 'b'], 'price-in-a': '1', 'price-out-a': '2' });
+			const before = await models();
+			for (const [fields, refusal] of [
+				[{ 'price-in-b': '3', 'price-out-b': '' }, /both prices for b/],
+				[{ 'price-in-b': '', 'price-out-b': '3' }, /both prices for b/],
+				[{ 'price-in-b': '-1', 'price-out-b': '3' }, /as numbers/],
+				[{ 'price-in-b': '1', 'price-out-b': 'lots' }, /as numbers/],
+				[{ 'context-b': '-5' }, /as numbers/]
+			] as const) {
+				expect(
+					await save(id, {
+						model: ['a', 'b'],
+						'price-in-a': '7',
+						'price-out-a': '8',
+						...fields
+					})
+				).toMatchObject({
+					status: 400,
+					data: { scope: 'connection-models', message: expect.stringMatching(refusal) }
+				});
+			}
+			expect(await models()).toEqual(before);
+		});
+	});
+
 	it('keeps the vector size an embeddings test finds', async () => {
 		const id = await add('embeddings');
 		expect(await call('testConnection', { id, model: 'embed-small' })).toEqual({
