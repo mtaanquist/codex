@@ -426,20 +426,6 @@ export function onRealChange(box: HTMLInputElement, run: () => void) {
 	});
 }
 
-// The origin and host of a URL; both empty for no URL, null for text that
-// is not one (the server refuses it, so nothing is cleared).
-export function urlParts(url: string): { origin: string; host: string } | null {
-	if (!url) return { origin: '', host: '' };
-	try {
-		// Read once and dropped, so nothing reactive is needed.
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const { origin, hostname } = new URL(url);
-		return { origin, host: hostname };
-	} catch {
-		return null;
-	}
-}
-
 // A change of connection clears what belonged to the old one, so it waits
 // until the forms it clears hold no unsaved changes and no save is on its
 // way; the form it was made on says so.

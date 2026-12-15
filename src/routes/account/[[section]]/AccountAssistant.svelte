@@ -7,21 +7,14 @@
 	import { tick, untrack } from 'svelte';
 	import { ownAction, reloadKeepingTyped } from '#lib/autosave-form';
 	import {
-		changeConnection,
-		heldBy,
-		keyBox,
 		onConnectionChange,
-		onRealChange,
-		urlParts,
 		savedForm,
 		statusOf,
-		type Connection,
 		type LeaveState,
 		type SavedForm
 	} from '#lib/saved-form.svelte';
 	import type { TokenPrice } from '#lib/assistant-cost';
-	import { askConfirm } from '#lib/confirm.svelte';
-	import { formatNumber, listPhrase } from '#lib/format';
+	import { formatNumber } from '#lib/format';
 	import { invalidateAll } from '$app/navigation';
 	import { indexActionLabel, indexStatusText } from '#lib/search-index';
 	import { indexRunning, reloadWhenIndexingEnds, SearchIndexFlow } from '#lib/search-index.svelte';

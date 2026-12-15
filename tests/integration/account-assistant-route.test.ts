@@ -40,7 +40,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { accountLlmView } = await import('#lib/server/llm/config');
 const { embeddingsView } = await import('#lib/server/llm/embeddings');
-const { encryptSecret } = await import('#lib/server/crypto');
 const { createProfile } = await import('#lib/server/connection-profiles');
 const { actions } = await import('../../src/routes/account/[[section]]/+page.server');
 
