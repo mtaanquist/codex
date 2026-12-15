@@ -874,7 +874,7 @@ export async function saveAccountLlmConfig(
 			.from(users)
 			.where(eq(users.id, userId));
 		const was = normaliseAccount(raw, null);
-		const now = normaliseAccount(asRecord(after?.llmConfig), null);
+		const now = normaliseAccount(asObject(after?.llmConfig), null);
 		return refused(ACCOUNT_FIELDS.some((key) => was[key] !== now[key]));
 	});
 }
