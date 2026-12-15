@@ -14,6 +14,7 @@
 	"ignoreIssues": {
 		"src/lib/page-setup.ts": ["exports", "types"],
 		"src/lib/scene-saver.ts": ["exports", "types"],
+		"src/lib/server/connection-profiles.ts": ["exports", "types"],
 		"src/lib/server/export-artifacts.ts": ["exports", "types"],
 		"src/lib/server/import-ao3.ts": ["exports", "types"],
 		"src/lib/server/import-inline.ts": ["exports", "types"],
