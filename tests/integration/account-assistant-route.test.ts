@@ -601,6 +601,32 @@ describe('testAssistant', () => {
 		}
 		expect(testedWith).toEqual([]);
 	});
+
+	it('does not test when the page showed no connection and one is in use now', async () => {
+		// With no connection shown, the form has no Tools offered box to post.
+		const { toolCallBudget, reviewAreaBudget } = await stored();
+		const shown = {
+			shownProfile: '',
+			toolCallLimit: String(toolCallBudget),
+			reviewAreaLimit: String(reviewAreaBudget)
+		};
+		const saved = (await call(
+			'testAssistant',
+			endpointForm({ ...shown, spendCapUsd: '6' })
+		)) as Refusal;
+		expect(saved.status).toBe(409);
+		expect(saved.data?.message).toMatch(/^Not tested, .* Your other changes were saved\./);
+		expect((await stored()).spendCapUsd).toBe(6);
+
+		const unchanged = (await call(
+			'testAssistant',
+			endpointForm({ ...shown, spendCapUsd: '6' })
+		)) as Refusal;
+		expect(unchanged.status).toBe(409);
+		expect(unchanged.data?.message).toMatch(/^Not tested, /);
+		expect(unchanged.data?.message).not.toContain('Your other changes were saved.');
+		expect(testedWith).toEqual([]);
+	});
 });
 
 describe('saveEmbeddings', () => {

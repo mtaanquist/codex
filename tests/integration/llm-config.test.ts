@@ -410,7 +410,8 @@ describe('account config round-trip', () => {
 		expect(view.spendCapUsd).toBe(5);
 		// Only the Assistant's own fields: nothing to refuse.
 		expect(await saveAccountLlmConfig(db, userId, { profileId: shown, spendWarnUsd: 2 })).toEqual({
-			ok: true
+			ok: true,
+			elsewhere: { savedSome: true }
 		});
 		// Made for the one in use, it saves.
 		expect(

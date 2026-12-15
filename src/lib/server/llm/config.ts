@@ -794,7 +794,11 @@ export function originOf(endpoint: string): string {
 
 // stale says the form was shown for another profile than the one in use
 // now, so the page should load the stored settings.
-export type SaveResult = { ok: true } | { ok: false; reason: string; stale?: true };
+// elsewhere: the save was shown for another profile than the one in use and
+// sent only the Assistant's own fields, so it landed; savedSome says whether
+// a stored value changed.
+export type SaveResult =
+	{ ok: true; elsewhere?: { savedSome: boolean } } | { ok: false; reason: string; stale?: true };
 
 // A change of connection the page gave up on before it was written.
 export const NOT_CHANGED = 'Not changed, because the request was stopped. Try again.';
@@ -865,6 +869,7 @@ export async function saveAccountLlmConfig(
 		if (input.profileId !== undefined && input.profileId !== (profileId ?? '')) {
 			const stale = staleSave(input);
 			if (stale) ({ rest: input, refused } = stale);
+			else refused = (savedSome) => ({ ok: true, elsewhere: { savedSome } });
 		}
 		const [profile] = profileId
 			? await tx
