@@ -313,6 +313,24 @@ describe('Voice settings', () => {
 		expect(await voiceView(db, userId)).toMatchObject({ spendCapUsd: 5, voice: null });
 	});
 
+	it('refuses a voice picked for a base URL that has moved since', async () => {
+		await connectElevenLabs();
+		const shown = (await voiceView(db, userId)).endpoint;
+		await db
+			.update(connectionProfiles)
+			.set({ endpoint: 'https://moved.example/v1' })
+			.where(eq(connectionProfiles.userId, userId));
+		const stale = (await save({ voice: 'v-1', voiceShownEndpoint: shown })) as Refusal;
+		expect(stale.status).toBe(409);
+		expect((await voiceView(db, userId)).voice).toBeNull();
+		// The cap is the account's, so a cap-only edit still saves.
+		expect(await save({ voiceSpendCap: '5', voiceShownEndpoint: shown })).toEqual({
+			scope: 'voice',
+			saved: true
+		});
+		expect((await voiceView(db, userId)).spendCapUsd).toBe(5);
+	});
+
 	it('names a connection whose service it cannot read with', async () => {
 		await connectElevenLabs();
 		await db

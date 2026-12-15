@@ -89,6 +89,12 @@ describe('account config round-trip', () => {
 			toolCallBudget: 12
 		});
 		expect(JSON.stringify(view)).not.toContain('sk-secret-123');
+		// The view spreads the stored config (#2620): no field may carry a key, whatever is added later.
+		const fieldNames = (value: unknown): string[] =>
+			value && typeof value === 'object'
+				? Object.entries(value).flatMap(([name, inner]) => [name, ...fieldNames(inner)])
+				: [];
+		expect(fieldNames(view).filter((name) => /key|secret|token$/i.test(name))).toEqual(['hasKey']);
 
 		const resolved = await resolveLlmConfig(db, userId);
 		expect(resolved.gate.surfacesEnabled).toBe(true);
@@ -883,7 +889,9 @@ describe('models per universe and story', () => {
 		// Under another connection the chat runs on the usual model.
 		await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
 		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'high' });
-		// An effort sent there alone keeps the pick (#2614).
+		// Default there, with or without an effort, keeps the pick (#2614, #2622).
+		await setChatSettings(db, userId, chat.id, {}, null);
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({});
 		await setChatSettings(db, userId, chat.id, { effort: 'low' }, null);
 		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'low' });
 

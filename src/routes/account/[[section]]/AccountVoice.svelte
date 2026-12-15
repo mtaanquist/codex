@@ -31,7 +31,7 @@
 	let voiceForm = $state<HTMLFormElement>();
 	const voiceSave = savedForm({
 		form: () => voiceForm,
-		always: ['voiceShownProfile'],
+		always: ['voiceShownProfile', 'voiceShownEndpoint'],
 		bound: {
 			names: (name) => name !== 'voiceSpendCap',
 			note: 'The voice connection was changed somewhere else, such as in another tab. Your unsaved changes were dropped. Make them again for the connection shown now.'
@@ -59,7 +59,7 @@
 	// save or discard (see holdsConnection).
 	const voiceWaits = holdsConnection('narration', 'Voice', voiceSave, () => !!data.voice.profileId);
 	onConnectionChange(
-		() => data.voice.profileId ?? '',
+		() => `${data.voice.profileId ?? ''}|${data.voice.endpoint}`,
 		() => {
 			voiceSave.dropBound();
 			// The voices found belong to the connection they were listed for.
@@ -143,6 +143,7 @@
 			>
 				<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
 				<input type="hidden" name="voiceShownProfile" value={data.voice.profileId} />
+				<input type="hidden" name="voiceShownEndpoint" value={data.voice.endpoint} />
 				<div class="settings-wait" inert={voiceWaits()} aria-busy={voiceWaits()}>
 					{#key voiceSave.rebuilt}
 						{#if preset.voiceTyped}
