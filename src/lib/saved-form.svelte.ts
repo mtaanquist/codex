@@ -29,22 +29,15 @@ const SAVE_LOST = 'May not have been saved. Check your connection and press Save
 const FIELDS_GONE =
 	'Some unsaved changes were dropped because their settings are no longer on this form. Make them again if you still need them.';
 
-// A form saved with its Save button (#2031, #2032, #2033: these forms saved
-// on every change once, and each round of timing fixes found another way
-// for a change to land under the wrong provider). It posts only the fields
-// the writer edited since it last loaded or saved, plus the hidden fields
-// in `always`, the connection it was shown with (see #lib/edited-fields).
-// One save at a time: the form waits while it is on its way, and nothing is
-// queued.
-// - Saved (or a press whose save landed before its own step failed): the
-//   edits are done with, and the page data reloads.
-// - Refused with a 409 (the stored connection changed): the form is built
-//   again from what is stored, and the server's message says to make the change again.
+// A form saved with its Save button (#2031-#2033: saving on every change kept landing
+// changes under the wrong provider). It posts only the fields edited since the last
+// load or save, plus `always` (the connection it was shown with), one save at a time with
+// nothing queued.
+// - Saved: the edits are done with and the page data reloads.
+// - 409 (the stored connection changed): the form is rebuilt from what is stored.
 // - Refused otherwise: the edits stay, with the server's message.
-// - No answer: the edits stay, and the form says to press Save again. It
-//   may have landed, so Discard reloads the page data before it rebuilds.
-// `left` holds what the writer left in each edited control, put back when
-// the form is built again or a reload of the page data writes over it.
+// - No answer: the edits stay; it may have landed, so Discard reloads first.
+// `left` holds what the writer left in each edited control, put back on a rebuild.
 type Note = { error?: string; success?: string };
 export function savedForm(opts: {
 	form: () => HTMLFormElement | undefined;
@@ -300,16 +293,11 @@ export function onConnectionChange(connection: () => string, run: () => void) {
 // What a section holds that leaving would lose.
 export type LeaveState = { unsaved: boolean; saving: boolean };
 
-// The page's one guard for leaving with changes not saved, over every section
-// with Save-button forms (they all stay mounted, so more than one may hold
-// changes): one question, and one go-ahead that lets the retried navigation
-// through. The page calls it from beforeNavigate before anything else; true
-// when it holds the navigation. A link that stays on the same path (only the
-// query or hash changes) keeps the edits and does not ask, unless the page
-// says otherwise (an editor whose item changes with the query). question
-// replaces the default wording; prepare runs first and picks the wording from
-// its outcome (sending what can still be sent), or answers null when that
-// left nothing to lose, and the navigation goes ahead without asking.
+// The page's one guard for leaving with unsaved changes over all its Save-button forms:
+// one question, then the retried navigation goes through. Called first in
+// beforeNavigate; true when it holds the navigation. A link that only changes the query
+// or hash does not ask unless the page says so. prepare runs first and may pick the
+// wording, or answer null when nothing is left to lose.
 export type LeaveQuestion = { title: string; body: string; confirmLabel: string };
 
 export function leaveGuard(

@@ -12,15 +12,10 @@ import { contentLimitsLine, houseStyleLine, styleSheetLine } from './preferences
 
 const EXCERPT_MARGIN = 600;
 
-// The tools a thread reply may use. The reply lands where guest reviewers can
-// read it and the transcript carries their words, so scene reads stop at the
-// thread's own story (the caller sets toolScope.storyOnly) and there are no
-// appearance or search tools, which reach the whole universe. get_entity is
-// offered so the reply can read a whole entry rather than guess past the quick
-// card; guests may see what the reply quotes from it, as people the writer
-// invited (#2564). Under storyOnly it reaches only the entries those quick
-// cards show, never beyond the story. suggest_edit is offered when the run may stage new edits
-// (held to the thread's scene and a few edits by the caller's toolScope).
+// The tools a thread reply may use. Guests read the reply and wrote part of the
+// transcript, so scene reads stop at the thread's story (toolScope.storyOnly) and the
+// universe-wide appearance and search tools are left out. get_entity reads whole entries
+// the story's quick cards show (#2564). suggest_edit only when the run may stage edits.
 export function reviewReplyToolNames(pendingSuggestion: boolean, newEdits = false): string[] {
 	return [
 		'list_scenes',

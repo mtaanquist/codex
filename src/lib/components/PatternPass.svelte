@@ -15,16 +15,10 @@
 		type ReviewThread
 	} from '#lib/review-ui';
 
-	// The guided pass over an Assistant pattern note: every edit of the note as
-	// one list of cards, worked one at a time. The current edit is shown inside
-	// its whole paragraph with the buttons; the rest are faded, with what became
-	// of them, so the writer can scroll back over what they did. The author
-	// accepts, edits, or skips each, and can stop at any point. An earlier card
-	// opens in place to be read again or changed (PatternPassCard); a later one
-	// can be picked to work next. The pass itself (which edit is current, what
-	// was skipped) lives in the review workspace. Any edit can be discussed
-	// with its author in the edit's own discussion thread, shown under it; the
-	// Assistant answers in the background while the writer carries on.
+	// The guided pass over a pattern note: its edits as one list of cards, worked one at a
+	// time (accept, edit or skip), the current one inside its paragraph, earlier ones faded
+	// and openable again (PatternPassCard). The pass state lives in the review workspace;
+	// each edit's discussion shows under it.
 
 	let {
 		note,

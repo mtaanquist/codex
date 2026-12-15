@@ -599,14 +599,9 @@
 		});
 	}
 
-	// Records a proposal card's outcome on its stored chat turn, so the card
-	// stays decided (or reopens after a revert) across reloads. Best effort:
-	// the split or merge itself already landed.
-	// Confirms a split the Assistant proposed in chat. The exact passage is
-	// re-located server-side against the stored text, so the open editor's
-	// pending save lands first; on success the new scene opens. The passage
-	// may have moved into another scene (an earlier confirmed proposal), so
-	// the response names the scene that was actually cut.
+	// Confirms a split the Assistant proposed in chat: the passage is located again on the
+	// server, so the editor's pending save lands first; the response names the scene cut,
+	// which may be another one by now. On success the new scene opens.
 	async function confirmAssistantSplit(proposal: {
 		sceneId: string;
 		before: string;

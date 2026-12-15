@@ -50,18 +50,11 @@ import type { ChatMessage } from '#lib/server/llm/providers/types';
 import { storyLanguage } from '#lib/server/language';
 import { storyAssistantPreferences } from '#lib/server/assistant-preferences';
 
-// The chat surface: the browser POSTs its transcript and either the open story
-// (and scene) or the universe in view, the server assembles the in-scope world,
-// runs the gateway, and streams tokens back as Server-Sent Events. The key and
-// endpoint never leave the server. Turns persist in the chat named by chatId,
-// or a new chat when there is none (its id comes back as x-chat-id): the newest
-// user turn is stored when the request is accepted, the reply when its stream
-// completes.
-//
-// Tools are offered (grounding reads, suggest_edit/leave_comment writes); the
-// gateway withholds them when the endpoint cannot call them. A muted story
-// disables this even though its tab stays visible to un-mute, so the gate is
-// re-checked here.
+// The chat surface: the browser POSTs its transcript and the story (and scene) or
+// universe in view; the server assembles context, runs the gateway with tools, and
+// streams Server-Sent Events. Turns persist in chatId's chat, or a new one (x-chat-id):
+// the user turn when accepted, the reply when its stream completes. The gate is checked
+// again here, as a muted story's tab stays visible.
 
 type Turn = {
 	role: 'user' | 'assistant';

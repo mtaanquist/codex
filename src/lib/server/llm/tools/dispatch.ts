@@ -89,14 +89,10 @@ import {
 } from './passages.ts';
 import { findTool } from './registry.ts';
 
-// Executes one tool call within an owner-scoped universe context. Read tools
-// query and return data across every story in the universe; write tools stage a
-// review suggestion or comment on a specific scene and report "staged" without
-// touching authored content. Every handler is scoped to the context's universe
-// and user, so a tool cannot reach another author's work even if the model
-// invents an id. The reads reach the whole universe (the cross-story continuity
-// payoff); the writes resolve the loaded scene's own owning story, never a
-// fixed ctx.storyId, which is undefined on the universe surface.
+// Executes one tool call in an owner-scoped universe context: reads reach every story in
+// the universe, writes stage a suggestion or comment on the loaded scene's own story,
+// never authored content (never a fixed ctx.storyId, undefined on the universe surface).
+// Every handler is scoped to the context's universe and user, so an invented id reaches nothing.
 
 export type ToolScope = {
 	// Targets for the scoped tools (reply_in_thread, update_suggestion), fixed
@@ -328,15 +324,11 @@ export async function dispatchToolCall(
 	try {
 		const { external } = ctx;
 		if (!external || tool.kind !== 'write') return await runTool(ctx, call.name, args);
-		// One writer's staging calls run one at a time, whichever of their apps
-		// sent them (see the staging gate). They wait in memory, so a waiting
-		// call holds no connection. The advisory lock inside is the same rule
-		// kept by the database, should two processes ever serve one writer; it
-		// is taken first, so it orders nothing against the locks the handlers
-		// take. No lock in the call is waited on for long, and the transaction
-		// itself has an end: a call that cannot get a lock gives up and is asked
-		// to try again. Postgres ends the whole session at that end, which the
-		// pool survives (see createPool).
+		// One writer's staging calls run one at a time, waiting in memory (no connection held);
+		// the advisory lock inside is the same rule kept by the database, taken first so it
+		// orders nothing against the handlers' locks. Lock and transaction
+		// timeouts make a stuck call give up and ask to try again (the pool survives the
+		// session ending, see createPool).
 		const lockMs = Number(external.timeouts?.lockMs ?? STAGING_LOCK_TIMEOUT_MS);
 		const transactionMs = Number(
 			external.timeouts?.transactionMs ?? STAGING_TRANSACTION_TIMEOUT_MS
@@ -1226,14 +1218,10 @@ async function suggestEdit(
 	};
 }
 
-// What a thread answer's new edit at this range would cover, placed in the
-// scene as it reads now: words of the pending edit the thread discusses
-// (ToolScope.suggestionId), or of another pending edit of the note the new
-// edits join (ToolScope.patternThreadId), or of one an earlier run staged for
-// an open question of the thread (ToolScope.stagedForCommentIds). Two pending
-// edits over the same
-// words would undo each other. Only the thread answer (answersCommentId) is
-// held to this; the pattern pass and the re-read keep their own rules.
+// The pending edit a thread answer's new edit at this range would overlap, in the scene
+// as it reads now: the one discussed, another of the note's, or one staged earlier for an
+// open question. Two pending edits on the same words would undo each other. Only thread
+// answers (answersCommentId) are held to this.
 async function overlapsPendingEdit(
 	ctx: ToolContext,
 	scene: { id: string; storyId: string },

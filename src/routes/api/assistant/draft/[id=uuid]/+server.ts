@@ -13,15 +13,9 @@ import { parseSaveOrder } from '#lib/save-order';
 import { checkNoNull, checkProseLength, readJson } from '#lib/server/validation';
 import { rateLimitWrites } from '#lib/server/write-guard';
 
-// The writer's decision on a scene draft. 'fill' puts it into its own scene,
-// only while that scene is empty; 'add' makes it a new scene after that one;
-// 'discard' throws it away (stopping its job when it is still being written).
-// There is no action that replaces a scene's text. text is the draft as the
-// writer edited it in the panel, held to the length a scene may be.
-//
-// Deciding or editing a staged draft sends nothing to the provider, so these
-// need only the draft's owner: they work while the story is muted or the
-// Assistant is off, so a draft already written is never stranded.
+// The writer's decision on a scene draft: 'fill' its own scene while that is empty, 'add'
+// a new scene after it, or 'discard' (stopping its job). Nothing replaces a scene's text.
+// These send nothing to the provider, so they need only the owner and work while muted.
 
 // Saves the writer's edits to a ready draft, so they outlive the panel. Only
 // the draft row changes.

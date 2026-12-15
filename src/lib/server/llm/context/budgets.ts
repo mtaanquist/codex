@@ -8,14 +8,8 @@ export const DEFAULT_BUDGET_TOKENS = 6000;
 // The side panel transcript budget where the window is unknown.
 export const CHAT_BUDGET_TOKENS = 8000;
 
-// Shares of the window, with a ceiling on each because every turn resends the
-// transcript and the world context: on a 1M-token model an uncapped share would
-// cost far more per message than it adds. From about an 8k window up, the two
-// shares together leave over half the window for the persona, the tool
-// schemas, and the reply; below that the floor takes over and the gateway's
-// context guard is the backstop.
-// A rough token estimate (about four characters per token); good enough to keep
-// a request from blowing past a context window, not a real tokenizer.
+// A rough token estimate (about four characters per token), enough to keep a request
+// inside a context window; not a real tokenizer.
 export function estimateTokens(text: string): number {
 	return tokensForChars(text.length);
 }
@@ -36,6 +30,9 @@ export function tokensForChars(chars: number): number {
 	return Math.ceil(chars / 4);
 }
 
+// Shares of the window, each with a ceiling since every turn resends both (an uncapped
+// share of a 1M window costs more than it adds). From about 8k up they leave over half
+// the window for persona, tools and reply; below, the floor and the context guard hold.
 const CONTEXT_WINDOW_SHARE = 0.15;
 const CONTEXT_CEILING_TOKENS = 16000;
 const CHAT_WINDOW_SHARE = 0.25;

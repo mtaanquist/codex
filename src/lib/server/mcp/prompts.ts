@@ -22,19 +22,10 @@ import { buildSceneDraftMessage, CONTINUE_RULE } from '../llm/prompts/scene-draf
 import { NO_LANGUAGE, type LanguageSetting } from '../../writing-languages.ts';
 import { NO_PREFERENCES, type PreferenceSetting } from '../../assistant-preferences.ts';
 
-// The Assistant's flow commands as MCP prompts: one per command that starts a
-// piece of work in the chat panel (/review, /copyedit, ...). A prompt is the
-// instruction the Assistant itself is given for that work, from the same
-// builders (llm/prompts), framed for an agent that has no assembled context
-// and reads through the tools instead.
-//
-// A prompt reads nothing from the database. It is text built from the
-// arguments the caller sent, so it can say nothing about anyone's work; the
-// tools it points at check every id against the connected writer. The one
-// exception is the language setting and the Assistant preferences, which the
-// server looks up for the connected writer's own work before building
-// (workLanguage, workPreferences) and hands in on the connection; an id that
-// is not theirs reads the same as nothing set.
+// The Assistant's flow commands (/review, /copyedit, ...) as MCP prompts, from the same
+// builders (llm/prompts), framed for an agent that reads through the tools. A prompt
+// reads nothing from the database except the connected writer's own language and
+// preferences (workLanguage, workPreferences); an id not theirs reads as nothing set.
 
 type PromptArgument = { name: string; description: string; required: boolean };
 

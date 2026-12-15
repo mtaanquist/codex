@@ -11,19 +11,11 @@ import {
 	STAGING_WAIT_TIMEOUT_MS
 } from './constants.ts';
 
-// How many calls from outside apps run at once. A call that has to wait does
-// so here, in memory, before it takes a database connection: waiting inside
-// the database would pin a pooled connection for each waiting call, and the
-// pool is small and shared with every page and save of every writer.
-//
-// A gate lets each writer run a few calls at a time, whichever of their apps
-// and tokens sent them, and a few more in the whole process. When a place
-// comes free it goes to the writer who has waited longest for a turn, not to
-// the call that came first, so one writer's long line does not hold up
-// another's call. Within one writer, calls run in the order they came.
-//
-// The app runs as one process (rate-limit.ts relies on the same), so
-// module-level state is enough.
+// How many calls from outside apps run at once. Waiting happens here, in memory, before
+// a database connection is taken, so waiting calls do not pin the small shared pool.
+// Each writer gets a few places and the process a few more; a free place goes to the
+// writer who waited longest, and one writer's calls run in order. One process, so
+// module state is enough (as in rate-limit.ts).
 
 export class GateBusyError extends Error {
 	constructor() {

@@ -7,24 +7,12 @@ import { sceneChunkHashes, voiceKey, type SceneVoice, speechServer } from './chu
 import { accountVoice, narrationViews } from './settings.ts';
 import { layerVoice, scopeVoices } from './scope-voice.ts';
 
-// Removes saved speech audio no longer used: a chunk whose hash is not among
-// the chunks of its scene's saved text in the voice the scene is read in now
-// (the story's or universe's choice over the writer's default; see
-// scope-voice.ts), with the writer's model and format (the paragraph was edited, or the voice changed). Run by the
-// nightly unused-asset job, never on save, so autosave never waits on it.
-// Only a chunk not played for UNUSED_AUDIO_DAYS goes, which also keeps a chunk
-// saved for text newer than the body this run read, and lets a writer try
-// another voice for a few days and come back without paying again.
-//
-// Only scenes that may hold an unused chunk are cut: one saved since the chunk
-// was made (scenes.updated_at past the chunk's created_at), or one with a chunk
-// read in another voice than the scene's current one (voice_key). A change to
-// a body that keeps updated_at as it was is not seen here; such a chunk is
-// still removed once it has gone unplayed for long enough (see below).
-//
-// Any chunk not played for UNPLAYED_AUDIO_DAYS goes too, even one still read:
-// saved audio can always be made again, and this frees room for a writer at
-// the admin's limit (see audioSaving in saved-audio.ts).
+// Removes saved speech audio no longer used, from the nightly unused-asset job (never on
+// save): a chunk not among its scene's current chunks in the voice, model and format the
+// scene is read in now, unplayed for UNUSED_AUDIO_DAYS (so a writer can try another voice
+// and come back). Only scenes saved since a chunk was made, or with a chunk in another
+// voice, are cut. Any chunk unplayed for UNPLAYED_AUDIO_DAYS goes too: it can always be
+// made again (see audioSaving in saved-audio.ts).
 
 const UNUSED_AUDIO_DAYS = 7;
 const UNPLAYED_AUDIO_DAYS = 90;

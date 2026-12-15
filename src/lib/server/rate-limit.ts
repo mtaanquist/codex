@@ -39,14 +39,10 @@ export function rateLimit(
 	return { allowed: true, remaining: limit - existing.count, retryAfterSeconds: 0 };
 }
 
-// A limiter that counts the calls of the last `windowMs`, whenever they came.
-// The fixed window above lets through twice the limit across a boundary (the
-// end of one window and the start of the next); this one never lets more than
-// `limit` through in any stretch of that length. It keeps one timestamp per
-// allowed call, so it is for limits in the hundreds, not the thousands. A
-// refused call is not counted. The stamps come from a clock that never runs
-// backwards; should a caller's clock do so anyway, the stamps from its
-// "future" are dropped rather than holding the key shut until it catches up.
+// A sliding-window limiter: never more than `limit` calls in any `windowMs` (the fixed
+// window above allows twice that across a boundary). One timestamp per allowed call, so
+// for limits in the hundreds; refused calls are not counted, and stamps from a clock
+// that ran backwards are dropped.
 const logs = new Map<string, number[]>();
 
 export function slidingRateLimit(

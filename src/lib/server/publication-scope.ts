@@ -50,14 +50,11 @@ export function newerEditionState() {
 	) as SQL<'up' | 'hidden' | 'closed' | null>;
 }
 
-// Whether a moderator may read an edition's text on its own page: it is the
-// current edition of a story still shared (not private, not in the trash), or
-// it has a report that is open, or one closed by a takedown that still holds
-// on the story. A takedown alone does not unlock an edition, so one it put
-// down only because it was the story's current edition (of a story the author
-// made private) stays unread, and once the takedown is lifted (a mistake) its
-// reports unlock nothing. A dismissed report does not unlock it either. The
-// query must join stories on the edition's story.
+// Whether a moderator may read an edition: the current edition of a story still shared,
+// or one with an open report, or one closed by a takedown still in force. A takedown
+// alone unlocks nothing: it may have hit an edition only because it was current, on a
+// story since made private, and that edition stays unread. A lifted takedown or a
+// dismissed report unlocks nothing either. The query must join stories on the edition's story.
 export function moderatorMayRead() {
 	// The takedown that closed a report set the report's resolved_at and the
 	// editions' taken_down_at to the same now() in one transaction, so it still

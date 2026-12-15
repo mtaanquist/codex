@@ -65,16 +65,11 @@ async function isPinnedBaseRevision(db: Database, revisionId: string): Promise<b
 	return Boolean(suggestion);
 }
 
-// Records a revision. An autosave skips when nothing changed (body, and for
-// entities the structured snapshot), and otherwise coalesces into the latest
-// entry when that entry is a recent autosave (rolling its content and
-// timestamp forward); past the window, or when the latest entry is a
-// checkpoint, it appends a new row. Checkpoints always insert: the point of
-// one is the marker, even on unchanged text. Rows are stamped with the time
-// of the write, not of the transaction's start, so a split or merge that
-// waited on the scene lock still sorts after the autosave it waited for.
-// Any reason but autosave returns the new row's id (an accept records where
-// it landed with it).
+// Records a revision. An autosave skips when nothing changed and otherwise rolls into
+// the latest entry while that is a recent autosave; checkpoints always insert. Rows are
+// stamped with the write's time, not the transaction's start, so a split that waited on
+// the scene lock sorts after the autosave it waited for. Any reason but autosave returns
+// the new row's id.
 export async function recordRevision(
 	db: Database,
 	entityType: RevisionEntityType,
@@ -554,14 +549,10 @@ async function reconcileRelationships(
 	return [...touched.values()];
 }
 
-// Restore never overwrites history: the entity gets the revision's content
-// and a new 'restore' revision lands on top of the timeline (a scene that
-// already has the revision's text is left as it is, with no new row). An entity
-// revision with a snapshot restores the whole entity - name, aliases or
-// keywords, summary, category, details, and the relationship set - while
-// older body-only rows restore the body and leave the rest as it is. Parts
-// of a snapshot that point at things deleted since (a category, a relation
-// type, a related entity) are skipped rather than recreated.
+// Restore never rewrites history: the content comes back and a 'restore' revision lands
+// on top (none when the scene already reads so). An entity snapshot restores the whole
+// entity, an older body-only row just the body; parts pointing at things deleted since
+// are skipped, not recreated.
 export async function restoreRevision(
 	db: Database,
 	userId: string,
