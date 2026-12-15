@@ -107,8 +107,8 @@
 								<div class="list-sub">
 									{formatDateTime(entry.createdAt, page.data.timeZone)} - {SOURCE_TEXT[source.id]
 										.rowLabel ?? entry.role}
-									{#if entry.profileName}
-										- {entry.profileName}
+									{#if entry.connection}
+										- {entry.connection}
 									{/if}
 									{#if entry.characters !== null}
 										- {formatNumber(entry.characters)} character{pluralSuffix(

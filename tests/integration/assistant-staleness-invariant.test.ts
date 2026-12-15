@@ -83,6 +83,7 @@ import {
 	stageEntitySuggestions
 } from '../../src/lib/server/entity-suggestions';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'stale-marks-invariant-secret';
@@ -93,8 +94,7 @@ const { enrichRequest, enrichUniverse } = await import('../../src/lib/server/llm
 const { storySkeleton } = await import('../../src/lib/server/llm/context/sources');
 const { assembleContext } = await import('../../src/lib/server/llm/context/assemble');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 
 let chapterCount = 0;
 let draftCount = 0;

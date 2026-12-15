@@ -940,6 +940,15 @@ describe('Assistant models on a universe and a story', () => {
 	];
 	for (const c of cases) {
 		it(`a ${c.name}'s models are saved by its owner and by no one else`, async () => {
+			// Picks are saved for the owner's Assistant connection (#2415).
+			await pool.query(
+				`with made as (
+				   insert into connection_profiles (type, user_id, name, provider, endpoint)
+				   values ('assistant', $1, 'Assistant', 'custom', 'https://llm.example.com/v1') returning id)
+				 update users set assistant_profile_id = made.id from made where users.id = $1`,
+				[A.id]
+			);
+
 			await expectRefused(
 				c.action() as Handler,
 				event(B, { params: { id: c.id() }, form: picks() })
@@ -950,7 +959,13 @@ describe('Assistant models on a universe and a story', () => {
 				event(A, { params: { id: c.id() }, form: picks() }) as never
 			);
 			expect(result).toMatchObject({ saved: true });
-			expect(await c.stored()).toEqual({ models: { utility: 'big-local' } });
+			const [{ assistantProfileId }] = await db
+				.select({ assistantProfileId: users.assistantProfileId })
+				.from(users)
+				.where(eq(users.id, A.id));
+			expect(await c.stored()).toEqual({
+				byProfile: { [assistantProfileId!]: { models: { utility: 'big-local' } } }
+			});
 		});
 	}
 });

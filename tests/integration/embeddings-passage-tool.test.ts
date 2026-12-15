@@ -12,6 +12,7 @@ import type {
 	ChatMessage
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The search_passages tool on both surfaces it is offered on: the Assistant's
 // tool loop and the MCP endpoint. What must hold: only the caller's own live,
@@ -33,7 +34,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig, saveStoryLlmOverride } = await import('#lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('#lib/server/llm/config');
 const { saveEmbeddingsConfig, EmbeddingsKeyError } =
 	await import('#lib/server/llm/embeddings/config');
 const { encryptSecret } = await import('#lib/server/crypto');

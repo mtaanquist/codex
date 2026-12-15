@@ -596,8 +596,9 @@ type Prepared = {
 	messages: ChatMessage[];
 	http: HttpRequest;
 	provider: Provider;
-	// The account's provider id, recorded on each usage row.
+	// The account's provider id and Assistant profile, recorded on each usage row.
 	providerId: ProviderId;
+	profileId?: string | null;
 	// The model's price now, recorded on each usage row; undefined when none.
 	price?: TokenPrice;
 	// Set only when tools are active this turn (enabled, story owned, endpoint
@@ -767,6 +768,7 @@ async function prepare(db: Database, req: GatewayRequest, deps: GatewayDeps): Pr
 		http: deps.http ?? advisedHttpRequest(egressHttpRequest(policy), policy),
 		provider: deps.provider ?? providerFor(resolved.config.provider),
 		providerId: resolved.config.provider,
+		profileId: resolved.config.profileId,
 		price: resolved.config.modelPricing?.[model],
 		tools,
 		toolContext,
@@ -838,6 +840,7 @@ function recordUsage(
 		storyId: req.storyId,
 		role: req.role,
 		provider: p.providerId,
+		profileId: p.profileId,
 		model: p.model,
 		price: p.price,
 		usage,

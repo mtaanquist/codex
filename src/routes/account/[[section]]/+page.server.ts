@@ -37,29 +37,21 @@ import { saveLibraryView, savePreferences, userPreferences } from '#lib/server/p
 import { createUserInvite, deleteUserInviteCode, listUserInviteCodes } from '#lib/server/invites';
 import {
 	accountLlmView,
-	chatChosenModels,
-	scopeChosenModels,
 	ASSISTANT_ROLES,
 	type ExtraParams,
 	type TuningMap,
 	saveAccountLlmConfig,
 	CACHE_TTLS,
 	type CacheTtl,
-	type ModelContextMap,
-	type ModelVisionMap,
-	type ModelPricing,
 	type ModelMap,
 	MAX_TOOL_BUDGET,
 	DEFAULT_REVIEW_AREA_BUDGET,
 	MAX_REVIEW_AREA_BUDGET,
 	MIN_REVIEW_AREA_BUDGET,
 	TOOL_PROFILES,
-	type ToolProfile,
-	CONNECTION_CLEARS
+	type ToolProfile
 } from '#lib/server/llm/config';
-import { CONNECTION_CLEAR_PHRASE } from '#lib/assistant-connection';
-import { listPhrase } from '#lib/format';
-import { discoverModels, testAccountConnection } from '#lib/server/llm/models';
+import { testAccountConnection } from '#lib/server/llm/models';
 import {
 	EMBEDDING_PRESETS,
 	embeddingsSettings,
@@ -70,13 +62,9 @@ import {
 } from '#lib/server/llm/embeddings';
 import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
-import {
-	normaliseProviderId,
-	PROVIDER_PRESETS,
-	type ProviderId
-} from '#lib/server/llm/providers/presets';
-import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
-import { patchRoleTuning, resolveRoleModel } from '#lib/assistant-tuning';
+import { PROVIDER_PRESETS } from '#lib/server/llm/providers/presets';
+import { MODEL_GUIDE, ROLE_TIER } from '#lib/server/llm/providers/model-guide';
+import { patchRoleTuning } from '#lib/assistant-tuning';
 import { EXTRA_PARAMS_MESSAGE } from '#lib/reserved-params';
 import { accountUsage, USAGE_SOURCE_IDS } from '#lib/server/account-usage';
 import { normalisePersona, PERSONAS } from '#lib/server/llm/prompts/persona';
@@ -318,12 +306,6 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		preferences: await userPreferences(db, user.id),
 		pageSetup: await userPageSetup(db, user.id),
 		assistant: await accountLlmView(db, user.id),
-		// Models chosen only on a universe or a story, which need a context
-		// window and a price like the account's own.
-		scopeModels: await scopeChosenModels(db, user.id),
-		// Models picked only for one chat, which can be marked as able to read
-		// images like any other.
-		chatModels: await chatChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
 		// Only the Activity page reads it; it pages through ?page=N.
 		activity:
@@ -555,7 +537,6 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		? (cacheRaw as CacheTtl)
 		: undefined;
 	const result = await saveAccountLlmConfig(db, userId, {
-		apiKey: formText(data, 'apiKey'),
 		extraParams,
 		webSearch,
 		cacheTtl,
@@ -566,10 +547,9 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
 			? (profile as ToolProfile)
 			: undefined,
-		// This form never changes the connection (see switchAssistantConnection),
-		// and saves nothing when it was shown for another one. The 409 reloads
-		// the page data.
-		...shownAssistantConnection(data)
+		// Saves nothing when it was shown for another connection. The 409
+		// reloads the page data.
+		...shownAssistantProfile(data)
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
@@ -577,13 +557,9 @@ async function saveEndpointForm(userId: string, data: FormData) {
 	return null;
 }
 
-function shownAssistantConnection(data: FormData) {
-	return {
-		shownProvider: data.has('shownProvider')
-			? normaliseProviderId(data.get('shownProvider'))
-			: undefined,
-		shownEndpoint: data.has('shownEndpoint') ? formText(data, 'shownEndpoint') : undefined
-	};
+// The Assistant profile the form was shown for ('' for none).
+function shownAssistantProfile(data: FormData) {
+	return { profileId: data.has('shownProfile') ? formText(data, 'shownProfile') : undefined };
 }
 
 function shownEmbeddingsConnection(data: FormData) {
@@ -692,11 +668,12 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	return null;
 }
 
-// The Connections section reads profiles whole; the sections with a picker
-// (Voice) the slim list.
+// The Connections section reads the whole profiles; a section with a
+// connection picker (Assistant, Voice) reads the slim list.
 async function connectionsData(userId: string, section: string | undefined) {
 	const whole = section === 'connections';
-	const views = whole || section === 'voice' ? await listProfiles(db, userId) : [];
+	const views =
+		whole || section === 'assistant' || section === 'voice' ? await listProfiles(db, userId) : [];
 	return {
 		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
 		connectionDetails: whole ? views : []
@@ -1079,51 +1056,6 @@ export const actions: Actions = {
 		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
 		return refused ?? { scope: 'assistant-endpoint', saved: true };
 	},
-	// A change of provider or base URL, on its own: nothing else on the form
-	// rides with it. It applies only over the connection the page showed, and
-	// clears what belonged to the old one (see saveAccountLlmConfig).
-	switchAssistantConnection: async ({ request, locals }) => {
-		const data = await request.formData();
-		const result = await saveAccountLlmConfig(db, locals.user!.id, {
-			provider: normaliseProviderId(data.get('provider')),
-			endpoint: formText(data, 'endpoint'),
-			...shownAssistantConnection(data),
-			mayClear: mayClear(data, CONNECTION_CLEARS),
-			signal: request.signal
-		});
-		if (!result.ok) {
-			return fail(result.stale ? 409 : 400, {
-				scope: 'assistant-endpoint',
-				message: result.reason
-			});
-		}
-		// The reply names everything the change cleared, some of which the page
-		// does not show (choices on universes and stories, extra settings inside
-		// a role's Tune window). Without the typed prices the spend cap cannot be
-		// applied, so those are named by model.
-		const notices: string[] = [];
-		const choices = (result.cleared ?? []).flatMap((kind) =>
-			kind === 'prices' ? [] : [CONNECTION_CLEAR_PHRASE[kind]]
-		);
-		if (choices.length > 0) {
-			const phrase = listPhrase(choices);
-			const verb = choices.length === 1 && result.cleared?.[0] === 'key' ? 'was' : 'were';
-			notices.push(
-				`${phrase[0].toUpperCase()}${phrase.slice(1)} ${verb} cleared because the provider or base URL changed.`
-			);
-		}
-		const cleared = result.clearedPrices ?? [];
-		if (cleared.length > 0) {
-			notices.push(
-				`The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
-			);
-		}
-		return {
-			scope: 'assistant-endpoint',
-			saved: true,
-			...(notices.length > 0 ? { message: `Saved. ${notices.join(' ')}` } : {})
-		};
-	},
 	saveAssistantModels: async ({ request, locals }) => {
 		const data = await request.formData();
 		const posted = (name: string) => (data.has(name) ? formText(data, name).trim() : undefined);
@@ -1137,13 +1069,9 @@ export const actions: Actions = {
 		// laid over what is stored when the save is written, under the row lock,
 		// so whatever another save wrote meanwhile stays. A blank field drops
 		// the stored entry.
-		let models: ModelMap = {};
-		let provider: ProviderId = 'custom';
-		const unpriced: string[] = [];
 		const result = await saveAccountLlmConfig(db, locals.user!.id, {
 			patch: (stored) => {
-				provider = stored.provider;
-				models = { ...stored.models };
+				const models: ModelMap = { ...stored.models };
 				const tuning: TuningMap = {};
 				for (const role of ASSISTANT_ROLES) {
 					const pick = posted(role);
@@ -1152,60 +1080,11 @@ export const actions: Actions = {
 					const own = patchRoleTuning(stored.tuning[role], role, posted);
 					if (Object.keys(own).length > 0) tuning[role] = own;
 				}
-				// A context window per model (context-<model id>); a blank one drops
-				// the writer's entry, so the discovered value applies again.
-				const modelContextManual: ModelContextMap = { ...stored.modelContextManual };
-				for (const field of data.keys()) {
-					if (!field.startsWith('context-')) continue;
-					const model = field.slice('context-'.length);
-					const tokens = Number(posted(field));
-					if (Number.isFinite(tokens) && tokens > 0) modelContextManual[model] = Math.floor(tokens);
-					else delete modelContextManual[model];
-				}
-				// A pair of prices per model (price-in-<model id> and
-				// price-out-<model id>), in dollars per million tokens; a half not
-				// posted keeps what is stored. Both blank drops the writer's entry.
-				// Half a price, or one that is not an amount, cannot cost a request:
-				// that model's entry is left as it was, the rest of the form still
-				// saves, and the reply says which model to finish.
-				const modelPricingManual: ModelPricing = { ...stored.modelPricingManual };
-				const priced = new Set(
-					[...data.keys()].flatMap((field) => {
-						const match = /^price-(?:in|out)-(.+)$/.exec(field);
-						return match ? [match[1]] : [];
-					})
-				);
-				for (const model of priced) {
-					const was = stored.modelPricingManual?.[model];
-					const half = (name: string, kept: number | undefined) => {
-						const raw = posted(name);
-						if (raw === undefined) return kept;
-						if (!raw) return undefined;
-						const value = Number(raw);
-						return Number.isFinite(value) && value >= 0 ? value / TOKENS_PER_MILLION : null;
-					};
-					const prompt = half(`price-in-${model}`, was?.prompt);
-					const completion = half(`price-out-${model}`, was?.completion);
-					if (prompt === undefined && completion === undefined) delete modelPricingManual[model];
-					else if (prompt == null || completion == null) unpriced.push(model);
-					else modelPricingManual[model] = { prompt, completion };
-				}
-				// Whether a model can read images (vision-<model id>), a checkbox
-				// posted only when edited: on marks it, empty unmarks it.
-				const modelVision: ModelVisionMap = { ...stored.modelVision };
-				for (const field of data.keys()) {
-					if (!field.startsWith('vision-')) continue;
-					const model = field.slice('vision-'.length);
-					if (checkboxField(data, field)) modelVision[model] = true;
-					else delete modelVision[model];
-				}
-				return { models, tuning, modelContextManual, modelPricingManual, modelVision };
+				return { models, tuning };
 			},
-			// A provider switch that landed after the form was shown cleared the
-			// picks, prices and context windows; this save would put the old
-			// provider's back (#1956), or another host's prices (#1978). The 409
-			// reloads the page data, so the form shows the new connection.
-			...shownAssistantConnection(data)
+			// Picks made for another connection would go to this one. The 409
+			// reloads the page data, so the form shows the one in use.
+			...shownAssistantProfile(data)
 		});
 		if (!result.ok) {
 			return fail(result.stale ? 409 : 400, {
@@ -1213,30 +1092,27 @@ export const actions: Actions = {
 				message: result.reason
 			});
 		}
-		// A model this save took off its last role has no price boxes after the
-		// reload, so its unfinished pair is dropped without a word.
-		const onForm = new Set([
-			...ASSISTANT_ROLES.map((role) =>
-				resolveRoleModel(models, role, suggestedModel(provider, role))
-			),
-			...(await scopeChosenModels(db, locals.user!.id)),
-			...(await chatChosenModels(db, locals.user!.id))
-		]);
-		const unfinished = unpriced.filter((model) => onForm.has(model));
-		if (unfinished.length > 0) {
-			return {
-				scope: 'assistant-models',
-				saved: true,
-				message: `Saved, except the price for ${unfinished.join(', ')}. Enter both prices as dollar amounts, or leave both empty.`,
-				// The page keeps these models' price edits unsaved.
-				unfinished
-			};
-		}
 		return { scope: 'assistant-models', saved: true };
 	},
 	testAssistant: async ({ request, locals }) => {
-		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		const data = await request.formData();
+		const refused = await saveEndpointForm(locals.user!.id, data);
 		if (refused) return refused;
+		// The Assistant's own fields saved, but the test would run on a
+		// connection the writer was not shown.
+		const { profileId: shown } = shownAssistantProfile(data);
+		if (
+			shown !== undefined &&
+			shown !== ((await accountLlmView(db, locals.user!.id)).profileId ?? '')
+		) {
+			const saved = ['spendCapUsd', 'spendWarnUsd', 'toolCallLimit', 'reviewAreaLimit'].some(
+				(name) => data.has(name)
+			);
+			return fail(409, {
+				scope: 'assistant-endpoint',
+				message: `Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab.${saved ? ' Your other changes were saved.' : ''} Check the settings and test again.`
+			});
+		}
 		const result = await testAccountConnection(db, locals.user!.id);
 		// The save landed even when the test failed, so the page counts it saved.
 		if (!result.ok) {
@@ -1249,7 +1125,7 @@ export const actions: Actions = {
 		if (!('notice' in saved)) return saved;
 		return { scope: 'embeddings', saved: true, ...(saved.notice ? { message: saved.notice } : {}) };
 	},
-	// As switchAssistantConnection, for the Embeddings form.
+	// A change of embeddings provider or base URL, on its own.
 	switchEmbeddingsConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const userId = locals.user!.id;
@@ -1314,17 +1190,6 @@ export const actions: Actions = {
 			scope: 'voice-test',
 			voices,
 			...(result.summary ? { summary: result.summary } : {})
-		};
-	},
-	discoverAssistantModels: async ({ locals }) => {
-		const result = await discoverModels(db, locals.user!.id);
-		if (!result.ok) return fail(400, { scope: 'assistant-discover', message: result.reason });
-		// The connection it ran on, so the page can drop a list that comes back
-		// after a change of connection.
-		return {
-			scope: 'assistant-discover',
-			models: result.models,
-			connection: `${result.provider} ${result.endpoint}`
 		};
 	},
 	saveNotifications: async ({ request, locals }) => {

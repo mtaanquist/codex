@@ -16,6 +16,7 @@ import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import type { ImportPlan } from '../../src/lib/import-markdown';
 import { ASSISTANT_QUEUE_OPTIONS, EMBEDDINGS_INDEX_QUEUE } from '../../src/lib/server/queues';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // A universe's first search index starting on its own once the writer has
 // embeddings ready and Index universes automatically on: from the worker's
@@ -50,8 +51,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { embeddingsView, saveEmbeddingsConfig } =
 	await import('../../src/lib/server/llm/embeddings/config');
 const {

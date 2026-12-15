@@ -7,6 +7,7 @@ import {
 import type { Database } from './auth.ts';
 import { accountLlmConfig, effectivePricing } from './llm/config.ts';
 import { embeddingsSettings } from './llm/embeddings/config.ts';
+import { normaliseProviderId, providerPreset } from './llm/providers/presets.ts';
 import { recentAssistantUsage, type UsageKind, type UsageSummary } from './llm/usage.ts';
 import { recentSpeechUsage } from './tts/usage.ts';
 
@@ -15,6 +16,11 @@ import { recentSpeechUsage } from './tts/usage.ts';
 // so the page needs no price list. A new source adds its id, a loader in
 // USAGE_LOADERS, and its title on the page; a source that counts something
 // other than tokens adds a unit as well.
+
+// The provider an older row recorded, by the name the writer picked it by.
+function providerLabel(id: string | null): string | null {
+	return id === null ? null : (providerPreset(normaliseProviderId(id))?.label ?? 'Custom endpoint');
+}
 
 export type UsageSourceId = 'assistant' | 'embeddings' | 'voice';
 
@@ -27,8 +33,9 @@ type UsageListRow = {
 	// What the request was for: the Assistant role, or 'embeddings'.
 	role: string;
 	model: string;
-	// The connection profile the request went to, when the source records it.
-	profileName?: string | null;
+	// The connection the request went through: its profile's name,
+	// else the provider an older row recorded; null when neither is known.
+	connection: string | null;
 	promptTokens: number | null;
 	completionTokens: number | null;
 	estimated: boolean;
@@ -88,6 +95,9 @@ function priced(
 			id: row.id,
 			role: row.role,
 			model: row.model,
+			// shortcut: embeddings rows name no connection until embeddings use a profile.
+			connection:
+				row.role === 'embeddings' ? null : (row.profileName ?? providerLabel(row.provider)),
 			promptTokens: row.promptTokens,
 			completionTokens: row.completionTokens,
 			estimated: row.estimated,
@@ -142,7 +152,7 @@ async function voiceSource(db: Database, userId: string, page: number): Promise<
 			id: row.id,
 			role: 'voice',
 			model: row.model,
-			profileName: row.profileName,
+			connection: row.profileName,
 			promptTokens: null,
 			completionTokens: null,
 			estimated: row.estimated,

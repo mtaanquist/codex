@@ -46,9 +46,6 @@ async function configure() {
 		userId,
 		JSON.stringify({
 			enabled: true,
-			provider: 'custom',
-			endpoint: 'https://api.example.com/v1',
-			modelPricingManual: { 'shared-model': { prompt: 0.000002, completion: 0.00001 } },
 			embeddings: {
 				enabled: true,
 				provider: 'custom',
@@ -58,6 +55,16 @@ async function configure() {
 			}
 		})
 	]);
+	await pool.query(
+		`with made as (
+		   insert into connection_profiles (type, user_id, name, provider, endpoint, models)
+		   values ('assistant', $1, 'Assistant', 'custom', 'https://api.example.com/v1', $2) returning id)
+		 update users set assistant_profile_id = made.id from made where users.id = $1`,
+		[
+			userId,
+			JSON.stringify({ 'shared-model': { priceManual: { prompt: 0.000002, completion: 0.00001 } } })
+		]
+	);
 }
 
 function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {
@@ -67,6 +74,18 @@ function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {
 }
 
 describe('accountUsage', () => {
+	it('names the connection of an Assistant request, or the provider of an older row', async () => {
+		await configure();
+		const profileId = (
+			await pool.query('select assistant_profile_id as id from users where id = $1', [userId])
+		).rows[0].id;
+		await recordAssistantUsage(db, { userId, role: 'chat', provider: 'deepseek', model: 'm' });
+		await recordAssistantUsage(db, { userId, role: 'chat', profileId, model: 'm' });
+		await recordAssistantUsage(db, { userId, role: 'chat', model: 'm' });
+		const rows = source(await accountUsage(db, userId), 'assistant').rows;
+		expect(rows.map((r) => r.connection).sort()).toEqual(['Assistant', 'DeepSeek', null].sort());
+	});
+
 	it('lists Assistant and embeddings requests apart, each with its own totals', async () => {
 		await configure();
 		await recordAssistantUsage(db, {
@@ -138,7 +157,7 @@ describe('accountUsage', () => {
 			[userId, profile.id]
 		);
 		const voice = source(await accountUsage(db, userId), 'voice');
-		expect(voice.rows[0].profileName).toBe('My voices');
+		expect(voice.rows[0].connection).toBe('My voices');
 	});
 
 	// #2248: narration and listening, from speech_usage.
@@ -157,7 +176,7 @@ describe('accountUsage', () => {
 			['priced', 2000, false, 0.3],
 			['old', 9000, false, 1.35]
 		]);
-		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null, profileName: null });
+		expect(voice.rows[0]).toMatchObject({ role: 'voice', promptTokens: null, connection: null });
 		// Thirty-day totals leave the 40-day-old row out.
 		expect(voice.totals).toMatchObject({ requests: 2, characters: 2500, estimatedRequests: 1 });
 		expect(voice.costPhrase).toBe('about $0.30, and some requests could not be priced');

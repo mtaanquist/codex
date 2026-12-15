@@ -9,10 +9,10 @@ import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { ChatMessage, HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'chat-summary-test-secret';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { deleteChat, resolveChat } = await import('../../src/lib/server/llm/chat-history');
 const { fitChatWithSummary, getChatSummary, coveredAnchor } =
 	await import('../../src/lib/server/llm/chat-summary');

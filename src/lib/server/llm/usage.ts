@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { WEB_SEARCH_FEE_USD, type TokenPrice } from '../../assistant-cost.ts';
 import type { Database } from '../auth.ts';
-import { assistantUsage } from '../db/schema.ts';
+import { assistantUsage, connectionProfiles } from '../db/schema.ts';
 import { logEvent } from '../log.ts';
 import { pageIndex } from '../paging.ts';
 import type { TokenUsage } from './providers/types.ts';
@@ -18,8 +18,10 @@ export type UsageEntry = {
 	userId: string;
 	storyId?: string;
 	role: string;
-	// The provider id the request went to (see PROVIDER_IDS).
+	// The provider id the request went to (see PROVIDER_IDS), and the
+	// connection profile it went through.
 	provider?: string;
+	profileId?: string | null;
 	model: string;
 	usage?: TokenUsage;
 	// The model's price in force now, stored so the row keeps its cost after
@@ -66,6 +68,7 @@ export async function recordAssistantUsage(db: Database, entry: UsageEntry): Pro
 			storyId: entry.storyId ?? null,
 			role: entry.role,
 			provider: entry.provider ?? null,
+			profileId: entry.profileId ?? null,
 			model: entry.model,
 			promptTokens: entry.usage?.promptTokens ?? null,
 			completionTokens: entry.usage?.completionTokens ?? null,
@@ -89,6 +92,9 @@ type UsageRow = {
 	role: string;
 	// Null on a row from before the provider was recorded.
 	provider: string | null;
+	// The name of the connection profile it went through; null on an older
+	// row, or once the profile is deleted.
+	profileName: string | null;
 	model: string;
 	promptTokens: number | null;
 	completionTokens: number | null;
@@ -165,6 +171,7 @@ export async function recentAssistantUsage(
 			id: assistantUsage.id,
 			role: assistantUsage.role,
 			provider: assistantUsage.provider,
+			profileName: connectionProfiles.name,
 			model: assistantUsage.model,
 			promptTokens: assistantUsage.promptTokens,
 			completionTokens: assistantUsage.completionTokens,
@@ -177,6 +184,7 @@ export async function recentAssistantUsage(
 			createdAt: assistantUsage.createdAt
 		})
 		.from(assistantUsage)
+		.leftJoin(connectionProfiles, eq(connectionProfiles.id, assistantUsage.profileId))
 		.where(and(eq(assistantUsage.userId, userId), ofKind))
 		.orderBy(desc(assistantUsage.createdAt), desc(assistantUsage.id))
 		.limit(USAGE_PAGE_SIZE + 1)

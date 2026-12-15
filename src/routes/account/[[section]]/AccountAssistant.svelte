@@ -3,10 +3,8 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
-	import { applyAction, type SubmitFunction } from '$app/forms';
 	import { tick, untrack } from 'svelte';
-	import { ownAction, PRESS_TIME_LIMIT_MS, reloadKeepingTyped } from '#lib/autosave-form';
-	import { limitTime } from '#lib/submit-time-limit';
+	import { ownAction, reloadKeepingTyped } from '#lib/autosave-form';
 	import {
 		changeConnection,
 		heldBy,
@@ -20,10 +18,9 @@
 		type LeaveState,
 		type SavedForm
 	} from '#lib/saved-form.svelte';
-	import { CONNECTION_CLEAR_PHRASE, type ConnectionClear } from '#lib/assistant-connection';
 	import type { TokenPrice } from '#lib/assistant-cost';
 	import { askConfirm } from '#lib/confirm.svelte';
-	import { formatNumber, listPhrase, pluralSuffix } from '#lib/format';
+	import { formatNumber, listPhrase } from '#lib/format';
 	import { invalidateAll } from '$app/navigation';
 	import { indexActionLabel, indexStatusText } from '#lib/search-index';
 	import { indexRunning, reloadWhenIndexingEnds, SearchIndexFlow } from '#lib/search-index.svelte';
@@ -33,6 +30,7 @@
 		type AssistantRole,
 		type RoleTuning
 	} from '#lib/assistant-tuning';
+	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
 	import RoleTuningModal from '#lib/components/RoleTuningModal.svelte';
@@ -41,22 +39,14 @@
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	function hasParams(params: Record<string, unknown> | undefined): boolean {
-		return !!params && Object.keys(params).length > 0;
-	}
-
 	// The Assistant's kill switch reads inverted: engaged (checked) means off.
 	const assistantOff = $derived(!data.assistant.enabled);
 
-	// The model dropdowns offer whatever the last discovery returned, unioned with
-	// any model already chosen, so a saved pick always shows even before a refresh.
-	// A filter box narrows large catalogues (OpenRouter lists hundreds); saved
-	// picks always stay in the list so a save never silently drops one.
-	type DiscoveredModel = {
-		id: string;
-		pricing?: { prompt: number; completion: number };
-		contextLength?: number;
-	};
+	// The model dropdowns offer the models the connection knows of (what Account
+	// > Connections discovered or was told), the provider's suggestions and any
+	// model already chosen, so a saved pick always shows. A filter box narrows
+	// large catalogues (OpenRouter lists hundreds); saved picks always stay in
+	// the list so a save never silently drops one.
 	const savedModels = $derived(data.assistant.models);
 
 	// Per-role tuning. Every control for it lives in the modal, which the row's
@@ -94,12 +84,12 @@
 	let tuningRole = $state<(typeof ROLE_META)[number] | null>(null);
 	let tuningModal = $state<ReturnType<typeof RoleTuningModal>>();
 	let modelsForm = $state<HTMLFormElement>();
-	// Another stored connection while the window holds changes opens it again
-	// on the stored settings with a notice: the writer makes the change again.
+	// Another connection while the window holds changes opens it again on the
+	// settings saved for that one with a notice: the writer makes the change again.
 	let tuningNotice = $state<string | null>(null);
 	let tuningOpened = $state(0);
 	const TUNING_MOVED =
-		'The provider or base URL was changed somewhere else, such as in another tab. Check these settings and make your change again.';
+		'The Assistant now uses another connection. These are the settings saved for it: make your change again if it still applies.';
 	function openTuning(role: (typeof ROLE_META)[number]) {
 		tuningNotice = null;
 		tuningRole = role;
@@ -117,52 +107,20 @@
 		});
 	}
 
-	// A discovery result must outlive the action data that carried it: the
-	// next save would otherwise wipe the list after the first pick.
-	// It belongs to the connection it ran on, which its answer names, and goes
-	// once the page shows another, however that came in (a reload, a reply
-	// that was lost). An answer for a connection the page no longer shows is
-	// dropped before it is shown (#2015).
-	let discoveredModels = $state<DiscoveredModel[]>([]);
-	let discoveredFor: string | null = null;
-	const connectionShown = $derived(`${data.assistant.provider} ${data.assistant.endpoint}`);
+	// What the connection in use lists, as ScopeModels fetches it: a local
+	// server reports its models by id only, with nothing for Connections to keep.
+	let listed = $state<string[]>([]);
 	$effect(() => {
-		if (form?.scope === 'assistant-discover' && 'models' in form) {
-			discoveredModels = form.models as DiscoveredModel[];
-			discoveredFor = form.connection as string;
-		}
+		listed = [];
+		if (!data.assistant.profileId || page.params.section !== 'assistant') return;
+		const controller = new AbortController();
+		fetch('/api/assistant/models', { signal: controller.signal })
+			.then((response) => (response.ok ? response.json() : { models: [] }))
+			.then((body: { models: string[] }) => (listed = body.models))
+			.catch(() => {});
+		return () => controller.abort();
 	});
-	$effect(() => {
-		if (discoveredFor !== null && discoveredFor !== connectionShown) {
-			discoveredModels = [];
-			discoveredFor = null;
-		}
-	});
-	// Discover models saves nothing, so it goes whatever the form holds and
-	// leaves its edits alone. It is not a save: no answer is said as its own
-	// failure.
-	function withDiscover(submit: SubmitFunction): SubmitFunction {
-		return (input) => {
-			if (input.submitter?.dataset.scope !== 'assistant-discover') return submit(input);
-			limitTime(input.controller, PRESS_TIME_LIMIT_MS);
-			return async ({ result, update }) => {
-				if (result.type === 'error') {
-					await applyAction({
-						type: 'failure',
-						status: 500,
-						location: page.url.href,
-						data: {
-							scope: 'assistant-discover',
-							message: 'Something went wrong. Check your connection and try again.'
-						}
-					});
-					return;
-				}
-				if (result.type === 'success' && result.data?.connection !== connectionShown) return;
-				await update({ reset: false });
-			};
-		};
-	}
+
 	let modelFilter = $state('');
 	const modelOptions = $derived.by(() => {
 		const filter = modelFilter.trim().toLowerCase();
@@ -178,28 +136,30 @@
 			.filter((id): id is string => !!id);
 		// The filter hides options rather than removing them, so a pick not
 		// saved yet stays picked while the writer filters on.
-		return [...new Set([...discoveredModels.map((m) => m.id), ...suggested, ...saved])].map(
-			(id) => ({
-				id,
-				hidden: !!filter && !saved.includes(id) && !id.toLowerCase().includes(filter)
-			})
-		);
+		return [...new Set([...knownModels, ...listed, ...suggested, ...saved])].map((id) => ({
+			id,
+			hidden: !!filter && !saved.includes(id) && !id.toLowerCase().includes(filter)
+		}));
 	});
-	// Per-token prices: what the endpoint reported at the last discovery (or the
-	// one just run), with anything typed here laid over it.
-	const discoveredPricing = $derived({
-		...(data.assistant.modelPricing ?? {}),
-		...Object.fromEntries(discoveredModels.filter((m) => m.pricing).map((m) => [m.id, m.pricing!]))
+	// What the connection knows of its models: prices and context windows
+	// reported or typed on Account > Connections, the typed ones winning.
+	const modelPricing = $derived({
+		...data.assistant.modelPricing,
+		...data.assistant.modelPricingManual
 	} as Record<string, TokenPrice>);
-	const manualPricing = $derived(
-		(data.assistant.modelPricingManual ?? {}) as Record<string, TokenPrice>
+	const modelContext = $derived({
+		...data.assistant.modelContext,
+		...data.assistant.modelContextManual
+	} as Record<string, number>);
+	const knownModels = $derived(
+		[
+			...new Set([
+				...Object.keys(modelPricing),
+				...Object.keys(modelContext),
+				...Object.keys(data.assistant.modelVision ?? {})
+			])
+		].sort()
 	);
-	const modelPricing = $derived({ ...discoveredPricing, ...manualPricing });
-	// An edit of either price box marks both (data-edits), so a pair is always
-	// posted whole. A model id may hold a space, so the names go as a list.
-	function priceEdits(model: string): string {
-		return JSON.stringify([`price-in-${model}`, `price-out-${model}`]);
-	}
 	// A stored per-token price back as the dollars per million tokens that were
 	// typed, without the rounding noise of the division.
 	function perMillionValue(perToken: number | undefined): string {
@@ -209,34 +169,9 @@
 		const value = perToken * 1_000_000;
 		return `$${value >= 100 ? value.toFixed(0) : value.toFixed(2)}`;
 	}
-	// Context windows: what the endpoint reported at the last discovery (or the
-	// one just run), with anything typed here laid over it.
-	const discoveredContext = $derived({
-		...(data.assistant.modelContext ?? {}),
-		...Object.fromEntries(
-			discoveredModels.filter((m) => m.contextLength).map((m) => [m.id, m.contextLength!])
-		)
-	} as Record<string, number>);
-	const manualContext = $derived(
-		(data.assistant.modelContextManual ?? {}) as Record<string, number>
-	);
-	function contextWindow(id: string): number | undefined {
-		return manualContext[id] ?? discoveredContext[id];
-	}
-	// The models with a context field and price boxes: every model a role runs
-	// on right now, picked or not, and every model chosen on a universe or a
-	// story. With Claude a role nobody picked a model for runs on its suggested
-	// one, and that one needs a price like any other.
-	const chosenModels = $derived([
-		...new Set([
-			...ROLE_META.map((role) => runningModel(role.id)).filter(Boolean),
-			...data.scopeModels,
-			...data.chatModels
-		])
-	]);
 	function modelLabel(id: string): string {
 		const price = modelPricing[id];
-		const tokens = contextWindow(id);
+		const tokens = modelContext[id];
 		const parts = [
 			price
 				? `${perMillion(price.prompt)} in / ${perMillion(price.completion)} out per 1M tokens`
@@ -246,72 +181,39 @@
 		return parts.length > 0 ? `${id} (${parts.join(', ')})` : id;
 	}
 
-	// The provider picker: a preset prefills and locks the endpoint URL (the
-	// server stores the preset's URL regardless); custom keeps the free field.
-	// While a change is posting, the form shows the provider it changes to.
-	let assistantChanging = $state<{
-		provider: PageData['assistant']['provider'];
-		endpoint: string;
-	} | null>(null);
-	const selectedProvider = $derived(assistantChanging?.provider ?? data.assistant.provider);
-	const activePreset = $derived(data.providers.find((p) => p.id === selectedProvider));
-	// Which provider the form is showing, so every provider-specific control
-	// appears and disappears together while a change is posting.
+	const selectedProvider = $derived(data.assistant.provider);
 	const anthropicShown = $derived(selectedProvider === 'anthropic');
 	// Extra request settings only reach an OpenAI-compatible endpoint; the Claude
 	// provider has its own controls and ignores them, so the boxes stay hidden.
-	const extraParamsShown = $derived(!anthropicShown);
+	const extraParamsShown = $derived(!!data.assistant.profileId && !anthropicShown);
 	let identityForm = $state<HTMLFormElement>();
-	let apiKeyField = $state<HTMLInputElement>();
-	let endpointBox = $state<HTMLInputElement>();
 	let endpointForm = $state<HTMLFormElement>();
-	const assistantKey = keyBox({
-		name: 'apiKey',
-		shownFields: ['shownProvider', 'shownEndpoint'],
-		shown: () => ({ provider: data.assistant.provider, endpoint: data.assistant.endpoint })
-	});
 	const ASSISTANT_MOVED =
-		'The provider or base URL was changed somewhere else, such as in another tab. Your unsaved changes to models, prices and extra settings were dropped. Make them again for the settings shown now.';
+		'The Assistant now uses another connection, picked somewhere else such as in another tab. Your unsaved changes to models and settings were dropped. Make them again for the connection shown now.';
 	const identitySave = savedForm({ form: () => identityForm });
+	// Both forms name the connection they were shown for: a save made for
+	// another one is refused (409) and the form is built again from what is
+	// stored for the one in use.
 	const endpointSave = savedForm({
 		form: () => endpointForm,
-		always: ['shownProvider', 'shownEndpoint'],
-		key: { box: assistantKey, field: () => apiKeyField },
-		bound: { names: (name) => name === 'extraParams', note: ASSISTANT_MOVED },
-		busy: () => assistantChanging !== null
+		always: ['shownProfile'],
+		bound: {
+			names: (name) => ['extraParams', 'webSearch', 'cacheTtl', 'toolProfile'].includes(name),
+			note: ASSISTANT_MOVED
+		}
 	});
 	const roleIds = new Set<string>(ROLE_META.map((role) => role.id));
 	const modelsSave = savedForm({
 		form: () => modelsForm,
-		always: ['shownProvider', 'shownEndpoint'],
-		bound: {
-			names: (name) =>
-				roleIds.has(name) || name.startsWith('price-') || name.endsWith('-extraParams'),
-			note: ASSISTANT_MOVED
-		},
-		busy: () => assistantChanging !== null,
-		onCleared: () => (tuneEdits = {}),
-		// The models whose price a save left unfinished keep their price edits.
-		unfinished: (data) =>
-			(Array.isArray(data?.unfinished) ? (data.unfinished as string[]) : []).flatMap((model) => [
-				`price-in-${model}`,
-				`price-out-${model}`
-			])
+		always: ['shownProfile'],
+		// A role's pick and every Tune field of it (named <role>-<field>).
+		bound: { names: (name) => roleIds.has(name.split('-')[0]), note: ASSISTANT_MOVED },
+		onCleared: () => (tuneEdits = {})
 	});
-	const assistantForms = [
-		{ saved: endpointSave, title: 'Endpoint' },
-		{ saved: modelsSave, title: 'Models per role' }
-	];
+	// Another connection in use: what was typed for the one before goes.
 	onConnectionChange(
-		() => `${data.assistant.provider} ${data.assistant.endpoint}`,
+		() => data.assistant.profileId ?? '',
 		() => {
-			// The box is built again rather than emptied in place, so a reload
-			// keeping typed text (reloadKeepingTyped) cannot put the key back.
-			if (assistantKey.moved(apiKeyField)) {
-				assistantKey.empty(apiKeyField, true);
-				endpointSave.forget('apiKey');
-				endpointSave.rebuild();
-			}
 			endpointSave.dropBound();
 			const dropped = modelsSave.dropBound();
 			if (dropped.length > 0) {
@@ -325,133 +227,6 @@
 			}
 		}
 	);
-	// The custom base URL a switch to a preset left, put back by a switch to
-	// Custom endpoint on this page.
-	let lastCustomEndpoint = '';
-	async function changeAssistantConnection(
-		provider: string,
-		endpoint: string,
-		shown: Connection,
-		mayClear: ConnectionClear[]
-	) {
-		assistantChanging = { provider: provider as PageData['assistant']['provider'], endpoint };
-		endpointSave.say(null);
-		let outcome: Awaited<ReturnType<typeof changeConnection>>;
-		try {
-			outcome = await changeConnection({
-				action: 'switchAssistantConnection',
-				scope: 'assistant-endpoint',
-				fields: { provider, endpoint },
-				shown,
-				shownFields: ['shownProvider', 'shownEndpoint'],
-				mayClear
-			});
-		} finally {
-			assistantChanging = null;
-		}
-		// What the last discovery found belongs to the connection it ran on.
-		if (outcome !== 'failed') discoveredModels = [];
-		if (outcome === 'changed' && shown.provider === 'custom' && provider !== 'custom') {
-			lastCustomEndpoint = shown.endpoint;
-		}
-		// The box shows the stored URL, or what was typed when it was refused
-		// as it stands (not a URL), so it can be corrected.
-		await tick();
-		if (endpointBox && !endpointBox.readOnly) {
-			endpointBox.value = outcome === 'failed' ? endpoint : data.assistant.endpoint;
-		}
-	}
-	const typedPrices = () => Object.keys(manualPricing).length > 0;
-	const visionMarks = () => Object.values(data.assistant.modelVision ?? {}).some(Boolean);
-	// What a switch of provider clears on the server, from the page data: the
-	// forms hold no unsaved changes by then. The switch posts this list, and
-	// the server refuses it if it would clear anything else (saved in another
-	// tab meanwhile).
-	function providerSwitchClears(): ConnectionClear[] {
-		const clears: [ConnectionClear, boolean][] = [
-			['key', data.assistant.hasKey],
-			['picks', Object.values(savedModels).some(Boolean)],
-			['scopeModels', data.scopeModels.length > 0],
-			['chatModels', data.chatModels.length > 0],
-			[
-				'extraParams',
-				hasParams(data.assistant.extraParams) ||
-					ROLE_META.some((role) => hasParams(savedTuning[role.id]?.extraParams))
-			],
-			['prices', typedPrices()],
-			['vision', visionMarks()]
-		];
-		return clears.filter(([, clears]) => clears).map(([kind]) => kind);
-	}
-	function clearsPhrase(kinds: ConnectionClear[]): string {
-		return `This clears ${listPhrase(kinds.map((kind) => CONNECTION_CLEAR_PHRASE[kind]))}.`;
-	}
-	// A switch clears the saved key, the model choices and the extra settings
-	// on the server, so it asks first when there is something to lose.
-	async function switchProvider(event: Event & { currentTarget: HTMLSelectElement }) {
-		const select = event.currentTarget;
-		const provider = select.value;
-		if (provider === data.assistant.provider || assistantChanging) return;
-		if (heldBy(assistantForms, endpointSave)) {
-			select.value = data.assistant.provider;
-			return;
-		}
-		const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
-		const cleared = providerSwitchClears();
-		const go =
-			cleared.length === 0 ||
-			(await askConfirm({
-				title: 'Switch provider?',
-				body: clearsPhrase(cleared),
-				confirmLabel: 'Switch provider'
-			}));
-		if (!go) {
-			select.value = data.assistant.provider;
-			return;
-		}
-		const endpoint = provider === 'custom' ? lastCustomEndpoint : '';
-		await changeAssistantConnection(provider, endpoint, shown, cleared);
-	}
-	// A new custom base URL applies when the box loses focus. Another server
-	// clears the saved key, the typed prices and the image marks, so it asks
-	// first.
-	function changeEndpoint(event: Event & { currentTarget: HTMLInputElement }) {
-		const box = event.currentTarget;
-		onRealChange(box, async () => {
-			const endpoint = box.value.trim();
-			if (endpoint === data.assistant.endpoint || assistantChanging) return;
-			if (heldBy(assistantForms, endpointSave, endpoint)) {
-				box.value = data.assistant.endpoint;
-				return;
-			}
-			const shown = { provider: data.assistant.provider, endpoint: data.assistant.endpoint };
-			const stored = shown.endpoint;
-			const from = urlParts(stored);
-			const to = urlParts(endpoint);
-			// The key goes on any change of address (a port or http and https
-			// included), the typed prices only on another host.
-			const keyGoes = !!stored && !!from && !!to && from.origin !== to.origin;
-			const hostChanged = !!stored && !!from && !!to && from.host !== to.host;
-			const clears: [ConnectionClear, boolean][] = [
-				['key', keyGoes && data.assistant.hasKey],
-				['prices', hostChanged && typedPrices()],
-				['vision', hostChanged && visionMarks()]
-			];
-			const cleared = clears.filter(([, clears]) => clears).map(([kind]) => kind);
-			const go =
-				cleared.length === 0 ||
-				(await askConfirm({
-					title: 'Change base URL?',
-					body: clearsPhrase(cleared),
-					confirmLabel: 'Change base URL'
-				}));
-			if (!go) {
-				box.value = data.assistant.endpoint;
-				return;
-			}
-			await changeAssistantConnection('custom', endpoint, shown, cleared);
-		});
-	}
 	// The guide follows the live select, like the provider-specific controls.
 	function suggestion(role: AssistantRole) {
 		return data.modelGuide.providers[selectedProvider][data.modelGuide.tiers[role]];
@@ -460,9 +235,7 @@
 		const { id, text } = suggestion(role);
 		return id ? `${text} (${id})` : text;
 	}
-	// What a role runs on with nothing picked. This follows the saved provider,
-	// not the live select, since that is what the server runs until a switch
-	// lands.
+	// What a role runs on with nothing picked.
 	function suggestedModel(role: AssistantRole): string {
 		const saved = data.modelGuide.providers[data.assistant.provider];
 		return saved[data.modelGuide.tiers[role]].id ?? '';
@@ -899,11 +672,27 @@
 	<div class="admin-block" id="assistant-endpoint">
 		<div class="settings-group">
 			<header class="settings-group-header">
-				<h2 class="settings-group-title">Endpoint</h2>
+				<h2 class="settings-group-title">Connection</h2>
 				<p class="settings-group-subtitle">
-					Pick a provider, or point at any OpenAI-compatible endpoint.
+					The model service the Assistant sends to. Add and edit connections under
+					<a href={resolve('/account/[[section]]', { section: 'connections' })}>Connections</a>.
 				</p>
 			</header>
+			<!-- Only while this section is open: its add form would otherwise sit, hidden, under the other sections' labels. -->
+			{#if page.params.section === 'assistant'}
+				<ConnectionPicker
+					type="assistant"
+					label="Connection"
+					connections={data.connections}
+					providers={data.connectionProviders.assistant}
+					secretsAvailable={data.secretsAvailable}
+				/>
+				{#if form?.scope === 'connection-use' && form.type === 'assistant' && form.saved}
+					<p class="field-hint" role="status">
+						The models and settings shown below are the ones saved for this connection.
+					</p>
+				{/if}
+			{/if}
 			<form
 				method="POST"
 				action={ownAction('saveAssistantEndpoint')}
@@ -913,94 +702,11 @@
 				onchange={endpointSave.onedit}
 			>
 				{@render enterSaves()}
-				<!-- A save shown for another provider or base URL than the stored one is refused. -->
-				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-				<!-- The provider and base URL change on their own (changeConnection), not with a save. -->
-				<div class="field">
-					<label for="assistant_provider">Provider</label>
-					<select
-						id="assistant_provider"
-						class="select"
-						value={selectedProvider}
-						disabled={assistantChanging !== null || endpointSave.saving}
-						onchange={switchProvider}
-					>
-						{#each data.providers as preset (preset.id)}
-							<option value={preset.id}>{preset.label}</option>
-						{/each}
-						<option value="custom">Custom endpoint</option>
-					</select>
-					{#if activePreset}
-						<p class="field-hint">
-							<a href={activePreset.docsUrl} target="_blank" rel="external noopener noreferrer">
-								Get an API key
-							</a>
-							from {activePreset.label}.
-						</p>
-					{/if}
-				</div>
-				<div class="field">
-					<label for="endpoint">Base URL</label>
-					{#if activePreset}
-						<input id="endpoint" type="url" class="input" value={activePreset.baseUrl} readonly />
-						<p class="field-hint">Set by the provider you picked.</p>
-					{:else}
-						<input
-							bind:this={endpointBox}
-							id="endpoint"
-							type="url"
-							class="input"
-							value={assistantChanging?.endpoint ?? data.assistant.endpoint}
-							disabled={assistantChanging !== null || endpointSave.saving}
-							placeholder="http://ollama.local:11434/v1"
-							onchange={changeEndpoint}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									event.currentTarget.blur();
-								}
-							}}
-						/>
-						<p class="field-hint">
-							Example: <code style="font-family: var(--font-mono); font-size: 12px;">
-								http://ollama.local:11434/v1
-							</code> for Ollama, or any other OpenAI-compatible endpoint. The new address is used once
-							you leave the box.
-						</p>
-					{/if}
-				</div>
-				<div
-					class="settings-wait"
-					inert={assistantChanging !== null || endpointSave.saving}
-					aria-busy={assistantChanging !== null || endpointSave.saving}
-				>
-					<!-- Built again when the stored connection changes or a save is refused with a 409. -->
+				<!-- A save shown for another connection than the one in use is refused. -->
+				<input type="hidden" name="shownProfile" value={data.assistant.profileId ?? ''} />
+				<div class="settings-wait" inert={endpointSave.saving} aria-busy={endpointSave.saving}>
+					<!-- Built again when another connection is in use or a save is refused with a 409. -->
 					{#key endpointSave.rebuilt}
-						<div class="field">
-							<label for="api_key">API key</label>
-							<input
-								bind:this={apiKeyField}
-								id="api_key"
-								name="apiKey"
-								type="password"
-								class="input"
-								autocomplete="off"
-								placeholder={data.assistant.hasKey
-									? 'Saved. Leave blank to keep it.'
-									: (activePreset?.keyHint ?? '')}
-								onbeforeinput={assistantKey.onbeforeinput}
-								oninput={assistantKey.oninput}
-							/>
-							<p class="field-hint">
-								{#if assistantKey.cleared}
-									The key you typed is not used here, because the provider or base URL changed.
-									Enter the key for the provider and base URL shown above if they need one.
-								{:else}
-									Leave blank to keep your saved key. Not every endpoint needs one.
-								{/if}
-							</p>
-						</div>
 						{#if anthropicShown}
 							<div class="field">
 								<label class="check-row">
@@ -1050,23 +756,25 @@
 								</p>
 							</div>
 						{/if}
-						<div class="field">
-							<label for="tool_profile">Tools offered</label>
-							<select id="tool_profile" name="toolProfile" class="select">
-								<option value="full" selected={data.assistant.toolProfile !== 'minimal'}>
-									All tools
-								</option>
-								<option value="minimal" selected={data.assistant.toolProfile === 'minimal'}>
-									Fewer tools
-								</option>
-							</select>
-							<p class="field-hint">
-								The assistant can look things up in your work and hand suggestions back. Pick Fewer
-								tools if your model is small or runs on your own machine: it then only reads a
-								scene, suggests an edit, and leaves a comment, which smaller models handle far more
-								reliably.
-							</p>
-						</div>
+						{#if data.assistant.profileId}
+							<div class="field">
+								<label for="tool_profile">Tools offered</label>
+								<select id="tool_profile" name="toolProfile" class="select">
+									<option value="full" selected={data.assistant.toolProfile !== 'minimal'}>
+										All tools
+									</option>
+									<option value="minimal" selected={data.assistant.toolProfile === 'minimal'}>
+										Fewer tools
+									</option>
+								</select>
+								<p class="field-hint">
+									The assistant can look things up in your work and hand suggestions back. Pick
+									Fewer tools if your model is small or runs on your own machine: it then only reads
+									a scene, suggests an edit, and leaves a comment, which smaller models handle far
+									more reliably.
+								</p>
+							</div>
+						{/if}
 						<div class="field">
 							<label for="tool_call_limit">Lookups per reply</label>
 							<input
@@ -1171,242 +879,134 @@
 		</div>
 	</div>
 
-	<div class="admin-block" id="assistant-models">
-		<div class="settings-group">
-			<header class="settings-group-header">
-				<h2 class="settings-group-title">Models per role</h2>
-				<p class="settings-group-subtitle">
-					Different tasks benefit from different models. A universe or a story can choose its own in
-					its settings.
-				</p>
-			</header>
-			<form
-				method="POST"
-				action={ownAction('saveAssistantModels')}
-				bind:this={modelsForm}
-				use:enhance={withDiscover(modelsSave.submit)}
-				oninput={modelsSave.onedit}
-				onchange={modelsSave.onedit}
-			>
-				{@render enterSaves()}
-				<!-- Picks and prices made for another provider or host are refused (#1956, #1978). -->
-				<input type="hidden" name="shownProvider" value={data.assistant.provider} />
-				<input type="hidden" name="shownEndpoint" value={data.assistant.endpoint} />
-				<!-- Tune changes not saved yet (applyTuning). -->
-				{#each Object.entries(tuneEdits) as [name, value] (name)}
-					<input type="hidden" {name} {value} />
-				{/each}
-				<!-- Held while the provider or base URL changes, as on the Endpoint form. -->
-				<div
-					class="settings-wait"
-					inert={assistantChanging !== null || modelsSave.saving}
-					aria-busy={assistantChanging !== null || modelsSave.saving}
+	<!-- Picks are kept per connection, so there are none to make without one. -->
+	{#if data.assistant.profileId}
+		<div class="admin-block" id="assistant-models">
+			<div class="settings-group">
+				<header class="settings-group-header">
+					<h2 class="settings-group-title">Models per role</h2>
+					<p class="settings-group-subtitle">
+						Different tasks benefit from different models. A universe or a story can choose its own
+						in its settings.
+					</p>
+				</header>
+				<form
+					method="POST"
+					action={ownAction('saveAssistantModels')}
+					bind:this={modelsForm}
+					use:enhance={modelsSave.submit}
+					oninput={modelsSave.onedit}
+					onchange={modelsSave.onedit}
 				>
-					{#if discoveredModels.length > 20}
-						<div class="field">
-							<label for="model_filter">Filter models</label>
-							<input
-								id="model_filter"
-								type="search"
-								class="input"
-								bind:value={modelFilter}
-								placeholder="Type part of a model name"
-								onkeydown={(event) => {
-									if (event.key === 'Enter') event.preventDefault();
-								}}
-							/>
-							<p class="field-hint">
-								Narrows the lists below. Models you already picked always stay listed.
-							</p>
-						</div>
-					{/if}
-					<!-- Built again when the stored connection changes or a save is refused with a 409. -->
-					{#key modelsSave.rebuilt}
-						<div class="role-table">
-							{#each ROLE_META as role (role.id)}
-								<div class="role-row">
-									<div class="role-row-label">
-										<div class="role-row-name">{role.name}</div>
-										<div class="role-row-hint">{role.hint}</div>
-										<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
-									</div>
-									<div class="role-row-controls">
-										<select class="select" name={role.id} aria-label="{role.name} model">
-											<option value="" selected={!savedModels[role.id]}>
-												{unpickedLabel(role.id)}
-											</option>
-											{#each modelOptions as model (model.id)}
-												<option
-													value={model.id}
-													hidden={model.hidden}
-													selected={savedModels[role.id] === model.id}
-												>
-													{modelLabel(model.id)}
-												</option>
-											{/each}
-										</select>
-										<div class="role-row-tune">
-											<span class="role-row-summary" title={tuningSummary(role.id)}>
-												{tuningSummary(role.id)}
-											</span>
-											<button
-												type="button"
-												class="btn btn-ghost btn-sm"
-												aria-label="Tune {role.name}"
-												data-tune={role.id}
-												onclick={() => openTuning(role)}
-											>
-												Tune
-											</button>
-										</div>
-									</div>
-								</div>
-							{/each}
-						</div>
-						<p class="field-hint">
-							Pick a model for each role; the suggestion under each name is a good place to start
-							for the provider you picked. Tune opens that role's thinking, temperature, and reply
-							length.
-						</p>
-						{#if chosenModels.length > 0}
+					{@render enterSaves()}
+					<!-- Picks made for another connection than the one in use are refused. -->
+					<input type="hidden" name="shownProfile" value={data.assistant.profileId ?? ''} />
+					<!-- Tune changes not saved yet (applyTuning). -->
+					{#each Object.entries(tuneEdits) as [name, value] (name)}
+						<input type="hidden" {name} {value} />
+					{/each}
+					<div class="settings-wait" inert={modelsSave.saving} aria-busy={modelsSave.saving}>
+						{#if knownModels.length > 20}
+							<div class="field">
+								<label for="model_filter">Filter models</label>
+								<input
+									id="model_filter"
+									type="search"
+									class="input"
+									bind:value={modelFilter}
+									placeholder="Type part of a model name"
+									onkeydown={(event) => {
+										if (event.key === 'Enter') event.preventDefault();
+									}}
+								/>
+								<p class="field-hint">
+									Narrows the lists below. Models you already picked always stay listed.
+								</p>
+							</div>
+						{/if}
+						<!-- Built again when another connection is in use or a save is refused with a 409. -->
+						{#key modelsSave.rebuilt}
 							<div class="role-table">
-								{#each chosenModels as model (model)}
+								{#each ROLE_META as role (role.id)}
 									<div class="role-row">
 										<div class="role-row-label">
-											<div class="role-row-name">{model}</div>
-											<div class="role-row-hint">
-												{#if discoveredContext[model]}
-													Your endpoint reports {formatNumber(discoveredContext[model])} tokens.
-												{:else}
-													Your endpoint does not report a context window.
-												{/if}
-											</div>
+											<div class="role-row-name">{role.name}</div>
+											<div class="role-row-hint">{role.hint}</div>
+											<div class="role-row-hint">Suggested: {suggestionLine(role.id)}.</div>
 										</div>
 										<div class="role-row-controls">
-											<input
-												class="input"
-												type="number"
-												min="1"
-												step="1"
-												name="context-{model}"
-												aria-label="{model} context window in tokens"
-												value={manualContext[model] ?? ''}
-												placeholder={discoveredContext[model]
-													? String(discoveredContext[model])
-													: 'Context window in tokens'}
-											/>
-											<div class="price-pair">
-												<input
-													class="input"
-													type="number"
-													min="0"
-													step="any"
-													name="price-in-{model}"
-													data-edits={priceEdits(model)}
-													aria-label="{model} price per million tokens sent, in dollars"
-													value={perMillionValue(manualPricing[model]?.prompt)}
-													placeholder={discoveredPricing[model]
-														? perMillionValue(discoveredPricing[model].prompt)
-														: 'Price in'}
-												/>
-												<input
-													class="input"
-													type="number"
-													min="0"
-													step="any"
-													name="price-out-{model}"
-													data-edits={priceEdits(model)}
-													aria-label="{model} price per million tokens received, in dollars"
-													value={perMillionValue(manualPricing[model]?.completion)}
-													placeholder={discoveredPricing[model]
-														? perMillionValue(discoveredPricing[model].completion)
-														: 'Price out'}
-												/>
+											<select class="select" name={role.id} aria-label="{role.name} model">
+												<option value="" selected={!savedModels[role.id]}>
+													{unpickedLabel(role.id)}
+												</option>
+												{#each modelOptions as model (model.id)}
+													<option
+														value={model.id}
+														hidden={model.hidden}
+														selected={savedModels[role.id] === model.id}
+													>
+														{modelLabel(model.id)}
+													</option>
+												{/each}
+											</select>
+											<div class="role-row-tune">
+												<span class="role-row-summary" title={tuningSummary(role.id)}>
+													{tuningSummary(role.id)}
+												</span>
+												<button
+													type="button"
+													class="btn btn-ghost btn-sm"
+													aria-label="Tune {role.name}"
+													data-tune={role.id}
+													onclick={() => openTuning(role)}
+												>
+													Tune
+												</button>
 											</div>
-											<label class="check-row">
-												<input
-													type="checkbox"
-													name="vision-{model}"
-													aria-label="{model} can read images"
-													checked={data.assistant.modelVision?.[model] === true}
-												/>
-												Can read images
-											</label>
 										</div>
 									</div>
 								{/each}
 							</div>
 							<p class="field-hint">
-								The context window is how much text a model can take in one request, counted in
-								tokens. Type a number to set it yourself; what you type is kept when you discover
-								models again. Leave a box empty to use what your endpoint reports. If you run the
-								model yourself, enter the size you started the server with, which is often smaller
-								than the model can handle.
+								Pick a model for each role; the suggestion under each name is a good place to start
+								for the provider you picked. Tune opens that role's thinking, temperature, and reply
+								length.
 							</p>
-							<p class="field-hint">
-								Prices are in dollars per million tokens: what you send (in) and what the model
-								writes back (out). If your endpoint does not report prices, look them up on your
-								provider's pricing page and type both in. Cost estimates and the spend cap need
-								them. What you type is kept when you discover models again; leave both boxes empty
-								to use what your endpoint reports. If you switch provider or move a custom endpoint
-								to another server, the prices you typed are cleared, so enter them again.
-							</p>
-							<p class="field-hint">
-								Tick Can read images for a model that accepts pictures, and the Assistant is shown
-								the images in your entries' galleries when it looks at them. Leave it off for a
-								model that only reads text: the Assistant then reads each image's caption and
-								description instead. If your server turns pictures down, the Assistant goes on with
-								the caption and description.
-							</p>
-						{/if}
+						{/key}
+					</div>
+					<div class="settings-actions">
+						<FormStatus
+							{...statusOf(
+								modelsSave,
+								form?.scope === 'assistant-models' && form.message,
+								form?.scope === 'assistant-models' && form.saved && 'Saved.'
+							)}
+						/>
+						{@render saveButtons(modelsSave)}
+					</div>
+				</form>
+				{#if tuningRole}
+					<!-- Done hands the window's changes to the form above (applyTuning). -->
+					{#key `${tuningRole.id} ${tuningOpened}`}
+						<RoleTuningModal
+							bind:this={tuningModal}
+							role={tuningRole}
+							suggestion={suggestionLine(tuningRole.id)}
+							saved={tuningOf(tuningRole.id)}
+							anthropic={anthropicShown}
+							model={runningModel(tuningRole.id)}
+							contextWindow={savedModels[tuningRole.id]
+								? modelContext[savedModels[tuningRole.id]!]
+								: undefined}
+							notice={tuningNotice}
+							onDone={applyTuning}
+							onClose={closeTuning}
+						/>
 					{/key}
-				</div>
-				<div class="settings-actions">
-					<FormStatus
-						{...statusOf(
-							modelsSave,
-							(form?.scope === 'assistant-discover' || form?.scope === 'assistant-models') &&
-								!(form.scope === 'assistant-discover' && 'models' in form) &&
-								form.message,
-							form?.scope === 'assistant-models' && form.saved && 'Saved.',
-							form?.scope === 'assistant-discover' &&
-								'models' in form &&
-								`Found ${discoveredModels.length} model${pluralSuffix(discoveredModels.length)}.`
-						)}
-					/>
-					<!-- Saves nothing, so it goes whatever the form holds (withDiscover). -->
-					<button
-						type="submit"
-						class="btn btn-ghost"
-						formaction={ownAction('discoverAssistantModels')}
-						data-scope="assistant-discover"
-					>
-						Discover models
-					</button>
-					{@render saveButtons(modelsSave)}
-				</div>
-			</form>
-			{#if tuningRole}
-				<!-- Done hands the window's changes to the form above (applyTuning). -->
-				{#key `${tuningRole.id} ${tuningOpened}`}
-					<RoleTuningModal
-						bind:this={tuningModal}
-						role={tuningRole}
-						suggestion={suggestionLine(tuningRole.id)}
-						saved={tuningOf(tuningRole.id)}
-						anthropic={anthropicShown}
-						model={runningModel(tuningRole.id)}
-						contextWindow={savedModels[tuningRole.id]
-							? contextWindow(savedModels[tuningRole.id]!)
-							: undefined}
-						notice={tuningNotice}
-						onDone={applyTuning}
-						onClose={closeTuning}
-					/>
-				{/key}
-			{/if}
+				{/if}
+			</div>
 		</div>
-	</div>
+	{/if}
 
 	<div class="admin-block" id="assistant-embeddings">
 		<div class="settings-group">

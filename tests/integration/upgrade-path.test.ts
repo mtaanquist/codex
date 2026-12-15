@@ -16,6 +16,7 @@ import { textHash } from '../../src/lib/text-hash';
 import { chapterLabels } from '../../src/lib/chapter-role';
 import type { EditionContent } from '../../src/lib/server/publish';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The previous release's data, upgraded. A database of its own is migrated to
 // where the last release left it (upgrade/previous-release.json), seeded with
@@ -29,7 +30,6 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'upgrade-path-test-secret';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
 const { enrichUniverse } = await import('../../src/lib/server/llm/enrich');
 const { planArc } = await import('../../src/lib/server/llm/arc-summary');
