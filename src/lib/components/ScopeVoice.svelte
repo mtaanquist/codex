@@ -27,6 +27,7 @@
 			service: { label: string; connected: boolean } | null;
 			savedStale: boolean;
 			profileId: string;
+			endpoint: string;
 			connection: string | null;
 			otherPicks: boolean;
 			sharedDevice: 'shown' | 'behind' | null;
@@ -45,30 +46,64 @@
 	const STALE = 'stale';
 	const SERVICE_PREFIX = 'service:';
 
+	// The pick a page shows for what is saved.
+	function shown(from: typeof settings) {
+		const saved = from.saved;
+		const onService = saved?.kind === 'provider' && !from.savedStale;
+		return {
+			start: saved,
+			onService,
+			choice:
+				saved?.kind === 'device'
+					? DEVICE
+					: saved?.kind === 'provider'
+						? onService
+							? `${SERVICE_PREFIX}${saved.id}`
+							: STALE
+						: '',
+			deviceName: saved?.kind === 'device' ? (saved.name ?? '') : ''
+		};
+	}
+
 	// The form owns the pick once shown; the page reloads its data after a save.
 	// svelte-ignore state_referenced_locally
-	const start = settings.saved;
-	// svelte-ignore state_referenced_locally
-	const startsOnService = start?.kind === 'provider' && !settings.savedStale;
-	let choice = $state(
-		start?.kind === 'device'
-			? DEVICE
-			: startsOnService
-				? `${SERVICE_PREFIX}${start.id}`
-				: start?.kind === 'provider'
-					? STALE
-					: ''
-	);
-	let deviceName = $state(start?.kind === 'device' ? (start.name ?? '') : '');
+	const first = shown(settings);
+	let start = $state(first.start);
+	let startsOnService = $state(first.onService);
+	let choice = $state(first.choice);
+	let deviceName = $state(first.deviceName);
 	let typedId = $state('');
+	// The connection and its server: a new base URL on the same connection
+	// can make the saved voice one of another server.
+	function connectionKey(from: typeof settings): string {
+		return `${from.profileId} ${from.endpoint}`;
+	}
+	// The connection in use or its server changed (a 409 reloads the data after a switch
+	// elsewhere): the pick shown is then the one saved for the new connection,
+	// so a voice of the old service is never saved under the new one.
+	// svelte-ignore state_referenced_locally
+	let shownFor = connectionKey(settings);
+	$effect.pre(() => {
+		if (connectionKey(settings) === shownFor) return;
+		shownFor = connectionKey(settings);
+		({ start, onService: startsOnService, choice, deviceName } = shown(settings));
+		typedId = '';
+	});
 
 	type Listed = { id: string; name: string; category: string };
 	let listed = $state<Listed[]>([]);
 	let listError = $state<string | null>(null);
-	let asked = false;
+	// The connection the list was asked for (null: none set up to ask), so it
+	// is asked again after a switch, a new base URL, or once it is set up.
+	let askedFor: string | null | undefined;
 	$effect(() => {
-		if (!active || asked || !settings.service?.connected) return;
-		asked = true;
+		if (!active) return;
+		const key = settings.service?.connected ? connectionKey(settings) : null;
+		if (askedFor === key) return;
+		askedFor = key;
+		listed = [];
+		listError = null;
+		if (key === null) return;
 		const controller = new AbortController();
 		fetch('/api/speech/voices', {
 			signal: controller.signal,
@@ -77,19 +112,24 @@
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { voices: Listed[]; message?: string };
+				// A late reply for the connection before.
+				if (askedFor !== key) return;
 				listed = body.voices;
 				listError = body.message ?? null;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) listError = 'The voice list could not be loaded.';
+				if (!controller.signal.aborted && askedFor === key) {
+					listError = 'The voice list could not be loaded.';
+				}
 			});
 	});
 
 	// The saved service voice stays listed before (or without) the list.
 	const voices = $derived.by(() => {
 		const all = [...listed];
-		if (startsOnService && start?.kind === 'provider' && !all.some((v) => v.id === start.id)) {
-			all.unshift({ id: start.id, name: start.name, category: '' });
+		const saved = start;
+		if (startsOnService && saved?.kind === 'provider' && !all.some((v) => v.id === saved.id)) {
+			all.unshift({ id: saved.id, name: saved.name, category: '' });
 		}
 		return all;
 	});

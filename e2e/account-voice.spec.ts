@@ -156,6 +156,68 @@ test('account voice: listening after a switch uses the voice of the new connecti
 	await expect(await serviceVoice()).toHaveText('voice_one');
 });
 
+// #2609: a story's voice picker shows the pick and the voices of the
+// connection in use, also after a switch made elsewhere.
+test('account voice: a story voice picker follows a switch of connection made elsewhere', async ({
+	page
+}) => {
+	const EMAIL = 'voice-e2e@example.com';
+	const ids = await withDb(async (pool) => {
+		await pool.query(
+			`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		const { rows } = await pool.query<{ id: string; name: string }>(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'narration', u.id, v.name, 'openai-compatible', v.endpoint
+			 from users u, (values ('Speech one', 'http://speech-one.test:8880/v1'),
+			   ('Speech two', 'http://speech-two.test:8880/v1')) as v(name, endpoint)
+			 where u.email = $1 returning id, name`,
+			[EMAIL]
+		);
+		const byName = Object.fromEntries(rows.map((row) => [row.name, row.id]));
+		await pool.query(`update users set narration_profile_id = $2 where email = $1`, [
+			EMAIL,
+			byName['Speech one']
+		]);
+		return byName;
+	});
+	const universe = await seedUniverse(`Voice switch ${Date.now()}`, EMAIL);
+	const { slug } = await seedStory(universe.id, 'Voice switch');
+	// Each connection lists a voice of its own.
+	let listing = 'one';
+	await page.route('**/api/speech/voices', (route) =>
+		route.fulfill({
+			json: { voices: [{ id: `voice_${listing}`, name: `Voice ${listing}`, category: '' }] }
+		})
+	);
+
+	await gotoReady(page, `/stories/${slug}/settings/voice`);
+	const select = page.getByLabel('Voice', { exact: true });
+	await expect(select.locator('option[value="service:voice_one"]')).toHaveCount(1);
+	const saved = page.waitForResponse((response) => response.url().includes('saveVoice'));
+	await select.selectOption('service:voice_one');
+	expect((await saved).ok()).toBe(true);
+	// The reload after the save must finish before the switch, or it reads the new connection.
+	await expect(page.getByText('Saved.')).toBeVisible();
+
+	// Switched in another tab: the next save is refused, and the picker then
+	// shows the new connection's (empty) pick and its voices, not the old ones.
+	await withDb((pool) =>
+		pool.query(`update users set narration_profile_id = $2 where email = $1`, [
+			EMAIL,
+			ids['Speech two']
+		])
+	);
+	listing = 'two';
+	const refused = page.waitForResponse((response) => response.url().includes('saveVoice'));
+	await select.selectOption('device');
+	expect((await refused).status()).toBe(409);
+	await expect(select).toHaveValue('');
+	await expect(select.locator('option[value="service:voice_two"]')).toHaveCount(1);
+	await expect(select.locator('option[value="service:voice_one"]')).toHaveCount(0);
+});
+
 // #2248: Voice sits under Workspace in the sidebar, and what the voice service
 // read is listed on the Usage page.
 test('account voice: the sidebar opens Voice, and Usage lists what was read', async ({ page }) => {

@@ -28,6 +28,8 @@ export type ScopeVoiceSettings = {
 	// The Narration connection in use ('' and null for the device voice): the
 	// picks are kept per connection, and a save names the one it was made for.
 	profileId: string;
+	// Its base URL, so the page asks again for the voices when it changes.
+	endpoint: string;
 	connection: string | null;
 	// No voice is chosen here for this connection, but one is for another.
 	otherPicks: boolean;
@@ -67,6 +69,7 @@ export async function scopeVoiceSettings(
 		service: serviceLabel ? { label: serviceLabel, connected: view.connected } : null,
 		savedStale: saved?.kind === 'provider' && !voiceOnService(saved, account),
 		profileId: view.profileId ?? '',
+		endpoint: view.endpoint,
 		connection: view.profileName,
 		otherPicks: !saved && keys.some((key) => others.has(key)),
 		sharedDevice:

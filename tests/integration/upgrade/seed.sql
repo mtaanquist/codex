@@ -93,9 +93,12 @@ update users set
 where id = '00000000-0000-4000-8000-0000000000a1';
 
 -- A co-author model picked on the Harbour universe and a continuation model
--- on The Long Tide, kept under the Assistant profile after the upgrade, and a
--- device voice picked for The Long Tide, kept under the Narration profile.
-update universes set llm_config = '{"models":{"coauthor":"harbour-model"}}'
+-- on The Long Tide, kept under the Assistant profile after the upgrade; a
+-- service voice picked on Harbour, kept under the Narration profile; and a
+-- device voice picked for The Long Tide, kept under 'none' for any connection.
+update universes set
+	llm_config = '{"models":{"coauthor":"harbour-model"}}',
+	voice_config = '{"voice":{"kind":"provider","provider":"elevenlabs","endpoint":"","id":"v2","name":"Harbour Voice"}}'
 where id = '00000000-0000-4000-8000-0000000000b1';
 update stories set
 	llm_config = '{"models":{"continuation":"tide-model"}}',
