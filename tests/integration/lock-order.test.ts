@@ -403,9 +403,12 @@ async function seed() {
 		unreferencedSince: new Date(Date.now() - 60 * 86_400_000)
 	});
 	// One context for the four scenes: the same rows as four separate rebuilds,
-	// in a fraction of the queries (this runs before every scenario).
+	// in a fraction of the queries (this runs before every scenario). Each
+	// rebuild locks only its own scene, so they run side by side.
 	const context = await universeMentionContext(db, S.universe);
-	for (const sceneId of [S.A, S.B, S.C, S.D]) await rebuildSceneMentions(db, sceneId, context);
+	await Promise.all(
+		[S.A, S.B, S.C, S.D].map((sceneId) => rebuildSceneMentions(db, sceneId, context))
+	);
 }
 
 // Uploads land here; the bucket has no part in the locks.

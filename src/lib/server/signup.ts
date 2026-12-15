@@ -33,8 +33,8 @@ export const VERIFY_TTL_MINUTES = 60 * 24;
 // Shared by the sign-up form and new accounts made through an outside
 // provider.
 export const SIGNUP_LIMIT = 5;
-export const SIGNUP_IP_LIMIT = 20;
-export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
+const SIGNUP_IP_LIMIT = 20;
+const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 
 // Whether a sign-up from this address and for this email is within the
 // limits above. Each call counts as an attempt.

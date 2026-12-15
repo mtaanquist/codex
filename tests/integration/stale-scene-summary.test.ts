@@ -9,10 +9,11 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { OUT_OF_DATE_SCENE_SUMMARY_NOTE } from '../../src/lib/server/summary-currency';
+import { seedUser } from './seed';
 
 const { assembleContext, assembleRecapContext } =
 	await import('../../src/lib/server/llm/context/assemble');
@@ -42,10 +43,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'o@example.com', displayName: 'Olwen', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'o@example.com', displayName: 'Olwen' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

@@ -5,7 +5,7 @@ import { MCP_PATH } from './constants.ts';
 // and the addresses they point at. Everything hangs off the site origin, which
 // is also the issuer.
 
-export const OAUTH_PATHS = {
+const OAUTH_PATHS = {
 	authorize: '/oauth/authorize',
 	token: '/oauth/token',
 	register: '/oauth/register',

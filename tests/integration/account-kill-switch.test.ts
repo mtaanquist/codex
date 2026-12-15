@@ -8,14 +8,7 @@ import { ensureTestDatabase } from './test-db';
 // The Assistant kill switch, called as the real account action against the
 // test database: engaging it also stops the writer's index jobs (#1965).
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const cancelEmbeddingsJobs = vi.fn(async () => 0);
 vi.mock('#lib/server/jobs', async (importOriginal) => ({

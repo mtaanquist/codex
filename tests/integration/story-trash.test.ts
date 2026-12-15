@@ -5,16 +5,10 @@ import type pg from 'pg';
 import { publications, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedScene, seedUser } from './seed';
 
 // The story routes import the app's db; point it at the test database.
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
@@ -99,10 +93,7 @@ beforeEach(async () => {
 		})
 		.returning();
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'trash2@example.com', displayName: 'T2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'trash2@example.com', displayName: 'T2' });
 	strangerId = stranger.id;
 
 	const [universe] = await db
@@ -120,10 +111,11 @@ beforeEach(async () => {
 		.values({ universeId, ownerId, title: 'High Water', slug: 'high-water' })
 		.returning();
 	keptStoryId = kept.id;
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, title: 'Mudflats', bodyMd: 'The gulls wheeled.' })
-		.returning();
+	const scene = await seedScene(db, storyId, {
+		globalPosition: 1,
+		title: 'Mudflats',
+		bodyMd: 'The gulls wheeled.'
+	});
 	sceneId = scene.id;
 	noteId = await createStoryNote(db, ownerId, universeId, storyId);
 	const invitation = await createReviewInvitation(db, { storyId, createdBy: ownerId });

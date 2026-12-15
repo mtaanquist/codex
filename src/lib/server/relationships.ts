@@ -6,8 +6,8 @@ import {
 	ENTITY_TYPES,
 	entityInUniverse,
 	entityNameColumn,
+	entityRelationshipRows,
 	entityTable,
-	namesByType,
 	ownedLiveEntity,
 	type EntityType
 } from './entity-lookups.ts';
@@ -56,57 +56,18 @@ export async function listEntityRelationships(
 	universeId: string,
 	entity: { kind: EntityKind; id: string }
 ): Promise<RelationshipView[]> {
-	const entityType = toEntityType(entity.kind);
-	const rows = await db
-		.select({
-			id: entityRelationships.id,
-			fromType: entityRelationships.fromType,
-			fromId: entityRelationships.fromId,
-			toType: entityRelationships.toType,
-			toId: entityRelationships.toId,
-			notesMd: entityRelationships.notesMd,
-			forwardLabel: relationTypes.forwardLabel,
-			reverseLabel: relationTypes.reverseLabel,
-			bidirectional: relationTypes.bidirectional
-		})
-		.from(entityRelationships)
-		.innerJoin(relationTypes, eq(entityRelationships.relationTypeId, relationTypes.id))
-		.where(
-			and(
-				eq(entityRelationships.universeId, universeId),
-				// Universe-wide truth only; story-scoped rows are a later step.
-				isNull(entityRelationships.storyId),
-				or(
-					and(
-						eq(entityRelationships.fromType, entityType),
-						eq(entityRelationships.fromId, entity.id)
-					),
-					and(eq(entityRelationships.toType, entityType), eq(entityRelationships.toId, entity.id))
-				)
-			)
-		)
-		.orderBy(asc(relationTypes.sortOrder), asc(entityRelationships.createdAt));
-
-	const views = rows.map((row) => {
-		const isFrom = row.fromType === entityType && row.fromId === entity.id;
-		return {
-			id: row.id,
-			label: isFrom || row.bidirectional ? row.forwardLabel : (row.reverseLabel ?? ''),
-			otherType: (isFrom ? row.toType : row.fromType) as EntityType,
-			otherId: isFrom ? row.toId : row.fromId,
-			otherName: '',
-			notesMd: row.notesMd
-		};
-	});
-
-	for (const type of ['character', 'place', 'lore_entry'] as const) {
-		const ids = views.filter((view) => view.otherType === type).map((view) => view.otherId);
-		const names = await namesByType(db, type, ids);
-		for (const view of views) {
-			if (view.otherType === type) view.otherName = names.get(view.otherId) ?? 'Unknown';
-		}
-	}
-	return views;
+	const rows = await entityRelationshipRows(db, universeId, toEntityType(entity.kind), entity.id, [
+		asc(relationTypes.sortOrder),
+		asc(entityRelationships.createdAt)
+	]);
+	return rows.map(({ id, label, otherType, otherId, otherName, notesMd }) => ({
+		id,
+		label,
+		otherType,
+		otherId,
+		otherName,
+		notesMd
+	}));
 }
 
 // The editor's hover card shows a few related entities as chips. One pass

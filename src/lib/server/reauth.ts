@@ -12,9 +12,9 @@ import { rateLimit, type RateLimitResult } from './rate-limit.ts';
 // sessions, delete the account, turn on outside apps, make a personal access
 // token). 10 attempts per 15 minutes, the way sign-in is.
 export const REAUTH_LIMIT = 10;
-export const REAUTH_WINDOW_MS = 15 * 60 * 1000;
+const REAUTH_WINDOW_MS = 15 * 60 * 1000;
 
-export function reauthLimit(userId: string): RateLimitResult {
+function reauthLimit(userId: string): RateLimitResult {
 	return rateLimit(`account:reauth:${userId}`, REAUTH_LIMIT, REAUTH_WINDOW_MS);
 }
 

@@ -21,13 +21,13 @@ import {
 	storyDrafts
 } from './db/schema.ts';
 import type { ActionFailure } from './action-result.ts';
-import { recordRevision } from './revisions.ts';
+import { recordRevision, writeSceneText } from './revisions.ts';
 import { advisoryLock, lockStoryScenes } from './row-locks.ts';
-import { remapMarkerAnchors } from './markers.ts';
 import { uniqueSlug } from './slugs.ts';
 import { isSerializationFailure, isUniqueViolation } from './db-errors.ts';
 import { copiedSummaryStamp, summaryIsCurrent } from './summary-currency.ts';
 import { holdStoryQuota, quotaFailure } from './quotas.ts';
+import { storyLive } from './universe-scope.ts';
 import { storyPreferencesForCopy } from './assistant-preferences.ts';
 import { wordCount } from '#lib/word-count';
 import { isUuid } from '#lib/slug';
@@ -65,6 +65,12 @@ export type DraftSummary = {
 	noteMd: string | null;
 	wordCount: number;
 	createdAt: Date;
+};
+
+const STORY_IN_TRASH: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason: 'This story is in the trash. Restore it from the trash first, then try again.'
 };
 
 const NOT_FOUND: ActionFailure = {
@@ -502,16 +508,14 @@ export async function restoreDraftScene(
 		// Puts the saved text on a live scene, keeping its current text in
 		// History first.
 		async function restoreOnto(target: { id: string; bodyMd: string }) {
+			// Checked under the lock: the story may have gone to the trash since the
+			// caller's check.
+			if (!(await storyLive(tx, storyId))) return STORY_IN_TRASH;
 			if (target.bodyMd !== savedBody) {
 				await recordRevision(tx, 'scene', target.id, target.bodyMd, 'checkpoint', {
 					label: before
 				});
-				await tx
-					.update(scenes)
-					.set({ bodyMd: savedBody, wordCount: wordCount(savedBody) })
-					.where(eq(scenes.id, target.id));
-				await remapMarkerAnchors(tx, target.id, target.bodyMd, savedBody);
-				await recordRevision(tx, 'scene', target.id, savedBody, 'restore', { label });
+				await writeSceneText(tx, target.id, target.bodyMd, savedBody, 'restore', label);
 			}
 			return { ok: true as const, sceneId: target.id, created: false };
 		}
@@ -542,6 +546,7 @@ export async function restoreDraftScene(
 		// Before the maximum positions are read, so a split shifting scenes
 		// finishes first and the copy does not share a position with one.
 		await lockStoryScenes(tx, storyId);
+		if (!(await storyLive(tx, storyId))) return STORY_IN_TRASH;
 		const [chapter] = saved.chapterId
 			? await tx
 					.select({ id: chapters.id })

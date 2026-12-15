@@ -10,8 +10,7 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { textHash } from '../../src/lib/text-hash';
 import {
@@ -24,6 +23,7 @@ import { recordRevision } from '../../src/lib/server/revisions';
 import { MAX_PROSE_CHARS } from '../../src/lib/server/validation';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -38,21 +38,12 @@ beforeAll(async () => {
 	await migrate(db, { migrationsFolder: 'drizzle' });
 	await pool.query('truncate table scene_markers, scenes, stories, universes, users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'cut@example.com', displayName: 'C', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'cut@example.com', displayName: 'C' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'not-cut@example.com', displayName: 'N', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'not-cut@example.com', displayName: 'N' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
 });
 
@@ -101,10 +92,7 @@ async function makeChapter() {
 }
 
 async function makeScene(globalPosition: number, bodyMd: string, title: string | null = null) {
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition, bodyMd, title })
-		.returning();
+	const scene = await seedScene(db, storyId, { globalPosition, bodyMd, title });
 	return scene;
 }
 
@@ -567,10 +555,11 @@ describe('duplicateScene', () => {
 				updatedAt: stamp
 			})
 			.returning();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId, chapterId: chapter.id, positionInChapter: 1, globalPosition: 1 })
-			.returning();
+		const scene = await seedScene(db, storyId, {
+			chapterId: chapter.id,
+			positionInChapter: 1,
+			globalPosition: 1
+		});
 		const result = await duplicateScene(db, ownerId, scene.id);
 		expect(result.ok).toBe(true);
 		const [after] = await db.select().from(chapters).where(eq(chapters.id, chapter.id));
@@ -764,14 +753,8 @@ describe('mergeScenes', () => {
 
 		// A scene from another story cannot ride along.
 		const [story] = await db.select().from(stories).where(eq(stories.id, storyId));
-		const [otherStory] = await db
-			.insert(stories)
-			.values({ universeId: story.universeId, ownerId, title: 'O' })
-			.returning();
-		const [foreign] = await db
-			.insert(scenes)
-			.values({ storyId: otherStory.id, globalPosition: 1, bodyMd: 'Elsewhere.' })
-			.returning();
+		const otherStory = await seedStory(db, ownerId, { universeId: story.universeId, title: 'O' });
+		const foreign = await seedScene(db, otherStory.id, { globalPosition: 1, bodyMd: 'Elsewhere.' });
 		expect(await mergeScenes(db, ownerId, storyId, [a.id, foreign.id])).toMatchObject({
 			ok: false
 		});

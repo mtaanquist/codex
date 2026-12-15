@@ -18,8 +18,7 @@ import {
 	scenes,
 	stories,
 	tags,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { buildStoryZip, gatherStory, inMemoryAsset } from '../../src/lib/server/export';
 import { parseStoryZip } from '../../src/lib/import-markdown';
@@ -32,6 +31,7 @@ import { isCoverColor } from '../../src/lib/entity-color';
 import { MAX_ASSISTANT_NOTES } from '../../src/lib/assistant-preferences';
 import { needsSummary } from '../../src/lib/server/llm/summaries';
 import { generatedChapterSummaryIsCurrent } from '../../src/lib/server/llm/chapter-summary-request';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -49,10 +49,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table scenes, chapters, stories, universes, users, tags cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'imp@example.com', displayName: 'I', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'imp@example.com', displayName: 'I' });
 	ownerId = owner.id;
 	const [row] = await db.insert(universes).values({ ownerId, name: 'Mythos' }).returning();
 	universe = { id: row.id, ownerId };

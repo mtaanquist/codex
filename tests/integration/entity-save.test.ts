@@ -33,6 +33,7 @@ let pool: pg.Pool;
 let db: Database;
 let ownerId: string;
 let categoryId: string;
+let universeId: string;
 let storyId: string;
 const ids: Record<EntitySaveKind, string> = { character: '', place: '', lore: '' };
 
@@ -55,6 +56,7 @@ beforeEach(async () => {
 		.returning();
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
+	universeId = universe.id;
 	const [story] = await db
 		.insert(stories)
 		.values({ universeId: universe.id, ownerId, title: 'S' })
@@ -133,6 +135,79 @@ describe('saveEntity across kinds', () => {
 		// Nothing persisted for any kind.
 		const [character] = await db.select().from(characters).where(eq(characters.id, ids.character));
 		expect(character.name).not.toBe('Renamed in vain');
+	});
+
+	it('refuses a story the saver owns in another universe', async () => {
+		const [other] = await db.insert(universes).values({ ownerId, name: 'Other' }).returning();
+		const [foreign] = await db
+			.insert(stories)
+			.values({ universeId: other.id, ownerId, title: 'Foreign' })
+			.returning();
+		for (const kind of KINDS) {
+			const result = await saveEntity(db, kind, ids[kind], ownerId, {
+				...BASE,
+				name: NAMES[kind],
+				tags: [],
+				storyId: foreign.id,
+				storyNotesMd: 'cross-universe'
+			});
+			expect(result).toMatchObject({ ok: false, code: 'not_found' });
+		}
+		const { rows } = await pool.query(
+			`select (select count(*) from character_story_notes)
+				+ (select count(*) from place_story_notes)
+				+ (select count(*) from lore_story_notes) as n`
+		);
+		expect(Number(rows[0].n)).toBe(0);
+	});
+
+	it('upserts one row of story notes per entity and story', async () => {
+		for (const kind of KINDS) {
+			for (const notes of ['First.', 'Second.']) {
+				const result = await saveEntity(db, kind, ids[kind], ownerId, {
+					...BASE,
+					name: NAMES[kind],
+					tags: [],
+					storyId,
+					storyNotesMd: notes
+				});
+				expect(result.ok).toBe(true);
+			}
+		}
+		for (const table of ['character_story_notes', 'place_story_notes', 'lore_story_notes']) {
+			const { rows } = await pool.query(`select notes_md from ${table} where story_id = $1`, [
+				storyId
+			]);
+			expect(rows.map((row) => row.notes_md)).toEqual(['Second.']);
+		}
+	});
+
+	it('moves lore between categories of its universe, never into another', async () => {
+		const [faction] = await db
+			.insert(entityCategories)
+			.values({ universeId, ownerId, name: 'Factions', sortOrder: 1 })
+			.returning();
+		const moved = await saveEntity(db, 'lore', ids.lore, ownerId, {
+			...BASE,
+			name: NAMES.lore,
+			tags: [],
+			categoryId: faction.id
+		});
+		expect(moved.ok).toBe(true);
+		const [other] = await db.insert(universes).values({ ownerId, name: 'Other' }).returning();
+		const [foreign] = await db
+			.insert(entityCategories)
+			.values({ universeId: other.id, ownerId, name: 'Foreign', sortOrder: 0 })
+			.returning();
+		const refused = await saveEntity(db, 'lore', ids.lore, ownerId, {
+			...BASE,
+			name: NAMES.lore,
+			tags: [],
+			categoryId: foreign.id
+		});
+		expect(refused).toMatchObject({ ok: false });
+		const [lore] = await db.select().from(loreEntries).where(eq(loreEntries.id, ids.lore));
+		expect(lore.categoryId).toBe(faction.id);
 	});
 
 	it('refuses a blank name and an unknown category the same way', async () => {

@@ -218,4 +218,4 @@ export function markdownToBlocks(markdown: string): DocBlock[] {
 	return blocks;
 }
 
-export type { ImportedChapter, ImportedScene };
+export type { ImportedScene };

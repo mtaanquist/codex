@@ -14,8 +14,7 @@ import {
 	notes,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	bucketAssetLoader,
@@ -29,6 +28,7 @@ import type { AssetObjectStore } from '../../src/lib/server/assets';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { zipBytes } from '../../src/lib/server/zip-stream';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -53,10 +53,7 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'exp@example.com', displayName: 'E', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'exp@example.com', displayName: 'E' });
 	ownerId = owner.id;
 	const [universe] = await db
 		.insert(universes)
@@ -238,10 +235,7 @@ describe('bucketAssetLoader ownership', () => {
 				storageKey: 'mine'
 			})
 			.returning();
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 'thief@example.com', displayName: 'T', passwordHash: 'x', role: 'user' })
-			.returning();
+		const stranger = await seedUser(db, { email: 'thief@example.com', displayName: 'T' });
 		const [foreign] = await db
 			.insert(assets)
 			.values({

@@ -32,12 +32,13 @@ import { purgeStory } from '../../src/lib/server/story-delete';
 import { arcRequests } from '../../src/lib/server/llm/arc-request';
 import { buildArcMessage } from '../../src/lib/server/llm/prompts/arc';
 import { requestHash } from '../../src/lib/server/llm/request-hash';
+import { saveModelPricing } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'character-arc-test-secret';
 
 const { summariseCharacterArc, planArc } = await import('../../src/lib/server/llm/arc-summary');
-const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride, saveUniverseModels } =
+const { saveAccountLlmConfig, saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
 const { assembleContext } = await import('../../src/lib/server/llm/context/assemble');

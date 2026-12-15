@@ -12,8 +12,7 @@ import {
 	publicationAssets,
 	publications,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	clearEntityBadgeImage,
@@ -23,6 +22,7 @@ import {
 import type { AssetConfig, AssetObjectStore } from '../../src/lib/server/assets';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -74,15 +74,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table assets, characters, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'badge@example.com', displayName: 'A', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'badge@example.com', displayName: 'A' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'badge2@example.com', displayName: 'B', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'badge2@example.com', displayName: 'B' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;

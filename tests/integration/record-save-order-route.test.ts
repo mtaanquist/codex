@@ -7,23 +7,16 @@ import {
 	loreEntries,
 	notes,
 	places,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // The note and entry autosave endpoints read the save order (see save-order):
 // a malformed one is refused, and a late save is answered superseded.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 vi.mock('#lib/server/jobs', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/jobs')>()),
@@ -77,10 +70,7 @@ beforeEach(async () => {
 		'truncate table notes, characters, places, lore_entries, entity_categories, revisions, refused_edits, universes, users cascade'
 	);
 	resetRateLimits();
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'order@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'order@example.com', displayName: 'O' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

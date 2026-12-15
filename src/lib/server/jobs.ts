@@ -13,23 +13,7 @@ import { markUniverseMentionsChanged } from './mentions.ts';
 // (see mentions.ts reconcileMentions) re-indexes any scene whose watermark has
 // fallen behind, so the index self-heals within minutes.
 
-export {
-	MENTIONS_SCENE_QUEUE,
-	MENTIONS_UNIVERSE_QUEUE,
-	BACKUP_QUEUE,
-	EMAIL_QUEUE,
-	EMAIL_DEAD_LETTER_QUEUE,
-	EXPORT_ARTIFACTS_QUEUE,
-	USER_EXPORT_QUEUE,
-	MIGRATE_ASSETS_QUEUE,
-	NOTIFICATION_DIGEST_QUEUE,
-	REVIEWER_DIGEST_QUEUE,
-	ASSISTANT_REVIEW_QUEUE,
-	ASSISTANT_SUMMARIES_QUEUE,
-	ASSISTANT_ENRICH_QUEUE,
-	ASSISTANT_DRAFT_QUEUE,
-	ASSISTANT_REPLY_QUEUE
-} from './queues.ts';
+export { ASSISTANT_REVIEW_QUEUE } from './queues.ts';
 import {
 	DIGEST_DELAY_SECONDS,
 	DIGEST_QUEUE_OPTIONS,

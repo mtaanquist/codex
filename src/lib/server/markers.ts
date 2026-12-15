@@ -297,7 +297,7 @@ export async function remapPendingMarkers(db: Database, limit = 20): Promise<num
 
 // Unresolved markers across a story, for the continuous view's stitched
 // editors, grouped by scene.
-export async function listStoryMarkersByScene(db: Database, storyId: string) {
+async function listStoryMarkersByScene(db: Database, storyId: string) {
 	const rows = await db
 		.select({
 			id: sceneMarkers.id,

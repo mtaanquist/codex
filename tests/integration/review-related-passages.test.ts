@@ -4,12 +4,13 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { assistantUsage, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { assistantUsage, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // Review passes with a finished search index (#2186): a scene pass and a
 // continuity confirm round also send the passages from elsewhere in the
@@ -137,10 +138,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table scene_chunks, embedding_indexes, assistant_usage, assistant_job_spend, review_suggestions, review_comments, review_threads, revisions, scenes, chapters, stories, universes, app_settings, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'r@example.com', displayName: 'Rae', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'r@example.com', displayName: 'Rae' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)
@@ -368,10 +366,7 @@ describe('a scene pass', () => {
 	});
 
 	it('never sends passages from another writer in the same universe', async () => {
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'w2@example.com', displayName: 'Wen', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'w2@example.com', displayName: 'Wen' });
 		await saveAccountLlmConfig(db, other.id, {
 			enabled: true,
 			assistantName: '',

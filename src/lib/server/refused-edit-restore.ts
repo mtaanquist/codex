@@ -7,7 +7,7 @@ import { saveNote } from './notes.ts';
 import { getRefusedEdit, type RefusedEntityType } from './refused-edits.ts';
 import { ownedScene, sceneInTrash } from './scene-access.ts';
 import { saveSceneBody } from './scene-save.ts';
-import { buildEntitySnapshot, getRevision } from './revisions.ts';
+import { buildEntitySnapshot, getRevision, SCENE_IN_TRASH } from './revisions.ts';
 import type { ActionFailure } from './action-result.ts';
 import type { EntitySnapshot } from '#lib/entity-snapshot';
 
@@ -31,7 +31,7 @@ export type RefusedPreview = {
 	refused: true;
 };
 
-export async function getRefusedPreview(
+async function getRefusedPreview(
 	db: Database,
 	userId: string,
 	id: string,
@@ -102,12 +102,6 @@ const GONE: ActionFailure = {
 	ok: false,
 	code: 'not_found',
 	reason: 'That version is no longer kept.'
-};
-
-const SCENE_IN_TRASH: ActionFailure = {
-	ok: false,
-	code: 'conflict',
-	reason: 'This scene is in the trash. Restore it from the trash first, then try again.'
 };
 
 const BOOK_IN_TRASH: ActionFailure = {

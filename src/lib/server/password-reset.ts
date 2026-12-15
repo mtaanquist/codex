@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { Database } from './auth';
-import { endOtherAccess } from './account';
+import { storePassword } from './account';
 import { users } from './db/schema';
 import { hashPassword } from './password';
 import { consumeToken, NO_USER, reserveToken, revokeTokens } from './tokens';
@@ -48,16 +48,10 @@ export async function resetPassword(
 	}
 	const passwordHash = await hashPassword(newPassword);
 	await db.transaction(async (tx) => {
-		// A reset is account recovery: any in-flight email change was possibly
-		// started by whoever the owner is recovering from, so it dies here too.
-		await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
-		await revokeTokens(tx, userId, 'email_change');
-		// Any sibling reset links die with this one, so a second outstanding link
-		// cannot reset the password again after recovery.
-		await revokeTokens(tx, userId, 'password_reset');
 		// Every session goes, this one included: the person resetting is not
-		// signed in.
-		await endOtherAccess(tx, userId, null);
+		// signed in. Sibling reset links die with this one, so a second link
+		// cannot reset the password again after recovery.
+		await storePassword(tx, userId, passwordHash, null);
 		await endTotpChallenge(tx, userId);
 	});
 	return { ok: true, userId };

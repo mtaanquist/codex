@@ -35,11 +35,10 @@ import {
 	users
 } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
-import { storyIsLive } from './universe-scope.ts';
+import { storyIsLive, storyLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
-import { recordRevision } from './revisions.ts';
+import { writeSceneText } from './revisions.ts';
 import { recordActivityEvent, type EventActor } from './activity-events.ts';
-import { remapMarkerAnchors } from './markers.ts';
 import {
 	createAnchorMapper,
 	placeSuggestion,
@@ -2266,7 +2265,9 @@ export async function decideSuggestion(
 				.from(scenes)
 				.where(and(eq(scenes.id, row.scene.id), isNull(scenes.deletedAt)))
 				.for('update');
-			if (!scene) return { ok: false, reason: SCENE_IN_TRASH };
+			// The story is checked again under the lock: it may have gone to the
+			// trash since the check above.
+			if (!scene || !(await storyLive(tx, storyId))) return { ok: false, reason: SCENE_IN_TRASH };
 			// The proposal is read under its own lock, after the scene's (the
 			// order a scene delete takes them in), so a revision cannot slip in
 			// between this read and the write below.
@@ -2329,22 +2330,22 @@ export async function decideSuggestion(
 				.returning({ id: reviewSuggestions.id });
 			if (decided.length === 0)
 				return { ok: false, reason: 'That suggestion was already decided.' };
-			await tx
-				.update(scenes)
-				.set({ bodyMd: newBody, wordCount: wordCount(newBody) })
-				.where(eq(scenes.id, row.scene.id));
-			await remapMarkerAnchors(tx, row.scene.id, scene.bodyMd, newBody);
-			// Record the revision in the same transaction so the body change and
-			// its snapshot commit together; a failure here rolls the accept back
+			// The revision is recorded in the same transaction so the body change
+			// and its snapshot commit together; a failure rolls the accept back
 			// rather than leaving an unsnapshotted edit.
 			const ownWording = replacement !== current.replacement;
-			const revision = await recordRevision(tx, 'scene', row.scene.id, newBody, 'suggestion', {
-				label: ownWording
+			const revision = await writeSceneText(
+				tx,
+				row.scene.id,
+				scene.bodyMd,
+				newBody,
+				'suggestion',
+				ownWording
 					? revisionLabel
 						? `${revisionLabel}${OWN_WORDING_SUFFIX}`
 						: OWN_WORDING_LABEL
 					: revisionLabel
-			});
+			);
 			// Where the replacement landed, so the accept can be reopened.
 			await tx
 				.update(reviewSuggestions)
@@ -2457,7 +2458,8 @@ export async function reviseAcceptedSuggestion(
 			.from(scenes)
 			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)))
 			.for('update');
-		if (!scene) return { ok: false, reason: SCENE_IN_TRASH };
+		// As in decideSuggestion: the story is checked again under the lock.
+		if (!scene || !(await storyLive(tx, storyId))) return { ok: false, reason: SCENE_IN_TRASH };
 		// The edit and the follow-ups an undo withdraws, in one statement in id
 		// order, the order clearReviews locks a story's suggestions in.
 		const locked = await tx
@@ -2526,14 +2528,14 @@ export async function reviseAcceptedSuggestion(
 		const insert =
 			'undo' in change ? (scene.bodyMd.includes('\r') ? original : toLf(original)) : change.wording;
 		const newBody = scene.bodyMd.slice(0, anchor.start) + insert + scene.bodyMd.slice(anchor.end);
-		await tx
-			.update(scenes)
-			.set({ bodyMd: newBody, wordCount: wordCount(newBody) })
-			.where(eq(scenes.id, sceneId));
-		await remapMarkerAnchors(tx, sceneId, scene.bodyMd, newBody);
-		const revision = await recordRevision(tx, 'scene', sceneId, newBody, 'suggestion', {
-			label: 'undo' in change ? 'Put back the original' : CHANGED_WORDING_LABEL
-		});
+		const revision = await writeSceneText(
+			tx,
+			sceneId,
+			scene.bodyMd,
+			newBody,
+			'suggestion',
+			'undo' in change ? 'Put back the original' : CHANGED_WORDING_LABEL
+		);
 		await tx
 			.update(reviewSuggestions)
 			.set(

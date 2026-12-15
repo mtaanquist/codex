@@ -1,19 +1,17 @@
 <script lang="ts">
-	import PaneResizer from '#lib/components/PaneResizer.svelte';
 	import { withQuery } from '#lib/href';
 	import { resolve } from '$app/paths';
 	import EntityEditor from '#lib/components/EntityEditor.svelte';
 	import PlanSidebar from '#lib/components/PlanSidebar.svelte';
-	import PanelStrip from '#lib/components/PanelStrip.svelte';
-	import { activePanel, visiblePanels, type PanelId } from '#lib/panels';
-	import RevisionHistory from '#lib/components/RevisionHistory.svelte';
+	import { visiblePanels } from '#lib/panels';
 	import RevisionPreview from '#lib/components/RevisionPreview.svelte';
 	import StoryBoard from '#lib/components/StoryBoard.svelte';
 	import AssistantPanel from '#lib/components/AssistantPanel.svelte';
 	import NoteListCard from '#lib/components/NoteListCard.svelte';
+	import PlanRightPane from '#lib/components/PlanRightPane.svelte';
 	import type { SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import AppBar from '#lib/components/AppBar.svelte';
-	import { UNIVERSE_MODE_NOTE, universePath, RIGHT_PANE_LABEL } from '#lib/chrome';
+	import { UNIVERSE_MODE_NOTE, universePath } from '#lib/chrome';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -59,8 +57,6 @@
 		})
 	);
 	const universeNotesPath = $derived(resolve('/universes/[id]/notes', { id: data.universe.slug }));
-	let chosenPanel = $state<PanelId | null>('reference');
-	const rightTab = $derived(activePanel(panels, chosenPanel));
 	const itemHref = $derived(
 		data.selected ? withQuery(planPath, { entity: data.selected.id }) : planPath
 	);
@@ -214,125 +210,83 @@
 				</div>
 			{/if}
 		</main>
-		{#if rightTab}
-			<aside class="pane right" aria-label={RIGHT_PANE_LABEL}>
-				<PaneResizer side="right" />
-				<PanelStrip
-					{panels}
-					active={rightTab}
-					onSelect={(id) => (chosenPanel = id)}
-					label={data.selected ? 'Panels about this entry' : 'Panels about this universe'}
-					sub={data.selected ? undefined : 'this universe'}
-				>
-					{#snippet panel(id)}
-						{#if id === 'assistant'}
-							<!-- Remount on a new scope: the panel seeds its chats once. -->
-							{#key data.universe.id}
-								<AssistantPanel
-									scope={{ universeId: data.universe.id, universeName: data.universe.name }}
-									name={data.assistant.name}
-									suggestions={assistantSuggestions}
-									chat={data.assistantChat}
-								/>
-							{/key}
-						{:else if id === 'history'}
-							{#if data.revisionTarget}
-								<RevisionHistory
-									entityType={data.revisionTarget.type}
-									entityId={data.revisionTarget.id}
-									revisions={data.revisionRows}
-									refused={data.refusedRows}
-									previewId={data.revisionPreview?.id}
-									previewHref={(revisionId) => withQuery(itemHref, { revision: revisionId })}
-								/>
-							{:else}
-								<div class="right-scroll">
-									<div class="empty-state tight">
-										<p class="empty-state-text">No versions of this entry yet.</p>
-									</div>
-								</div>
-							{/if}
-						{:else if id === 'notes'}
-							<div class="right-scroll">
-								<NoteListCard
-									heading="In this universe"
-									notes={data.universeNotes}
-									notesPath={universeNotesPath}
-									emptyText="No notes in this universe yet. Select New note to add one."
-								/>
-							</div>
-						{:else}
-							<div class="right-scroll">
-								{#if data.selected && data.relationships.length > 0}
-									<div class="r-card">
-										<h5>Relationships</h5>
-										{#each data.relationships as relationship (relationship.id)}
-											<a
-												class="r-line"
-												href={withQuery(planPath, { entity: relationship.otherId })}
-											>
-												<span class="r-line-left">
-													<span class="rel-label">{relationship.label}</span>
-													<span class="r-line-name">{relationship.otherName}</span>
-												</span>
-											</a>
-										{/each}
-									</div>
-								{/if}
-								{#if data.selected && data.appearsIn.length > 0}
-									{#each storiesSeen as storyRef (storyRef.storyId)}
-										{@const inStory = data.appearsIn.filter((m) => m.storyId === storyRef.storyId)}
-										{@const scenesSeen = [...new Map(inStory.map((m) => [m.sceneId, m])).values()]}
-										<div class="r-card">
-											<h5>Appears in {storyRef.storyTitle}</h5>
-											{#each scenesSeen as sceneRef (sceneRef.sceneId)}
-												{@const mentions = inStory.filter((m) => m.sceneId === sceneRef.sceneId)}
-												<a
-													class="r-line"
-													href={withQuery(resolve('/stories/[id]', { id: storyRef.storyId }), {
-														scene: sceneRef.sceneId
-													})}
-												>
-													<span class="r-line-left">
-														<span class="r-line-name">
-															{sceneRef.sceneTitle ?? 'Untitled scene'}
-														</span>
-													</span>
-													<span class="r-count">{mentions.length}</span>
-												</a>
-												{#each mentions as mention, mi (mi)}
-													<a
-														class="snippet"
-														href={withQuery(resolve('/stories/[id]', { id: storyRef.storyId }), {
-															scene: sceneRef.sceneId,
-															at: mention.position
-														})}
-													>
-														{mention.snippet}
-													</a>
-												{/each}
-											{/each}
-										</div>
-									{/each}
-								{:else if data.selected}
-									<div class="empty-state tight">
-										<p class="empty-state-text">
-											No mentions yet. Mentions appear shortly after the prose is saved.
-										</p>
-									</div>
-								{/if}
-								{#if data.selected}
-									<div class="r-card mentions-card">
-										<span>All mentions</span>
-										<span class="r-count">{data.mentionTotal}</span>
-									</div>
-								{/if}
-							</div>
-						{/if}
-					{/snippet}
-				</PanelStrip>
-			</aside>
-		{/if}
+		<PlanRightPane
+			{panels}
+			about="universe"
+			selected={Boolean(data.selected)}
+			{planPath}
+			{itemHref}
+			revisionTarget={data.revisionTarget}
+			revisionRows={data.revisionRows}
+			refusedRows={data.refusedRows}
+			previewId={data.revisionPreview?.id}
+			relationships={data.relationships}
+			mentionTotal={data.mentionTotal}
+		>
+			{#snippet assistant()}
+				<!-- Remount on a new scope: the panel seeds its chats once. -->
+				{#key data.universe.id}
+					<AssistantPanel
+						scope={{ universeId: data.universe.id, universeName: data.universe.name }}
+						name={data.assistant.name}
+						suggestions={assistantSuggestions}
+						chat={data.assistantChat}
+					/>
+				{/key}
+			{/snippet}
+			{#snippet notes()}
+				<NoteListCard
+					heading="In this universe"
+					notes={data.universeNotes}
+					notesPath={universeNotesPath}
+					emptyText="No notes in this universe yet. Select New note to add one."
+				/>
+			{/snippet}
+			{#snippet appearsIn()}
+				{#if data.selected && data.appearsIn.length > 0}
+					{#each storiesSeen as storyRef (storyRef.storyId)}
+						{@const inStory = data.appearsIn.filter((m) => m.storyId === storyRef.storyId)}
+						{@const scenesSeen = [...new Map(inStory.map((m) => [m.sceneId, m])).values()]}
+						<div class="r-card">
+							<h5>Appears in {storyRef.storyTitle}</h5>
+							{#each scenesSeen as sceneRef (sceneRef.sceneId)}
+								{@const mentions = inStory.filter((m) => m.sceneId === sceneRef.sceneId)}
+								<a
+									class="r-line"
+									href={withQuery(resolve('/stories/[id]', { id: storyRef.storyId }), {
+										scene: sceneRef.sceneId
+									})}
+								>
+									<span class="r-line-left">
+										<span class="r-line-name">
+											{sceneRef.sceneTitle ?? 'Untitled scene'}
+										</span>
+									</span>
+									<span class="r-count">{mentions.length}</span>
+								</a>
+								{#each mentions as mention, mi (mi)}
+									<a
+										class="snippet"
+										href={withQuery(resolve('/stories/[id]', { id: storyRef.storyId }), {
+											scene: sceneRef.sceneId,
+											at: mention.position
+										})}
+									>
+										{mention.snippet}
+									</a>
+								{/each}
+							{/each}
+						</div>
+					{/each}
+				{:else if data.selected}
+					<div class="empty-state tight">
+						<p class="empty-state-text">
+							No mentions yet. Mentions appear shortly after the prose is saved.
+						</p>
+					</div>
+				{/if}
+			{/snippet}
+		</PlanRightPane>
 	</div>
 </div>
 
@@ -356,11 +310,6 @@
 	.empty-state .btn {
 		margin-top: 12px;
 	}
-	.rel-label {
-		color: var(--text-muted);
-		font-size: 12px;
-		margin-right: 6px;
-	}
 	/* A snippet links to its spot in the scene. */
 	.snippet {
 		display: block;
@@ -373,14 +322,5 @@
 	}
 	.snippet:hover {
 		color: var(--text);
-	}
-	.mentions-card {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-	}
-	.mentions-card span:first-child {
-		font-size: 13.5px;
-		font-weight: 600;
 	}
 </style>

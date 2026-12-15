@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import pg from 'pg';
-import { e2eDatabaseUrl } from './database';
+import { withDb } from './database';
 import { gotoReady } from './navigate';
 import { confirmPrompt } from './confirm';
 
@@ -26,15 +25,6 @@ async function save(page: Page, section: string) {
 	const response = await answered;
 	await expect(save).toHaveText('Save');
 	return response;
-}
-
-async function withDb<T>(run: (pool: pg.Pool) => Promise<T>): Promise<T> {
-	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
-	try {
-		return await run(pool);
-	} finally {
-		await pool.end();
-	}
 }
 
 // One Assistant connection, a custom endpoint with no key, the given typed

@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { stories, universes, users } from '../../src/lib/server/db/schema';
+import { stories, universes } from '../../src/lib/server/db/schema';
 import {
 	saveStoryPageSetup,
 	saveUserPageSetup,
@@ -14,6 +14,7 @@ import {
 import { DEFAULT_PAGE_SETUP } from '../../src/lib/page-setup';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -29,10 +30,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'page@example.com', displayName: 'P', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'page@example.com', displayName: 'P' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

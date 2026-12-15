@@ -9,15 +9,13 @@ import {
 	entityMentions,
 	places,
 	placeStoryMemberships,
-	scenes,
-	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { clearMentionPin, listMentionPins, setMentionPin } from '../../src/lib/server/mention-pins';
 import { rebuildSceneMentions } from '../../src/lib/server/mentions';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 // Shared names: "Will" is both a character and a place. Attribution is
 // deterministic, story members outrank, and a pin overrides.
@@ -52,26 +50,17 @@ beforeEach(async () => {
 		'truncate table mention_pins, entity_mentions, character_story_memberships, place_story_memberships, scenes, chapters, places, characters, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'pin@example.com', displayName: 'P', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'pin@example.com', displayName: 'P' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'pin2@example.com', displayName: 'P2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'pin2@example.com', displayName: 'P2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, bodyMd: 'Will stood at the gate.' })
-		.returning();
+	const scene = await seedScene(db, storyId, {
+		globalPosition: 1,
+		bodyMd: 'Will stood at the gate.'
+	});
 	sceneId = scene.id;
 
 	const [willCharacter] = await db

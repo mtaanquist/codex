@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { users } from '../../src/lib/server/db/schema';
+
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -11,6 +11,7 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'llm-models-test-secret';
 
 import type { ModelMap } from '../../src/lib/server/llm/config';
 import type { Provider } from '../../src/lib/server/llm/providers/types';
+import { seedUser } from './seed';
 
 const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { testAccountConnection } = await import('../../src/lib/server/llm/models');
@@ -57,10 +58,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table app_settings, users cascade');
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'w@example.com', displayName: 'Wren' });
 	userId = user.id;
 });
 

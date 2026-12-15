@@ -4,10 +4,11 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, universes, users } from '../../src/lib/server/db/schema';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedStory } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -51,10 +52,7 @@ beforeEach(async () => {
 		})
 		.returning();
 	const [universe] = await db.insert(universes).values({ ownerId: user.id, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId: user.id, title: 'S' })
-		.returning();
+	const story = await seedStory(db, user.id, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
 	const [a] = await db.insert(chapters).values({ storyId, position: 1, title: 'A' }).returning();
 	const [b] = await db.insert(chapters).values({ storyId, position: 2, title: 'B' }).returning();

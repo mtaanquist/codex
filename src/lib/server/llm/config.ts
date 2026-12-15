@@ -213,11 +213,12 @@ export type ModelVisionMap = Record<string, true>;
 
 export function normaliseVision(raw: unknown): ModelVisionMap | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-	const out: ModelVisionMap = {};
+	const out: ModelVisionMap = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (model === '__proto__') continue;
 		if (value === true && model.trim()) out[model] = true;
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 /** Whether the writer marked this model as able to read images. */
@@ -238,9 +239,11 @@ export function normaliseCacheTtl(raw: unknown): CacheTtl {
 // negative or half-entered price would make a run look cheaper than it is.
 export function normalisePricing(raw: unknown): ModelPricing | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
-	const out: ModelPricing = {};
+	// No prototype, so a model named constructor is a plain key; __proto__
+	// is dropped (SvelteKit cannot send it to the page).
+	const out: ModelPricing = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
-		if (!value || typeof value !== 'object') continue;
+		if (model === '__proto__' || !value || typeof value !== 'object') continue;
 		const { prompt, completion, cacheRead, webSearch } = value as {
 			prompt?: unknown;
 			completion?: unknown;
@@ -263,7 +266,7 @@ export function normalisePricing(raw: unknown): ModelPricing | undefined {
 				: {};
 		out[model] = { prompt, completion, ...read, ...search };
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 // The prices everything downstream reads: the discovered snapshot with the
@@ -274,29 +277,6 @@ export function effectivePricing(config: {
 }): ModelPricing | undefined {
 	const merged = { ...(config.modelPricing ?? {}), ...(config.modelPricingManual ?? {}) };
 	return Object.keys(merged).length > 0 ? merged : undefined;
-}
-
-// Test-only: seeds what a discovery reported on the Assistant profile in use.
-// The app stores it with discoverProfileModels.
-export async function saveModelPricing(
-	db: Database,
-	userId: string,
-	pricing: ModelPricing
-): Promise<void> {
-	await seedDiscovered(db, userId, 'price', pricing);
-}
-
-async function seedDiscovered(
-	db: Database,
-	userId: string,
-	key: 'price' | 'context',
-	map: Record<string, unknown>
-): Promise<void> {
-	const profile = await useProfile(db, userId, 'assistant');
-	if (!profile) return;
-	await updateProfile(db, userId, profile.id, {
-		patch: (stored) => ({ models: withModelField(stored.models, key, map) })
-	});
 }
 
 // The profile's models with one field replaced for all of them by the map.
@@ -331,22 +311,13 @@ function modelField<T>(
 
 export function normaliseContext(raw: unknown): ModelContextMap | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
-	const out: ModelContextMap = {};
+	const out: ModelContextMap = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
 		const tokens = Number(value);
-		if (Number.isFinite(tokens) && tokens > 0) out[model] = Math.floor(tokens);
+		if (model !== '__proto__' && Number.isFinite(tokens) && tokens > 0)
+			out[model] = Math.floor(tokens);
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-// Test-only, like saveModelPricing: seeds the discovered context windows.
-// The writer's own entries are not touched.
-export async function saveModelContext(
-	db: Database,
-	userId: string,
-	context: ModelContextMap
-): Promise<void> {
-	await seedDiscovered(db, userId, 'context', context);
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 // Stored in stories.llm_config: a mute, and under byProfile[profile id] the

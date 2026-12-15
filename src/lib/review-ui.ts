@@ -160,7 +160,7 @@ export function isServerChange(
 
 // The client shapes of a thread and a suggestion, matching what listThreads
 // and listSuggestions return once serialised to the page.
-export type ReviewComment = {
+type ReviewComment = {
 	id: string;
 	body: string;
 	authorName: string;

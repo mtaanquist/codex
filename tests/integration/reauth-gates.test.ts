@@ -21,14 +21,7 @@ const PASSWORD = 'the right password';
 // A loopback port nothing listens on, so discovery fails at once.
 const ISSUER = 'http://127.0.0.1:9';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 vi.mock('#lib/server/jobs', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/jobs')>()),

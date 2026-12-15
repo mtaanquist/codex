@@ -2,22 +2,16 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 // The narrate endpoint against the test database, with the queue stubbed:
 // without an asset bucket it says why narrating is not offered and queues
 // nothing; with one it queues the estimate the writer saw, and only that.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 const queueNarration = vi.fn(async (): Promise<string | null> => 'job-1');
 const runningJobTitle = vi.fn(async (): Promise<string | null> => 'Tides');
 vi.mock('#lib/server/jobs', () => ({ queueNarration, runningJobTitle }));
@@ -56,15 +50,9 @@ beforeEach(async () => {
 	queueNarration.mockImplementation(async () => 'job-1');
 	bucket = false;
 	await pool.query('truncate table chapters, scenes, stories, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'nr@example.com', displayName: 'N', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'nr@example.com', displayName: 'N' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'nr2@example.com', displayName: 'N2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'nr2@example.com', displayName: 'N2' });
 	strangerId = stranger.id;
 	await db
 		.update(users)
@@ -79,16 +67,10 @@ beforeEach(async () => {
 		})
 		.where(eq(users.id, ownerId));
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
 	await db.insert(scenes).values({ storyId, globalPosition: 1, bodyMd: 'A paragraph to read.' });
-	const [other] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'Other' })
-		.returning();
+	const other = await seedStory(db, ownerId, { universeId: universe.id, title: 'Other' });
 	const [chapter] = await db
 		.insert(chapters)
 		.values({ storyId: other.id, position: 0, title: 'C' })

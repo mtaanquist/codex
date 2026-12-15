@@ -551,7 +551,7 @@ export function withoutReplySizeParams<T extends Record<string, unknown> | undef
 // default. Thinking counts toward the cap, so when the role may think a
 // surface's small cap is raised to the thinking default; the prompt still
 // keeps the text itself short.
-export function surfaceMaxTokens(
+function surfaceMaxTokens(
 	role: AssistantRole,
 	requested: number | undefined,
 	thinks: boolean,

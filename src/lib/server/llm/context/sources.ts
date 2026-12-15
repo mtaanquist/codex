@@ -30,7 +30,7 @@ import { isUuid } from '../../../slug.ts';
 // story Plan shows). Everything here is owner-scoped through the story, which
 // loadStoryScope validates first.
 
-export type ScopeKind = 'character' | 'place' | 'lore';
+type ScopeKind = 'character' | 'place' | 'lore';
 
 export type StoryScope = {
 	storyId: string;

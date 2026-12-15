@@ -36,13 +36,19 @@
 	// page-level, across every section.
 	let assistant = $state<ReturnType<typeof AccountAssistant>>();
 	let voice = $state<ReturnType<typeof AccountVoice>>();
-	const holdsLeaving = leaveGuard(() => {
-		const held = [assistant?.leaveState(), voice?.leaveState()];
-		return {
-			unsaved: held.some((state) => state?.unsaved),
-			saving: held.some((state) => state?.saving)
-		};
-	});
+	let connections = $state<ReturnType<typeof AccountConnections>>();
+	// A Connections profile is a query on this path, so leaving it with
+	// unsaved edits asks too; the other sections keep their same-path pass.
+	const holdsLeaving = leaveGuard(
+		() => {
+			const held = [assistant?.leaveState(), voice?.leaveState(), connections?.leaveState()];
+			return {
+				unsaved: held.some((state) => state?.unsaved),
+				saving: held.some((state) => state?.saving)
+			};
+		},
+		{ askOnSamePath: () => !!connections?.leaveState().unsaved }
+	);
 	beforeNavigate((navigation) => {
 		if (holdsLeaving(navigation)) return;
 		flushBeforeNavigate(navigation);
@@ -510,7 +516,7 @@
 	<!-- ========== CONNECTIONS ========== -->
 	<section class="admin-section" class:active={active === 'connections'}>
 		<!-- Only while open: its forms would otherwise sit, hidden, under the other sections' labels. -->
-		{#if active === 'connections'}<AccountConnections {data} {form} />{/if}
+		{#if active === 'connections'}<AccountConnections bind:this={connections} {data} {form} />{/if}
 	</section>
 
 	<!-- ========== VOICE ========== -->

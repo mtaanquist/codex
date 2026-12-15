@@ -12,12 +12,12 @@ import {
 	sceneChunks,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'embeddings-index-test-secret';
 
@@ -87,10 +87,7 @@ afterAll(async () => {
 });
 
 async function makeUser(email: string) {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: email.split('@')[0], passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email, displayName: email.split('@')[0] });
 	await saveAccountLlmConfig(db, user.id, {
 		enabled: true,
 		assistantName: '',

@@ -112,6 +112,7 @@ const storySettings =
 const homePage = await import('../../src/routes/+page.server');
 const storyPage = await import('../../src/routes/stories/[id]/+page.server');
 const storyNotesPage = await import('../../src/routes/stories/[id]/notes/+page.server');
+const universeNotesPage = await import('../../src/routes/universes/[id]/notes/+page.server');
 
 type TestUser = { id: string; email: string; role: 'user' | 'moderator' | 'admin' };
 type Seed = Awaited<ReturnType<typeof seed>>;
@@ -597,6 +598,43 @@ describe('note routes refuse another user', () => {
 			noteRoute.PUT,
 			event(A, { method: 'PUT', params: { id: s.noteA.id }, body })
 		);
+	});
+});
+
+describe('notes pages refuse another user', () => {
+	const pages = () =>
+		[
+			[storyNotesPage, s.storyA.id],
+			[universeNotesPage, s.universeA.id]
+		] as const;
+
+	it('loads and acts on the story and universe notes pages for the owner only', async () => {
+		for (const [page, id] of pages()) {
+			const params = { id };
+			const form = new FormData();
+			form.set('noteId', s.noteA.id);
+			form.set('pinned', 'true');
+			await expectRefused(page.load as Handler, event(B, { method: 'GET', params }));
+			for (const action of Object.values(page.actions)) {
+				await expectRefused(action as Handler, event(B, { params, form }));
+			}
+		}
+	});
+
+	it('opens a note only on the page of its own scope', async () => {
+		const [universeNote] = await db
+			.insert(notes)
+			.values({ ownerId: s.userA.id, universeId: s.universeA.id, bodyMd: 'World note' })
+			.returning();
+		const opened = async (page: { load: Handler }, id: string, noteId: string) => {
+			const ev = event(A, { method: 'GET', params: { id }, path: `/notes?note=${noteId}` });
+			const data = (await page.load(ev as never)) as { selected: { id: string } | null };
+			return data.selected?.id ?? null;
+		};
+		expect(await opened(storyNotesPage, s.storyA.id, s.noteA.id)).toBe(s.noteA.id);
+		expect(await opened(storyNotesPage, s.storyA.id, universeNote.id)).toBeNull();
+		expect(await opened(universeNotesPage, s.universeA.id, universeNote.id)).toBe(universeNote.id);
+		expect(await opened(universeNotesPage, s.universeA.id, s.noteA.id)).toBeNull();
 	});
 });
 

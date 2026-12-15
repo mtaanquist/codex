@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { seedStory, seedUniverse } from './library';
 
 // The Details forms save as the writer moves between fields (#1573). A save
 // landing while the writer types elsewhere, or in the same field again, must
@@ -26,20 +26,10 @@ async function withoutScript(browser: Browser, baseURL: string | undefined) {
 
 async function newStory(page: Page) {
 	const stamp = Date.now();
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(`Autosave world ${stamp}`);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(/\/universes\//);
-	const universeUrl = new URL(page.url()).pathname;
-	await gotoReady(page, '/');
-	await startStoryInUniverse(page, `Autosave world ${stamp}`);
-	await page.getByLabel('New story').fill(`Autosave ${stamp}`);
-	await page.getByRole('button', { name: 'Create story' }).click();
-	await expect(page.locator('.story-title')).toHaveText(`Autosave ${stamp}`);
-	const slug = new URL(page.url()).pathname.split('/')[2];
+	const universe = await seedUniverse(`Autosave world ${stamp}`);
+	const { slug } = await seedStory(universe.id, `Autosave ${stamp}`);
 	await gotoReady(page, `/stories/${slug}/settings`);
-	return { slug, stamp, universeUrl };
+	return { slug, stamp, universeUrl: `/universes/${universe.slug}` };
 }
 
 test('typing in the next field while a save lands keeps focus and text', async ({ page }) => {
@@ -297,12 +287,8 @@ test('a story field saved while a rename is still saving is kept', async ({ page
 
 test('a universe field saved while a rename is still saving is kept', async ({ page }) => {
 	const stamp = Date.now();
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(`Race world ${stamp}`);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(/\/universes\//);
-	await gotoReady(page, new URL(page.url()).pathname);
+	const universe = await seedUniverse(`Race world ${stamp}`);
+	await gotoReady(page, `/universes/${universe.slug}`);
 	await slowRenameAnswer(page);
 	await page.locator('#u-name').fill(`Raced world ${stamp}`);
 	await page.locator('#u-name').press('Tab');
@@ -325,14 +311,7 @@ test('a universe field saved while a rename is still saving is kept', async ({ p
 // so a name typed on the first is not saved as a rename of the second (#1699).
 test("moving to another universe's settings shows that universe's name", async ({ page }) => {
 	const stamp = Date.now();
-	const create = async (name: string) => {
-		await gotoReady(page, '/');
-		await pickFromLibraryMenu(page, 'New universe');
-		await page.getByLabel('New universe').fill(name);
-		await page.getByRole('button', { name: 'Create universe' }).click();
-		await expect(page).toHaveURL(/\/universes\//);
-		return new URL(page.url()).pathname;
-	};
+	const create = async (name: string) => `/universes/${(await seedUniverse(name)).slug}`;
 	const other = await create(`Other world ${stamp}`);
 	await gotoReady(page, await create(`First world ${stamp}`));
 	await page.locator('#u-name').fill(`Renamed world ${stamp}`);

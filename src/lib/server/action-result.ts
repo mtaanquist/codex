@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 
 // Why a server action refused. The code picks the HTTP status; the reason is
 // a sentence the writer may see, so it never decides the status itself.
-export type ActionErrorCode = 'not_found' | 'invalid' | 'conflict' | 'over_limit';
+type ActionErrorCode = 'not_found' | 'invalid' | 'conflict' | 'over_limit';
 
 export type ActionFailure = { ok: false; code: ActionErrorCode; reason: string };
 

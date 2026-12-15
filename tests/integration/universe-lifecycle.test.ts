@@ -72,6 +72,7 @@ import { createStoryNote, getNote, setNotePinned } from '../../src/lib/server/no
 import { notifyReviewActivity } from '../../src/lib/server/notify';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -121,15 +122,9 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'uni@example.com', displayName: 'U', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'uni@example.com', displayName: 'U' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'uni2@example.com', displayName: 'U2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'uni2@example.com', displayName: 'U2' });
 	strangerId = stranger.id;
 
 	const [universe] = await db
@@ -142,15 +137,17 @@ beforeEach(async () => {
 		.values({ universeId, ownerId, title: 'Last Orders', slug: 'last-orders' })
 		.returning();
 	storyId = story.id;
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, title: 'Bell', bodyMd: 'The bell rang.' })
-		.returning();
+	const scene = await seedScene(db, storyId, {
+		globalPosition: 1,
+		title: 'Bell',
+		bodyMd: 'The bell rang.'
+	});
 	sceneId = scene.id;
-	const [secondScene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 2, title: 'Last call', bodyMd: 'Time, please.' })
-		.returning();
+	const secondScene = await seedScene(db, storyId, {
+		globalPosition: 2,
+		title: 'Last call',
+		bodyMd: 'Time, please.'
+	});
 	secondSceneId = secondScene.id;
 	const invitation = await createReviewInvitation(db, { storyId, createdBy: ownerId });
 	reviewToken = invitation.token;

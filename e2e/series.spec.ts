@@ -1,31 +1,18 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { seedStory, seedUniverse } from './library';
 import { confirmPrompt } from './confirm';
 
 // Book series: make one on the universe settings page, add two stories,
 // reorder them from the keyboard, and see the order kept after a reload and in
 // the library.
 
-async function newStory(page: Page, universe: string, title: string) {
-	await gotoReady(page, '/');
-	await startStoryInUniverse(page, universe);
-	await page.getByLabel('New story').fill(title);
-	await page.getByRole('button', { name: 'Create story' }).click();
-	await expect(page).toHaveURL(/\/stories\//);
-}
-
 test('series: create, add two stories, reorder, and keep the order', async ({ page }) => {
 	const stamp = Date.now();
 	const universe = `Serial ${stamp}`;
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(universe);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(`/universes/serial-${stamp}`);
-
-	await newStory(page, universe, 'First Light');
-	await newStory(page, universe, 'Second Dawn');
+	const { id } = await seedUniverse(universe);
+	await seedStory(id, 'First Light');
+	await seedStory(id, 'Second Dawn');
 
 	await gotoReady(page, `/universes/serial-${stamp}`);
 	await page.getByRole('button', { name: 'New series' }).first().click();
@@ -83,12 +70,8 @@ test('series: a save refused because the series went keeps focus in the section'
 	page
 }) => {
 	const stamp = Date.now();
-	const universe = `Vanish ${stamp}`;
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(universe);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(`/universes/vanish-${stamp}`);
+	await seedUniverse(`Vanish ${stamp}`);
+	await gotoReady(page, `/universes/vanish-${stamp}`);
 	await page.getByRole('button', { name: 'New series' }).first().click();
 	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('Short Run');

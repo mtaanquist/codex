@@ -79,15 +79,17 @@
 	>
 		{#if jobs.length > 0}
 			<span class="work-spinner" aria-hidden="true"></span>
-			<span class="work-count" aria-hidden="true">{jobs.length > 9 ? '9+' : jobs.length}</span>
+			<span class="topbar-pop-count" aria-hidden="true">
+				{jobs.length > 9 ? '9+' : jobs.length}
+			</span>
 		{:else}
 			<Icon name="clock" size={16} />
 		{/if}
 	</button>
 
 	{#if open}
-		<div class="work-panel" role="dialog" aria-label="Background jobs">
-			<div class="work-head">Background jobs</div>
+		<div class="topbar-pop work-panel" role="dialog" aria-label="Background jobs">
+			<div class="topbar-pop-head topbar-pop-title">Background jobs</div>
 			{#if jobs.length === 0}
 				<div class="empty-state tight">
 					<p class="empty-state-text">Nothing is running.</p>
@@ -96,7 +98,7 @@
 					Work that takes a while, such as an Assistant review of a story, shows here while it runs.
 				</p>
 			{:else}
-				<ul class="work-list">
+				<ul class="topbar-pop-list">
 					{#each jobs as job (job.id)}
 						{@const href = place(job)}
 						{@const detail = progress(job)}
@@ -155,50 +157,8 @@
 			animation: none;
 		}
 	}
-	.work-count {
-		position: absolute;
-		top: -4px;
-		right: -4px;
-		min-width: 15px;
-		height: 15px;
-		padding: 0 3px;
-		border-radius: 8px;
-		background: var(--accent-fill);
-		color: var(--accent-contrast);
-		font-size: 10px;
-		font-weight: 700;
-		line-height: 15px;
-		text-align: center;
-	}
 	.work-panel {
-		position: absolute;
-		top: calc(100% + 8px);
-		right: 0;
-		width: 320px;
 		max-width: calc(100vw - 24px);
-		max-height: 420px;
-		overflow-y: auto;
-		background: var(--bg-elevated);
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-lg);
-		box-shadow: var(--shadow);
-		z-index: 60;
-	}
-	.work-head {
-		padding: 10px 12px;
-		border-bottom: 1px solid var(--border);
-		font-size: 12px;
-		font-weight: 650;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-muted);
-	}
-	.work-list {
-		list-style: none;
-		margin: 0;
-		padding: 4px;
-		display: grid;
-		gap: 2px;
 	}
 	.work-item {
 		display: grid;

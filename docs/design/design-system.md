@@ -88,8 +88,8 @@ Assets and contrast:
 - `--danger-contrast` - text on a `--danger-fill` (`.btn-danger`). The
   danger twin of `--accent-contrast`; never write `#fff` on danger.
 - `--status-final-ink`, `--status-draft-ink`, `--status-revised-ink`,
-  `--danger-ink` - the status and danger colours as text (`.btn-accept`,
-  `FormStatus`, error and "Saved." hints, warning icons and to-do counts), darkened in light
+  `--danger-ink` - the status and danger colours as text
+  (`FormStatus`, error and "Saved." hints, warning icons and to-do counts), darkened in light
   and warm, the plain token in dark. Never write `color: var(--danger)` or
   `color: var(--status-*)`; the plain tokens are for dots, borders and fills.
 - `--ink-share` - how much of a per-element colour survives when it is
@@ -437,29 +437,21 @@ Skip link (`primitives.css`):
 - `.skip-link` - "Skip to content", the first focusable element on every
   page (rendered once in the root layout). Off screen until focused.
 
-Forced-state hooks: every state rule in the shared CSS also matches
-`.is-hover`, `.is-active`, or `.is-focus` beside the real pseudo-state.
-These exist for one reason only, so the primitives sheet can render a full
-state matrix from the shipped declarations instead of restating them, which
-is how the drift started. Product Svelte code must never use them; if a
-component needs to look hovered, that is a real state and needs a real
-class. One pre-existing exception is grandfathered: `EditorToolbar` and
-`ViewMenu` put `.is-active` on `.md-tool`, which predates the hooks. It
-does not collide, because every hook selector is compound and needs the
-primitive's own class too, but do not copy the pattern.
+State styles live on the real pseudo-states (`:hover`, `:active`,
+`:focus-visible`) only; there are no forced-state classes to put on a
+primitive. If a component needs to look hovered, that is a real state and
+needs a real class.
 
 ### Buttons
 
 - `.btn` with `.btn-primary`, `.btn-secondary`, `.btn-ghost`, `.btn-danger`,
-  `.btn-accept`, size modifier `.btn-sm`. Defined in `pages.css`. This is
+  size modifier `.btn-sm`. Defined in `pages.css`. This is
   the only general button system.
 - `.btn-sm.btn-tight` narrows a small text button's side padding, for an
   action row that must fit in a narrow pane (the guided pass's step
   buttons). Use it instead of overriding `.btn` padding in a component.
 - `.btn-ghost.danger` is a quiet destructive action in a row of ghost
   buttons (Delete, Take down). Use it instead of inlining `--danger-ink`.
-- `.btn-accept` is the affirmative decision (accept a suggestion, approve a
-  pass), built on `--status-final`. It is a variant, not a second family.
 - Every variant carries `:hover:not(:disabled)`, `:active`,
   `:focus-visible`, and `:disabled` at 0.45 opacity. Disabled buttons do
   not light up on hover.
@@ -696,7 +688,7 @@ needed. The panel centres by default; `.modal-backdrop.top` anchors it at
 palette), so the top edge stays still as results come and go.
 
 Structure: `.modal-head` (with `.modal-head-main`, `.modal-title`,
-`.modal-sub`, `.modal-kind`), `.modal-body` (add `.rows` when it holds
+`.modal-sub`), `.modal-body` (add `.rows` when it holds
 `.menu-item` rows rather than prose), `.modal-foot` (with
 `.modal-foot-note` on the left for a hint or shortcut legend). The close
 control is an `.icon-btn.sm`; the primary action sits last in the footer.

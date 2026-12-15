@@ -83,8 +83,7 @@ main:focus {
 	line-height: 1;
 	padding: 0;
 }
-.chip-x:hover,
-.chip-x.is-hover {
+.chip-x:hover {
 	background: var(--bg-active);
 	color: var(--danger-ink);
 }
@@ -217,14 +216,6 @@ a.chip:hover {
 }
 .assist-card-stack .field-hint {
 	margin: 0;
-}
-.modal-kind {
-	font-size: var(--text-micro);
-	font-weight: 650;
-	letter-spacing: 0.08em;
-	text-transform: uppercase;
-	color: var(--text-faint);
-	margin: 0 0 6px;
 }
 /* The head can carry a search field instead of a title (the command palette).
    The field is flush and borderless: the panel edge is the border. */

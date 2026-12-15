@@ -15,6 +15,7 @@ import { universes, stories } from '../../src/lib/server/db/schema';
 import { verifyPassword } from '../../src/lib/server/password';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -146,10 +147,7 @@ describe('setUserSuspended', () => {
 	}
 
 	it('suspends, revokes live sessions, and unsuspending does not revive them', async () => {
-		const [user] = await db
-			.insert(users)
-			.values({ email: 'sub@example.com', displayName: 'Sub', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const user = await seedUser(db, { email: 'sub@example.com', displayName: 'Sub' });
 		await db.insert(sessions).values({
 			userId: user.id,
 			tokenHash: crypto.randomUUID(),
@@ -179,10 +177,7 @@ describe('setUserSuspended', () => {
 
 describe('setUserRole', () => {
 	it('makes a user a moderator and back, and never touches an admin', async () => {
-		const [user] = await db
-			.insert(users)
-			.values({ email: 'mod@example.com', displayName: 'Mod', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const user = await seedUser(db, { email: 'mod@example.com', displayName: 'Mod' });
 		const [admin] = await db
 			.insert(users)
 			.values({ email: 'adm2@example.com', displayName: 'A', passwordHash: 'x', role: 'admin' })

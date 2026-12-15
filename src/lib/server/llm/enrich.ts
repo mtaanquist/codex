@@ -26,7 +26,6 @@ import {
 	splitExcerptParts,
 	type EnrichEstimate,
 	type ExcerptScene,
-	type EnrichMode,
 	type EnrichTextMode
 } from './enrich-context.ts';
 import { entityAppearances, type PlanAppearance } from '../plan-data.ts';
@@ -58,7 +57,7 @@ import { resolveLlmConfig, roleReplySettings } from './config.ts';
 
 export type EnrichScope = { storyId: string } | { universeId: string };
 
-export const MAX_APPEARANCES = 16;
+const MAX_APPEARANCES = 16;
 const MAX_ENRICH_TOKENS = 700;
 // Failed reads in a row after which the pass stops rather than keep calling an
 // endpoint that is down. A cut-off reply is not counted: the endpoint answered.
@@ -506,8 +505,6 @@ export async function enrichEntityFromText(
 		...(capped ? { capped: true, ...spentFields(meter) } : {})
 	};
 }
-
-export type { EnrichMode };
 
 // What the button's reads would send for this entity, counted without sending
 // anything; null when the entity is not the user's or not in the scope.

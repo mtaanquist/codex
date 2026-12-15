@@ -1,8 +1,16 @@
-import { and, eq, inArray, isNull, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, type SQL } from 'drizzle-orm';
 import type { SelectedFields } from 'drizzle-orm/pg-core';
 import type { SelectResultFields } from 'drizzle-orm/query-builders/select.types';
 import type { Database } from './auth.ts';
-import { characters, entityCategories, loreEntries, places, stories } from './db/schema.ts';
+import {
+	characters,
+	entityCategories,
+	entityRelationships,
+	loreEntries,
+	places,
+	relationTypes,
+	stories
+} from './db/schema.ts';
 import { inLiveUniverse } from './universe-scope.ts';
 
 // The one map from an entity type to its table, and the lookups shared by the
@@ -79,6 +87,67 @@ export async function namesByType(db: Database, type: EntityType, ids: string[])
 		.from(table)
 		.where(inArray(table.id, ids));
 	return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+// An entity's universe-wide relationships in both directions, each with the
+// label as seen from this entity's side (forward when it is the source or the
+// relation is symmetric) and the other end's current name.
+export async function entityRelationshipRows(
+	db: Database,
+	universeId: string,
+	type: EntityType,
+	id: string,
+	order: SQL[]
+) {
+	const rows = await db
+		.select({
+			id: entityRelationships.id,
+			relationTypeId: entityRelationships.relationTypeId,
+			fromType: entityRelationships.fromType,
+			fromId: entityRelationships.fromId,
+			toType: entityRelationships.toType,
+			toId: entityRelationships.toId,
+			notesMd: entityRelationships.notesMd,
+			forwardLabel: relationTypes.forwardLabel,
+			reverseLabel: relationTypes.reverseLabel,
+			bidirectional: relationTypes.bidirectional
+		})
+		.from(entityRelationships)
+		.innerJoin(relationTypes, eq(entityRelationships.relationTypeId, relationTypes.id))
+		.where(
+			and(
+				eq(entityRelationships.universeId, universeId),
+				// Universe-wide truth only; story-scoped rows are a later step.
+				isNull(entityRelationships.storyId),
+				or(
+					and(eq(entityRelationships.fromType, type), eq(entityRelationships.fromId, id)),
+					and(eq(entityRelationships.toType, type), eq(entityRelationships.toId, id))
+				)
+			)
+		)
+		.orderBy(...order);
+
+	const related = rows.map((row) => {
+		const isFrom = row.fromType === type && row.fromId === id;
+		return {
+			id: row.id,
+			relationTypeId: row.relationTypeId,
+			isFrom,
+			otherType: (isFrom ? row.toType : row.fromType) as EntityType,
+			otherId: isFrom ? row.toId : row.fromId,
+			notesMd: row.notesMd,
+			label: isFrom || row.bidirectional ? row.forwardLabel : (row.reverseLabel ?? ''),
+			otherName: ''
+		};
+	});
+	for (const otherType of ENTITY_TYPES) {
+		const ids = related.filter((row) => row.otherType === otherType).map((row) => row.otherId);
+		const names = await namesByType(db, otherType, ids);
+		for (const row of related) {
+			if (row.otherType === otherType) row.otherName = names.get(row.otherId) ?? 'Unknown';
+		}
+	}
+	return related;
 }
 
 // Shared guards for the entity-save path: a category and a story-note target

@@ -50,7 +50,7 @@ export type UniverseRef = { slug: string; name: string };
 // no published edition, or the owner has no public handle: the menu then
 // leaves the item out rather than offering a dead link.
 // story is its address: the slug when listed, the id when unlisted.
-export type ReadingRef = { handle: string; story: string };
+type ReadingRef = { handle: string; story: string };
 
 export type StoryRef = { slug: string; title: string; reading?: ReadingRef | null };
 
@@ -76,7 +76,7 @@ export function libraryCrumb(current = false): Crumb {
 		: { kind: 'link', label: 'Library', href: resolve('/') };
 }
 
-export function universeCrumb(universe: UniverseRef, at: UniverseAt = null): Crumb {
+function universeCrumb(universe: UniverseRef, at: UniverseAt = null): Crumb {
 	const settings = resolve('/universes/[id]/[[section]]', { id: universe.slug });
 	return {
 		kind: 'place',
@@ -112,7 +112,7 @@ export function universeCrumb(universe: UniverseRef, at: UniverseAt = null): Cru
 	};
 }
 
-export function storyCrumb(story: StoryRef, at: StoryAt = null): Crumb {
+function storyCrumb(story: StoryRef, at: StoryAt = null): Crumb {
 	const own: CrumbMenuItem[] = [
 		{
 			label: 'Story settings',

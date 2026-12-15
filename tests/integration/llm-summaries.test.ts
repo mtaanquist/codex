@@ -5,11 +5,12 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { chapters, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { chapters, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // Storing the account API key encrypts it with APP_SECRET, so set one before the
 // config helper loads (CI does not set it globally; each file that needs it does).
@@ -79,10 +80,7 @@ beforeEach(async () => {
 	duringCall = null;
 	emptyChapters = false;
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'o@example.com', displayName: 'Olwen', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const owner = await seedUser(db, { email: 'o@example.com', displayName: 'Olwen' });
 	ownerId = owner.id;
 	await saveAccountLlmConfig(db, ownerId, {
 		enabled: true,
@@ -372,10 +370,7 @@ describe('summariseStory', () => {
 	});
 
 	it('does not run for a story the user does not own', async () => {
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 's@example.com', displayName: 'Sam', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const stranger = await seedUser(db, { email: 's@example.com', displayName: 'Sam' });
 		const result = await summariseStory(db, { userId: stranger.id, storyId }, deps);
 		expect(result.scenes).toBe(0);
 		expect(result.chapters).toBe(0);

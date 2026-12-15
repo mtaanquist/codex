@@ -10,13 +10,13 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // #2270: reopening an accepted edit to put back the original or change the
 // wording, and a rejected pattern-note edit back to pending. Nothing the
@@ -67,15 +67,9 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table review_suggestions, review_comments, review_threads, scene_markers, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [author] = await db
-		.insert(users)
-		.values({ email: 'a@example.com', displayName: 'Avery', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const author = await seedUser(db, { email: 'a@example.com', displayName: 'Avery' });
 	authorId = author.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 's@example.com', displayName: 'Sam', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const stranger = await seedUser(db, { email: 's@example.com', displayName: 'Sam' });
 	strangerId = stranger.id;
 	const [universe] = await db
 		.insert(universes)

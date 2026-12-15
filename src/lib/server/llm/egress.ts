@@ -102,6 +102,9 @@ export async function endpointIsPrivate(endpoint: string): Promise<boolean> {
 	});
 }
 
+// How long the save-time check waits for a host lookup.
+const LOOKUP_LIMIT_MS = 3000;
+
 // Why the guard would refuse a base URL now, in words a writer can act on
 // (see egressAdvice), or null. Checked when a connection is saved, so a
 // refusal shows there rather than on its first request. A name that does not
@@ -120,9 +123,12 @@ export async function endpointRefusal(db: Database, endpoint: string): Promise<s
 		policy.policy === 'allowlist' || isIP(host)
 			? [host]
 			: await new Promise<string[]>((resolve) => {
-					dnsLookup(host, { all: true }, (err, addrs) =>
-						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address))
-					);
+					// A slow lookup counts as none: the request-time guard decides then.
+					const timer = setTimeout(() => resolve([]), LOOKUP_LIMIT_MS);
+					dnsLookup(host, { all: true }, (err, addrs) => {
+						clearTimeout(timer);
+						resolve(err || !Array.isArray(addrs) ? [] : addrs.map((a) => a.address));
+					});
 				});
 	const decision = decideEgress(host, addresses, policy);
 	if (decision.allowed || decision.denial === 'unresolved') return null;
@@ -339,7 +345,7 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<string> {
 // How long an endpoint may go silent, while connecting, before the first byte,
 // or between chunks, before the request is dropped. Generous, because a local
 // model can think for minutes before it answers a long prompt.
-export const EGRESS_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const EGRESS_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 export class EgressTimeoutError extends Error {
 	constructor() {

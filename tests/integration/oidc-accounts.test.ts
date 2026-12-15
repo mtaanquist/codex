@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { isRedirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
@@ -9,6 +8,8 @@ import { hashPassword } from '../../src/lib/server/password';
 import { ensureTestDatabase } from './test-db';
 import { sentToken } from './token-helpers';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
+import { configureOidc, redirectFrom, cookieJar, type Jar } from './oidc-helpers';
+import { seedUser } from './seed';
 
 // Accounts made through an outside OpenID Connect provider (by signup mode),
 // accounts with no password, and re-confirming who is there with the
@@ -17,14 +18,7 @@ import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 process.env.APP_SECRET = process.env.APP_SECRET || 'oidc-accounts-test-secret';
 const ORIGIN = 'https://codex.test';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 const queueEmail = vi.fn<
 	(message: { tokenId: string; to: string; origin: string }) => Promise<void>
@@ -58,29 +52,20 @@ const resetPage = await import('../../src/routes/reset-password/+page.server');
 
 let provider: FakeProvider;
 
-function configure(p: FakeProvider | null) {
-	for (const key of ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_NAME']) {
-		delete process.env[key];
-	}
-	if (p) {
-		process.env.OIDC_ISSUER = p.issuer;
-		process.env.OIDC_CLIENT_ID = p.clientId;
-		if (p.clientSecret) process.env.OIDC_CLIENT_SECRET = p.clientSecret;
-		process.env.OIDC_NAME = 'Test ID';
-	}
-	oidc.resetOidcDiscovery();
-}
+const configure = (p: FakeProvider | null) => configureOidc(oidc, p);
 
-function cookieJar(initial: Record<string, string> = {}) {
-	const store = new Map(Object.entries(initial));
-	return {
-		store,
-		get: (name: string) => store.get(name),
-		set: (name: string, value: string) => void store.set(name, value),
-		delete: (name: string) => void store.delete(name)
-	};
-}
-type Jar = ReturnType<typeof cookieJar>;
+const passwordHash = await hashPassword('a password here');
+const makeUser = async (email: string, overrides: Partial<typeof users.$inferInsert> = {}) =>
+	(
+		await seedUser(db, {
+			email,
+			passwordHash,
+			emailVerifiedAt: new Date(),
+			approvedAt: new Date(),
+			...overrides
+		})
+	).id;
+
 type Locals = { user: SessionUser | null; session: { id: string } | null };
 const signedOut: Locals = { user: null, session: null };
 
@@ -94,16 +79,6 @@ function event(url: string, cookies: Jar, locals: Locals = signedOut) {
 	};
 }
 
-async function run(handler: unknown, ev: unknown): Promise<string> {
-	try {
-		await (handler as (e: unknown) => Promise<unknown>)(ev);
-	} catch (err) {
-		if (isRedirect(err)) return err.location;
-		throw err;
-	}
-	throw new Error('expected a redirect');
-}
-
 // A sign-in round trip: start, sign in at the provider as `claims`, come back.
 // userinfo: what the provider's userinfo endpoint answers, when it differs
 // from the ID token.
@@ -112,29 +87,13 @@ async function signIn(
 	jar: Jar = cookieJar(),
 	userinfo?: Record<string, unknown>
 ) {
-	const authorizeUrl = await run(startRoute.GET, event('/login/oidc', jar));
+	const authorizeUrl = await redirectFrom(startRoute.GET, event('/login/oidc', jar));
 	const { code, state } = provider.authorize(authorizeUrl, claims, userinfo);
-	const location = await run(
+	const location = await redirectFrom(
 		callbackRoute.GET,
 		event(`/login/oidc/callback?${new URLSearchParams({ code, state })}`, jar)
 	);
 	return { location, jar };
-}
-
-async function makeUser(email: string, overrides: Partial<typeof users.$inferInsert> = {}) {
-	const [user] = await db
-		.insert(users)
-		.values({
-			email,
-			displayName: email,
-			passwordHash: await hashPassword('a password here'),
-			role: 'user',
-			emailVerifiedAt: new Date(),
-			approvedAt: new Date(),
-			...overrides
-		})
-		.returning({ id: users.id });
-	return user.id;
 }
 
 async function userByEmail(email: string) {
@@ -378,12 +337,15 @@ describe('two callbacks for the same new identity at once', () => {
 		const claims = { sub: 'racer', email: 'racer@example.com', email_verified: true };
 		const jars = [cookieJar(), cookieJar()];
 		const urls = await Promise.all(
-			jars.map((jar) => run(startRoute.GET, event('/login/oidc', jar)))
+			jars.map((jar) => redirectFrom(startRoute.GET, event('/login/oidc', jar)))
 		);
 		const grants = urls.map((url) => provider.authorize(url, claims));
 		const locations = await Promise.all(
 			jars.map((jar, i) =>
-				run(callbackRoute.GET, event(`/login/oidc/callback?${new URLSearchParams(grants[i])}`, jar))
+				redirectFrom(
+					callbackRoute.GET,
+					event(`/login/oidc/callback?${new URLSearchParams(grants[i])}`, jar)
+				)
 			)
 		);
 		expect(locations).toEqual(['/', '/']);
@@ -539,7 +501,7 @@ describe('confirming with the provider', () => {
 		if (!started.continueTo) throw new Error(`not started: ${started.message}`);
 		const authorizeUrl = started.continueTo;
 		const { code, state } = provider.authorize(authorizeUrl, claims);
-		const location = await run(
+		const location = await redirectFrom(
 			callbackRoute.GET,
 			event(
 				`/login/oidc/callback?${new URLSearchParams({ code, state })}`,
