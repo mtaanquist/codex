@@ -144,7 +144,8 @@ beforeAll(async () => {
 			   (select models from connection_profiles where id = u.narration_profile_id) as "narrationModels",
 			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from universes where id = $2) as harbour,
 			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from stories where id = $3) as tide,
-			   (select voice_config->'byProfile'->(u.narration_profile_id::text) from stories where id = $3) as "tideVoice"
+			   (select voice_config->'byProfile'->(u.narration_profile_id::text) from universes where id = $2) as "harbourVoice",
+			   (select voice_config->'byProfile' from stories where id = $3) as "tideVoices"
 			 from users u where u.id = $1`,
 			[USER, HARBOUR, TIDE]
 		)
@@ -203,7 +204,16 @@ describe('upgrading from the previous release', () => {
 			narrationModels: { eleven_turbo_v2: { pricePer1kCharsUsd: 0.3 } },
 			harbour: { models: { coauthor: 'harbour-model' } },
 			tide: { models: { continuation: 'tide-model' } },
-			tideVoice: { voice: { kind: 'device', name: 'Wren' } }
+			harbourVoice: {
+				voice: {
+					kind: 'provider',
+					provider: 'elevenlabs',
+					endpoint: '',
+					id: 'v2',
+					name: 'Harbour Voice'
+				}
+			},
+			tideVoices: { none: { voice: { kind: 'device', name: 'Wren' } } }
 		});
 	});
 

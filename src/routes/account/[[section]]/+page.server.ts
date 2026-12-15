@@ -743,6 +743,8 @@ export const actions: Actions = {
 		if (!PROFILE_TYPES.includes(type)) error(400, 'Bad request');
 		let refused: string | null = null;
 		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			// Strict, as for the key: prices and marks typed for one server.
+			shownEndpoint: formText(data, 'shownEndpoint'),
 			patch: (stored) => {
 				if (stored.type !== type) {
 					refused = 'The page was out of date. Try again.';
@@ -756,8 +758,10 @@ export const actions: Actions = {
 				return { models };
 			}
 		});
-		const message = result.ok ? refused : result.reason;
-		if (message) return fail(400, { scope: 'connection-models', message });
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-models', message: result.reason });
+		}
+		if (refused) return fail(400, { scope: 'connection-models', message: refused });
 		return { scope: 'connection-models', saved: true };
 	},
 	requestExport: async ({ locals }) => {

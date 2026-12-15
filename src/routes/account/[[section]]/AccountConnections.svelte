@@ -177,11 +177,11 @@
 
 	const moveBody: Record<ProfileType, string> = {
 		assistant:
-			'If the new address is on another server, the saved key is cleared, and so are the prices and context windows that server reported. The prices and context windows you typed, and Can read images, are kept.',
+			'If the new address is on another server, the saved key is cleared, and so are the prices, context windows and Can read images marks, typed or found, so set them again for the new server.',
 		embeddings:
-			'If the new address is on another server, the saved key is cleared, and so are the vector sizes found on the old server. The prices you typed are kept, so check them for the new server.',
+			'If the new address is on another server, the saved key is cleared, and so are the prices and vector sizes, typed or found, so set them again for the new server.',
 		narration:
-			'If the new address is on another server, the saved key is cleared. The prices you typed are kept, so check them for the new server.'
+			'If the new address is on another server, the saved key is cleared, and so are the prices and the default voice, model and format, so set them again for the new server.'
 	};
 
 	const indexNote = () => (selected?.type === 'embeddings' && selected.inUse ? INDEX_NOTE : '');
@@ -497,6 +497,7 @@
 				>
 					<input type="hidden" name="id" value={connection.id} />
 					<input type="hidden" name="type" value={connection.type} />
+					<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
 					{#if rows.length > 0}
 						<div class="role-table">
 							{#each rows as model (model)}
