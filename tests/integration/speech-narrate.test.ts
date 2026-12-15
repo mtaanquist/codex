@@ -593,6 +593,26 @@ describe('narrate', () => {
 		});
 	});
 
+	it('holds a job queued before the connection was recorded to the one it started on', async () => {
+		const ready = await narrationSetup(db, ownerId, storyId, { audio });
+		if (!ready.ok) throw new Error(ready.message);
+		const { voiceKey, price } = narrationExpect(ready);
+		const result = await narrate(
+			db,
+			{
+				userId: ownerId,
+				scope: { storyId },
+				expect: { voiceKey, price },
+				timeZone: 'UTC',
+				onProgress: async ({ completed }) => {
+					if (completed === 1) await switchToCopy();
+				}
+			},
+			{ audio }
+		);
+		expect(result).toMatchObject({ outcome: 'changed', message: CONNECTION_CHANGED_MESSAGE });
+	});
+
 	it('stops at the next paragraph when the voice connection is switched partway through a scene', async () => {
 		changeDuringFirst(switchToCopy);
 		const result = await run();

@@ -662,8 +662,6 @@ async function saveEmbeddingsForm(userId: string, data: FormData) {
 	return { notice: await embeddingsNotices(userId, result) };
 }
 
-// The service the Voice form was shown with ('' for none), as on the
-// Assistant forms.
 // Save the Voice form; null when it saved. Only the posted fields are
 // written. Test connection submits the same form and saves it first.
 async function saveVoiceForm(userId: string, data: FormData) {

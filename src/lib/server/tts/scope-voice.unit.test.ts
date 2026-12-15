@@ -104,20 +104,29 @@ describe('layerVoice', () => {
 
 describe('voiceNotice', () => {
 	it('says nothing when the chosen voice is used', () => {
-		expect(voiceNotice(layerVoice(account, universe, story), true)).toBeNull();
+		expect(voiceNotice(layerVoice(account, universe, story), true, true)).toBeNull();
 	});
 
 	it('names the level passed over and what reads instead', () => {
-		expect(voiceNotice(layerVoice(account, null, stale), true)).toMatch(
+		expect(voiceNotice(layerVoice(account, null, stale), true, true)).toMatch(
 			/chosen for this story belongs to another server than your voice connection uses now, so your account voice/
 		);
-		expect(voiceNotice(layerVoice(account, universe, stale), true)).toMatch(
+		expect(voiceNotice(layerVoice(account, universe, stale), true, true)).toMatch(
 			/so the voice chosen for this universe reads instead/
 		);
 	});
 
+	it('says when a service voice is passed over because no connection is in use', () => {
+		const deviceOnly: AccountVoice = { provider: null, endpoint: '', voice: { kind: 'device' } };
+		expect(voiceNotice(layerVoice(deviceOnly, universe, null), false, false)).toMatch(
+			/chosen for this universe is from a voice service, and your account reads with the device voice/
+		);
+	});
+
 	it('says when a service voice cannot be used without a key', () => {
-		expect(voiceNotice(layerVoice(account, universe, null), false)).toMatch(/not fully set up/);
+		expect(voiceNotice(layerVoice(account, universe, null), false, true)).toMatch(
+			/not fully set up/
+		);
 	});
 });
 

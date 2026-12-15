@@ -233,6 +233,35 @@ describe('saving the voice for a universe and a story', () => {
 		expect((await scopeVoiceSettings(db, user.id, { storyId })).otherPicks).toBe(false);
 	});
 
+	it('keeps a story set to Device voice on the device voice after a connection is picked', async () => {
+		await setUseProfile(db, user.id, 'narration', null);
+		await saveStory({ voice: 'device', deviceVoiceName: 'Samantha' });
+		await setUseProfile(db, user.id, 'narration', profileId);
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'device', name: 'Samantha' },
+			from: 'story'
+		});
+		expect((await scopeVoiceSettings(db, user.id, { storyId })).saved).toEqual({
+			kind: 'device',
+			name: 'Samantha'
+		});
+		// A pick of its own for the connection wins, and clearing it shows the device pick again.
+		await saveStory({ voice: 'service:mine', voiceName: 'Mine' });
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toMatchObject({
+			id: 'mine'
+		});
+		await saveStory({ voice: '' });
+		expect((await resolveVoiceSettings(db, user.id, { storyId })).voice).toMatchObject({
+			kind: 'device'
+		});
+		// Clearing the device pick it shows lets the account voice read.
+		await saveStory({ voice: '' });
+		expect(await resolveVoiceSettings(db, user.id, { storyId })).toMatchObject({
+			voice: { kind: 'provider', id: 'acct' },
+			from: 'account'
+		});
+	});
+
 	it('refuses a save from a page shown for another connection', async () => {
 		const result = (await saveStory({ voice: 'service:v', voiceShownProfile: '' })) as {
 			status: number;

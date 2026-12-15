@@ -235,6 +235,10 @@ test('a story can choose the device voice that reads it', async ({ page }) => {
 	await expect(player).toContainText('"Missing Voice", is not on this device');
 });
 
+// Either wording, as the account reads with a connection or the device voice.
+const STALE_HINT =
+	/belongs to another server than your voice connection uses now|is from a voice service, and your account reads with the device voice/;
+
 test('a voice from a server the account no longer uses can be cleared', async ({ page }) => {
 	const name = `Stale voice ${Date.now()}`;
 	await openNewScene(page, name);
@@ -260,16 +264,12 @@ test('a voice from a server the account no longer uses can be cleared', async ({
 	await gotoReady(page, `${storyPath}/settings/voice`);
 	const select = page.getByLabel('Voice', { exact: true });
 	await expect(select).toHaveValue('stale');
-	await expect(
-		page.getByText('belongs to another server than your voice connection uses now')
-	).toBeVisible();
+	await expect(page.getByText(STALE_HINT)).toBeVisible();
 	await select.selectOption('');
 	await expect(page.getByText('Saved.')).toBeVisible();
 	await page.reload();
 	await expect(select).toHaveValue('');
-	await expect(
-		page.getByText('belongs to another server than your voice connection uses now')
-	).toBeHidden();
+	await expect(page.getByText(STALE_HINT)).toBeHidden();
 });
 
 test('Listen is not offered where the browser cannot read aloud', async ({ page }) => {

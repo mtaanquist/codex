@@ -263,7 +263,10 @@
 							</div>
 						{/if}
 						<p class="field-hint">
-							{#if data.voice.pricePer1kCharsUsd !== undefined}
+							<!-- The price is the saved model's, so it waits while another is typed. -->
+							{#if voiceSave.edits('voiceModel')}
+								The price shows once the model is saved.
+							{:else if data.voice.pricePer1kCharsUsd !== undefined}
 								Priced at {spentPhrase(data.voice.pricePer1kCharsUsd, false, 4)} per 1,000 characters
 								for {data.voice.model}.
 							{:else}

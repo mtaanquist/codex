@@ -66,11 +66,11 @@ function nextIds(previousIds: string[], requestId: string | null): string[] {
 }
 
 export const NO_SERVICE_MESSAGE =
-	'Narrating ahead of time needs a voice service, because a device voice reads aloud only while you listen. Pick a voice service and a voice in your Voice settings, or choose a service voice for this story.';
+	'Narrating ahead of time needs a voice connection, because a device voice reads aloud only while you listen. Pick a voice connection and a voice in your Voice settings, or choose a service voice for this story.';
 export const NO_KEY_MESSAGE =
-	'Your voice service has no API key saved, so nothing can be narrated. Enter the key for your voice connection under Connections, then narrate again.';
+	'Your voice connection has no API key saved, so nothing can be narrated. Enter the key for your voice connection under Connections, then narrate again.';
 export const NO_BASE_URL_MESSAGE =
-	'Your voice service has no base URL saved, so nothing can be narrated. Enter the base URL for your voice connection under Connections, then narrate again.';
+	'Your voice connection has no base URL saved, so nothing can be narrated. Enter the base URL for your voice connection under Connections, then narrate again.';
 export const NO_BUCKET_MESSAGE =
 	'Narrated audio is kept in the file storage of this site, and none is set up. The person who runs this site can set it up in the admin panel.';
 export const SAVING_OFF_MESSAGE =
@@ -552,6 +552,8 @@ export async function narrate(
 			});
 		}
 		expect ??= narrationExpect(fresh);
+		// A job queued before the profile was recorded keeps to the first one.
+		if (expect.profileId === undefined) expect = { ...expect, profileId: fresh.profileId };
 		if (!sameExpect(narrationExpect(fresh), expect)) {
 			return end('changed', { message: CHANGED_MESSAGE });
 		}

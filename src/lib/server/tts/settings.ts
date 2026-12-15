@@ -303,7 +303,18 @@ export async function saveVoiceSettings(
 			.where(eq(users.id, userId))
 			.for('no key update', { of: users });
 		const profileId = row?.profileId ?? null;
-		if (input.shownProfileId !== undefined && input.shownProfileId !== (profileId ?? '')) {
+		const existing = normaliseVoiceConfig(row?.voiceConfig);
+		const provider = normaliseSpeechProviderId(row?.provider);
+		const preset = provider ? speechPreset(provider) : null;
+		const picks: VoicePicks = { ...(profileId ? existing.byProfile[profileId] : {}) };
+		const picked =
+			input.voiceId !== undefined || input.model !== undefined || input.format !== undefined;
+		// The cap is the account's, so only the picks are held to the profile shown.
+		if (
+			picked &&
+			input.shownProfileId !== undefined &&
+			input.shownProfileId !== (profileId ?? '')
+		) {
 			return {
 				ok: false,
 				stale: true,
@@ -311,12 +322,6 @@ export async function saveVoiceSettings(
 					'Not saved, because the voice connection was changed somewhere else, such as in another tab. Check the settings and make your change again.'
 			};
 		}
-		const existing = normaliseVoiceConfig(row?.voiceConfig);
-		const provider = normaliseSpeechProviderId(row?.provider);
-		const preset = provider ? speechPreset(provider) : null;
-		const picks: VoicePicks = { ...(profileId ? existing.byProfile[profileId] : {}) };
-		const picked =
-			input.voiceId !== undefined || input.model !== undefined || input.format !== undefined;
 		if (picked && (!profileId || !preset)) {
 			return { ok: false, reason: 'Pick a voice connection first.' };
 		}

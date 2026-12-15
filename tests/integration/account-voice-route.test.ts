@@ -302,6 +302,9 @@ describe('Voice settings', () => {
 		const stale = (await save({ voice: 'v-1' }, '')) as Refusal;
 		expect(stale.status).toBe(409);
 		expect((await voiceView(db, userId)).voice).toBeNull();
+		// The cap is the account's, so a cap-only edit still saves.
+		expect(await save({ voiceSpendCap: '4' }, '')).toEqual({ scope: 'voice', saved: true });
+		expect((await voiceView(db, userId)).spendCapUsd).toBe(4);
 	});
 
 	it('reports a key that no longer decrypts', async () => {
@@ -388,7 +391,7 @@ describe('Test connection', () => {
 			'a bad key',
 			401,
 			{ detail: { status: 'invalid_api_key' } },
-			'The voice service did not accept your API key. Check the key in your Voice settings.'
+			'The voice service did not accept your API key. Check the key of your voice connection under Connections.'
 		],
 		[
 			'a busy service',
@@ -414,7 +417,7 @@ describe('Test connection', () => {
 		expect(await test()).toEqual({
 			scope: 'voice-test',
 			message:
-				'This Codex server could not reach the voice service. Check your Voice settings, or try again later.'
+				'This Codex server could not reach the voice service. Check the base URL of your voice connection under Connections, or try again later.'
 		});
 	});
 
@@ -561,7 +564,7 @@ describe('an OpenAI-compatible speech server', () => {
 			expect(result).toEqual({
 				scope: 'voice-test',
 				message:
-					'The voice service did not accept your API key. Check the key in your Voice settings.'
+					'The voice service did not accept your API key. Check the key of your voice connection under Connections.'
 			});
 			expect(seenAuth).toEqual([`Bearer ${KEY}`]);
 			expect(JSON.stringify(result)).not.toContain(KEY);

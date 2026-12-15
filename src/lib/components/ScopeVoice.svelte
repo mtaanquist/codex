@@ -39,8 +39,8 @@
 	const DEVICE = 'device';
 	const TYPED = 'typed';
 	// Shown while the saved voice belongs to another server than the
-	// connection uses now, so
-	// picking "use the voice from above" is a change that clears it.
+	// connection in use (or to a service while none is), so picking "use the
+	// voice from above" is a change that clears it.
 	const STALE = 'stale';
 	const SERVICE_PREFIX = 'service:';
 
@@ -151,7 +151,9 @@
 			<label for="scope-voice">Voice</label>
 			<select id="scope-voice" name="voice" class="select" bind:value={choice}>
 				{#if choice === STALE}
-					<option value={STALE}>Voice from another server</option>
+					<option value={STALE}>
+						{settings.connection ? 'Voice from another server' : 'Voice from a voice service'}
+					</option>
 				{/if}
 				<option value="">Use the voice from {above} ({settings.inherited})</option>
 				<option value={DEVICE}>Device voice</option>
@@ -168,8 +170,14 @@
 			</select>
 			{#if settings.savedStale}
 				<p class="field-hint">
-					The voice chosen here belongs to another server than your voice connection uses now, so
-					the voice from {above} reads instead. Choose another voice.
+					{#if settings.connection}
+						The voice chosen here belongs to another server than your voice connection uses now, so
+						the voice from {above} reads instead. Choose another voice.
+					{:else}
+						The voice chosen here is from a voice service, and your account reads with the device
+						voice, so the voice from {above} reads instead. Pick a voice connection in your Voice settings,
+						or choose another voice.
+					{/if}
 				</p>
 			{:else if settings.otherPicks}
 				<p class="field-hint">

@@ -1840,8 +1840,8 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
 	await confirmPrompt(page, 'Leave without saving');
 	await expect(page).toHaveURL(/\/account\/voice$/);
-	const price = page.locator('#voice-service').getByLabel('Monthly spend cap (USD)');
-	await price.fill('0.2');
+	const cap = page.locator('#voice-service').getByLabel('Monthly spend cap (USD)');
+	await cap.fill('0.2');
 
 	// Both sections hold changes: one question, and Cancel stays with both.
 	await nav.getByRole('link', { name: 'Display', exact: true }).click();
@@ -1849,7 +1849,7 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	await prompt.getByRole('button', { name: 'Cancel' }).click();
 	await expect(prompt).toHaveCount(0);
 	await expect(page).toHaveURL(/\/account\/voice$/);
-	await expect(price).toHaveValue('0.2');
+	await expect(cap).toHaveValue('0.2');
 	await expect(name).toHaveValue('Unsaved');
 
 	// A Cancel leaves nothing confirmed: the next try asks again, once.

@@ -637,7 +637,9 @@ export async function useProfile(
 // saved, or the value is damaged. The writer enters the key again.
 export class ProfileKeyError extends Error {
 	constructor(name: string) {
-		super(`The saved API key of the connection "${name}" can no longer be read. Enter it again.`);
+		super(
+			`The saved API key of the connection "${name}" can no longer be read. Enter it again under Connections.`
+		);
 		this.name = 'ProfileKeyError';
 	}
 }
