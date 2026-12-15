@@ -369,7 +369,7 @@ export function connectionGate() {
 }
 
 // Why a pick of another connection for `type` (toNone: of none) waits, or null.
-export function connectionHeld(type: string, toNone = false): string | null {
+function connectionHeld(type: string, toNone = false): string | null {
 	for (const holder of holders.filter((h) => h.type === type)) {
 		const holds = holder.holds(toNone);
 		if (holds === 'saving')
