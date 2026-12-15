@@ -12,7 +12,7 @@ import {
 // usage }. Only the fields every one of them accepts are sent, so no
 // encoding_format (Voyage spells its values differently) and no dimensions.
 
-export type EmbeddingRequest = { model: string; input: string[] };
+type EmbeddingRequest = { model: string; input: string[] };
 
 export type EmbeddingResponse = {
 	// One vector per input, in input order.

@@ -50,16 +50,13 @@ import type { TokenPrice } from '../../assistant-cost.ts';
 // here so server callers keep one import. 'utility' was added after the other
 // four, so an older config has no utility model; pickModel's fallback keeps
 // those accounts on the chat model, exactly as before.
-export { ASSISTANT_ROLES, EFFORT_LEVELS };
+export { ASSISTANT_ROLES };
 export type { AssistantRole, EffortLevel, ExtraParams, RoleTuning, TuningMap };
 
 export type ModelMap = Partial<Record<AssistantRole, string>>;
 
-// The fields an adapter owns, which a stored parameter may never rewrite, live
-// in #lib/reserved-params, which the settings page can check them with too.
-// Re-exported here so callers of the config keep one import.
-export { RESERVED_PARAM_KEYS, reservedParamKeys };
-
+// Drops the fields an adapter owns (see #lib/reserved-params), which a stored
+// parameter may never rewrite.
 export function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
 	const out: ExtraParams = {};
@@ -301,7 +298,7 @@ export type StoredStoryOverride = {
 	enabled?: false;
 };
 
-export const DEFAULT_TOOL_BUDGET = 20;
+const DEFAULT_TOOL_BUDGET = 20;
 export const MAX_TOOL_BUDGET = 100;
 export const DEFAULT_REVIEW_AREA_BUDGET = 64;
 export const MIN_REVIEW_AREA_BUDGET = 16;
@@ -801,7 +798,7 @@ export const NOT_CHANGED = 'Not changed, because the request was stopped. Try ag
 
 const NO_PROFILE = 'Pick a connection for the Assistant first.';
 
-export const OTHER_PROFILE =
+const OTHER_PROFILE =
 	'Not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab. Check the settings and make your change again.';
 
 // The fields saved for the profile in use, as the writer knows them.
@@ -884,26 +881,6 @@ export async function saveAccountLlmConfig(
 }
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
-
-// Why a save is refused because the stored connection is not the one the form
-// was shown with, or null when it is (or the caller sent none). Embeddings and
-// Voice still use it.
-export function staleConnection(
-	stored: { provider: string; endpoint: string },
-	shown: { provider?: unknown; endpoint?: unknown; shownProvider?: string; shownEndpoint?: string }
-): string | null {
-	const providerMoved =
-		shown.shownProvider !== undefined && shown.shownProvider !== stored.provider;
-	const endpointMoved =
-		shown.shownEndpoint !== undefined && shown.shownEndpoint.trim() !== stored.endpoint;
-	if (!providerMoved && !endpointMoved) return null;
-	if (shown.provider !== undefined || shown.endpoint !== undefined) {
-		return 'Not changed, because the provider or base URL was changed somewhere else, such as in another tab. Check the settings and try again.';
-	}
-	return providerMoved
-		? 'Not saved, because the provider changed. Check the settings and make your change again.'
-		: 'Not saved, because the base URL changed. Check the settings and make your change again.';
-}
 
 async function writeAccountLlmConfig(
 	tx: Tx,

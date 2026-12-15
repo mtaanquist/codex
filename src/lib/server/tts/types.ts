@@ -29,7 +29,7 @@ export type SpeechVoice = {
 	labels?: Record<string, string>;
 };
 
-export type SynthesisOptions = {
+type SynthesisOptions = {
 	// The adapter's default applies when unset.
 	model?: string;
 	// Audio format in the service's own spelling (ElevenLabs: mp3_44100_64).
@@ -41,7 +41,7 @@ export type SynthesisOptions = {
 // Request ids of the neighbouring pieces of a text that was split, so the
 // service can keep the voice continuous across them. Adapters that do not
 // support it ignore it.
-export type SynthesisContinuity = {
+type SynthesisContinuity = {
 	previousRequestIds?: string[];
 	nextRequestIds?: string[];
 };
@@ -97,7 +97,7 @@ export type SpeechProbe = {
 	failure?: SpeechProviderError;
 };
 
-export type ProbeRequest = {
+type ProbeRequest = {
 	voice?: string;
 	model?: string;
 	format?: string;

@@ -10,13 +10,5 @@
 	"playwright": {
 		"entry": ["e2e/**/*.ts"]
 	},
-	"ignoreBinaries": ["pg_restore", "psql"],
-	"ignoreIssues": {
-		"src/lib/server/connection-profiles.ts": ["exports", "types"],
-		"src/lib/server/llm/config.ts": ["exports", "types"],
-		"src/lib/server/llm/embeddings/**": ["exports", "types"],
-		"src/lib/server/llm/models.ts": ["exports", "types"],
-		"src/lib/server/tts/settings.ts": ["exports", "types"],
-		"src/lib/server/tts/types.ts": ["exports", "types"]
-	}
+	"ignoreBinaries": ["pg_restore", "psql"]
 }
