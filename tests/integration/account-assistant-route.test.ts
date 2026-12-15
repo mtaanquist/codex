@@ -1246,6 +1246,7 @@ describe('saveEmbeddings', () => {
 		const form = new FormData();
 		form.set('id', profileId);
 		form.set('endpoint', 'http://other-server/v1');
+		form.set('shownEndpoint', 'http://localhost:11434/v1');
 		const result = (await call('moveConnection', form)) as { message: string };
 		expect(cancelEmbeddingsJobs).toHaveBeenCalledWith(userId);
 		expect(result.message).toMatch(/Your search index was made with another model or server/);
