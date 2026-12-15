@@ -403,9 +403,12 @@ async function seed() {
 		unreferencedSince: new Date(Date.now() - 60 * 86_400_000)
 	});
 	// One context for the four scenes: the same rows as four separate rebuilds,
-	// in a fraction of the queries (this runs before every scenario).
+	// in a fraction of the queries (this runs before every scenario). Each
+	// rebuild locks only its own scene, so they run side by side.
 	const context = await universeMentionContext(db, S.universe);
-	for (const sceneId of [S.A, S.B, S.C, S.D]) await rebuildSceneMentions(db, sceneId, context);
+	await Promise.all(
+		[S.A, S.B, S.C, S.D].map((sceneId) => rebuildSceneMentions(db, sceneId, context))
+	);
 }
 
 // Uploads land here; the bucket has no part in the locks.
@@ -1226,7 +1229,10 @@ async function heldAdvisory(probe: pg.PoolClient, pid: number): Promise<string[]
 	return rows.map((row) => names.get(row.key) ?? `advisory lock ${row.key}`);
 }
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, 10));
+// Short polls: thousands of scenarios each wait at least one. The loops below
+// give up after the same time as they did with 10 ms polls.
+const POLL_MS = 2;
+const pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS));
 
 // Runs the operation while a holder has the row locked. When the operation
 // stops on that row, `meanwhile` runs before the holder lets go. Resolves with
@@ -1253,7 +1259,7 @@ async function pausedAt(
 			.finally(() => (settled = true));
 
 		let waiter: number | null = null;
-		for (let i = 0; i < 250 && !settled && waiter === null; i++) {
+		for (let i = 0; i < 2500 / POLL_MS && !settled && waiter === null; i++) {
 			const { rows } = await probe.query(
 				`select pid from pg_stat_activity
 				 where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
@@ -1378,7 +1384,7 @@ async function race(first: Op, stop: Stop, second: Op): Promise<string[]> {
 			.run(opDb)
 			.catch((error) => (secondFailure = error))
 			.finally(() => (settled = true));
-		for (let i = 0; i < 50 && !settled; i++) {
+		for (let i = 0; i < 500 / POLL_MS && !settled; i++) {
 			const { rows } = await probe.query(
 				`select count(*)::int as n from pg_stat_activity
 				 where datname = current_database() and wait_event_type = 'Lock'`
@@ -1507,7 +1513,7 @@ describe('lock order around scenes being added', () => {
 				secondRun = second()
 					.catch((error) => (secondFailure = error))
 					.finally(() => (settled = true));
-				for (let i = 0; i < 100 && !settled; i++) {
+				for (let i = 0; i < 1000 / POLL_MS && !settled; i++) {
 					const { rows } = await probe.query(
 						`select 1 from pg_stat_activity
 						 where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
