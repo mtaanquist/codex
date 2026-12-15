@@ -1306,7 +1306,7 @@
 					providers={data.connectionProviders.embeddings}
 					secretsAvailable={data.secretsAvailable}
 					useNew={false}
-					confirmPick={(id) => confirmEmbeddingsSwitch(data.embeddingsSwitchStales, id)}
+					confirmPick={confirmEmbeddingsSwitch}
 				/>
 			{/if}
 			<form

@@ -485,7 +485,7 @@ test('switching to an embeddings connection on another server asks first, and sw
 
 	// The same machine under another name is another server: it asks first.
 	await pick.selectOption({ label: 'Embeddings 2' });
-	await expect(prompt).toContainText('reads as out of date');
+	await expect(prompt).toContainText('search by meaning needs a new index');
 	await prompt.getByRole('button', { name: 'Cancel' }).click();
 	await expect(pick).toHaveValue(/./);
 	await expect(pick.locator('option:checked')).toHaveText('Embeddings 1');

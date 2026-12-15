@@ -46,12 +46,18 @@
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
+	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
 		const select = event.target as HTMLSelectElement;
-		if (confirmPick && !(await confirmPick(select.value))) {
-			select.value = current;
-			return;
+		const picked = select.value;
+		if (confirmPick) {
+			// A change made while the question is open is not asked about.
+			if (asking) return;
+			asking = true;
+			const yes = await confirmPick(picked).finally(() => (asking = false));
+			select.value = yes ? picked : current;
+			if (!yes) return;
 		}
 		form.requestSubmit();
 	}

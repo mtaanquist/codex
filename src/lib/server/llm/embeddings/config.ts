@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, not, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
-import { embeddingIndexes, stories, users } from '../../db/schema.ts';
+import { embeddingIndexes, stories } from '../../db/schema.ts';
 import { decryptSecret } from '../../crypto.ts';
 import type { TokenPrice } from '../../../assistant-cost.ts';
 import { normaliseProfileModels, profileServer, updateProfile } from '../../connection-profiles.ts';
@@ -185,9 +185,10 @@ export async function embeddingsSettings(
 
 // The settings as they stand, with the users row held FOR SHARE until the
 // transaction ends. A save of the settings, a switch of profile and every
-// change to a profile lock that row first, so a write that checks the model
-// and server here either lands before the change or waits for it and sees
-// the new settings.
+// change to a profile lock that row first, so none of them can commit while
+// this transaction runs. A read that waited on one may still show the profile
+// as it was before it (the profile is read under the statement's snapshot);
+// the writer's own cancel of index runs and the next check catch that.
 export async function heldEmbeddingsSettings(
 	tx: Database,
 	userId: string
@@ -318,23 +319,6 @@ export async function embeddingsMove(
 		)
 		.limit(1);
 	return stale ? { moved: true, indexStale: true } : { moved: true };
-}
-
-// The model picked under each of the writer's profiles, by profile id.
-export async function embeddingsPicks(
-	db: Database,
-	userId: string
-): Promise<Record<string, string>> {
-	const [row] = await db
-		.select({ llmConfig: users.llmConfig })
-		.from(users)
-		.where(eq(users.id, userId));
-	return Object.fromEntries(
-		Object.entries(asObject(asObject(row?.llmConfig).byProfile)).flatMap(([id, pick]) => {
-			const model = asObject(pick).model;
-			return typeof model === 'string' ? [[id, model.trim()]] : [];
-		})
-	);
 }
 
 // Store the vector size a test found on the profile's model, only if the

@@ -67,11 +67,7 @@ import {
 	saveEmbeddingsConfig,
 	testEmbeddings
 } from '#lib/server/llm/embeddings';
-import {
-	embeddingsMove,
-	embeddingsPicks,
-	embeddingsServer
-} from '#lib/server/llm/embeddings/config';
+import { embeddingsMove } from '#lib/server/llm/embeddings/config';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
 import {
 	normaliseProviderId,
@@ -311,15 +307,8 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		if (pending) totpSetup = { ...pending, qr: await QRCode.toDataURL(pending.otpauthUri) };
 	}
 	const embeddings = await embeddingsView(db, user.id);
-	const embeddingProfiles = await listProfiles(db, user.id, 'embeddings');
 	const embeddingIndexes = (await embeddingIndexStatus(db, user.id)).filter(
 		(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
-	);
-	const picks = await embeddingsPicks(db, user.id);
-	// An index started or finished: a move of model or server leaves it out of
-	// date or stops its run.
-	const embeddingsIndexed = embeddingIndexes.some(
-		(index) => index.state !== 'off' && index.state !== 'deleted'
 	);
 
 	return {
@@ -383,22 +372,6 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			docsUrl: p.docsUrl
 		})),
 		embeddings,
-		// The Embeddings profiles ('' for none) a switch to would move to another
-		// model or server while an index exists: the server then marks it out of
-		// date or stops its run, so the page asks first.
-		embeddingsSwitchStales: embeddingsIndexed
-			? [
-					...(embeddings.model ? [''] : []),
-					...embeddingProfiles
-						.filter(
-							(c) =>
-								(picks[c.id] ?? '') !== embeddings.model ||
-								embeddingsServer(c) !== embeddings.server
-						)
-						.map((c) => c.id)
-				]
-			: [],
-		embeddingsIndexed,
 		// The writer's connection profiles, without keys (whole on Connections,
 		// the slim list for the Embeddings picker on Assistant, see
 		// connectionsData), and what each type can be made with.
@@ -629,11 +602,14 @@ function mayClear<T extends string>(data: FormData, kinds: readonly T[]): T[] | 
 
 // Runs a change that may move what embeddings run on (the model, the
 // profile in use, that profile's server), stops index runs under the old
-// model or server, and says what it stopped or left out of date.
+// model or server, and says what it stopped or left out of date. Only a
+// change to an Embeddings connection can (embeddings false runs it alone).
 async function embeddingsChange<T extends { ok: boolean }>(
 	userId: string,
+	embeddings: boolean,
 	change: () => Promise<T>
 ): Promise<{ result: T; notice?: string }> {
+	if (!embeddings) return { result: await change() };
 	// shortcut: before and after are read outside the users row lock, so a save
 	// landing in between can skew the notice (runs still stop on their own
 	// check of model and server); read them under the change's lock if that matters.
@@ -660,10 +636,14 @@ async function embeddingsChange<T extends { ok: boolean }>(
 	return { result, ...(notices.length > 0 ? { notice: notices.join(' ') } : {}) };
 }
 
+async function isEmbeddings(userId: string, id: string) {
+	return (await listProfiles(db, userId, 'embeddings')).some((p) => p.id === id);
+}
+
 // Save the Embeddings form. Its Test submits the same form, so the test runs
 // against what is on screen.
 async function saveEmbeddingsForm(userId: string, data: FormData) {
-	const { result, notice } = await embeddingsChange(userId, () =>
+	const { result, notice } = await embeddingsChange(userId, true, () =>
 		saveEmbeddingsConfig(db, userId, {
 			enabled: checkboxField(data, 'embeddingsEnabled'),
 			autoIndex: checkboxField(data, 'embeddingsAutoIndex'),
@@ -802,7 +782,7 @@ export const actions: Actions = {
 		const type = profileType(data);
 		const userId = locals.user!.id;
 		// Added in use, an Embeddings connection switches embeddings to it.
-		const { result, notice } = await embeddingsChange(userId, () =>
+		const { result, notice } = await embeddingsChange(userId, type === 'embeddings', () =>
 			createProfile(db, userId, {
 				type,
 				provider: formText(data, 'provider'),
@@ -824,7 +804,7 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const type = profileType(data);
 		const userId = locals.user!.id;
-		const { result, notice } = await embeddingsChange(userId, () =>
+		const { result, notice } = await embeddingsChange(userId, type === 'embeddings', () =>
 			setUseProfile(db, userId, type, formText(data, 'profileId') || null)
 		);
 		if (!result.ok) return fail(400, { scope: 'connection-use', type, message: result.reason });
@@ -856,8 +836,9 @@ export const actions: Actions = {
 	moveConnection: async ({ request, locals }) => {
 		const data = await request.formData();
 		const userId = locals.user!.id;
-		const { result, notice } = await embeddingsChange(userId, () =>
-			updateProfile(db, userId, formText(data, 'id'), {
+		const id = formText(data, 'id');
+		const { result, notice } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+			updateProfile(db, userId, id, {
 				endpoint: formText(data, 'endpoint'),
 				// Strict on purpose, as for the key.
 				shownEndpoint: formText(data, 'shownEndpoint')
@@ -893,8 +874,9 @@ export const actions: Actions = {
 		// Deleting the one in use switches embeddings to the replacement.
 		// Its notice is not shown: the page leaves for the list, and the confirm
 		// already said what goes out of date.
-		const { result } = await embeddingsChange(userId, () =>
-			deleteProfile(db, userId, formText(data, 'id'), replacement)
+		const id = formText(data, 'id');
+		const { result } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+			deleteProfile(db, userId, id, replacement)
 		);
 		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
 		return { scope: 'connection-delete', deleted: true };
