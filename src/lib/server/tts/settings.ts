@@ -652,3 +652,37 @@ export async function testVoiceConnection(
 		return { ok: true, voices, summary };
 	});
 }
+
+// Checks a speech connection without reading a sample, so it costs nothing:
+// lists the voices, or for a server checked by trying it, reaches it and lists
+// what it can. For Test connection on the Connections page.
+export async function checkSpeechConnection(
+	db: Database,
+	providerId: SpeechProviderId,
+	connection: SpeechConnection,
+	deps: { http?: HttpRequest; signal?: AbortSignal } = {}
+): Promise<{ ok: true; voices: SpeechVoice[] | null } | { ok: false; reason: string }> {
+	if (!connection.endpoint) return { ok: false, reason: "Enter the server's base URL first." };
+	if (speechPreset(providerId).keyRequired && !connection.apiKey) {
+		return { ok: false, reason: 'Enter your API key first.' };
+	}
+	const policy = await egressPolicy(db);
+	const http = deps.http ?? egressHttpRequest(policy);
+	const provider = speechProviderFor(providerId);
+	try {
+		const voices = provider.probe
+			? (await provider.probe({ sample: false }, connection, http, deps.signal)).voices
+			: await provider.listVoices(connection, http, deps.signal);
+		return { ok: true, voices };
+	} catch (err) {
+		if (err instanceof EgressDeniedError) {
+			return { ok: false, reason: egressAdvice(err, policy, connection.endpoint) };
+		}
+		if (err instanceof SpeechProviderError && err.kind === 'auth' && !connection.apiKey) {
+			return { ok: false, reason: KEY_ASKED };
+		}
+		if (err instanceof SpeechProviderError) return { ok: false, reason: err.message };
+		logEvent('error', 'speech.connection_failed', errorFields(err));
+		return { ok: false, reason: UNREACHABLE_MESSAGE };
+	}
+}

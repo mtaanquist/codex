@@ -18,6 +18,7 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'connection-profiles-test-sec
 const profiles = await import('../../src/lib/server/connection-profiles');
 const { encryptSecret } = await import('../../src/lib/server/crypto');
 const { saveVoiceSettings } = await import('../../src/lib/server/tts/settings');
+const { saveEgressPolicy } = await import('../../src/lib/server/llm/egress');
 
 const KEY = 'sk-profile-secret-123';
 
@@ -51,6 +52,28 @@ describe('connection profiles', () => {
 		await pool.query('truncate table users cascade');
 		wren = await addUser('wren@example.com');
 		tam = await addUser('tam@example.com');
+		// The servers here are on this machine; the egress check has its own test.
+		await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
+	});
+
+	it("refuses a base URL the site's egress policy would refuse", async () => {
+		await saveEgressPolicy(db, { policy: 'block-private', allowlist: [] });
+		expect(await custom(wren)).toMatchObject({
+			ok: false,
+			reason: expect.stringMatching(/private or local network/)
+		});
+		await saveEgressPolicy(db, { policy: 'allowlist', allowlist: ['models.example'] });
+		const made = await custom(wren, 'Listed', 'https://models.example/v1');
+		if (!made.ok) throw new Error(made.reason);
+		expect(
+			await profiles.updateProfile(db, wren, made.id, { endpoint: 'https://other.example/v1' })
+		).toMatchObject({ ok: false, reason: expect.stringMatching(/Allowed hosts/) });
+		expect(
+			await profiles.duplicateProfile(db, wren, made.id, {
+				name: 'Copy',
+				endpoint: 'https://other.example/v1'
+			})
+		).toMatchObject({ ok: false });
 	});
 
 	const custom = (userId: string, name = 'Local', endpoint = 'http://localhost:1234/v1') =>

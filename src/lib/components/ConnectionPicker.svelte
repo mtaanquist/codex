@@ -1,0 +1,98 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { enhance } from '#lib/enhance';
+	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
+	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
+	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
+	import FormStatus from './FormStatus.svelte';
+
+	// Which connection profile a use runs on (the Assistant, embeddings,
+	// narration): a select of the writer's profiles of one type, saved on
+	// change through the account page's useConnection action, and "Add a
+	// connection", which opens the create form in place. With no profile of
+	// the type yet, the create form shows straight away and the new profile is
+	// the one in use, so first-time setup is one step. Not for use inside
+	// another form: it holds its own.
+	let {
+		type,
+		label,
+		connections,
+		providers,
+		secretsAvailable,
+		noneLabel,
+		useNew = true
+	}: {
+		type: ProfileType;
+		// The select's label ("Connection").
+		label: string;
+		// The writer's profiles (any type; only this type is offered), as the
+		// page load lists them: inUse marks the one this use runs on.
+		connections: { id: string; type: string; name: string; inUse: boolean }[];
+		// What a profile of this type can be made with (data.connectionProviders[type]).
+		providers: ProfileProvider[];
+		secretsAvailable: boolean;
+		// Offers running on no profile, under this label ("The device voice").
+		noneLabel?: string;
+		// Whether a profile added here becomes the one in use. One added while
+		// none is in use always does.
+		useNew?: boolean;
+	} = $props();
+
+	const uid = $props.id();
+	const options = $derived(connections.filter((c) => c.type === type));
+	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
+	let adding = $state(false);
+	const status = $derived(
+		page.form?.scope === 'connection-use' && page.form.type === type ? page.form : null
+	);
+</script>
+
+<div class="connection-picker">
+	{#if options.length === 0 && !noneLabel}
+		<p class="field-hint">Add a connection to a model service to use here.</p>
+		<ConnectionCreateForm {type} {providers} {secretsAvailable} use />
+	{:else}
+		<form
+			method="POST"
+			action={ownAction('useConnection')}
+			use:enhance={autosaveSubmit}
+			onchange={autosubmitForm}
+		>
+			<input type="hidden" name="type" value={type} />
+			<div class="field">
+				<label for="{uid}-pick">{label}</label>
+				<div>
+					<select id="{uid}-pick" name="profileId" class="select" value={current}>
+						{#if noneLabel !== undefined || !current}
+							<option value="">{noneLabel ?? 'Pick a connection'}</option>
+						{/if}
+						{#each options as option (option.id)}
+							<option value={option.id}>{option.name}</option>
+						{/each}
+					</select>
+					<FormStatus
+						error={status?.message ? String(status.message) : null}
+						success={status?.saved ? 'Saved.' : null}
+					/>
+				</div>
+			</div>
+		</form>
+		{#if adding}
+			<ConnectionCreateForm
+				{type}
+				{providers}
+				{secretsAvailable}
+				use={useNew || !current}
+				taken={options.map((c) => c.name)}
+				oncreated={() => (adding = false)}
+				oncancel={() => (adding = false)}
+			/>
+		{:else}
+			<div class="settings-actions start">
+				<button type="button" class="btn btn-secondary btn-sm" onclick={() => (adding = true)}>
+					Add a connection
+				</button>
+			</div>
+		{/if}
+	{/if}
+</div>

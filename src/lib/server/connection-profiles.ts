@@ -25,6 +25,10 @@ import {
 import { SPEECH_PROVIDER_IDS, type SpeechProviderId } from './tts/index.ts';
 import { speechPreset } from './tts/presets.ts';
 import { checkEndpoint } from './tts/settings.ts';
+import { endpointRefusal } from './llm/egress.ts';
+import { PROVIDER_PRESETS } from './llm/providers/presets.ts';
+import { EMBEDDING_PRESETS } from './llm/embeddings/presets.ts';
+import { SPEECH_PRESETS } from './tts/presets.ts';
 
 // Connection profiles: a writer's saved connections to model services, each
 // for one type of use (the Assistant's chat, embeddings, narration). A use
@@ -321,6 +325,8 @@ export type CreateProfileInput = {
 	apiKey?: string;
 	models?: ProfileModels;
 	settings?: ProfileSettings;
+	// Also point the use of this type at it, in the same step.
+	use?: boolean;
 };
 
 export async function createProfile(
@@ -338,10 +344,12 @@ export async function createProfile(
 	if ('reason' in url) return { ok: false, reason: url.reason };
 	const key = encryptKey(input.apiKey);
 	if ('reason' in key) return { ok: false, reason: key.reason };
+	const refused = url.endpoint ? await endpointRefusal(db, url.endpoint) : null;
+	if (refused) return { ok: false, reason: refused };
 	return db.transaction(async (tx) => {
 		if (!(await lockOwner(tx, userId))) return { ok: false, reason: NOT_FOUND };
 		const server = profileServer({ type, provider: input.provider, endpoint: url.endpoint });
-		return insertProfile(tx, {
+		const made = await insertProfile(tx, {
 			type,
 			userId,
 			name: named.name,
@@ -352,6 +360,13 @@ export async function createProfile(
 			models: normaliseProfileModels(type, input.models),
 			settings: normaliseProfileSettings(type, input.settings)
 		});
+		if (made.ok && input.use) {
+			await tx
+				.update(users)
+				.set({ [USE_COLUMN[type]]: made.id })
+				.where(eq(users.id, userId));
+		}
+		return made;
 	});
 }
 
@@ -380,6 +395,8 @@ export async function updateProfile(
 	if (named && 'reason' in named) return { ok: false, reason: named.reason };
 	const key = encryptKey(input.apiKey);
 	if ('reason' in key) return { ok: false, reason: key.reason };
+	const refused = input.endpoint?.trim() ? await endpointRefusal(db, input.endpoint.trim()) : null;
+	if (refused) return { ok: false, reason: refused };
 	return db.transaction(async (tx) => {
 		await lockOwner(tx, userId);
 		const row = await ownProfile(tx, userId, id);
@@ -448,6 +465,8 @@ export async function duplicateProfile(
 ): Promise<ProfileResult> {
 	const named = checkName(input.name);
 	if ('reason' in named) return { ok: false, reason: named.reason };
+	const refused = input.endpoint?.trim() ? await endpointRefusal(db, input.endpoint.trim()) : null;
+	if (refused) return { ok: false, reason: refused };
 	return db.transaction(async (tx) => {
 		await lockOwner(tx, userId);
 		const source = await ownProfile(tx, userId, id);
@@ -571,15 +590,7 @@ export class ProfileKeyError extends Error {
 	}
 }
 
-// The profile a use points at, with its key decrypted for the request that
-// sends it. Throws ProfileKeyError when the key cannot be decrypted.
-export async function resolveUseProfile(
-	db: Database,
-	userId: string,
-	type: ProfileType
-): Promise<ResolvedProfile | null> {
-	const row = await pointedRow(db, userId, type);
-	if (!row) return null;
+function withKey(row: Row): ResolvedProfile {
 	let apiKey = '';
 	if (hasUsableKey(row)) {
 		try {
@@ -589,4 +600,65 @@ export async function resolveUseProfile(
 		}
 	}
 	return { ...toProfile(row), apiKey };
+}
+
+// The profile a use points at, with its key decrypted for the request that
+// sends it. Throws ProfileKeyError when the key cannot be decrypted.
+export async function resolveUseProfile(
+	db: Database,
+	userId: string,
+	type: ProfileType
+): Promise<ResolvedProfile | null> {
+	const row = await pointedRow(db, userId, type);
+	return row ? withKey(row) : null;
+}
+
+// One of the writer's profiles with its key, for Test connection and model
+// discovery on the Connections page. Throws as resolveUseProfile does.
+export async function resolveProfile(
+	db: Database,
+	userId: string,
+	id: string
+): Promise<ResolvedProfile | null> {
+	if (!isUuid(id)) return null;
+	const [row] = await db
+		.select()
+		.from(connectionProfiles)
+		.where(and(eq(connectionProfiles.id, id), eq(connectionProfiles.userId, userId)));
+	return row ? withKey(row) : null;
+}
+
+// The providers a profile of each type can be made with, for the page: a
+// preset carries its own base URL (empty for a server the writer enters).
+export type ProfileProvider = {
+	id: string;
+	label: string;
+	baseUrl: string;
+	keyHint: string;
+	keyRequired: boolean;
+};
+
+export function profileProviders(): Record<ProfileType, ProfileProvider[]> {
+	const preset = (p: { id: string; label: string; baseUrl: string; keyHint: string }) => ({
+		id: p.id,
+		label: p.label,
+		baseUrl: p.baseUrl,
+		keyHint: p.keyHint,
+		keyRequired: true
+	});
+	const custom: ProfileProvider = {
+		id: 'custom',
+		label: 'Custom endpoint',
+		baseUrl: '',
+		keyHint: 'Leave blank if your server needs no key',
+		keyRequired: false
+	};
+	return {
+		assistant: [...PROVIDER_PRESETS.map(preset), custom],
+		embeddings: [...EMBEDDING_PRESETS.map(preset), custom],
+		narration: SPEECH_PRESETS.map((p) => ({
+			...preset({ ...p, baseUrl: p.endpoint }),
+			keyRequired: p.keyRequired
+		}))
+	};
 }
