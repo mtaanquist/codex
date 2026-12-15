@@ -6,6 +6,7 @@ import { scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The route that asks the Assistant to answer in a review thread, against the
 // test database with the queue stubbed.
@@ -29,7 +30,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { addComment, createSuggestion, createThread, ensureSuggestionThread } =
 	await import('#lib/server/review');

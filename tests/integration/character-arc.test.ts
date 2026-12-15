@@ -32,13 +32,13 @@ import { purgeStory } from '../../src/lib/server/story-delete';
 import { arcRequests } from '../../src/lib/server/llm/arc-request';
 import { buildArcMessage } from '../../src/lib/server/llm/prompts/arc';
 import { requestHash } from '../../src/lib/server/llm/request-hash';
-import { saveModelPricing } from './llm-seed';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'character-arc-test-secret';
 
 const { summariseCharacterArc, planArc } = await import('../../src/lib/server/llm/arc-summary');
-const { saveAccountLlmConfig, saveStoryLlmOverride, saveUniverseModels } =
+const { saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
 const { assembleContext } = await import('../../src/lib/server/llm/context/assemble');
@@ -51,7 +51,7 @@ let reply = 'Bram leaves the harbour and becomes a captain.';
 // Set to 'length' to have the stub report a reply cut off at the cap.
 let finish: 'length' | undefined;
 // Runs while the model is "writing", to change things under a running job.
-let duringCall: (() => Promise<void>) | null = null;
+let duringCall: (() => Promise<unknown>) | null = null;
 const stubProvider: Provider = {
 	async *chatStream() {
 		yield { type: 'done' };

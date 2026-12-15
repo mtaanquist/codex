@@ -69,7 +69,7 @@ import { UNIVERSE_TRASH_DAYS } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
 import { runImport } from '../../src/lib/server/import-story';
 import { saveEntity } from '../../src/lib/server/entity-save';
-import { saveAccountLlmConfig, saveStoryLlmOverride } from '../../src/lib/server/llm/config';
+import { saveStoryLlmOverride } from '../../src/lib/server/llm/config';
 import {
 	addDraftAsScene,
 	fillSceneFromDraft,
@@ -114,6 +114,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import { lockStoryScenes } from '../../src/lib/server/row-locks';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Finds lock-order deadlocks between write operations without having to guess
 // which pairs to race. For every operation and every row it might lock, a

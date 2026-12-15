@@ -26,9 +26,9 @@ import type {
 	HttpRequest,
 	StreamEvent
 } from '../../src/lib/server/llm/providers/types';
-import { saveModelContext, saveModelPricing } from './llm-seed';
+import { saveModelContext, saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
-const { resolveLlmConfig, saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
+const { resolveLlmConfig } = await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD } = await import('../../src/lib/assistant-cost');
 const { listSuggestions, decideSuggestion } = await import('../../src/lib/server/review');
 const { complete, completeDetailed, stream, AssistantDisabledError, webSearchAllowed } =
@@ -983,13 +983,16 @@ describe('gateway over the real egress guard', () => {
 	it('a private endpoint under the default policy yields an egress error event', async () => {
 		// Enabled, but pointed at loopback with no egress policy row, so the
 		// default block-private applies. The real OpenAI adapter over the real
-		// egress transport turns the denial into a clean error event.
+		// egress transport turns the denial into a clean error event. The
+		// profile goes in directly: a save would refuse that base URL already.
+		await pool.query(
+			`with made as (insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 values ('assistant', $1, 'Local', 'custom', 'http://127.0.0.1:9/v1') returning id)
+			 update users set assistant_profile_id = (select id from made) where id = $1`,
+			[userId]
+		);
 		await saveAccountLlmConfig(db, userId, {
 			enabled: true,
-			assistantName: '',
-			persona: 'balanced',
-			endpoint: 'http://127.0.0.1:9/v1',
-			apiKey: '',
 			models: { chat: 'm' },
 			toolCallBudget: 8
 		});

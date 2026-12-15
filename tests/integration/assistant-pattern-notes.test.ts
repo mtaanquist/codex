@@ -21,6 +21,7 @@ import type {
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Pattern notes and the guided pass over them (#1132): leave_pattern_note
 // stages a note with its linked edits, the link survives the note being
@@ -29,7 +30,6 @@ import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'pattern-notes-test-secret';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { dispatchToolCall } = await import('../../src/lib/server/llm/tools/dispatch');
 const {
 	clearReviews,

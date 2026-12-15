@@ -41,7 +41,9 @@ async function chapterOfTwo(page: Page, stamp: number): Promise<string> {
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page.locator('.scene-row')).toHaveCount(2);
 	await sql(
-		`update stories set llm_config = '{"models":{"coauthor":"e2e-model"}}' where slug = $1`,
+		`update stories set llm_config = jsonb_build_object('byProfile', jsonb_build_object(
+		   (select assistant_profile_id::text from users where id = stories.owner_id),
+		   '{"models":{"coauthor":"e2e-model"}}'::jsonb)) where slug = $1`,
 		[`flight-${stamp}`]
 	);
 	return `flight-${stamp}`;

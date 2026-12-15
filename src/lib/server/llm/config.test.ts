@@ -17,8 +17,9 @@ function account(partial: Partial<StoredAccountConfig> = {}): StoredAccountConfi
 		assistantName: '',
 		persona: 'balanced',
 		provider: 'custom',
+		profileId: null,
+		hasKey: false,
 		endpoint: '',
-		apiKeyEnc: null,
 		models: {},
 		tuning: {},
 		webSearch: false,
@@ -144,7 +145,7 @@ describe('assistantGate', () => {
 	});
 
 	it('a story override cannot light the Assistant up when the account is off', () => {
-		const override: StoredStoryOverride = { models: { chat: 'm' } };
+		const override: StoredStoryOverride = {};
 		const gate = assistantGate(account({ endpoint: 'http://local/v1', enabled: false }), override);
 		expect(gate.accountEnabled).toBe(false);
 		expect(gate.tabEnabled).toBe(false);

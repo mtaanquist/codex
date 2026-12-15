@@ -19,7 +19,11 @@ import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice'
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
 import { assistantLayout, saveUniverseModels } from '#lib/server/llm/config';
-import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
+import {
+	modelsFromForm,
+	scopeModelSettings,
+	shownProfileFromForm
+} from '#lib/server/llm/scope-models';
 import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/server/proposals';
 import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
@@ -445,7 +449,19 @@ export const actions: Actions = {
 	},
 	saveAssistantModels: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
-		await saveUniverseModels(db, universe.id, modelsFromForm(await request.formData()));
+		const data = await request.formData();
+		const saved = await saveUniverseModels(
+			db,
+			universe.id,
+			modelsFromForm(data),
+			shownProfileFromForm(data)
+		);
+		if (!saved.ok) {
+			return fail(saved.stale ? 409 : 400, {
+				action: 'assistant-models' as const,
+				message: saved.reason
+			});
+		}
 		return { action: 'assistant-models' as const, saved: true };
 	},
 	saveVoice: async ({ request, params, locals }) => {
