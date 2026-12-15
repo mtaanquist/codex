@@ -279,11 +279,17 @@ describe('assistantSseResponse', () => {
 			enabled: true,
 			assistantName: '',
 			persona: 'balanced',
-			endpoint: 'http://127.0.0.1:9/v1',
+			endpoint: 'https://llm.example.com/v1',
 			apiKey: 'sk',
 			models: { chat: 'chat-model' },
 			toolCallBudget: 8
 		});
+		// Saving refuses a loopback address, so the connection is moved there by hand.
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://127.0.0.1:9/v1'
+			 where id = (select assistant_profile_id from users where id = $1)`,
+			[userId]
+		);
 		// The stub sends through the real guarded transport, which the default
 		// policy refuses for a loopback address before connecting.
 		providerSlot.current = {
@@ -976,7 +982,8 @@ describe('chats over the endpoints', () => {
 	it('drops a new chat again when a step before its first turn fails', async () => {
 		// A stored key that no longer decrypts makes the config unreadable.
 		await pool.query(
-			`update users set llm_config = llm_config || '{"apiKeyEnc":"not-a-secret"}'::jsonb where id = $1`,
+			`update connection_profiles set api_key_enc = 'not-a-secret'
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const before = (await listChats(db, userId, { storyId })).length;
@@ -991,7 +998,8 @@ describe('chats over the endpoints', () => {
 
 	it('says the message was not stored when a step before storing it fails', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"apiKeyEnc":"not-a-secret"}'::jsonb where id = $1`,
+			`update connection_profiles set api_key_enc = 'not-a-secret'
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const response = await chatPost({

@@ -23,10 +23,10 @@ const {
 	saveModelContext,
 	saveModelPricing,
 	saveStoryLlmOverride,
-	saveUniverseModels,
-	scopeChosenModels,
-	chatChosenModels
+	saveUniverseModels
 } = await import('../../src/lib/server/llm/config');
+const { getChat, setChatSettings } = await import('../../src/lib/server/llm/chat-history');
+const { setUseProfile } = await import('../../src/lib/server/connection-profiles');
 const { modelsFromForm, scopeModelSettings } =
 	await import('../../src/lib/server/llm/scope-models');
 const { egressPolicy, saveEgressPolicy } = await import('../../src/lib/server/llm/egress');
@@ -231,7 +231,7 @@ describe('account config round-trip', () => {
 			enabled: true,
 			assistantName: '',
 			persona: 'balanced' as const,
-			endpoint: 'http://localhost:11434/v1',
+			endpoint: 'https://llm.example.com/v1',
 			apiKey: '',
 			models: { chat: 'big', reviewer: 'small' },
 			toolCallBudget: 8
@@ -270,7 +270,7 @@ describe('account config round-trip', () => {
 			enabled: true,
 			assistantName: '',
 			persona: 'balanced' as const,
-			endpoint: 'http://localhost:11434/v1',
+			endpoint: 'https://llm.example.com/v1',
 			apiKey: '',
 			models: {},
 			toolCallBudget: 8
@@ -343,52 +343,77 @@ describe('account config round-trip', () => {
 			enabled: true,
 			assistantName: '',
 			persona: 'balanced',
-			endpoint: 'https://api.example.com/v2',
+			endpoint: 'https://api.example.com/v1',
 			apiKey: '',
 			models: {},
 			toolCallBudget: 8
 		});
 		const resolved = await resolveLlmConfig(db, userId);
-		expect(resolved.config.endpoint).toBe('https://api.example.com/v2');
+		expect(resolved.config.endpoint).toBe('https://api.example.com/v1');
 		expect(resolved.config.apiKey).toBe('sk-original');
 		expect((await accountLlmView(db, userId)).hasKey).toBe(true);
 	});
 
-	it("a provider switch drops the old provider's key, models, snapshots and extras", async () => {
-		const base = {
-			enabled: true,
-			assistantName: '',
-			persona: 'balanced' as const,
-			endpoint: 'http://ollama.local:11434/v1',
-			toolCallBudget: 8
-		};
+	it('switching to another connection and back restores what was picked for each (#2415)', async () => {
+		const base = { enabled: true, toolCallBudget: 8 };
 		await saveAccountLlmConfig(db, userId, {
 			...base,
+			endpoint: 'https://ollama.example.com/v1',
 			apiKey: 'local-key',
 			models: { chat: 'local-model' },
 			extraParams: { min_p: 0.05 },
-			tuning: { chat: { temperature: 0.4, extraParams: { top_k: 20 } } }
+			tuning: { chat: { temperature: 0.4 } },
+			toolProfile: 'minimal'
 		});
-		await saveModelContext(db, userId, { 'local-model': 8192 });
-		// A switch on its own, as the account page makes it.
-		await saveAccountLlmConfig(db, userId, { provider: 'anthropic', endpoint: '' });
-		const view = await accountLlmView(db, userId);
-		expect(view.hasKey).toBe(false);
-		expect(view.models).toEqual({});
-		expect(view.modelContext ?? {}).toEqual({});
-		expect(view.extraParams ?? {}).toEqual({});
-		expect(view.tuning).toEqual({ chat: { temperature: 0.4 } });
-		expect((await resolveLlmConfig(db, userId)).config.apiKey).toBe('');
-
-		// A key or picks sent with a switch are for the new provider, so they stay.
+		const local = (await accountLlmView(db, userId)).profileId!;
 		await saveAccountLlmConfig(db, userId, {
-			...base,
-			provider: 'openai',
-			apiKey: 'sk-openai',
-			models: { chat: 'gpt-x' }
+			provider: 'anthropic',
+			apiKey: 'sk-ant',
+			models: { chat: 'claude-x' }
 		});
-		expect((await resolveLlmConfig(db, userId)).config.apiKey).toBe('sk-openai');
-		expect((await accountLlmView(db, userId)).models).toEqual({ chat: 'gpt-x' });
+		const claude = await resolveLlmConfig(db, userId);
+		expect(claude.config.profileId).not.toBe(local);
+		expect(claude.config.apiKey).toBe('sk-ant');
+		expect(claude.config.models).toEqual({ chat: 'claude-x' });
+		expect(claude.config.extraParams).toBeUndefined();
+		expect(claude.config.toolProfile).toBe('full');
+		// What belongs to the use stays with the use.
+		expect(claude.config.toolCallBudget).toBe(8);
+
+		// Switching back is only a pointer change: nothing was cleared.
+		expect(await setUseProfile(db, userId, 'assistant', local)).toEqual({ ok: true });
+		const back = await resolveLlmConfig(db, userId);
+		expect(back.config.apiKey).toBe('local-key');
+		expect(back.config.models).toEqual({ chat: 'local-model' });
+		expect(back.config.extraParams).toEqual({ min_p: 0.05 });
+		expect(back.config.tuning).toEqual({ chat: { temperature: 0.4 } });
+		expect(back.config.toolProfile).toBe('minimal');
+	});
+
+	it('refuses a save made for another connection than the one in use (409)', async () => {
+		await saveAccountLlmConfig(db, userId, { endpoint: 'https://a.example.com/v1' });
+		const shown = (await accountLlmView(db, userId)).profileId!;
+		await saveAccountLlmConfig(db, userId, { endpoint: 'https://b.example.com/v1' });
+		const result = await saveAccountLlmConfig(db, userId, {
+			profileId: shown,
+			models: { chat: 'meant-for-a' },
+			spendCapUsd: 5
+		});
+		expect(result).toMatchObject({ ok: false, stale: true });
+		const view = await accountLlmView(db, userId);
+		expect(view.models).toEqual({});
+		expect(view.spendCapUsd).toBeUndefined();
+		// Made for the one in use, it saves.
+		expect(
+			await saveAccountLlmConfig(db, userId, { profileId: view.profileId!, spendCapUsd: 5 })
+		).toEqual({ ok: true });
+	});
+
+	it('refuses picks with no connection to keep them for', async () => {
+		const result = await saveAccountLlmConfig(db, userId, { models: { chat: 'm' } });
+		expect(result.ok).toBe(false);
+		// What belongs to the use saves without one.
+		expect(await saveAccountLlmConfig(db, userId, { spendCapUsd: 3 })).toEqual({ ok: true });
 	});
 
 	it('a save that leaves the provider out keeps the stored one and its key', async () => {
@@ -406,33 +431,6 @@ describe('account config round-trip', () => {
 		expect(view.provider).toBe('anthropic');
 		expect(view.models).toEqual({ chat: 'x' });
 		expect((await resolveLlmConfig(db, userId)).config.apiKey).toBe('sk-ant');
-	});
-
-	it('moving a custom endpoint to another URL drops the key, but not the first URL', async () => {
-		const base = {
-			enabled: true,
-			assistantName: '',
-			persona: 'balanced' as const,
-			models: { chat: 'm' },
-			toolCallBudget: 8
-		};
-		// Key first, URL after: the key stays.
-		await saveAccountLlmConfig(db, userId, { ...base, endpoint: '', apiKey: 'k1' });
-		await saveAccountLlmConfig(db, userId, {
-			...base,
-			endpoint: 'https://a.example/v1',
-			apiKey: ''
-		});
-		expect((await resolveLlmConfig(db, userId)).config.apiKey).toBe('k1');
-		// A different host must not receive it.
-		await saveAccountLlmConfig(db, userId, {
-			...base,
-			endpoint: 'https://b.example/v1',
-			apiKey: ''
-		});
-		const view = await accountLlmView(db, userId);
-		expect(view.hasKey).toBe(false);
-		expect(view.models).toEqual({ chat: 'm' });
 	});
 
 	it('rejects a non-http endpoint', async () => {
@@ -559,34 +557,20 @@ describe('account config round-trip', () => {
 		expect(roleExtraParams(config, 'chat')).toBeUndefined();
 
 		// A config hand-edited past the save path still cannot carry one through.
-		await db
-			.update(users)
-			.set({
-				llmConfig: {
-					enabled: true,
-					endpoint: 'https://api.example.com/v1',
-					models: { chat: 'm' },
-					extraParams: { stream: false, top_p: 0.9 },
-					toolCallBudget: 8
-				}
-			})
-			.where(eq(users.id, userId));
+		await pool.query(
+			`update connection_profiles set settings = '{"extraParams": {"stream": false, "top_p": 0.9}}' where user_id = $1`,
+			[userId]
+		);
 		const hand = await resolveLlmConfig(db, userId);
 		expect(roleExtraParams(hand.config, 'chat')).toEqual({ top_p: 0.9 });
 
 		// The same holds one level down, where a role carries its own object.
-		await db
-			.update(users)
-			.set({
-				llmConfig: {
-					enabled: true,
-					endpoint: 'https://api.example.com/v1',
-					models: { chat: 'm' },
-					tuning: { reviewer: { extraParams: { tools: [], min_p: 0.05 } } },
-					toolCallBudget: 8
-				}
-			})
-			.where(eq(users.id, userId));
+		await pool.query(`update connection_profiles set settings = '{}' where user_id = $1`, [userId]);
+		await pool.query(
+			`update users set llm_config = llm_config || jsonb_build_object('byProfile', jsonb_build_object(assistant_profile_id::text,
+			   '{"tuning": {"reviewer": {"extraParams": {"tools": [], "min_p": 0.05}}}}'::jsonb)) where id = $1`,
+			[userId]
+		);
 		const role2 = await resolveLlmConfig(db, userId);
 		expect(roleExtraParams(role2.config, 'reviewer')).toEqual({ min_p: 0.05 });
 	});
@@ -644,18 +628,15 @@ describe('account config round-trip', () => {
 
 	it('leaves a config saved before the utility role existed working as it did', async () => {
 		// Written the way it sat on disk then: four roles, no utility anywhere.
-		await db
-			.update(users)
-			.set({
-				llmConfig: {
-					enabled: true,
-					endpoint: 'https://api.example.com/v1',
-					models: { chat: 'chat-model', reviewer: 'reviewer-model' },
-					tuning: { reviewer: { effort: 'high' } },
-					toolCallBudget: 8
-				}
-			})
-			.where(eq(users.id, userId));
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			endpoint: 'https://api.example.com/v1'
+		});
+		await pool.query(
+			`update users set llm_config = llm_config || jsonb_build_object('byProfile', jsonb_build_object(assistant_profile_id::text,
+			   '{"models": {"chat": "chat-model", "reviewer": "reviewer-model"}, "tuning": {"reviewer": {"effort": "high"}}}'::jsonb)) where id = $1`,
+			[userId]
+		);
 
 		const view = await accountLlmView(db, userId);
 		expect(view.models).toEqual({ chat: 'chat-model', reviewer: 'reviewer-model' });
@@ -789,7 +770,8 @@ describe('models per universe and story', () => {
 			.select({ llmConfig: universes.llmConfig })
 			.from(universes)
 			.where(eq(universes.id, universeId));
-		expect(row.llmConfig).toEqual({});
+		const profileId = (await accountLlmView(db, userId)).profileId!;
+		expect(row.llmConfig).toEqual({ byProfile: { [profileId]: {} } });
 	});
 
 	it("clearing a story's models keeps its mute, and a mute keeps its models", async () => {
@@ -820,97 +802,46 @@ describe('models per universe and story', () => {
 		expect(await updatedAt()).toEqual(before);
 	});
 
-	it('lists every model chosen on a universe or story, for the account page', async () => {
-		expect(await scopeChosenModels(db, userId)).toEqual([]);
-		await saveUniverseModels(db, universeId, { utility: 'big-local', chat: 'small-local' });
-		await saveStoryLlmOverride(db, storyId, { enabled: false, models: { chat: 'big-local' } });
-		expect(await scopeChosenModels(db, userId)).toEqual(['big-local', 'small-local']);
-	});
+	it('a universe or story pick for another connection is ignored, not cleared (#2415)', async () => {
+		await saveUniverseModels(db, universeId, { utility: 'first-universe' });
+		await saveStoryLlmOverride(db, storyId, { enabled: false, models: { chat: 'first-story' } });
+		const first = (await accountLlmView(db, userId)).profileId!;
 
-	it('lists every model picked for a chat, for the account page', async () => {
-		expect(await chatChosenModels(db, userId)).toEqual([]);
-		await db.insert(schema.assistantChats).values([
-			{ userId, storyId, settings: { model: 'vision-local' } },
-			{ userId, universeId, settings: { model: 'vision-local', effort: 'high' } },
-			{ userId, storyId, settings: { effort: 'low' } },
-			{ userId, storyId, settings: { model: 'another-local' } },
-			{ userId, storyId }
-		]);
-		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
-		// A chat in a story in the trash does not count.
-		const [trashed] = await db
-			.insert(stories)
-			.values({ ownerId: userId, universeId, title: 'Gone', slug: 'gone', deletedAt: new Date() })
-			.returning({ id: stories.id });
-		await db
-			.insert(schema.assistantChats)
-			.values({ userId, storyId: trashed.id, settings: { model: 'trashed-local' } });
-		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
-		// Nor does a chat in a universe in the trash.
-		const [gone] = await db
-			.insert(universes)
-			.values({ ownerId: userId, name: 'Gone', slug: 'gone-universe', deletedAt: new Date() })
-			.returning({ id: universes.id });
-		await db
-			.insert(schema.assistantChats)
-			.values({ userId, universeId: gone.id, settings: { model: 'trashed-universe-local' } });
-		expect(await chatChosenModels(db, userId)).toEqual(['another-local', 'vision-local']);
-
-		// A provider switch clears them, and says so; the effort stays.
-		const account = {
-			enabled: true,
-			assistantName: '',
-			persona: 'balanced' as const,
-			endpoint: 'https://api.example.com/v1',
-			apiKey: 'sk',
-			models: { chat: 'account-chat' }
-		};
-		await saveAccountLlmConfig(db, userId, account);
-		const switched = await saveAccountLlmConfig(db, userId, {
-			...account,
-			provider: 'anthropic',
-			models: {}
-		});
-		expect(switched.ok && switched.cleared).toContain('chatModels');
-		expect(await chatChosenModels(db, userId)).toEqual([]);
-		const settings = (await db.select().from(schema.assistantChats)).map((c) => c.settings);
-		expect(settings).toContainEqual({ effort: 'high' });
-		expect(settings.some((value) => value && 'model' in value)).toBe(false);
-	});
-
-	it('lists at most 50 chat models, in order', async () => {
-		await db.insert(schema.assistantChats).values(
-			Array.from({ length: 60 }, (_, i) => ({
-				userId,
-				storyId,
-				settings: { model: `model-${String(i).padStart(2, '0')}` }
-			}))
-		);
-		const listed = await chatChosenModels(db, userId);
-		expect(listed).toHaveLength(50);
-		expect(listed[0]).toBe('model-00');
-		expect(listed.at(-1)).toBe('model-49');
-	});
-
-	it('a provider switch clears the choices on universes and stories, keeping a mute', async () => {
-		await saveUniverseModels(db, universeId, { utility: 'old-provider-model' });
-		await saveStoryLlmOverride(db, storyId, { enabled: false, models: { chat: 'old-chat' } });
-		const account = {
-			enabled: true,
-			assistantName: '',
-			persona: 'balanced' as const,
-			endpoint: 'https://api.example.com/v1',
-			apiKey: 'sk',
-			models: { chat: 'account-chat', utility: 'account-utility' }
-		};
-
-		// A save that keeps the provider keeps them.
-		await saveAccountLlmConfig(db, userId, account);
-		expect(await scopeChosenModels(db, userId)).toEqual(['old-chat', 'old-provider-model']);
-
-		await saveAccountLlmConfig(db, userId, { ...account, provider: 'anthropic', models: {} });
-		expect(await scopeChosenModels(db, userId)).toEqual([]);
+		await saveAccountLlmConfig(db, userId, { provider: 'anthropic', models: {} });
+		const other = await models(storyId);
+		expect(other.profileId).not.toBe(first);
+		expect(pickModel(other, 'chat')).not.toBe('first-story');
+		expect(pickModel(other, 'utility')).not.toBe('first-universe');
+		// A pick made now is kept for this connection, beside the first one's.
+		await saveStoryLlmOverride(db, storyId, { models: { chat: 'second-story' } });
+		expect(pickModel(await models(storyId), 'chat')).toBe('second-story');
+		// The mute is the story's, whatever the connection.
 		expect((await resolveLlmConfig(db, userId, storyId)).gate.surfacesEnabled).toBe(false);
+
+		await setUseProfile(db, userId, 'assistant', first);
+		const back = await models(storyId);
+		expect(pickModel(back, 'chat')).toBe('first-story');
+		expect(pickModel(back, 'utility')).toBe('first-universe');
+	});
+
+	it("a chat's model pick is kept for the connection it was made under (#2415)", async () => {
+		const [chat] = await db
+			.insert(schema.assistantChats)
+			.values({ userId, storyId })
+			.returning({ id: schema.assistantChats.id });
+		await setChatSettings(db, userId, chat.id, { model: 'first-model', effort: 'high' });
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({
+			model: 'first-model',
+			effort: 'high'
+		});
+		const first = (await accountLlmView(db, userId)).profileId!;
+
+		// Under another connection the chat runs on the usual model.
+		await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
+		expect((await getChat(db, userId, chat.id))?.settings).toEqual({ effort: 'high' });
+
+		await setUseProfile(db, userId, 'assistant', first);
+		expect((await getChat(db, userId, chat.id))?.settings.model).toBe('first-model');
 	});
 
 	it('a role with no choice anywhere follows the nearest Rubber duck model', async () => {

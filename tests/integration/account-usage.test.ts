@@ -46,9 +46,6 @@ async function configure() {
 		userId,
 		JSON.stringify({
 			enabled: true,
-			provider: 'custom',
-			endpoint: 'https://api.example.com/v1',
-			modelPricingManual: { 'shared-model': { prompt: 0.000002, completion: 0.00001 } },
 			embeddings: {
 				enabled: true,
 				provider: 'custom',
@@ -58,6 +55,16 @@ async function configure() {
 			}
 		})
 	]);
+	await pool.query(
+		`with made as (
+		   insert into connection_profiles (type, user_id, name, provider, endpoint, models)
+		   values ('assistant', $1, 'Assistant', 'custom', 'https://api.example.com/v1', $2) returning id)
+		 update users set assistant_profile_id = made.id from made where users.id = $1`,
+		[
+			userId,
+			JSON.stringify({ 'shared-model': { priceManual: { prompt: 0.000002, completion: 0.00001 } } })
+		]
+	);
 }
 
 function source(list: Awaited<ReturnType<typeof accountUsage>>, id: string) {

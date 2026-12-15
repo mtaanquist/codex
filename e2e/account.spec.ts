@@ -4,7 +4,6 @@ import { e2eDatabaseUrl } from './database';
 import { openRowMenu } from './context-menu';
 import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
-import { acceptPrompts, confirmPrompt } from './confirm';
 
 // The kill switch is a plain form post, so the page loads again: the status
 // shows the new state before the new page hydrates, and a control used in
@@ -18,6 +17,29 @@ async function setAssistant(page: Page, on: boolean) {
 		await expect(status).toHaveText(want);
 	}
 	await waitForHydration(page);
+}
+
+async function sql(text: string, values: unknown[] = []) {
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	try {
+		await pool.query(text, values);
+	} finally {
+		await pool.end();
+	}
+}
+
+// Points the shared account's Assistant at a custom connection on a server
+// nothing listens on, added on the first run.
+async function useLocalConnection() {
+	await sql(
+		`with made as (
+		   insert into connection_profiles (type, user_id, name, provider, endpoint)
+		   select 'assistant', id, 'Local e2e', 'custom', 'http://ollama.local:11434/v1' from users where email = $1
+		   on conflict on constraint connection_profiles_user_type_name do update set endpoint = excluded.endpoint
+		   returning id, user_id)
+		 update users set assistant_profile_id = made.id from made where users.id = made.user_id`,
+		['e2e@example.com']
+	);
 }
 
 test('account settings: rename and see the current session', async ({ page }) => {
@@ -164,99 +186,63 @@ test('account assistant: kill switch, identity, and endpoint persist', async ({ 
 
 	// Identity saves with its Save button. Exact labels: "Name" otherwise also
 	// matches "Display name" and "Pen name".
-	await page.getByLabel('Name', { exact: true }).fill('Margin');
-	await page.getByLabel('Style', { exact: true }).selectOption('concise');
-	await page.locator('#assistant-identity').getByRole('button', { name: 'Save' }).click();
-	await expect(page.locator('#assistant-identity').getByRole('status')).toContainText('Saved');
+	// Scoped too: the connection's add form has a Name of its own.
+	const identity = page.locator('#assistant-identity');
+	await identity.getByLabel('Name', { exact: true }).fill('Margin');
+	await identity.getByLabel('Style', { exact: true }).selectOption('concise');
+	await identity.getByRole('button', { name: 'Save' }).click();
+	await expect(identity.getByRole('status')).toContainText('Saved');
 	await page.reload();
-	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Margin');
+	await expect(identity.getByLabel('Name', { exact: true })).toHaveValue('Margin');
 
-	// A provider preset prefills and locks the base URL, and picking one saves
-	// at once. Switching asks first whenever a key or model picks are saved, as
-	// they are on a repeated run; accept every time.
-	await acceptPrompts(page);
-	// Scoped to the Assistant's endpoint form: the Voice form on the same page
-	// has a Base URL and an API key too, which another spec may show meanwhile.
+	// The Assistant runs on a connection picked here. From none (also on a
+	// retry), the add form shows at once and the one added is put in use.
+	await sql(
+		`delete from connection_profiles where type = 'assistant' and user_id = (select id from users where email = $1)`,
+		['e2e@example.com']
+	);
+	await page.reload();
+	// Scoped to the Assistant's section: the Voice form on the same page has a
+	// Provider, a Base URL and an API key too.
 	const endpoint = page.locator('#assistant-endpoint');
+	const connection = endpoint.getByLabel('Connection', { exact: true });
 	await endpoint.getByLabel('Provider', { exact: true }).selectOption('anthropic');
-	const presetUrl = endpoint.getByLabel('Base URL', { exact: true });
-	await expect(presetUrl).toHaveValue('https://api.anthropic.com');
-	await expect(presetUrl).toHaveAttribute('readonly', '');
-	await expect(endpoint.getByRole('status')).toContainText('Saved');
-	await page.reload();
-	await expect(endpoint.getByLabel('Provider', { exact: true })).toHaveValue('anthropic');
-	await expect(endpoint.getByLabel('Base URL', { exact: true })).toHaveValue(
-		'https://api.anthropic.com'
-	);
+	await endpoint.getByLabel('Name', { exact: true }).fill('Claude e2e');
+	await endpoint.getByLabel('API key', { exact: true }).fill('sk-ant-e2e');
+	await endpoint.getByRole('button', { name: 'Add connection' }).click();
+	await expect(connection).toHaveValue(/.+/);
+	const claude = await connection.inputValue();
+	// Claude's own settings show for a Claude connection.
+	await expect(endpoint.getByLabel('Let the assistant search the web')).toBeVisible();
 
-	// Claude reports no prices, so each model a role runs on has price boxes,
-	// the suggested ones included. The pair saves together and is still there
-	// after a reload.
-	const priceIn = page.getByLabel('claude-opus-5-5 price per million tokens sent, in dollars');
-	const priceOut = page.getByLabel('claude-opus-5-5 price per million tokens received, in dollars');
-	let modelSaves = 0;
-	page.on('request', (request) => {
-		if (request.url().includes('saveAssistantModels')) modelSaves += 1;
-	});
+	// A model picked for a role is kept for this connection.
 	const models = page.locator('#assistant-models');
-	await priceIn.fill('4');
-	const pricesSaved = page.waitForResponse(
+	const duck = models.getByLabel('Rubber duck model');
+	await duck.selectOption({ index: 1 });
+	const picked = await duck.inputValue();
+	const modelsSaved = page.waitForResponse(
 		(response) =>
 			response.url().includes('saveAssistantModels') && response.request().method() === 'POST'
 	);
-	await priceOut.fill('20');
 	await models.getByRole('button', { name: 'Save' }).click();
-	expect((await pricesSaved).ok()).toBe(true);
-	expect(modelSaves).toBe(1);
-	await page.reload();
-	await expect(priceIn).toHaveValue('4');
-	await expect(priceOut).toHaveValue('20');
-	// Emptied again, so a repeated run starts from no price.
-	const pricesCleared = page.waitForResponse(
-		(response) =>
-			response.url().includes('saveAssistantModels') && response.request().method() === 'POST'
-	);
-	await priceIn.fill('');
-	await priceOut.fill('');
-	await models.getByRole('button', { name: 'Save' }).click();
-	expect((await pricesCleared).ok()).toBe(true);
+	expect((await modelsSaved).ok()).toBe(true);
 
-	// A key saved for Claude empties the box, and switching away asks first and
-	// never sends that key along as the next provider's.
-	const keyField = endpoint.getByLabel('API key', { exact: true });
-	const keySaved = page.waitForResponse(
-		(response) =>
-			response.url().includes('saveAssistantEndpoint') && response.request().method() === 'POST'
-	);
-	await keyField.fill('sk-ant-e2e');
-	await endpoint.getByRole('button', { name: 'Save' }).click();
-	await keySaved;
-	await expect(keyField).toHaveValue('');
-	const switchSaved = page.waitForResponse(
-		(response) =>
-			response.url().includes('switchAssistantConnection') && response.request().method() === 'POST'
-	);
-
-	// Back to a custom endpoint: switching the provider changes it at once
-	// (with an empty URL), then typing the URL and leaving the field changes
-	// it again. The reload below must not race that second change, so wait for
-	// its response. A key is saved, so this switch always asks.
-	await page.removeLocatorHandler(page.getByRole('alertdialog'));
+	// Another connection starts with its own picks, and switching back puts
+	// the first one's back: nothing is cleared, nothing is asked.
+	await endpoint.getByRole('button', { name: 'Add a connection' }).click();
 	await endpoint.getByLabel('Provider', { exact: true }).selectOption('custom');
-	await confirmPrompt(page, 'Switch provider');
-	expect((await switchSaved).request().postData()).not.toContain('sk-ant-e2e');
-	const urlField = endpoint.getByLabel('Base URL', { exact: true });
-	await urlField.fill('http://ollama.local:11434/v1');
-	const endpointSaved = page.waitForResponse(
-		(response) =>
-			response.url().includes('switchAssistantConnection') && response.request().method() === 'POST'
-	);
-	await urlField.blur();
-	await endpointSaved;
-	await page.reload();
-	await expect(endpoint.getByLabel('Base URL', { exact: true })).toHaveValue(
-		'http://ollama.local:11434/v1'
-	);
+	await endpoint.getByLabel('Name', { exact: true }).fill('Local e2e');
+	await endpoint.getByLabel('Base URL', { exact: true }).fill('http://ollama.local:11434/v1');
+	await endpoint.getByRole('button', { name: 'Add connection' }).click();
+	await expect(connection).not.toHaveValue(claude);
+	await expect(duck).toHaveValue('');
+	await connection.selectOption(claude);
+	await expect(
+		endpoint.getByText('The models and settings shown below are the ones saved')
+	).toBeVisible();
+	await expect(duck).toHaveValue(picked);
+	await connection.selectOption({ label: 'Local e2e' });
+	await expect(duck).toHaveValue('');
 
 	// Extra request settings ride with the endpoint: what is typed comes back as
 	// stored JSON, and a blank box clears it again.
@@ -297,13 +283,9 @@ test('assistant role tuning: the modal holds its changes until Save', async ({ p
 
 	// Temperature and extra settings are the OpenAI-compatible controls; the
 	// Claude provider shows effort in their place.
-	// The test before leaves it on custom; a change is only posted when it is not.
-	await acceptPrompts(page);
-	const endpoint = page.locator('#assistant-endpoint');
-	await endpoint.getByLabel('Provider', { exact: true }).selectOption('custom');
-	await expect(endpoint.getByLabel('Provider', { exact: true })).toHaveValue('custom');
-	await expect(page.locator('#assistant-endpoint .settings-wait')).not.toHaveAttribute('inert', '');
-	await page.removeLocatorHandler(page.getByRole('alertdialog'));
+	await useLocalConnection();
+	await page.reload();
+	await waitForHydration(page);
 
 	// The row says what the role is tuned to without opening anything.
 	const row = page.locator('.role-row').filter({ hasText: 'Rubber duck' });
@@ -393,17 +375,7 @@ test('assistant tab: gated by the account switch and muted per story', async ({ 
 	// both an endpoint and the master on.
 	await gotoReady(page, '/account/assistant');
 	await setAssistant(page, true);
-	// The first test normally leaves the custom Ollama endpoint saved; set it
-	// only when absent, since an unchanged field fires no change event.
-	const endpoint = page.locator('#assistant-endpoint');
-	const urlField = endpoint.getByLabel('Base URL', { exact: true });
-	if ((await urlField.inputValue()) !== 'http://ollama.local:11434/v1') {
-		await acceptPrompts(page);
-		await endpoint.getByLabel('Provider', { exact: true }).selectOption('custom');
-		await urlField.fill('http://ollama.local:11434/v1');
-		await urlField.blur();
-		await expect(endpoint.getByRole('status')).toContainText('Saved');
-	}
+	await useLocalConnection();
 
 	// A throwaway story to open the editor against.
 	const universeName = `AI gate ${Date.now()}`;

@@ -44,7 +44,12 @@ import {
 	completeDetailed,
 	MAX_IMAGE_BYTES_PER_TURN
 } from '../../src/lib/server/llm/gateway';
-import { saveAccountLlmConfig, saveModelContext } from '../../src/lib/server/llm/config';
+import {
+	resolveLlmConfig,
+	saveAccountLlmConfig,
+	saveModelContext
+} from '../../src/lib/server/llm/config';
+import { setUseProfile } from '../../src/lib/server/connection-profiles';
 import type {
 	ChatMessage,
 	Provider,
@@ -583,6 +588,22 @@ describe('the Assistant and the vision setting', () => {
 		expect(tool?.images).toEqual([
 			{ mediaType: 'image/png', data: PNG.toString('base64'), width: 640, height: 480 }
 		]);
+	});
+
+	it('reads the mark from the connection in use (#2415)', async () => {
+		await configure(true);
+		const marked = (await resolveLlmConfig(db, ownerId)).config.profileId!;
+		// Another connection serving the same model id, with no mark there.
+		const other = await saveAccountLlmConfig(db, ownerId, {
+			endpoint: 'https://other.example.com/v1',
+			models: { chat: 'chat-model' }
+		});
+		expect(other.ok).toBe(true);
+		const id = await addOk(characterId, { caption: 'Red coat' });
+		expect((await run(id)).tool?.images).toBeUndefined();
+
+		await setUseProfile(db, ownerId, 'assistant', marked);
+		expect((await run(id)).tool?.images).toHaveLength(1);
 	});
 
 	it('sends the caption and description alone to any other model', async () => {

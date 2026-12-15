@@ -268,7 +268,8 @@ describe('a scene pass', () => {
 
 	it('asks for no passages when the context window cannot fit one', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":8000}}'::jsonb where id = $1`,
+			`update connection_profiles set models = '{"review-model":{"contextManual":8000}}'::jsonb
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		await reviewScene();
@@ -665,7 +666,8 @@ describe('a continuity confirm round', () => {
 
 	it('asks for no passages when the survey budget leaves no room for one', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":2000}}'::jsonb where id = $1`,
+			`update connection_profiles set models = '{"review-model":{"contextManual":2000}}'::jsonb
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		replies = oneCandidate();

@@ -28,7 +28,9 @@ async function storyWithScene(page: Page, universe: string, story: string): Prom
 	await expect(page).toHaveURL(/scene=/);
 	const sceneId = new URL(page.url()).searchParams.get('scene')!;
 	await sql(
-		`update stories set llm_config = '{"models":{"coauthor":"e2e-model"}}'
+		`update stories set llm_config = jsonb_build_object('byProfile', jsonb_build_object(
+		   (select assistant_profile_id::text from users where id = stories.owner_id),
+		   '{"models":{"coauthor":"e2e-model"}}'::jsonb))
 		 where id = (select story_id from scenes where id = $1)`,
 		[sceneId]
 	);
