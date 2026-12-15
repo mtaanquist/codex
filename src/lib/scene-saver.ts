@@ -23,6 +23,13 @@ export type SceneConflict = { bodyMd: string; title: string | null };
 // server kept the text as a refused edit, shown in the scene's History.
 export class SceneInTrashError extends UnretryableSaveError {}
 
+// The scene is gone for good (purged from the trash): no row is left to keep
+// the text on, so it lives only in this page (#2557).
+export class SceneGoneError extends UnretryableSaveError {}
+
+export const SCENE_GONE_NOTICE =
+	'This scene was deleted for good, so what you type here is not saved anywhere. Copy the text out before you leave this page.';
+
 // What a scene editor shows once it learns its scene is in the trash.
 export const SCENE_IN_TRASH_NOTICE =
 	'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
@@ -146,6 +153,7 @@ export function createSceneSaver(
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
 				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
+				if (response.status === 404) throw new SceneGoneError('the scene is gone');
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its text.
