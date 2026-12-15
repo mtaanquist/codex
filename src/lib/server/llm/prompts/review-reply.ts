@@ -18,7 +18,8 @@ const EXCERPT_MARGIN = 600;
 // appearance or search tools, which reach the whole universe. get_entity is
 // offered so the reply can read a whole entry rather than guess past the quick
 // card; guests may see what the reply quotes from it, as people the writer
-// invited (#2564). suggest_edit is offered when the run may stage new edits
+// invited (#2564). Under storyOnly it reaches only the entries those quick
+// cards show, never beyond the story. suggest_edit is offered when the run may stage new edits
 // (held to the thread's scene and a few edits by the caller's toolScope).
 export function reviewReplyToolNames(pendingSuggestion: boolean, newEdits = false): string[] {
 	return [

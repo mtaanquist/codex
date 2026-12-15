@@ -289,7 +289,7 @@
 				throw err;
 			}
 			landed++;
-			inTrash = trashKept = false;
+			inTrash = trashKept = gone = false;
 			unsaved.landed();
 		}
 	});

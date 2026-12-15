@@ -1,5 +1,7 @@
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { advisoryLock } from '../../row-locks.ts';
+import { reviewMentionData } from '../../mention-entities.ts';
+import { liveSceneIds } from '../context/sources.ts';
 import type { Database } from '../../auth.ts';
 import {
 	characters,
@@ -792,6 +794,20 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 			: [];
 		if (!story) return NO_STORY;
 	}
+	// A review reply (storyOnly) lands where guests read it, so it reaches only
+	// the entries its quick cards show, and their links among them (#2564).
+	let inStory: Set<string> | null = null;
+	if (ctx.scope?.storyOnly) {
+		if (!ctx.storyId) return 'No entity with that id.';
+		const { entities } = await reviewMentionData(ctx.db, {
+			universeId: ctx.universeId,
+			storyId: ctx.storyId,
+			sceneIds: await liveSceneIds(ctx.db, ctx.storyId),
+			restrictToMentioned: true
+		});
+		inStory = new Set(entities.map((entity) => entity.id));
+		if (!inStory.has(entityId)) return 'No entity with that id.';
+	}
 	const card = await loadEntityCard(ctx, entityId);
 	if (!card) return 'No entity with that id.';
 	return JSON.stringify({
@@ -802,7 +818,9 @@ async function getEntity(ctx: ToolContext, entityId: string, storyId: string): P
 		description: card.bodyMd,
 		aliases: card.aliases,
 		details: card.details,
-		related: card.related.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
+		related: card.related
+			.filter((r) => !inStory || inStory.has(r.id))
+			.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
 		// The arc goes before the gallery: an outside app's result is cut at a
 		// length limit, and a long gallery must not push the arc past it.
 		...(card.kind === 'character'

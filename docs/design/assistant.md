@@ -2963,7 +2963,8 @@ calls the gateway, which proxies through the egress guard.
 - [built] The review-reply turn posts where guest reviewers can read it and
   carries their comments, so its reads are held to the thread's own story:
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
-  story only), `get_entity` for a whole entry beyond the quick card (#2564:
+  story only), `get_entity` for a whole entry beyond the quick card, held to
+  the entries those quick cards show and their links among them (#2564:
   guests may read what the reply quotes from it, as people the writer
   invited), and no `find_appearances` or `search_text`.
 - [built] Review-thread replies run as a background job (#2275): queue

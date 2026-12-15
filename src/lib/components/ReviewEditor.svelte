@@ -186,7 +186,7 @@
 				if (err instanceof SceneGoneError) gone = true;
 				throw err;
 			}
-			inTrash = false;
+			inTrash = gone = false;
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
