@@ -45,30 +45,59 @@
 	const STALE = 'stale';
 	const SERVICE_PREFIX = 'service:';
 
+	// The pick a page shows for what is saved.
+	function shown(from: typeof settings) {
+		const saved = from.saved;
+		const onService = saved?.kind === 'provider' && !from.savedStale;
+		return {
+			start: saved,
+			onService,
+			choice:
+				saved?.kind === 'device'
+					? DEVICE
+					: saved?.kind === 'provider'
+						? onService
+							? `${SERVICE_PREFIX}${saved.id}`
+							: STALE
+						: '',
+			deviceName: saved?.kind === 'device' ? (saved.name ?? '') : ''
+		};
+	}
+
 	// The form owns the pick once shown; the page reloads its data after a save.
 	// svelte-ignore state_referenced_locally
-	const start = settings.saved;
-	// svelte-ignore state_referenced_locally
-	const startsOnService = start?.kind === 'provider' && !settings.savedStale;
-	let choice = $state(
-		start?.kind === 'device'
-			? DEVICE
-			: startsOnService
-				? `${SERVICE_PREFIX}${start.id}`
-				: start?.kind === 'provider'
-					? STALE
-					: ''
-	);
-	let deviceName = $state(start?.kind === 'device' ? (start.name ?? '') : '');
+	const first = shown(settings);
+	let start = $state(first.start);
+	let startsOnService = $state(first.onService);
+	let choice = $state(first.choice);
+	let deviceName = $state(first.deviceName);
 	let typedId = $state('');
+	// The connection in use changed (a 409 reloads the data after a switch
+	// elsewhere): the pick shown is then the one saved for the new connection,
+	// so a voice of the old service is never saved under the new one.
+	// svelte-ignore state_referenced_locally
+	let shownProfile = settings.profileId;
+	$effect.pre(() => {
+		if (settings.profileId === shownProfile) return;
+		shownProfile = settings.profileId;
+		({ start, onService: startsOnService, choice, deviceName } = shown(settings));
+		typedId = '';
+	});
 
 	type Listed = { id: string; name: string; category: string };
 	let listed = $state<Listed[]>([]);
 	let listError = $state<string | null>(null);
-	let asked = false;
+	// Asked again for the voices of the connection in use after a switch.
+	let askedFor: string | null = null;
 	$effect(() => {
-		if (!active || asked || !settings.service?.connected) return;
-		asked = true;
+		const profileId = settings.profileId;
+		if (!active || askedFor === profileId) return;
+		if (askedFor !== null) {
+			listed = [];
+			listError = null;
+		}
+		if (!settings.service?.connected) return;
+		askedFor = profileId;
 		const controller = new AbortController();
 		fetch('/api/speech/voices', {
 			signal: controller.signal,
@@ -77,19 +106,24 @@
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { voices: Listed[]; message?: string };
+				// A late reply for the connection before.
+				if (askedFor !== profileId) return;
 				listed = body.voices;
 				listError = body.message ?? null;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) listError = 'The voice list could not be loaded.';
+				if (!controller.signal.aborted && askedFor === profileId) {
+					listError = 'The voice list could not be loaded.';
+				}
 			});
 	});
 
 	// The saved service voice stays listed before (or without) the list.
 	const voices = $derived.by(() => {
 		const all = [...listed];
-		if (startsOnService && start?.kind === 'provider' && !all.some((v) => v.id === start.id)) {
-			all.unshift({ id: start.id, name: start.name, category: '' });
+		const saved = start;
+		if (startsOnService && saved?.kind === 'provider' && !all.some((v) => v.id === saved.id)) {
+			all.unshift({ id: saved.id, name: saved.name, category: '' });
 		}
 		return all;
 	});
