@@ -19,8 +19,9 @@ import { textHash } from './text-hash';
 
 export type SceneConflict = { bodyMd: string; title: string | null };
 
-// The scene is in the trash (deleted or merged away in another window). The
-// server kept the text as a refused edit, shown in the scene's History.
+// The scene, its story or its universe is in the trash (or the scene was
+// merged away in another window). The server kept the text as a refused
+// edit, shown in the scene's History.
 export class SceneInTrashError extends UnretryableSaveError {}
 
 // The scene is gone for good (purged from the trash) or not this account's:
@@ -30,9 +31,10 @@ export class SceneGoneError extends UnretryableSaveError {}
 export const SCENE_GONE_NOTICE =
 	'This scene was deleted for good or can no longer be reached from this account, so what you type here is not saved anywhere. Copy your text out before you leave this page.';
 
-// What a scene editor shows once it learns its scene is in the trash.
+// What a scene editor shows once it learns its scene, story or universe is in
+// the trash (the save does not say which).
 export const SCENE_IN_TRASH_NOTICE =
-	'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
+	'This scene, its story or its universe was moved to the trash, or the scene was merged into another scene. What you type here is not saved to it but kept in its History: restore it from the trash to get it back.';
 
 export type SceneSaver = {
 	save: (opts: {

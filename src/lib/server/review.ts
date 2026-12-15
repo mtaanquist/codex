@@ -2209,22 +2209,18 @@ export async function decideSuggestion(
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
 			scene: { id: scenes.id, bodyMd: scenes.bodyMd, deletedAt: scenes.deletedAt },
-			ownerId: stories.ownerId
+			ownerId: stories.ownerId,
+			live: storyIsLive().mapWith(Boolean)
 		})
 		.from(reviewSuggestions)
 		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
 		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
 		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
-		.where(
-			and(
-				eq(reviewSuggestions.id, suggestionId),
-				eq(reviewSuggestions.storyId, storyId),
-				storyIsLive()
-			)
-		);
+		.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.storyId, storyId)));
 	if (!row || row.ownerId !== userId) {
 		return { ok: false, reason: 'That suggestion does not exist.' };
 	}
+	if (!row.live) return { ok: false, reason: STORY_IN_TRASH.reason };
 	if (row.scene.deletedAt) return { ok: false, reason: SCENE_IN_TRASH };
 	if (row.suggestion.status !== 'pending') {
 		return { ok: false, reason: 'That suggestion was already decided.' };
@@ -2424,21 +2420,17 @@ export async function reviseAcceptedSuggestion(
 		.select({
 			suggestion: reviewSuggestions,
 			baseBody: revisions.bodyMd,
-			ownerId: stories.ownerId
+			ownerId: stories.ownerId,
+			live: storyIsLive().mapWith(Boolean)
 		})
 		.from(reviewSuggestions)
 		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
 		.innerJoin(stories, eq(reviewSuggestions.storyId, stories.id))
-		.where(
-			and(
-				eq(reviewSuggestions.id, suggestionId),
-				eq(reviewSuggestions.storyId, storyId),
-				storyIsLive()
-			)
-		);
+		.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.storyId, storyId)));
 	if (!row || row.ownerId !== userId) {
 		return { ok: false, reason: 'That suggestion does not exist.' };
 	}
+	if (!row.live) return { ok: false, reason: STORY_IN_TRASH.reason };
 	if ('wording' in change) {
 		if (!row.suggestion.patternThreadId) {
 			return { ok: false, reason: 'Only the edits of a pattern note can be reworded here.' };
