@@ -9,6 +9,7 @@
 // checked like a create. Storage is the bytes of uploaded files
 // (users.storage_used_bytes, kept by assets.ts); text is not counted.
 import { sql, type SQL } from 'drizzle-orm';
+import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
 	NO_LIMITS,
@@ -94,7 +95,7 @@ export async function holdCountQuota(
 	const universeLimit = addUniverses > 0 ? limits.max_universes : null;
 	const storyLimit = addStories > 0 ? limits.max_stories : null;
 	if (universeLimit === null && storyLimit === null) return;
-	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`quota:${userId}`}))`);
+	await advisoryLock(tx, 'quota', userId);
 	const live = await countLive(tx, userId);
 	const pending = inserted ? 0 : 1;
 	if (universeLimit !== null && live.universes + pending * addUniverses > universeLimit) {

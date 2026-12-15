@@ -57,7 +57,7 @@ export type ModelMap = Partial<Record<AssistantRole, string>>;
 // Re-exported here so callers of the config keep one import.
 export { RESERVED_PARAM_KEYS, reservedParamKeys };
 
-function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
+export function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
 	const out: ExtraParams = {};
 	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -196,7 +196,7 @@ export type ModelContextMap = Record<string, number>;
 
 export type ModelVisionMap = Record<string, true>;
 
-function normaliseVision(raw: unknown): ModelVisionMap | undefined {
+export function normaliseVision(raw: unknown): ModelVisionMap | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
 	const out: ModelVisionMap = {};
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -215,13 +215,13 @@ export type ModelPricing = Record<string, TokenPrice>;
 export const CACHE_TTLS = ['5m', '1h'] as const;
 export type CacheTtl = (typeof CACHE_TTLS)[number];
 
-function normaliseCacheTtl(raw: unknown): CacheTtl {
+export function normaliseCacheTtl(raw: unknown): CacheTtl {
 	return raw === '1h' ? '1h' : '5m';
 }
 
 // A price is kept only when both halves are real, non-negative numbers: a
 // negative or half-entered price would make a run look cheaper than it is.
-function normalisePricing(raw: unknown): ModelPricing | undefined {
+export function normalisePricing(raw: unknown): ModelPricing | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
 	const out: ModelPricing = {};
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -261,23 +261,7 @@ export function effectivePricing(config: {
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-// Test-only: seeds the discovered price snapshot directly, without the row
-// lock or the provider check. The app stores snapshots with
-// saveDiscoverySnapshots.
-export async function saveModelPricing(
-	db: Database,
-	userId: string,
-	pricing: ModelPricing
-): Promise<void> {
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelPricing: pricing })}::jsonb`
-		})
-		.where(eq(users.id, userId));
-}
-
-function normaliseContext(raw: unknown): ModelContextMap | undefined {
+export function normaliseContext(raw: unknown): ModelContextMap | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
 	const out: ModelContextMap = {};
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -285,21 +269,6 @@ function normaliseContext(raw: unknown): ModelContextMap | undefined {
 		if (Number.isFinite(tokens) && tokens > 0) out[model] = Math.floor(tokens);
 	}
 	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-// Test-only, like saveModelPricing: seeds the discovered context windows.
-// The writer's own entries live in a separate map and are not touched.
-export async function saveModelContext(
-	db: Database,
-	userId: string,
-	context: ModelContextMap
-): Promise<void> {
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelContext: context })}::jsonb`
-		})
-		.where(eq(users.id, userId));
 }
 
 // Store both snapshots of a model discovery, only if the provider and the
@@ -368,7 +337,7 @@ export function normaliseReviewAreaBudget(raw: unknown): number {
 	return Math.max(MIN_REVIEW_AREA_BUDGET, Math.min(Math.floor(raw), MAX_REVIEW_AREA_BUDGET));
 }
 
-function normaliseCapability(raw: unknown): boolean | undefined {
+export function normaliseCapability(raw: unknown): boolean | undefined {
 	return raw === true ? true : raw === false ? false : undefined;
 }
 

@@ -22,7 +22,7 @@ import {
 } from './db/schema.ts';
 import type { ActionFailure } from './action-result.ts';
 import { recordRevision } from './revisions.ts';
-import { lockStoryScenes } from './row-locks.ts';
+import { advisoryLock, lockStoryScenes } from './row-locks.ts';
 import { remapMarkerAnchors } from './markers.ts';
 import { uniqueSlug } from './slugs.ts';
 import { isSerializationFailure, isUniqueViolation } from './db-errors.ts';
@@ -527,9 +527,7 @@ export async function restoreDraftScene(
 		// copy is found the same way the draft page pairs scenes, so restoring
 		// lands on the scene the page showed as changed. The lock keeps a double
 		// submit from making two copies.
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtext(${`draft-restore:${storyId}:${sceneId}`}))`
-		);
+		await advisoryLock(tx, 'draft-restore', storyId, sceneId);
 		const { scenes: liveScenes } = await workingOutline(tx, storyId);
 		const pairs = matchScenes(draft.content.scenes, liveScenes);
 		const pairedId = liveScenes.find((scene) => pairs.get(scene.id) === sceneId)?.id;

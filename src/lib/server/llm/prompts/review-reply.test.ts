@@ -269,12 +269,14 @@ describe('staging new edits from a thread reply (#2402)', () => {
 		expect(reviewReplyToolNames(false, true)).toEqual([
 			'list_scenes',
 			'get_scene',
+			'get_entity',
 			'reply_in_thread',
 			'suggest_edit'
 		]);
 		expect(reviewReplyToolNames(true, true)).toEqual([
 			'list_scenes',
 			'get_scene',
+			'get_entity',
 			'reply_in_thread',
 			'update_suggestion',
 			'suggest_edit'

@@ -79,14 +79,14 @@
 	>
 		<Icon name="bell" size={16} />
 		{#if unread > 0}
-			<span class="bell-badge">{unread > 9 ? '9+' : unread}</span>
+			<span class="topbar-pop-count">{unread > 9 ? '9+' : unread}</span>
 		{/if}
 	</button>
 
 	{#if open}
-		<div class="bell-menu">
-			<div class="bell-head">
-				<span class="bell-title">Notifications</span>
+		<div class="topbar-pop bell-menu">
+			<div class="topbar-pop-head bell-head">
+				<span class="topbar-pop-title">Notifications</span>
 				{#if unread > 0}
 					<button class="bell-mark-all" type="button" onclick={markAll}>Mark all read</button>
 				{/if}
@@ -96,7 +96,7 @@
 					<p class="empty-state-text">{loaded ? 'Nothing yet.' : 'Loading...'}</p>
 				</div>
 			{:else}
-				<ul class="bell-list">
+				<ul class="topbar-pop-list">
 					{#each items as item (item.id)}
 						<li>
 							<button class="bell-item" class:unread={!item.read} onclick={() => openItem(item)}>
@@ -126,47 +126,10 @@
 	.bell-btn {
 		position: relative;
 	}
-	.bell-badge {
-		position: absolute;
-		top: -4px;
-		right: -4px;
-		min-width: 15px;
-		height: 15px;
-		padding: 0 3px;
-		border-radius: 8px;
-		background: var(--accent-fill);
-		color: var(--accent-contrast);
-		font-size: 10px;
-		font-weight: 700;
-		line-height: 15px;
-		text-align: center;
-	}
-	.bell-menu {
-		position: absolute;
-		top: calc(100% + 8px);
-		right: 0;
-		width: 320px;
-		max-height: 420px;
-		overflow-y: auto;
-		background: var(--bg-elevated);
-		border: 1px solid var(--border-strong);
-		border-radius: var(--radius-lg);
-		box-shadow: var(--shadow);
-		z-index: 60;
-	}
 	.bell-head {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 10px 12px;
-		border-bottom: 1px solid var(--border);
-	}
-	.bell-title {
-		font-size: 12px;
-		font-weight: 650;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--text-muted);
 	}
 	.bell-mark-all {
 		border: 0;
@@ -175,13 +138,6 @@
 		font-size: 12px;
 		cursor: pointer;
 		padding: 0;
-	}
-	.bell-list {
-		list-style: none;
-		margin: 0;
-		padding: 4px;
-		display: grid;
-		gap: 2px;
 	}
 	.bell-item {
 		display: flex;

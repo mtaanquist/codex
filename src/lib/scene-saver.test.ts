@@ -5,6 +5,7 @@ import {
 	MAX_BASE_HASHES,
 	SAVE_TIMEOUT_MS,
 	saveTimeoutMs,
+	SceneGoneError,
 	SceneInTrashError,
 	watchStoredScene
 } from './scene-saver';
@@ -267,6 +268,12 @@ describe('createSceneSaver', () => {
 		mockFetch([() => new Response('{}', { status: 410 })]);
 		const saver = createSceneSaver('s', 'a', () => {});
 		await expect(saver.save(save('b'))).rejects.toBeInstanceOf(SceneInTrashError);
+	});
+
+	it('tells a scene gone for good apart, and does not retry it', async () => {
+		mockFetch([() => new Response('{}', { status: 404 })]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('b'))).rejects.toBeInstanceOf(SceneGoneError);
 	});
 
 	it('reports a conflict, and keepMine overwrites once', async () => {
