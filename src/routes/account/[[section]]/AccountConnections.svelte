@@ -205,13 +205,15 @@
 	});
 
 	// Deleting the one in use switches the use, so it waits as a pick does.
-	let deleteAsked = $state<string>();
+	let deleteAsked = $state<{ id: string; toNone: boolean }>();
 	const deleteHeld = $derived(
-		selected?.inUse && deleteAsked === selected.id ? connectionHeld(selected.type) : null
+		selected?.inUse && deleteAsked?.id === selected.id
+			? connectionHeld(selected.type, deleteAsked.toNone)
+			: null
 	);
 	const confirmDelete = press('delete', {
-		ask: async () => {
-			deleteAsked = selected!.id;
+		ask: async (posted) => {
+			deleteAsked = { id: selected!.id, toNone: posted.get('replacement') === 'none' };
 			if (deleteHeld) return false;
 			return askConfirm({
 				title: `Delete ${selected!.name}?`,

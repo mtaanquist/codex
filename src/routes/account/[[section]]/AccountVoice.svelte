@@ -56,8 +56,15 @@
 	);
 
 	// Only while the form is shown: on the device voice there is nothing to
-	// save or discard (see holdsConnection).
-	const voiceWaits = holdsConnection('narration', 'Voice', voiceSave, () => !!data.voice.profileId);
+	// save or discard. A pick of the device voice takes the whole form, cap
+	// included (see holdsConnection).
+	const voiceWaits = holdsConnection(
+		'narration',
+		'Voice',
+		voiceSave,
+		() => !!data.voice.profileId,
+		true
+	);
 	onConnectionChange(
 		() => `${data.voice.profileId ?? ''}|${data.voice.endpoint}`,
 		() => {

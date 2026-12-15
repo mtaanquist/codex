@@ -52,12 +52,12 @@
 	let adding = $state(false);
 	// Why a change of connection waits: a form on the page holds edits it
 	// would drop, or is saving (see holdsConnection).
-	let asked = $state(false);
+	let asked = $state<{ toNone: boolean } | null>(null);
 	// Goes once the form is saved or discarded.
-	const held = $derived(asked ? connectionHeld(type) : null);
-	function holds(): boolean {
-		asked = connectionHeld(type) !== null;
-		return asked;
+	const held = $derived(asked ? connectionHeld(type, asked.toNone) : null);
+	function holds(toNone = false): boolean {
+		asked = connectionHeld(type, toNone) !== null ? { toNone } : null;
+		return asked !== null;
 	}
 	// The forms that use this connection wait until the pick has landed.
 	const submitPick: SubmitFunction = async (input) => {
@@ -77,7 +77,7 @@
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
 		const select = event.target as HTMLSelectElement;
-		if (holds()) {
+		if (holds(select.value === '')) {
 			select.value = current;
 			return;
 		}

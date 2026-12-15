@@ -94,6 +94,18 @@ test('account voice: pick a connection, save its voice, and switch back to find 
 	await connection.selectOption({ label: 'E2E speech server' });
 	await expect(voiceBox).toHaveValue('my_clone');
 
+	// An unsaved cap does not hold a pick of another connection, where it
+	// stays, but holds the device voice, which takes the whole form.
+	const cap = voice.getByLabel('Monthly spend cap (USD)');
+	await cap.fill('4');
+	await connection.selectOption({ label: 'E2E ElevenLabs' });
+	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
+	await connection.selectOption({ label: 'The device voice' });
+	await expect(page.getByText('Save or discard your changes under Voice first')).toBeVisible();
+	await expect(connection.locator('option:checked')).toHaveText('E2E ElevenLabs');
+	await expect(cap).toHaveValue('4');
+	await voice.getByRole('button', { name: 'Discard changes' }).click();
+
 	// The device voice needs no connection.
 	await connection.selectOption({ label: 'The device voice' });
 	await expect(voice.getByLabel('Default voice')).toHaveCount(0);

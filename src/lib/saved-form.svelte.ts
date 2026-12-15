@@ -284,23 +284,37 @@ export function statusOf(saved: SavedForm, error: Said, success: Said, answer: S
 // The forms on the page whose unsaved edits a change of each use's
 // connection would drop, so a pick on any picker of the page (the hidden
 // sections stay mounted) waits for them, as main's heldBy did (#2607).
-type Holder = { type: string; title: string; holds: () => 'saving' | 'unsaved' | null };
+type Holder = {
+	type: string;
+	title: string;
+	holds: (toNone: boolean) => 'saving' | 'unsaved' | null;
+};
 let holders: Holder[] = [];
 
 // Registers, for the component's life, a form a change of `type`'s connection
 // would take edits from, while `shown` (a form that goes away with the
-// connection is not there to save or discard). Returns whether the form
-// waits: its own save, or a pick of another connection on its way.
+// connection is not there to save or discard). `anyForNone`: a pick of no
+// connection takes the whole form, so any unsaved edit holds it. Returns
+// whether the form waits: its own save, or a pick of another connection on
+// its way.
 export function holdsConnection(
 	type: string,
 	title: string,
 	saved: SavedForm,
-	shown: () => boolean = () => true
+	shown: () => boolean = () => true,
+	anyForNone = false
 ): () => boolean {
 	const holder: Holder = {
 		type,
 		title,
-		holds: () => (!shown() ? null : saved.saving ? 'saving' : saved.boundDirty ? 'unsaved' : null)
+		holds: (toNone) =>
+			!shown()
+				? null
+				: saved.saving
+					? 'saving'
+					: saved.boundDirty || (toNone && anyForNone && saved.dirty)
+						? 'unsaved'
+						: null
 	};
 	holders.push(holder);
 	onDestroy(() => (holders = holders.filter((h) => h !== holder)));
@@ -314,10 +328,10 @@ export function markSwitching(type: string, on: boolean) {
 	else switching.delete(type);
 }
 
-// Why a pick of another connection for `type` waits, or null.
-export function connectionHeld(type: string): string | null {
+// Why a pick of another connection for `type` (toNone: of none) waits, or null.
+export function connectionHeld(type: string, toNone = false): string | null {
 	for (const holder of holders.filter((h) => h.type === type)) {
-		const holds = holder.holds();
+		const holds = holder.holds(toNone);
 		if (holds === 'saving')
 			return `Wait for the save under ${holder.title} to finish, then pick again.`;
 		if (holds === 'unsaved') {
