@@ -326,17 +326,20 @@
 		working = true;
 		error = '';
 		estimate = null;
-		const counting = JSON.stringify(formBody());
-		const counted = await cost.count(
-			formBody(),
-			() => view === 'form' && JSON.stringify(formBody()) === counting
-		);
-		if (counted.error) error = counted.error;
-		if (counted.estimate) {
-			estimate = counted.estimate;
-			guard.shown();
+		try {
+			const counting = JSON.stringify(formBody());
+			const counted = await cost.count(
+				formBody(),
+				() => view === 'form' && JSON.stringify(formBody()) === counting
+			);
+			if (counted.error) error = counted.error;
+			if (counted.estimate) {
+				estimate = counted.estimate;
+				guard.shown();
+			}
+		} finally {
+			working = false;
 		}
-		working = false;
 	}
 
 	async function start() {
