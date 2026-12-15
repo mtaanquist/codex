@@ -606,8 +606,59 @@ test('a catch-up keeps the model picked for a new chat', async ({ page }) => {
 	await expect(panel.locator('.chat-scroll')).toContainText('So far...');
 	await expect.poll(() => patched.length).toBe(1);
 	expect(patched[0].url).toContain(recapId);
-	expect(patched[0].body).toEqual({ settings: { model: 'small-model' } });
+	expect(patched[0].body).toEqual({
+		settings: { model: 'small-model' },
+		profileId: expect.any(String)
+	});
 	await expect(chip).toContainText('small-model');
+});
+
+// A pick refused because the Assistant profile changed in another tab (#2583):
+// the chip takes the profile's usual model and says why.
+test('a model pick refused for a changed profile resets the chip', async ({ page }) => {
+	const { panel } = await freshStoryPanel(page, 'Profile switch');
+	await page.route('**/api/assistant/models*', (route) =>
+		route.fulfill({ json: { models: ['big-model', 'small-model'], complete: true } })
+	);
+	await page.route('**/api/assistant/recap', (route) =>
+		route.fulfill({
+			status: 200,
+			headers: {
+				'content-type': 'text/event-stream',
+				'x-chat-id': '00000000-0000-4000-8000-000000000003',
+				'x-chat-created': '1',
+				'x-chat-title': 'Catch%20me%20up'
+			},
+			body:
+				`data: ${JSON.stringify({ type: 'token', text: 'So far...' })}\n\n` +
+				`data: ${JSON.stringify({ type: 'done' })}\n\n`
+		})
+	);
+	const message = 'The Assistant profile was changed in another window.';
+	await page.route('**/api/assistant/chats/*', (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({
+					status: 409,
+					json: {
+						message,
+						profileId: null,
+						model: { model: 'other-default', effort: null, claude: false }
+					}
+				})
+			: route.continue()
+	);
+
+	const chip = panel.getByRole('button', { name: /Model for this chat/ });
+	await chip.click();
+	await page
+		.getByRole('menu', { name: 'Model for this chat' })
+		.getByRole('menuitemradio', { name: 'small-model' })
+		.click();
+	await panel.getByRole('button', { name: 'Chat commands' }).click();
+	await panel.getByRole('option', { name: /Catch me up/ }).click();
+	await expect(panel.locator('.chat-scroll')).toContainText('So far...');
+	await expect(chip).toContainText('other-default');
+	await expect(page.getByText(message)).toBeVisible();
 });
 
 // A reply the server did not store stays on screen, with a note when some of
