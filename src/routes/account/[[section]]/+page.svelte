@@ -509,7 +509,8 @@
 
 	<!-- ========== CONNECTIONS ========== -->
 	<section class="admin-section" class:active={active === 'connections'}>
-		<AccountConnections {data} {form} />
+		<!-- Only while open: its forms would otherwise sit, hidden, under the other sections' labels. -->
+		{#if active === 'connections'}<AccountConnections {data} {form} />{/if}
 	</section>
 
 	<!-- ========== VOICE ========== -->

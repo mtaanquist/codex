@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import pg from 'pg';
+import { e2eDatabaseUrl } from './database';
 import { gotoReady } from './navigate';
 import { confirmPrompt } from './confirm';
 
@@ -8,8 +10,19 @@ test.use({ storageState: 'e2e/.auth/connections.json' });
 test('connections: add, test, rename, duplicate, and delete only with a replacement', async ({
 	page
 }) => {
+	// From none, also on a retry.
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	try {
+		await pool.query(
+			`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+			['connections-e2e@example.com']
+		);
+	} finally {
+		await pool.end();
+	}
 	await gotoReady(page, '/account/connections');
 	const assistant = page.locator('#connections-assistant');
+	const detail = page.locator('#connection-detail');
 
 	// With none yet, the add form is there at once.
 	await assistant.getByLabel('Provider').selectOption('custom');
@@ -27,34 +40,34 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await expect(assistant.getByLabel('Connection the Assistant uses')).toHaveValue(/.+/);
 
 	await row.getByRole('link', { name: 'Manage' }).click();
-	await expect(page.getByRole('heading', { name: 'Local server' })).toBeVisible();
-	await page.getByRole('button', { name: 'Test connection' }).click();
-	await expect(page.getByText('Configure an endpoint first.')).toBeVisible();
+	await expect(detail.getByRole('heading', { name: 'Local server' })).toBeVisible();
+	await detail.getByRole('button', { name: 'Test connection' }).click();
+	await expect(detail.getByText('Configure an endpoint first.')).toBeVisible();
 
-	await page.getByLabel('Name', { exact: true }).fill('Home server');
-	await page.getByRole('button', { name: 'Rename' }).click();
-	await expect(page.getByRole('heading', { name: 'Home server' })).toBeVisible();
+	await detail.getByLabel('Name', { exact: true }).fill('Home server');
+	await detail.getByRole('button', { name: 'Rename' }).click();
+	await expect(detail.getByRole('heading', { name: 'Home server' })).toBeVisible();
 
-	await page.getByLabel('Name of the copy').fill('Home server copy');
-	await page.getByRole('button', { name: 'Duplicate' }).click();
-	await expect(page.getByRole('heading', { name: 'Home server copy' })).toBeVisible();
+	await detail.getByLabel('Name of the copy').fill('Home server copy');
+	await detail.getByRole('button', { name: 'Duplicate' }).click();
+	await expect(detail.getByRole('heading', { name: 'Home server copy' })).toBeVisible();
 	await expect(page).toHaveURL(/connection=/);
 
-	await page.getByRole('link', { name: 'All connections' }).click();
+	await detail.getByRole('link', { name: 'All connections' }).click();
 	await assistant
 		.locator('.list-row', { hasText: /Home server\s*In use/ })
 		.getByRole('link', { name: 'Manage' })
 		.click();
-	await expect(page.getByRole('heading', { name: 'Home server' })).toBeVisible();
+	await expect(detail.getByRole('heading', { name: 'Home server' })).toBeVisible();
 
 	// In use: the delete waits until the writer picks what is used instead.
-	const replacement = page.getByLabel('Use instead');
-	await page.getByRole('button', { name: 'Delete connection' }).click();
+	const replacement = detail.getByLabel('Use instead');
+	await detail.getByRole('button', { name: 'Delete connection' }).click();
 	expect(await replacement.evaluate((el: HTMLSelectElement) => el.validity.valid)).toBe(false);
-	await expect(page.getByRole('heading', { name: 'Home server' })).toBeVisible();
+	await expect(detail.getByRole('heading', { name: 'Home server' })).toBeVisible();
 
 	await replacement.selectOption({ label: 'Home server copy' });
-	await page.getByRole('button', { name: 'Delete connection' }).click();
+	await detail.getByRole('button', { name: 'Delete connection' }).click();
 	await confirmPrompt(page, 'Delete connection');
 	await expect(page).not.toHaveURL(/connection=/);
 	await expect(assistant.locator('.list-row')).toHaveCount(1);

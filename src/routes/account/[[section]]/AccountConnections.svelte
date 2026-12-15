@@ -225,338 +225,342 @@
 	{@const connection = selected}
 	{@const provider = providerOf(connection.type, connection.provider)}
 	{#key connection.id}
-		<div class="admin-block">
-			<p><a href={listHref}>All connections</a></p>
-			<div class="admin-block-head">
-				<h2 class="admin-block-title">
-					{connection.name}
-					{#if connection.inUse}<span class="pill pill-accent">In use</span>{/if}
-				</h2>
-				<p class="admin-block-sub">
-					{typeInfo(connection.type).title} connection · {provider?.label ?? connection.provider}
-					· {serverOf(connection.endpoint)} · {connection.hasKey ? 'Key saved' : 'No key'}
-				</p>
-			</div>
+		<div id="connection-detail">
+			<div class="admin-block">
+				<p><a href={listHref}>All connections</a></p>
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">
+						{connection.name}
+						{#if connection.inUse}<span class="pill pill-accent">In use</span>{/if}
+					</h2>
+					<p class="admin-block-sub">
+						{typeInfo(connection.type).title} connection · {provider?.label ?? connection.provider}
+						· {serverOf(connection.endpoint)} · {connection.hasKey ? 'Key saved' : 'No key'}
+					</p>
+				</div>
 
-			<form method="POST" action="?/renameConnection" use:enhance>
-				<input type="hidden" name="id" value={connection.id} />
-				<div class="field">
-					<label for="connection-name">Name</label>
-					<input
-						id="connection-name"
-						name="name"
-						class="input"
-						required
-						maxlength="200"
-						value={connection.name}
-					/>
-				</div>
-				<div class="settings-actions">
-					<FormStatus
-						error={message('connection-name')}
-						success={saved('connection-name') ? 'Saved.' : null}
-					/>
-					<button type="submit" class="btn btn-primary">Rename</button>
-				</div>
-			</form>
-
-			<form method="POST" action="?/connectionKey" autocomplete="off" use:enhance>
-				<input type="hidden" name="id" value={connection.id} />
-				<div class="field">
-					<label for="connection-key">API key</label>
-					<input
-						id="connection-key"
-						name="apiKey"
-						class="input"
-						type="password"
-						disabled={!data.secretsAvailable}
-						placeholder={connection.hasKey
-							? 'Saved. Type a new one to replace it.'
-							: (provider?.keyHint ?? '')}
-					/>
-				</div>
-				<div class="settings-actions">
-					<FormStatus
-						error={message('connection-key')}
-						success={saved('connection-key') ? 'Saved.' : null}
-					/>
-					<button type="submit" class="btn btn-primary">Save key</button>
-				</div>
-			</form>
-
-			{#if provider && !provider.baseUrl}
-				<form method="POST" action="?/moveConnection" use:enhance={confirmMove}>
+				<form method="POST" action="?/renameConnection" use:enhance>
 					<input type="hidden" name="id" value={connection.id} />
 					<div class="field">
-						<label for="connection-url">Base URL</label>
-						<div>
-							<input
-								id="connection-url"
-								name="endpoint"
-								class="input"
-								type="url"
-								value={connection.endpoint}
-								placeholder="http://localhost:11434/v1"
-							/>
-							<p class="field-hint">
-								A key is only ever sent to the server it was saved for, so moving to another server
-								clears it.
-							</p>
-						</div>
+						<label for="connection-name">Name</label>
+						<input
+							id="connection-name"
+							name="name"
+							class="input"
+							required
+							maxlength="200"
+							value={connection.name}
+						/>
 					</div>
 					<div class="settings-actions">
 						<FormStatus
-							error={saved('connection-url') ? null : message('connection-url')}
-							success={saved('connection-url') ? (message('connection-url') ?? 'Saved.') : null}
+							error={message('connection-name')}
+							success={saved('connection-name') ? 'Saved.' : null}
 						/>
-						<button type="submit" class="btn btn-primary">Change base URL</button>
+						<button type="submit" class="btn btn-primary">Rename</button>
 					</div>
 				</form>
-			{/if}
-		</div>
 
-		<div class="admin-block">
-			<div class="admin-block-head">
-				<h2 class="admin-block-title">Test connection</h2>
-				<p class="admin-block-sub">
-					{connection.type === 'narration'
-						? 'Asks the service for its voices. No sample is read, so it costs nothing.'
-						: 'Sends one short request to the model, which your provider may charge for.'}
-				</p>
-			</div>
-			<form method="POST" action="?/testConnection" use:enhance>
-				<input type="hidden" name="id" value={connection.id} />
-				{#if connection.type !== 'narration'}
+				<form method="POST" action="?/connectionKey" autocomplete="off" use:enhance>
+					<input type="hidden" name="id" value={connection.id} />
 					<div class="field">
-						<label for="connection-test-model">Model</label>
+						<label for="connection-key">API key</label>
 						<input
-							id="connection-test-model"
-							name="model"
+							id="connection-key"
+							name="apiKey"
 							class="input"
-							list="connection-models"
-							required={connection.type === 'embeddings'}
-							placeholder={connection.type === 'assistant'
-								? 'Leave empty for the suggested chat model'
-								: 'text-embedding-3-small'}
+							type="password"
+							disabled={!data.secretsAvailable}
+							placeholder={connection.hasKey
+								? 'Saved. Type a new one to replace it.'
+								: (provider?.keyHint ?? '')}
 						/>
 					</div>
-				{/if}
-				<div class="settings-actions">
-					<FormStatus
-						live
-						error={form?.scope === 'connection-test' && 'message' in form && form.message
-							? String(form.message)
-							: null}
-						success={form?.scope === 'connection-test' && 'reply' in form && form.reply
-							? String(form.reply)
-							: null}
-					/>
-					<button type="submit" class="btn btn-secondary">Test connection</button>
-				</div>
-			</form>
-		</div>
-
-		<div class="admin-block">
-			<div class="admin-block-head">
-				<h2 class="admin-block-title">Models</h2>
-				<p class="admin-block-sub">
-					{#if connection.type === 'assistant'}
-						Prices are in dollars per million tokens, sent (in) and received (out); cost estimates
-						and the spend cap need them. The context window is how much a model takes in one
-						request, in tokens. Tick Can read images for a model that accepts pictures. Empty boxes
-						use what the server reports.
-					{:else if connection.type === 'embeddings'}
-						The price is in dollars per million tokens sent; enter 0 for a free model on your own
-						machine. Test connection finds the vector size.
-					{:else}
-						The price is in dollars per 1,000 characters read; enter 0 for a free server.
-					{/if}
-				</p>
-			</div>
-			<datalist id="connection-models">
-				{#each suggestions as id (id)}<option value={id}></option>{/each}
-			</datalist>
-			{#if connection.type === 'assistant'}
-				<form method="POST" action="?/discoverConnectionModels" use:enhance={afterDiscover}>
-					<input type="hidden" name="id" value={connection.id} />
-					<div class="settings-actions start">
-						<button type="submit" class="btn btn-secondary btn-sm">Discover models</button>
+					<div class="settings-actions">
 						<FormStatus
-							error={message('connection-discover')}
-							success={listed.length > 0
-								? `Found ${listed.length} ${listed.length === 1 ? 'model' : 'models'}.`
+							error={message('connection-key')}
+							success={saved('connection-key') ? 'Saved.' : null}
+						/>
+						<button type="submit" class="btn btn-primary">Save key</button>
+					</div>
+				</form>
+
+				{#if provider && !provider.baseUrl}
+					<form method="POST" action="?/moveConnection" use:enhance={confirmMove}>
+						<input type="hidden" name="id" value={connection.id} />
+						<div class="field">
+							<label for="connection-url">Base URL</label>
+							<div>
+								<input
+									id="connection-url"
+									name="endpoint"
+									class="input"
+									type="url"
+									value={connection.endpoint}
+									placeholder="http://localhost:11434/v1"
+								/>
+								<p class="field-hint">
+									A key is only ever sent to the server it was saved for, so moving to another
+									server clears it.
+								</p>
+							</div>
+						</div>
+						<div class="settings-actions">
+							<FormStatus
+								error={saved('connection-url') ? null : message('connection-url')}
+								success={saved('connection-url') ? (message('connection-url') ?? 'Saved.') : null}
+							/>
+							<button type="submit" class="btn btn-primary">Change base URL</button>
+						</div>
+					</form>
+				{/if}
+			</div>
+
+			<div class="admin-block">
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">Test connection</h2>
+					<p class="admin-block-sub">
+						{connection.type === 'narration'
+							? 'Asks the service for its voices. No sample is read, so it costs nothing.'
+							: 'Sends one short request to the model, which your provider may charge for.'}
+					</p>
+				</div>
+				<form method="POST" action="?/testConnection" use:enhance>
+					<input type="hidden" name="id" value={connection.id} />
+					{#if connection.type !== 'narration'}
+						<div class="field">
+							<label for="connection-test-model">Model</label>
+							<input
+								id="connection-test-model"
+								name="model"
+								class="input"
+								list="connection-models"
+								required={connection.type === 'embeddings'}
+								placeholder={connection.type === 'assistant'
+									? 'Leave empty for the suggested chat model'
+									: 'text-embedding-3-small'}
+							/>
+						</div>
+					{/if}
+					<div class="settings-actions">
+						<FormStatus
+							live
+							error={form?.scope === 'connection-test' && 'message' in form && form.message
+								? String(form.message)
+								: null}
+							success={form?.scope === 'connection-test' && 'reply' in form && form.reply
+								? String(form.reply)
 								: null}
 						/>
+						<button type="submit" class="btn btn-secondary">Test connection</button>
 					</div>
 				</form>
-			{/if}
-			<form method="POST" action="?/saveConnectionModels" use:enhance={afterModels}>
-				<input type="hidden" name="id" value={connection.id} />
-				<input type="hidden" name="type" value={connection.type} />
-				{#if rows.length > 0}
-					<div class="role-table">
-						{#each rows as model (model)}
-							{@const entry = connection.models[model] ?? {}}
-							<input type="hidden" name="model" value={model} />
-							<div class="role-row">
-								<div class="role-row-label">
-									<div class="role-row-name">{model}</div>
-									<div class="role-row-hint">
+			</div>
+
+			<div class="admin-block">
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">Models</h2>
+					<p class="admin-block-sub">
+						{#if connection.type === 'assistant'}
+							Prices are in dollars per million tokens, sent (in) and received (out); cost estimates
+							and the spend cap need them. The context window is how much a model takes in one
+							request, in tokens. Tick Can read images for a model that accepts pictures. Empty
+							boxes use what the server reports.
+						{:else if connection.type === 'embeddings'}
+							The price is in dollars per million tokens sent; enter 0 for a free model on your own
+							machine. Test connection finds the vector size.
+						{:else}
+							The price is in dollars per 1,000 characters read; enter 0 for a free server.
+						{/if}
+					</p>
+				</div>
+				<datalist id="connection-models">
+					{#each suggestions as id (id)}<option value={id}></option>{/each}
+				</datalist>
+				{#if connection.type === 'assistant'}
+					<form method="POST" action="?/discoverConnectionModels" use:enhance={afterDiscover}>
+						<input type="hidden" name="id" value={connection.id} />
+						<div class="settings-actions start">
+							<button type="submit" class="btn btn-secondary btn-sm">Discover models</button>
+							<FormStatus
+								error={message('connection-discover')}
+								success={listed.length > 0
+									? `Found ${listed.length} ${listed.length === 1 ? 'model' : 'models'}.`
+									: null}
+							/>
+						</div>
+					</form>
+				{/if}
+				<form method="POST" action="?/saveConnectionModels" use:enhance={afterModels}>
+					<input type="hidden" name="id" value={connection.id} />
+					<input type="hidden" name="type" value={connection.type} />
+					{#if rows.length > 0}
+						<div class="role-table">
+							{#each rows as model (model)}
+								{@const entry = connection.models[model] ?? {}}
+								<input type="hidden" name="model" value={model} />
+								<div class="role-row">
+									<div class="role-row-label">
+										<div class="role-row-name">{model}</div>
+										<div class="role-row-hint">
+											{#if connection.type === 'assistant'}
+												{entry.context
+													? `The server reports ${entry.context} tokens.`
+													: 'The server reports no context window.'}
+											{:else if connection.type === 'embeddings' && entry.dimensions}
+												Vectors of {entry.dimensions} numbers.
+											{/if}
+										</div>
+									</div>
+									<div class="role-row-controls">
 										{#if connection.type === 'assistant'}
-											{entry.context
-												? `The server reports ${entry.context} tokens.`
-												: 'The server reports no context window.'}
-										{:else if connection.type === 'embeddings' && entry.dimensions}
-											Vectors of {entry.dimensions} numbers.
+											<input
+												class="input"
+												type="number"
+												min="1"
+												step="1"
+												name="context-{model}"
+												aria-label="{model} context window in tokens"
+												value={entry.contextManual ?? ''}
+												placeholder={entry.context ? String(entry.context) : 'Context window'}
+											/>
+											<div class="price-pair">
+												<input
+													class="input"
+													type="number"
+													min="0"
+													step="any"
+													name="price-in-{model}"
+													aria-label="{model} price per million tokens sent, in dollars"
+													value={perMillion(entry.priceManual?.prompt)}
+													placeholder={entry.price ? perMillion(entry.price.prompt) : 'Price in'}
+												/>
+												<input
+													class="input"
+													type="number"
+													min="0"
+													step="any"
+													name="price-out-{model}"
+													aria-label="{model} price per million tokens received, in dollars"
+													value={perMillion(entry.priceManual?.completion)}
+													placeholder={entry.price
+														? perMillion(entry.price.completion)
+														: 'Price out'}
+												/>
+											</div>
+											<label class="check-row">
+												<input
+													type="checkbox"
+													name="vision-{model}"
+													aria-label="{model} can read images"
+													checked={entry.vision === true}
+												/>
+												Can read images
+											</label>
+										{:else}
+											<input
+												class="input"
+												type="number"
+												min="0"
+												step="any"
+												name="price-{model}"
+												aria-label={connection.type === 'embeddings'
+													? `${model} price per million tokens, in dollars`
+													: `${model} price per 1,000 characters, in dollars`}
+												value={connection.type === 'embeddings'
+													? perMillion(entry.pricePerToken)
+													: (entry.pricePer1kCharsUsd ?? '')}
+											/>
 										{/if}
 									</div>
 								</div>
-								<div class="role-row-controls">
-									{#if connection.type === 'assistant'}
-										<input
-											class="input"
-											type="number"
-											min="1"
-											step="1"
-											name="context-{model}"
-											aria-label="{model} context window in tokens"
-											value={entry.contextManual ?? ''}
-											placeholder={entry.context ? String(entry.context) : 'Context window'}
-										/>
-										<div class="price-pair">
-											<input
-												class="input"
-												type="number"
-												min="0"
-												step="any"
-												name="price-in-{model}"
-												aria-label="{model} price per million tokens sent, in dollars"
-												value={perMillion(entry.priceManual?.prompt)}
-												placeholder={entry.price ? perMillion(entry.price.prompt) : 'Price in'}
-											/>
-											<input
-												class="input"
-												type="number"
-												min="0"
-												step="any"
-												name="price-out-{model}"
-												aria-label="{model} price per million tokens received, in dollars"
-												value={perMillion(entry.priceManual?.completion)}
-												placeholder={entry.price ? perMillion(entry.price.completion) : 'Price out'}
-											/>
-										</div>
-										<label class="check-row">
-											<input
-												type="checkbox"
-												name="vision-{model}"
-												aria-label="{model} can read images"
-												checked={entry.vision === true}
-											/>
-											Can read images
-										</label>
-									{:else}
-										<input
-											class="input"
-											type="number"
-											min="0"
-											step="any"
-											name="price-{model}"
-											aria-label={connection.type === 'embeddings'
-												? `${model} price per million tokens, in dollars`
-												: `${model} price per 1,000 characters, in dollars`}
-											value={connection.type === 'embeddings'
-												? perMillion(entry.pricePerToken)
-												: (entry.pricePer1kCharsUsd ?? '')}
-										/>
-									{/if}
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/if}
-				<div class="settings-actions start">
-					<input
-						class="input short"
-						list="connection-models"
-						aria-label="Model to add"
-						placeholder="Model id"
-						bind:value={newModel}
-						onkeydown={(event) => {
-							if (event.key === 'Enter') {
-								event.preventDefault();
-								addModel();
-							}
-						}}
-					/>
-					<button type="button" class="btn btn-ghost btn-sm" onclick={addModel}>Add model</button>
-				</div>
-				{#if rows.length > 0}
-					<div class="settings-actions">
-						<FormStatus
-							error={message('connection-models')}
-							success={saved('connection-models') ? 'Saved.' : null}
-						/>
-						<button type="submit" class="btn btn-primary">Save</button>
-					</div>
-				{/if}
-			</form>
-		</div>
-
-		<div class="admin-block">
-			<div class="admin-block-head">
-				<h2 class="admin-block-title">Duplicate</h2>
-				<p class="admin-block-sub">
-					A copy with the same server, key and model settings, to try a variant.
-				</p>
-			</div>
-			<form method="POST" action="?/duplicateConnection" use:enhance={afterDuplicate}>
-				<input type="hidden" name="id" value={connection.id} />
-				<div class="field">
-					<label for="connection-copy">Name of the copy</label>
-					<input
-						id="connection-copy"
-						name="name"
-						class="input"
-						required
-						maxlength="200"
-						value="{connection.name} copy"
-					/>
-				</div>
-				<div class="settings-actions">
-					<FormStatus error={message('connection-duplicate')} />
-					<button type="submit" class="btn btn-secondary">Duplicate</button>
-				</div>
-			</form>
-		</div>
-
-		<div class="admin-block">
-			<div class="admin-block-head">
-				<h2 class="admin-block-title">Delete</h2>
-				{#if connection.inUse}
-					<p class="admin-block-sub">
-						This connection is in use. Pick what is used instead, then delete it.
-					</p>
-				{/if}
-			</div>
-			<form method="POST" action="?/deleteConnection" use:enhance={confirmDelete}>
-				<input type="hidden" name="id" value={connection.id} />
-				{#if connection.inUse}
-					<div class="field">
-						<label for="connection-replacement">Use instead</label>
-						<select id="connection-replacement" name="replacement" class="select" required>
-							<option value="" disabled selected>Pick one</option>
-							{#each data.connections.filter((c) => c.type === connection.type && c.id !== connection.id) as other (other.id)}
-								<option value={other.id}>{other.name}</option>
 							{/each}
-							<option value="none">{typeInfo(connection.type).none}</option>
-						</select>
+						</div>
+					{/if}
+					<div class="settings-actions start">
+						<input
+							class="input short"
+							list="connection-models"
+							aria-label="Model to add"
+							placeholder="Model id"
+							bind:value={newModel}
+							onkeydown={(event) => {
+								if (event.key === 'Enter') {
+									event.preventDefault();
+									addModel();
+								}
+							}}
+						/>
+						<button type="button" class="btn btn-ghost btn-sm" onclick={addModel}>Add model</button>
 					</div>
-				{/if}
-				<div class="settings-actions">
-					<FormStatus error={message('connection-delete')} />
-					<button type="submit" class="btn btn-danger">Delete connection</button>
+					{#if rows.length > 0}
+						<div class="settings-actions">
+							<FormStatus
+								error={message('connection-models')}
+								success={saved('connection-models') ? 'Saved.' : null}
+							/>
+							<button type="submit" class="btn btn-primary">Save</button>
+						</div>
+					{/if}
+				</form>
+			</div>
+
+			<div class="admin-block">
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">Duplicate</h2>
+					<p class="admin-block-sub">
+						A copy with the same server, key and model settings, to try a variant.
+					</p>
 				</div>
-			</form>
+				<form method="POST" action="?/duplicateConnection" use:enhance={afterDuplicate}>
+					<input type="hidden" name="id" value={connection.id} />
+					<div class="field">
+						<label for="connection-copy">Name of the copy</label>
+						<input
+							id="connection-copy"
+							name="name"
+							class="input"
+							required
+							maxlength="200"
+							value="{connection.name} copy"
+						/>
+					</div>
+					<div class="settings-actions">
+						<FormStatus error={message('connection-duplicate')} />
+						<button type="submit" class="btn btn-secondary">Duplicate</button>
+					</div>
+				</form>
+			</div>
+
+			<div class="admin-block">
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">Delete</h2>
+					{#if connection.inUse}
+						<p class="admin-block-sub">
+							This connection is in use. Pick what is used instead, then delete it.
+						</p>
+					{/if}
+				</div>
+				<form method="POST" action="?/deleteConnection" use:enhance={confirmDelete}>
+					<input type="hidden" name="id" value={connection.id} />
+					{#if connection.inUse}
+						<div class="field">
+							<label for="connection-replacement">Use instead</label>
+							<select id="connection-replacement" name="replacement" class="select" required>
+								<option value="" disabled selected>Pick one</option>
+								{#each data.connections.filter((c) => c.type === connection.type && c.id !== connection.id) as other (other.id)}
+									<option value={other.id}>{other.name}</option>
+								{/each}
+								<option value="none">{typeInfo(connection.type).none}</option>
+							</select>
+						</div>
+					{/if}
+					<div class="settings-actions">
+						<FormStatus error={message('connection-delete')} />
+						<button type="submit" class="btn btn-danger">Delete connection</button>
+					</div>
+				</form>
+			</div>
 		</div>
 	{/key}
 {/if}
