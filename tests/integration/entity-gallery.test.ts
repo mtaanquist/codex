@@ -44,7 +44,7 @@ import {
 	completeDetailed,
 	MAX_IMAGE_BYTES_PER_TURN
 } from '../../src/lib/server/llm/gateway';
-import { resolveLlmConfig, saveAccountLlmConfig } from '../../src/lib/server/llm/config';
+import { resolveLlmConfig } from '../../src/lib/server/llm/config';
 import { setUseProfile } from '../../src/lib/server/connection-profiles';
 import type {
 	ChatMessage,
@@ -52,7 +52,7 @@ import type {
 	ProviderToolCall
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { saveModelContext } from './llm-seed';
+import { saveModelContext, saveAccountLlmConfig } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'entity-gallery-test-secret';
 

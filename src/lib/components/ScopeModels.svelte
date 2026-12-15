@@ -18,7 +18,13 @@
 		saved = false
 	}: {
 		level: 'universe' | 'story';
-		settings: { saved: Models; inherited: Models; suggested: Record<AssistantRole, string> };
+		settings: {
+			saved: Models;
+			inherited: Models;
+			suggested: Record<AssistantRole, string>;
+			// The Assistant connection the picks are for.
+			profileId: string;
+		};
 		// The query for /api/assistant/models that names this universe or story.
 		modelsQuery: string;
 		// Whether the section is the one on screen; the list is fetched then.
@@ -30,6 +36,15 @@
 	// The form owns the picks once shown; the page reloads its data after a save.
 	// svelte-ignore state_referenced_locally
 	let picks = $state<Models>({ ...settings.saved });
+	// A save refused because the Assistant moved to another connection (409)
+	// reloads the data: the picks shown are then those saved for that one.
+	// svelte-ignore state_referenced_locally
+	let shownProfile = settings.profileId;
+	$effect.pre(() => {
+		if (settings.profileId === shownProfile) return;
+		shownProfile = settings.profileId;
+		picks = { ...settings.saved };
+	});
 
 	// What the endpoint lists. A listing that fails still leaves the models
 	// already chosen somewhere, so a pick is never dropped from its own list.
@@ -93,6 +108,7 @@
 		use:enhance={autosaveSubmit}
 		onchange={autosubmitForm}
 	>
+		<input type="hidden" name="shownProfile" value={settings.profileId} />
 		<div class="role-table">
 			{#each ROLE_META as role (role.id)}
 				<div class="role-row">

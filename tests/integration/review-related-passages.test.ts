@@ -11,6 +11,7 @@ import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/t
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Review passes with a finished search index (#2186): a scene pass and a
 // continuity confirm round also send the passages from elsewhere in the
@@ -24,8 +25,7 @@ import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-related-passages-secret';
 
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
 const { enableEmbeddingIndex, completeEmbeddingIndex, indexScenes } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');

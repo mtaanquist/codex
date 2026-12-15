@@ -12,8 +12,8 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'llm-models-test-secret';
 import type { ModelMap } from '../../src/lib/server/llm/config';
 import type { Provider } from '../../src/lib/server/llm/providers/types';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { testAccountConnection } = await import('../../src/lib/server/llm/models');
 
 let pool: pg.Pool;

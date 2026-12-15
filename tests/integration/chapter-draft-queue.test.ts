@@ -16,7 +16,6 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
-import { saveAccountLlmConfig } from '../../src/lib/server/llm/config';
 import { runChapterDraft } from '../../src/lib/server/llm/scene-draft';
 import { discardSceneDraft, requestChapterDraft } from '../../src/lib/server/scene-drafts';
 import {
@@ -28,6 +27,7 @@ import {
 import { createHandlers } from '../../src/worker/handlers';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // #1334: a chapter draft through a real pg-boss queue and the worker's own
 // handler, from the request to the notice. Only the model is stubbed. The

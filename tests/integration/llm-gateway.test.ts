@@ -26,9 +26,9 @@ import type {
 	HttpRequest,
 	StreamEvent
 } from '../../src/lib/server/llm/providers/types';
-import { saveModelContext, saveModelPricing } from './llm-seed';
+import { saveModelContext, saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
-const { resolveLlmConfig, saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
+const { resolveLlmConfig } = await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD } = await import('../../src/lib/assistant-cost');
 const { listSuggestions, decideSuggestion } = await import('../../src/lib/server/review');
 const { complete, completeDetailed, stream, AssistantDisabledError, webSearchAllowed } =

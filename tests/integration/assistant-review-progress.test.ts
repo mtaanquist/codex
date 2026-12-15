@@ -12,8 +12,8 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'review-progress-test-secret'
 
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes, TURNED_DOWN_CAP } =
 	await import('../../src/lib/server/llm/scene-review');
 const {

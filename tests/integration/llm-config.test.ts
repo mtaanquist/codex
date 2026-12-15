@@ -7,7 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { saveModelContext, saveModelPricing } from './llm-seed';
+import { saveModelContext, saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // The config decrypts the API key on resolve, so a secret must be set.
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-config-test-secret';
@@ -20,7 +20,6 @@ const {
 	resolveLlmConfig,
 	roleExtraParams,
 	roleMaxTokens,
-	saveAccountLlmConfig,
 	saveStoryLlmOverride,
 	saveUniverseModels
 } = await import('../../src/lib/server/llm/config');
@@ -821,6 +820,20 @@ describe('models per universe and story', () => {
 		const back = await models(storyId);
 		expect(pickModel(back, 'chat')).toBe('first-story');
 		expect(pickModel(back, 'utility')).toBe('first-universe');
+	});
+
+	it('refuses a universe or story pick made for another connection (#2415)', async () => {
+		const first = (await accountLlmView(db, userId)).profileId!;
+		await saveAccountLlmConfig(db, userId, { provider: 'anthropic' });
+		const before = await models(storyId);
+		expect(await saveUniverseModels(db, universeId, { utility: 'stale' }, first)).toBe(false);
+		expect(await saveStoryLlmOverride(db, storyId, { models: { chat: 'stale' } }, first)).toBe(
+			false
+		);
+		expect(await models(storyId)).toEqual(before);
+		const now = (await accountLlmView(db, userId)).profileId!;
+		expect(await saveStoryLlmOverride(db, storyId, { models: { chat: 'fresh' } }, now)).toBe(true);
+		expect(pickModel(await models(storyId), 'chat')).toBe('fresh');
 	});
 
 	it("a chat's model pick is kept for the connection it was made under (#2415)", async () => {

@@ -5,6 +5,7 @@ import { embeddingIndexes, scenes, stories, universes } from '../../src/lib/serv
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The search index block on the universe page: who sees it, and when.
 
@@ -16,7 +17,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings');
 const universePage = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 

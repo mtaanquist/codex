@@ -30,6 +30,7 @@ import type {
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { reanchorRange } from '../../src/lib/review-anchor';
 import { stagedInDiscussions } from '../../src/lib/review-ui';
+import { saveAccountLlmConfig } from './llm-seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-reply-test-secret';
 
@@ -48,7 +49,6 @@ const {
 	SUGGESTION_CHANGED,
 	updateAssistantSuggestion
 } = await import('../../src/lib/server/review');
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { complete } = await import('../../src/lib/server/llm/gateway');
 const { SpendCapError } = await import('../../src/lib/server/llm/spend');
 const { reviewReplyToolNames } = await import('../../src/lib/server/llm/prompts/review-reply');

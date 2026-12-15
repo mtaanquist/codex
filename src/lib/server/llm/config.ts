@@ -2,25 +2,16 @@ import { and, eq, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { connectionProfiles, stories, universes, users } from '../db/schema.ts';
 import {
-	createProfile,
-	listProfiles,
 	normaliseProfileModels,
 	normaliseProfileSettings,
 	resolveUseProfile,
-	setUseProfile,
-	updateProfile,
 	useProfile,
 	type Profile,
 	type ProfileModel,
 	type ProfileModels
 } from '../connection-profiles.ts';
 import { normaliseAssistantName, normalisePersona, type Persona } from './prompts/persona.ts';
-import {
-	adapterKind,
-	normaliseProviderId,
-	providerPreset,
-	type ProviderId
-} from './providers/presets.ts';
+import { adapterKind, normaliseProviderId, type ProviderId } from './providers/presets.ts';
 import { suggestedModel } from './providers/model-guide.ts';
 import {
 	RESERVED_PARAM_KEYS,
@@ -142,7 +133,7 @@ export type StoredAccountConfig = {
 	profileId: string | null;
 	provider: ProviderId;
 	endpoint: string;
-	// A key is saved on the profile for the server it names.
+	// A usable key is saved on the profile (see useProfile).
 	hasKey: boolean;
 	models: ModelMap;
 	// Per-role thinking, effort, temperature, reply length and extra parameters;
@@ -366,8 +357,9 @@ function asRecord(raw: unknown): Record<string, unknown> {
 }
 
 // The Assistant profile as the account reads it, without its key.
+// hasKey is left out where nothing reads it (a save's patch, resolveLlmConfig).
 type AccountProfile = Pick<Profile, 'id' | 'provider' | 'endpoint' | 'models' | 'settings'> & {
-	hasKey: boolean;
+	hasKey?: boolean;
 };
 
 function normaliseAccount(
@@ -627,7 +619,7 @@ export async function resolveLlmConfig(
 		rawAccount(db, userId),
 		resolveUseProfile(db, userId, 'assistant')
 	]);
-	const account = normaliseAccount(raw, profile && { ...profile, hasKey: profile.apiKey !== '' });
+	const account = normaliseAccount(raw, profile);
 	const chosen = await scopeOverrides(db, userId, where, account.profileId);
 	const gate = assistantGate(account, chosen.override);
 	return {
@@ -762,13 +754,6 @@ export type SaveAccountInput = {
 	enabled?: boolean;
 	assistantName?: string;
 	persona?: Persona;
-	// For scripts and tests; no form sends these. They point the account at
-	// the writer's Assistant profile for this provider and base URL, adding
-	// one when there is none (what Account > Connections does), and save the
-	// key on it. Blank keeps the stored key.
-	provider?: ProviderId;
-	endpoint?: string;
-	apiKey?: string;
 	// Kept for the profile in use (byProfile), restored when it is used again.
 	models?: ModelMap;
 	tuning?: TuningMap;
@@ -818,7 +803,7 @@ export type SaveResult = { ok: true } | { ok: false; reason: string; stale?: tru
 // A change of connection the page gave up on before it was written.
 export const NOT_CHANGED = 'Not changed, because the request was stopped. Try again.';
 
-const OTHER_PROFILE =
+export const OTHER_PROFILE =
 	'Not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab. Check the settings and make your change again.';
 
 export async function saveAccountLlmConfig(
@@ -826,8 +811,6 @@ export async function saveAccountLlmConfig(
 	userId: string,
 	input: SaveAccountInput
 ): Promise<SaveResult> {
-	const refused = await pointAtConnection(db, userId, input);
-	if (refused) return refused;
 	return db.transaction(async (tx) => {
 		const [row] = await tx
 			.select({ llmConfig: users.llmConfig, profileId: users.assistantProfileId })
@@ -857,8 +840,7 @@ export async function saveAccountLlmConfig(
 					provider: profile.provider,
 					endpoint: profile.endpoint,
 					models: normaliseProfileModels('assistant', profile.models),
-					settings: normaliseProfileSettings('assistant', profile.settings),
-					hasKey: !!profile.apiKeyEnc
+					settings: normaliseProfileSettings('assistant', profile.settings)
 				}
 			: null;
 		return writeAccountLlmConfig(
@@ -869,41 +851,6 @@ export async function saveAccountLlmConfig(
 			pinsDefault ? { ...input, reviewAreaBudget: undefined } : input
 		);
 	});
-}
-
-// See SaveAccountInput.provider. Null when there was nothing to do or it was done.
-async function pointAtConnection(
-	db: Database,
-	userId: string,
-	input: SaveAccountInput
-): Promise<SaveResult | null> {
-	if (input.provider === undefined && input.endpoint === undefined && !input.apiKey?.trim()) {
-		return null;
-	}
-	const current = await useProfile(db, userId, 'assistant');
-	const provider = input.provider ?? normaliseProviderId(current?.provider);
-	const preset = providerPreset(provider);
-	const endpoint = preset?.baseUrl ?? (input.endpoint ?? current?.endpoint ?? '').trim();
-	const same = (await listProfiles(db, userId, 'assistant')).find(
-		(p) => p.provider === provider && p.endpoint === endpoint
-	);
-	if (!same) {
-		const made = await createProfile(db, userId, {
-			type: 'assistant',
-			name: `Assistant - ${preset?.label ?? (endpoint || 'Custom endpoint')}`,
-			provider,
-			endpoint,
-			apiKey: input.apiKey,
-			use: true
-		});
-		return made.ok ? null : { ok: false, reason: made.reason };
-	}
-	if (input.apiKey?.trim()) {
-		const keyed = await updateProfile(db, userId, same.id, { apiKey: input.apiKey });
-		if (!keyed.ok) return keyed;
-	}
-	if (!same.inUse) await setUseProfile(db, userId, 'assistant', same.id);
-	return null;
 }
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -1039,21 +986,33 @@ function profileModelsValue(column: AnyColumn, owner: AnyColumn, models: ModelMa
 	return sql`case when ${profileId} is null then '{}'::jsonb else jsonb_build_object('byProfile', ${byProfile} || jsonb_build_object(${profileId}, ${own} || ${value}::jsonb)) end`;
 }
 
+// True when the owner's Assistant profile is the one a form was shown for
+// ('' for none); undefined when the caller names none.
+function ownerProfileIs(owner: AnyColumn, shown: string | undefined): SQL | undefined {
+	if (shown === undefined) return undefined;
+	return sql`coalesce((select ${users.assistantProfileId}::text from ${users} where ${users.id} = ${owner}), '') = ${shown}`;
+}
+
 // Replaces the models chosen for a universe; an empty map clears them, so the
-// universe runs on the account's again. The caller checks ownership.
+// universe runs on the account's again. The caller checks ownership. False
+// when the owner's Assistant profile is no longer shownProfile (see
+// SaveAccountInput.profileId): nothing is saved.
 export async function saveUniverseModels(
 	db: Database,
 	universeId: string,
-	models: ModelMap
-): Promise<void> {
+	models: ModelMap,
+	shownProfile?: string
+): Promise<boolean> {
 	const value = profileModelsValue(universes.llmConfig, universes.ownerId, normaliseModels(models));
-	await db
+	const saved = await db
 		.update(universes)
 		.set({
 			llmConfig: sql`${universes.llmConfig} || ${value}`,
 			updatedAt: sql`${universes.updatedAt}`
 		})
-		.where(eq(universes.id, universeId));
+		.where(and(eq(universes.id, universeId), ownerProfileIs(universes.ownerId, shownProfile)))
+		.returning({ id: universes.id });
+	return saved.length > 0;
 }
 
 // Sets or clears a story's override: a value writes the key, null removes it so
@@ -1063,8 +1022,10 @@ export async function saveUniverseModels(
 export async function saveStoryLlmOverride(
 	db: Database,
 	storyId: string,
-	patch: { enabled?: false | null; models?: ModelMap | null }
-): Promise<void> {
+	patch: { enabled?: false | null; models?: ModelMap | null },
+	// As in saveUniverseModels.
+	shownProfile?: string
+): Promise<boolean> {
 	let expression: SQL =
 		patch.enabled === null
 			? sql`${stories.llmConfig} - 'enabled'`
@@ -1078,5 +1039,10 @@ export async function saveStoryLlmOverride(
 	// Nothing else to write: arcs, enrich reads and chapter summaries are out of
 	// date by their request fingerprints, and a mute or an unmute changes the
 	// requests of exactly the ones that read this story.
-	await db.update(stories).set({ llmConfig: expression }).where(eq(stories.id, storyId));
+	const saved = await db
+		.update(stories)
+		.set({ llmConfig: expression })
+		.where(and(eq(stories.id, storyId), ownerProfileIs(stories.ownerId, shownProfile)))
+		.returning({ id: stories.id });
+	return saved.length > 0;
 }
