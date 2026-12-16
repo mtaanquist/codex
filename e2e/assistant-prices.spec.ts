@@ -369,6 +369,38 @@ test('switching to an embeddings connection on another server asks first, and sw
 	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
 });
 
+// #2607: picking another connection on the page waits while a form holds
+// changes kept for the connection in use, so they are not dropped.
+test('a connection pick waits for unsaved connection settings on the page', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'assistant', id, 'Second e2e', 'custom', 'http://second.local/v1' from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const pick = page.locator('#assistant-endpoint').getByLabel('Connection', { exact: true });
+	const extras = page
+		.locator('#assistant-endpoint')
+		.getByLabel('Extra request settings', { exact: true });
+	await extras.fill('{"top_p":0.9}');
+	await pick.selectOption({ label: 'Second e2e' });
+	await expect(page.locator('#assistant-endpoint')).toContainText(
+		'Save or discard your changes under Assistant: Connection first, then try again.'
+	);
+	await expect(pick.locator('option:checked')).toHaveText('Assistant - e2e');
+	await expect(extras).toHaveValue('{"top_p":0.9}');
+
+	// Once they are saved, the pick goes through.
+	expect((await save(page, '#assistant-endpoint')).status()).toBe(200);
+	const switched = page.waitForResponse(/\?\/useConnection$/);
+	await pick.selectOption({ label: 'Second e2e' });
+	expect((await switched).status()).toBe(200);
+	await expect(pick.locator('option:checked')).toHaveText('Second e2e');
+});
+
 // #2594: a pick changed again while the question is open is the one the
 // answer goes for.
 test('the embeddings pick showing when the question is answered is the one used', async ({
@@ -408,6 +440,33 @@ test('the embeddings pick showing when the question is answered is the one used'
 		])
 	);
 	expect(stored.rows[0].id).toBe(ids[2]);
+});
+
+// A connection added in use under Embeddings, with none in use, leaves the
+// Embeddings form usable once it has landed.
+test('an embeddings connection added in use leaves the form usable', async ({ page }) => {
+	await seed();
+	await withDb(async (pool) => {
+		await seedEmbeddingsUse(pool, false);
+		await pool.query(`update users set embeddings_profile_id = null where email = $1`, [EMAIL]);
+	});
+	await gotoReady(page, '/account/assistant');
+	const section = page.locator('#assistant-embeddings');
+	await section.getByRole('button', { name: 'Add a connection' }).click();
+	await section.getByLabel('Provider', { exact: true }).selectOption('custom');
+	await section.getByLabel('Name', { exact: true }).fill('Embeddings added');
+	await section.getByLabel('Base URL', { exact: true }).fill('http://ollama.local:11434/v1');
+	const created = page.waitForResponse(/\?\/createConnection$/);
+	await section.getByRole('button', { name: 'Add connection' }).click();
+	await confirmPrompt(page, 'Use connection');
+	expect((await created).ok()).toBe(true);
+	await expect(
+		section.getByLabel('Embeddings connection', { exact: true }).locator('option:checked')
+	).toHaveText('Embeddings added');
+	const model = section.getByLabel('Embeddings model', { exact: true });
+	await model.fill('nomic-embed-text');
+	await expect(model).toHaveValue('nomic-embed-text');
+	await expect(section.locator('.settings-wait')).not.toHaveAttribute('inert');
 });
 
 // #2590: after a save refused because the Assistant moved to another
@@ -1010,7 +1069,52 @@ test('the Usage page lists an embeddings request under Embeddings', async ({ pag
 	);
 });
 
-test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', async ({ page }) => {
+// Leaving while a save is still under way discards once it ends: a save that
+// is lost leaves no edit behind in the hidden section.
+test('leaving during a save discards once the save ends', async ({ page }) => {
+	await seed();
+	await withDb(async (pool) => {
+		await pool.query(
+			`delete from connection_profiles where type = 'narration'
+			   and user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		await pool.query(
+			`with made as (
+			   insert into connection_profiles (type, user_id, name, provider, endpoint)
+			   select 'narration', id, 'Voice', 'elevenlabs', 'https://api.elevenlabs.io'
+			   from users where email = $1 returning id, user_id)
+			 update users u set narration_profile_id = made.id from made where u.id = made.user_id`,
+			[EMAIL]
+		);
+	});
+	await gotoReady(page, '/account/voice');
+	const nav = page.locator('.admin-nav');
+	const voice = page.locator('#voice-service');
+	const cap = voice.getByLabel('Monthly spend cap (USD)');
+	const savedCap = await cap.inputValue();
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route(/\?\/saveVoice$/, async (route) => {
+		await held;
+		await route.abort();
+	});
+	await cap.fill('0.3');
+	await voice.getByRole('button', { name: 'Save' }).click();
+	await expect(voice.getByRole('button', { name: 'Saving...' })).toBeVisible();
+	await nav.getByRole('link', { name: 'Display', exact: true }).click();
+	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).toHaveURL(/\/account\/display$/);
+	release();
+	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(cap).toHaveValue(savedCap);
+	await expect(voice.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+});
+
+test('leaving a section without saving drops its changes, and Cancel keeps them', async ({
+	page
+}) => {
 	await seed();
 	// A Voice connection in use, so the Voice form shows.
 	await withDb(async (pool) => {
@@ -1032,22 +1136,25 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	const nav = page.locator('.admin-nav');
 	const prompt = page.getByRole('alertdialog');
 	const name = page.locator('#assistant-identity').getByLabel('Name', { exact: true });
+	const savedName = await name.inputValue();
 	await name.fill('Unsaved');
-	// Moving to another section keeps the page, and the Assistant's edits, mounted.
+	// The sections stay mounted, but leaving one without saving drops its
+	// edits, so none linger hidden (or hold a connection change, #2607).
 	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
 	await confirmPrompt(page, 'Leave without saving');
 	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(name).toHaveValue(savedName);
 	const cap = page.locator('#voice-service').getByLabel('Monthly spend cap (USD)');
+	const savedCap = await cap.inputValue();
 	await cap.fill('0.2');
 
-	// Both sections hold changes: one question, and Cancel stays with both.
+	// Cancel stays with the changes.
 	await nav.getByRole('link', { name: 'Display', exact: true }).click();
 	await expect(prompt).toHaveCount(1);
 	await prompt.getByRole('button', { name: 'Cancel' }).click();
 	await expect(prompt).toHaveCount(0);
 	await expect(page).toHaveURL(/\/account\/voice$/);
 	await expect(cap).toHaveValue('0.2');
-	await expect(name).toHaveValue('Unsaved');
 
 	// A Cancel leaves nothing confirmed: the next try asks again, once.
 	await nav.getByRole('link', { name: 'Display', exact: true }).click();
@@ -1055,4 +1162,7 @@ test('unsaved changes in Assistant and Voice ask once, and Cancel keeps both', a
 	await confirmPrompt(page, 'Leave without saving');
 	await expect(page).toHaveURL(/\/account\/display$/);
 	await expect(prompt).toHaveCount(0);
+	await nav.getByRole('link', { name: 'Voice', exact: true }).click();
+	await expect(page).toHaveURL(/\/account\/voice$/);
+	await expect(cap).toHaveValue(savedCap);
 });

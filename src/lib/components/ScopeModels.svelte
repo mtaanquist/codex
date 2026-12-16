@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
 	import { resolveRoleModel, type AssistantRole } from '#lib/assistant-tuning';
@@ -149,7 +150,9 @@
 		{#if !complete}
 			<p class="field-hint">
 				The full list of models could not be loaded, so only the ones already chosen are shown.
-				Check the endpoint on your account page, then reload this page.
+				Check the Assistant connection under
+				<a href={resolve('/account/[[section]]', { section: 'connections' })}>Connections</a>, then
+				reload this page.
 			</p>
 		{/if}
 		<div class="settings-actions">

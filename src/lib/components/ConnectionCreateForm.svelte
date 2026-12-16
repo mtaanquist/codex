@@ -1,7 +1,11 @@
 <script lang="ts">
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
-	import { ownAction } from '#lib/autosave-form';
+	import { invalidateAll } from '$app/navigation';
+	import { noAnswerMessage, ownAction, reloadWithin, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import { limitTime } from '#lib/submit-time-limit';
+	import { markSwitching, markTyped } from '#lib/saved-form.svelte';
+	import { tick } from 'svelte';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import FormStatus from './FormStatus.svelte';
 
@@ -45,24 +49,67 @@
 	});
 	let error = $state<string | null>(null);
 	let busy = $state(false);
+	// A base URL or key typed and not added yet: leaving the section asks.
+	let typed = $state(false);
+	let formEl = $state<HTMLFormElement>();
+	const recount = () => {
+		typed = ['endpoint', 'apiKey'].some(
+			(name) => !!formEl?.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value
+		);
+	};
+	// "Leave without saving": what was typed goes.
+	const me = {
+		reset: () => {
+			formEl?.reset();
+			provider = providers[0]?.id ?? '';
+			typedName = null;
+			typed = false;
+		}
+	};
+	$effect(() => {
+		markTyped(me, typed);
+		return () => markTyped(me, false);
+	});
+	// A provider with its own base URL takes the base URL box away.
+	$effect(() => {
+		void provider;
+		void tick().then(recount);
+	});
 
-	const submit: SubmitFunction = async ({ cancel }) => {
+	const submit: SubmitFunction = async ({ cancel, controller }) => {
 		if (busy) return cancel();
+		// A request that never settles would hold the use's forms (markSwitching).
+		limitTime(controller, SAVE_TIME_LIMIT_MS);
 		busy = true;
 		error = null;
-		if (use && confirmUse && !(await confirmUse())) {
+		// As posted: once the new one is in use, a picker may turn `use` off.
+		const using = use;
+		if (using && confirmUse && !(await confirmUse())) {
 			busy = false;
 			return cancel();
 		}
+		// Added in use: the forms of the use wait until it lands.
+		if (using) markSwitching(type, true);
 		return async ({ result, update }) => {
-			busy = false;
-			if (result.type === 'failure') {
-				error = String(result.data?.message ?? 'Not added. Try again.');
-				return;
-			}
-			await update({ reset: false });
-			if (result.type === 'success' && result.data?.created) {
-				oncreated?.(String(result.data.created));
+			try {
+				busy = false;
+				if (result.type === 'error') {
+					// It may still be added later: the page shows what is stored.
+					error = noAnswerMessage(result);
+					await reloadWithin(invalidateAll);
+					return;
+				}
+				if (result.type === 'failure') {
+					error = String(result.data?.message ?? 'Not added. Try again.');
+					return;
+				}
+				await update({ reset: false });
+				if (result.type === 'success' && result.data?.created) {
+					typed = false;
+					oncreated?.(String(result.data.created));
+				}
+			} finally {
+				if (using) markSwitching(type, false);
 			}
 		};
 	};
@@ -74,6 +121,8 @@
 	action={ownAction('createConnection')}
 	autocomplete="off"
 	use:enhance={submit}
+	bind:this={formEl}
+	oninput={recount}
 >
 	<input type="hidden" name="type" value={type} />
 	{#if use}<input type="hidden" name="use" value="1" />{/if}

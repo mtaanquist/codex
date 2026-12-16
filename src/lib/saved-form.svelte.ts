@@ -1,10 +1,16 @@
+import { browser } from '$app/env';
 import { page } from '$app/state';
 import type { ActionResult, SubmitFunction } from '$app/forms';
 import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 import { askConfirm } from '#lib/confirm.svelte';
-import { tick, untrack } from 'svelte';
+import { onDestroy, tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { PRESS_TIME_LIMIT_MS, reloadKeepingTyped, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+import {
+	PRESS_TIME_LIMIT_MS,
+	reloadKeepingTyped,
+	reloadWithin,
+	SAVE_TIME_LIMIT_MS
+} from '#lib/autosave-form';
 import { editedNames, keepEdited } from '#lib/edited-fields';
 import { limitTime } from '#lib/submit-time-limit';
 
@@ -17,12 +23,6 @@ const isControl = (el: unknown): el is Control =>
 	el instanceof HTMLInputElement ||
 	el instanceof HTMLSelectElement ||
 	el instanceof HTMLTextAreaElement;
-
-// A reload of the page data, given up on after the save time limit so a
-// form never stays held.
-async function reloadWithin(reload: () => Promise<unknown>) {
-	await Promise.race([reload(), new Promise((resolve) => setTimeout(resolve, SAVE_TIME_LIMIT_MS))]);
-}
 
 // A save with no answer may have landed all the same.
 const SAVE_LOST = 'May not have been saved. Check your connection and press Save again.';
@@ -57,6 +57,7 @@ export function savedForm(opts: {
 	// form is built again or reloaded.
 	const left = new SvelteMap<string, { value: string; checked: boolean }>();
 	let saving = $state(false);
+	let discardAfterSave = false;
 	let note = $state<Note | null>(null);
 	let rebuilt = $state(0);
 	// The last save had no answer.
@@ -167,9 +168,13 @@ export function savedForm(opts: {
 			await update({ reset: false });
 		}, el);
 	}
-	return {
+	const form = {
 		get dirty() {
 			return edited.size > 0;
+		},
+		// Holds edits that a change of connection would drop (see bound).
+		get boundDirty() {
+			return !!opts.bound && [...edited].some(opts.bound.names);
 		},
 		get saving() {
 			return saving;
@@ -203,6 +208,8 @@ export function savedForm(opts: {
 		onedit(event: Event) {
 			const control = event.target;
 			if (!isControl(control)) return;
+			// Typed after a discard was asked for: the writer kept going.
+			discardAfterSave = false;
 			const names = editedNames(control);
 			for (const name of names) edited.add(name);
 			// A new pick can take other controls (its price boxes) away.
@@ -216,7 +223,11 @@ export function savedForm(opts: {
 			}
 		},
 		async discard() {
-			if (saving) return;
+			// Asked while saving (leaving the section): once the save is done.
+			if (saving) {
+				discardAfterSave = true;
+				return;
+			}
 			clear();
 			note = null;
 			if (lost) {
@@ -226,6 +237,11 @@ export function savedForm(opts: {
 					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 				} finally {
 					saving = false;
+					// Asked again meanwhile: lost is false now, so no second reload.
+					if (discardAfterSave) {
+						discardAfterSave = false;
+						clear();
+					}
 				}
 			}
 			void rebuild();
@@ -259,10 +275,15 @@ export function savedForm(opts: {
 					await answer(formElement, result, update);
 				} finally {
 					saving = false;
+					if (discardAfterSave) {
+						discardAfterSave = false;
+						void form.discard();
+					}
 				}
 			};
 		}) satisfies SubmitFunction
 	};
+	return form;
 }
 export type SavedForm = ReturnType<typeof savedForm>;
 
@@ -277,6 +298,106 @@ export function statusOf(saved: SavedForm, error: Said, success: Said, answer: S
 	return { error: error || null, success: answer || (saved.dirty ? null : success) || null };
 }
 
+// The forms on the page whose unsaved edits a change of each use's
+// connection would drop, so a pick on any picker of the page (the hidden
+// sections stay mounted) waits for them, as main's heldBy did (#2607).
+type Holder = {
+	type: string;
+	title: string;
+	holds: (toNone: boolean) => 'saving' | 'unsaved' | null;
+};
+let holders: Holder[] = [];
+
+// Registers, for the component's life, a form a change of `type`'s connection
+// would take edits from, while `shown` (a form that goes away with the
+// connection is not there to save or discard). `anyForNone`: a pick of no
+// connection takes the whole form, so any unsaved edit holds it. Returns
+// whether the form waits: its own save, or a pick of another connection on
+// its way.
+export function holdsConnection(
+	type: string,
+	title: string,
+	saved: SavedForm,
+	shown: () => boolean = () => true,
+	anyForNone = false
+): () => boolean {
+	const holder: Holder = {
+		type,
+		title,
+		holds: (toNone) =>
+			!shown()
+				? null
+				: saved.saving
+					? 'saving'
+					: saved.boundDirty || (toNone && anyForNone && saved.dirty)
+						? 'unsaved'
+						: null
+	};
+	if (browser) {
+		holders.push(holder);
+		onDestroy(() => (holders = holders.filter((h) => h !== holder)));
+	}
+	return () => saved.saving || connectionSwitching(type);
+}
+
+// The uses whose change of connection is on its way.
+// Counted, so one of two overlapping changes landing does not end the wait.
+const switching = new SvelteMap<string, number>();
+export const connectionSwitching = (type: string) => (switching.get(type) ?? 0) > 0;
+export function markSwitching(type: string, on: boolean) {
+	switching.set(type, (switching.get(type) ?? 0) + (on ? 1 : -1));
+}
+
+// The one gate for every change of a use's connection made on the page (a
+// pick, a connection added in use, a base URL move or delete of the one in
+// use): it waits while a form holds edits the change would drop (#2607).
+// `at` names the control that tried, so the note shows there; it goes once
+// the form is saved or discarded, and a later edit does not bring it back.
+export function connectionGate() {
+	let attempt = $state<{ type: string; toNone: boolean; at: string } | null>(null);
+	const held = $derived(attempt ? connectionHeld(attempt.type, attempt.toNone) : null);
+	$effect(() => {
+		if (attempt && !held) attempt = null;
+	});
+	return {
+		heldAt: (at = '') => (attempt?.at === at ? held : null),
+		// Whether the change may go; one that may not says why at `at`.
+		open(type: string, toNone = false, at = ''): boolean {
+			attempt = { type, toNone, at };
+			return !held;
+		},
+		// Wraps the change's submit: the use's forms wait until it lands.
+		landing(type: () => string, submit: SubmitFunction): SubmitFunction {
+			return async (input) => {
+				const after = await submit(input);
+				if (!after) return after;
+				const switched = type();
+				markSwitching(switched, true);
+				return async (result) => {
+					try {
+						await after(result);
+					} finally {
+						markSwitching(switched, false);
+					}
+				};
+			};
+		}
+	};
+}
+
+// Why a pick of another connection for `type` (toNone: of none) waits, or null.
+function connectionHeld(type: string, toNone = false): string | null {
+	for (const holder of holders.filter((h) => h.type === type)) {
+		const holds = holder.holds(toNone);
+		if (holds === 'saving')
+			return `Wait for the save under ${holder.title} to finish, then try again.`;
+		if (holds === 'unsaved') {
+			return `Save or discard your changes under ${holder.title} first, then try again.`;
+		}
+	}
+	return null;
+}
+
 // "The stored connection changed" is one event on the page, however the
 // page learnt of it: another form's save, a 409 and its reload, a change
 // made here, the reload after indexing.
@@ -288,6 +409,23 @@ export function onConnectionChange(connection: () => string, run: () => void) {
 		last = now;
 		untrack(run);
 	});
+}
+
+// Forms outside savedForm whose typed text leaving the section would lose
+// (Add a connection: a base URL and key), for the page's leave guard; each
+// gives how to empty it.
+type Typed = { reset: () => void };
+const typedForms = new SvelteSet<Typed>();
+export function markTyped(form: Typed, typed: boolean) {
+	if (typed) typedForms.add(form);
+	else typedForms.delete(form);
+}
+export function typedElsewhere(): boolean {
+	return typedForms.size > 0;
+}
+// "Leave without saving" was answered: what was typed goes.
+export function discardTyped() {
+	for (const form of [...typedForms]) form.reset();
 }
 
 // What a section holds that leaving would lose.
@@ -306,6 +444,9 @@ export function leaveGuard(
 		askOnSamePath?: boolean | (() => boolean);
 		question?: LeaveQuestion;
 		prepare?: () => Promise<LeaveQuestion | null>;
+		// The writer chose to leave: the edits left behind go, so none linger
+		// in a section still mounted (and hold a connection change, #2607).
+		onLeave?: () => void;
 	} = {}
 ) {
 	let confirmed = false;
@@ -352,6 +493,8 @@ export function leaveGuard(
 						}
 				));
 			if (!go) return;
+			// shortcut: a navigation another handler then holds keeps the writer here with the edits gone; run it after the navigation lands if that bites.
+			options.onLeave?.();
 			confirmed = true;
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;

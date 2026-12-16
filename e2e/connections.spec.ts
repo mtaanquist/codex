@@ -99,6 +99,32 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await expect(assistant.locator('.list-row')).toHaveCount(1);
 	await expect(assistant.locator('.list-row')).toContainText('Home server copy');
 	await expect(assistant.locator('.list-row')).toContainText('In use');
+
+	// #2608: once there is one, a connection added here is only saved, also
+	// while none is in use.
+	const uses = assistant.getByLabel('Connection the Assistant uses');
+	await uses.selectOption({ label: 'None' });
+	await expect(assistant.locator('.list-row')).not.toContainText('In use');
+	await assistant.getByRole('button', { name: 'Add a connection' }).click();
+	await assistant.getByLabel('Provider').selectOption('custom');
+	await assistant.getByLabel('Name').fill('Later server');
+	await assistant.getByRole('button', { name: 'Add connection' }).click();
+	await expect(assistant.locator('.list-row')).toHaveCount(2);
+	await expect(assistant.locator('.list-row', { hasText: 'In use' })).toHaveCount(0);
+	await expect(uses).toHaveValue('');
+
+	// A press with no answer says it may or may not have gone through, on its
+	// own form, until another connection opens.
+	await assistant.getByRole('link', { name: 'Later server', exact: true }).click();
+	await page.route(/\?\/renameConnection$/, (route) => route.abort());
+	await detail.getByLabel('Name', { exact: true }).fill('Renamed server');
+	await detail.getByRole('button', { name: 'Rename' }).click();
+	await expect(detail.getByText('No answer came')).toBeVisible();
+	await detail.getByRole('link', { name: 'All connections' }).click();
+	await confirmPrompt(page, 'Leave without saving');
+	await assistant.getByRole('link', { name: 'Home server copy', exact: true }).click();
+	await expect(detail.getByRole('heading', { name: 'Home server copy' })).toBeVisible();
+	await expect(page.getByText('No answer came')).toHaveCount(0);
 });
 
 // #2416: every change of the Embeddings connection asks first, as it stops

@@ -7,7 +7,14 @@
 	import { withQuery } from '#lib/href';
 	import { ownAction } from '#lib/autosave-form';
 	import { formatNumber, pluralSuffix, spentPhrase } from '#lib/format';
-	import { onConnectionChange, savedForm, statusOf, type LeaveState } from '#lib/saved-form.svelte';
+	import {
+		connectionSwitching,
+		holdsConnection,
+		onConnectionChange,
+		savedForm,
+		statusOf,
+		type LeaveState
+	} from '#lib/saved-form.svelte';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import HelpLink from '#lib/components/HelpLink.svelte';
@@ -25,6 +32,7 @@
 	let voiceForm = $state<HTMLFormElement>();
 	const voiceSave = savedForm({
 		form: () => voiceForm,
+		busy: () => connectionSwitching('narration'),
 		always: ['voiceShownProfile', 'voiceShownEndpoint'],
 		bound: {
 			names: (name) => name !== 'voiceSpendCap',
@@ -49,10 +57,22 @@
 		!!data.voice.voice && !voices.some((voice) => voice.id === data.voice.voice?.id)
 	);
 
+	// Only while the form is shown: on the device voice there is nothing to
+	// save or discard. A pick of the device voice takes the whole form, cap
+	// included (see holdsConnection).
+	const voiceWaits = holdsConnection(
+		'narration',
+		'Voice',
+		voiceSave,
+		() => !!data.voice.profileId,
+		true
+	);
 	onConnectionChange(
 		() => `${data.voice.profileId ?? ''}|${data.voice.endpoint}`,
 		() => {
-			voiceSave.dropBound();
+			// On the device voice the form is gone, and with it every edit.
+			if (data.voice.profileId) voiceSave.dropBound();
+			else void voiceSave.discard();
 			// The voices found belong to the connection they were listed for.
 			found = undefined;
 		}
@@ -85,10 +105,17 @@
 		return voice.category ? `${voice.name} (${voice.category})` : voice.name;
 	}
 
+	// "Leave without saving": the edits go (see leaveGuard's onLeave).
+	export function discard() {
+		void voiceSave.discard();
+	}
+
 	// What leaving would lose (see leaveGuard, which the page runs over every
 	// section).
 	export function leaveState(): LeaveState {
-		return { unsaved: voiceSave.dirty, saving: voiceSave.saving };
+		// The form is not shown on the device voice (switched in another tab):
+		// nothing there is left to lose.
+		return { unsaved: voiceSave.dirty && !!data.voice.profileId, saving: voiceSave.saving };
 	}
 </script>
 
@@ -133,7 +160,7 @@
 				<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
 				<input type="hidden" name="voiceShownProfile" value={data.voice.profileId} />
 				<input type="hidden" name="voiceShownEndpoint" value={data.voice.endpoint} />
-				<div class="settings-wait" inert={voiceSave.saving} aria-busy={voiceSave.saving}>
+				<div class="settings-wait" inert={voiceWaits()} aria-busy={voiceWaits()}>
 					{#key voiceSave.rebuilt}
 						{#if preset.voiceTyped}
 							<div class="field">

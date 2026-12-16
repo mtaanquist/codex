@@ -3,6 +3,7 @@
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
+	import { connectionGate } from '#lib/saved-form.svelte';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
 	import FormStatus from './FormStatus.svelte';
 
@@ -35,9 +36,9 @@
 		// Offers running on no profile, under this label ("The device voice"),
 		// once there is a profile to pick.
 		noneLabel?: string;
-		// Whether a profile added here becomes the one in use. One added while
-		// none is in use always does.
-		useNew?: boolean;
+		// Whether a profile added here becomes the one in use; 'none-in-use':
+		// only while none is. The first one of the type always does (#2608).
+		useNew?: boolean | 'none-in-use';
 		// Asked before a pick is saved, or a connection added in use; false
 		// puts the select back or leaves the form as it is. first: none is in
 		// use yet.
@@ -48,11 +49,21 @@
 	const options = $derived(connections.filter((c) => c.type === type));
 	const current = $derived(options.find((c) => c.inUse)?.id ?? '');
 	let adding = $state(false);
-	const confirmUse = $derived(confirmPick && (() => confirmPick(!current)));
+	// A change of connection waits while a form on the page holds edits it
+	// would drop, or is saving (see connectionGate).
+	const gate = connectionGate();
+	const held = $derived(gate.heldAt());
+	// The forms that use this connection wait until the pick has landed.
+	const submitPick = gate.landing(() => type, autosaveSubmit);
+	const confirmUse = async () => gate.open(type) && (!confirmPick || (await confirmPick(!current)));
 	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {
 		const form = event.currentTarget;
 		const select = event.target as HTMLSelectElement;
+		if (!gate.open(type, select.value === '')) {
+			select.value = current;
+			return;
+		}
 		if (confirmPick) {
 			// A change made while the question is open is not asked about again:
 			// the answer goes for the pick showing when it is given.
@@ -79,12 +90,13 @@
 <div class="connection-picker">
 	{#if options.length === 0}
 		<p class="field-hint">Add a connection to a model service to use here.</p>
+		<FormStatus error={held} success={null} />
 		<ConnectionCreateForm {type} {providers} {secretsAvailable} use {confirmUse} />
 	{:else}
 		<form
 			method="POST"
 			action={ownAction('useConnection')}
-			use:enhance={autosaveSubmit}
+			use:enhance={submitPick}
 			onchange={pick}
 		>
 			<input type="hidden" name="type" value={type} />
@@ -100,7 +112,7 @@
 						{/each}
 					</select>
 					<FormStatus
-						error={status?.message && !landed ? String(status.message) : null}
+						error={held ?? (status?.message && !landed ? String(status.message) : null)}
 						success={landed && (status?.saved || status?.message)
 							? String(status?.message ?? 'Saved.')
 							: null}
@@ -113,7 +125,7 @@
 				{type}
 				{providers}
 				{secretsAvailable}
-				use={useNew || !current}
+				use={useNew === 'none-in-use' ? !current : useNew}
 				{confirmUse}
 				taken={options.map((c) => c.name)}
 				oncreated={() => (adding = false)}

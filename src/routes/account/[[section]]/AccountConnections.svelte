@@ -6,13 +6,20 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
+	import {
+		noAnswerMessage,
+		PRESS_TIME_LIMIT_MS,
+		reloadWithin,
+		SAVE_TIME_LIMIT_MS
+	} from '#lib/autosave-form';
+	import { limitTime } from '#lib/submit-time-limit';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { withQuery } from '#lib/href';
 	import ConnectionPicker from '#lib/components/ConnectionPicker.svelte';
 	import { confirmEmbeddingsSwitch, INDEX_NOTE } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
-	import type { LeaveState } from '#lib/saved-form.svelte';
+	import { connectionGate, markSwitching, type LeaveState } from '#lib/saved-form.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -98,8 +105,19 @@
 			newModel = '';
 			listed = [];
 			dirty.clear();
+			unanswered = null;
 		});
 	});
+
+	// "Leave without saving": the edits go, and the forms show what is saved.
+	let cleared = $state(0);
+	export function discard() {
+		unanswered = null;
+		added = [];
+		newModel = '';
+		dirty.clear();
+		cleared += 1;
+	}
 
 	export function leaveState(): LeaveState {
 		return {
@@ -116,23 +134,42 @@
 	// One press at a time per form. A landed press clears the form's edits;
 	// a 409 (the base URL moved elsewhere) reloads and empties the form, so a
 	// key is never posted again for the old server.
+	// The press that came back with no answer, and what its form says.
+	let unanswered = $state<{ scope: string; message: string } | null>(null);
 	function press(
 		name: string,
 		opts: {
 			ask?: (posted: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
 			reset?: boolean;
+			// The change of a use's connection this press makes, if any: it goes
+			// through the page's gate (see connectionGate).
+			change?: (posted: FormData) => { type: ProfileType; toNone: boolean } | null;
 		} = {}
 	): SubmitFunction {
-		return async ({ cancel, formElement, formData }) => {
+		return async ({ cancel, controller, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
+			// One that never settles would hold the press (and a use's forms).
+			limitTime(
+				controller,
+				['test', 'discover'].includes(name) ? PRESS_TIME_LIMIT_MS : SAVE_TIME_LIMIT_MS
+			);
+			const change = opts.change?.(formData) ?? null;
+			if (change && !gate.open(change.type, change.toNone, name)) return cancel();
 			busy.add(name);
 			if (opts.ask && !(await opts.ask(formData))) {
 				busy.delete(name);
 				return cancel();
 			}
+			unanswered = null;
+			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
+					if (result.type === 'error') {
+						unanswered = { scope: `connection-${name}`, message: noAnswerMessage(result) };
+						await reloadWithin(invalidateAll);
+						return;
+					}
 					await update({ reset: opts.reset ?? true });
 					if (result.type === 'failure' && result.status === 409) {
 						await invalidateAll();
@@ -145,6 +182,7 @@
 					}
 				} finally {
 					busy.delete(name);
+					if (change) markSwitching(change.type, false);
 				}
 			};
 		};
@@ -172,8 +210,13 @@
 	}
 
 	const message = (scope: string) =>
-		form?.scope === scope && 'message' in form && form.message ? String(form.message) : null;
-	const saved = (scope: string) => form?.scope === scope && 'saved' in form && !!form.saved;
+		unanswered?.scope === scope
+			? unanswered.message
+			: form?.scope === scope && 'message' in form && form.message
+				? String(form.message)
+				: null;
+	const saved = (scope: string) =>
+		unanswered?.scope !== scope && form?.scope === scope && 'saved' in form && !!form.saved;
 
 	const moveBody: Record<ProfileType, string> = {
 		assistant:
@@ -186,7 +229,13 @@
 
 	const indexNote = () => (selected?.type === 'embeddings' && selected.inUse ? INDEX_NOTE : '');
 
+	const gate = connectionGate();
+	// Moving or deleting the one in use changes the use's connection.
+	const inUseChange = (toNone = false) =>
+		selected?.inUse ? { type: selected.type, toNone } : null;
+
 	const confirmMove = press('url', {
+		change: () => inUseChange(),
 		ask: (posted) =>
 			askConfirm({
 				title: 'Change the base URL?',
@@ -205,6 +254,7 @@
 	});
 
 	const confirmDelete = press('delete', {
+		change: (posted) => inUseChange(posted.get('replacement') === 'none'),
 		ask: () =>
 			askConfirm({
 				title: `Delete ${selected!.name}?`,
@@ -280,7 +330,7 @@
 {:else}
 	{@const connection = selected}
 	{@const provider = providerOf(connection.type, connection.provider)}
-	{#key connection.id}
+	{#key `${connection.id}:${cleared}`}
 		<div id="connection-detail">
 			<div class="admin-block">
 				<p><a href={listHref}>All connections</a></p>
@@ -385,7 +435,8 @@
 						</div>
 						<div class="settings-actions">
 							<FormStatus
-								error={saved('connection-url') ? null : message('connection-url')}
+								error={gate.heldAt('url') ??
+									(saved('connection-url') ? null : message('connection-url'))}
 								success={saved('connection-url') ? (message('connection-url') ?? 'Saved.') : null}
 							/>
 							<button type="submit" class="btn btn-primary" aria-disabled={busy.has('url')}>
@@ -425,10 +476,11 @@
 					<div class="settings-actions">
 						<FormStatus
 							live
-							error={form?.scope === 'connection-test' && 'message' in form && form.message
-								? String(form.message)
-								: null}
-							success={form?.scope === 'connection-test' && 'reply' in form && form.reply
+							error={message('connection-test')}
+							success={unanswered?.scope !== 'connection-test' &&
+							form?.scope === 'connection-test' &&
+							'reply' in form &&
+							form.reply
 								? String(form.reply)
 								: null}
 						/>
@@ -664,7 +716,7 @@
 						</div>
 					{/if}
 					<div class="settings-actions">
-						<FormStatus error={message('connection-delete')} />
+						<FormStatus error={gate.heldAt('delete') ?? message('connection-delete')} />
 						<button type="submit" class="btn btn-danger" aria-disabled={busy.has('delete')}>
 							Delete connection
 						</button>

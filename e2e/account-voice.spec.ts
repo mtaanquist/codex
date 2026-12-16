@@ -76,14 +76,35 @@ test('account voice: pick a connection, save its voice, and switch back to find 
 	await expect(voice.getByLabel('Monthly spend cap (USD)')).toHaveValue('3');
 	await voiceBox.fill('my_clone');
 	await voice.getByLabel('Audio format', { exact: true }).selectOption('wav');
+	// A pick waits for the unsaved voice, which it would drop (#2607).
+	await connection.selectOption({ label: 'E2E ElevenLabs' });
+	await expect(page.getByText('Save or discard your changes under Voice first')).toBeVisible();
+	await expect(connection.locator('option:checked')).toHaveText('E2E speech server');
+	await expect(voiceBox).toHaveValue('my_clone');
+	// The picker's own "Saved." may still show, and a pick waits while this
+	// save is under way (#2607), so wait for its answer.
+	const saved = page.waitForResponse((response) => response.url().includes('saveVoice'));
 	await voice.getByRole('button', { name: 'Save' }).click();
-	await expect(voice.getByRole('status')).toContainText('Saved');
+	expect((await saved).ok()).toBe(true);
+	await expect(voice.getByRole('button', { name: /^(Save|Saving\.\.\.)$/ })).toHaveText('Save');
 
 	// Switching back restores what was picked there, and nothing was cleared.
 	await connection.selectOption({ label: 'E2E ElevenLabs' });
 	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
 	await connection.selectOption({ label: 'E2E speech server' });
 	await expect(voiceBox).toHaveValue('my_clone');
+
+	// An unsaved cap does not hold a pick of another connection, where it
+	// stays, but holds the device voice, which takes the whole form.
+	const cap = voice.getByLabel('Monthly spend cap (USD)');
+	await cap.fill('4');
+	await connection.selectOption({ label: 'E2E ElevenLabs' });
+	await expect(defaultVoice).toHaveValue('e2e-opaque-voice-id');
+	await connection.selectOption({ label: 'The device voice' });
+	await expect(page.getByText('Save or discard your changes under Voice first')).toBeVisible();
+	await expect(connection.locator('option:checked')).toHaveText('E2E ElevenLabs');
+	await expect(cap).toHaveValue('4');
+	await voice.getByRole('button', { name: 'Discard changes' }).click();
 
 	// The device voice needs no connection.
 	await connection.selectOption({ label: 'The device voice' });

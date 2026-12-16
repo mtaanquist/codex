@@ -305,6 +305,15 @@ describe('Voice settings', () => {
 		// The cap is the account's, so a cap-only edit still saves.
 		expect(await save({ voiceSpendCap: '4' }, '')).toEqual({ scope: 'voice', saved: true });
 		expect((await voiceView(db, userId)).spendCapUsd).toBe(4);
+		// With picks for the connection before, the cap still saves, and the
+		// answer says so (#2610).
+		const both = (await save({ voice: 'v-1', voiceSpendCap: '5' }, '')) as Refusal;
+		expect(both.status).toBe(409);
+		expect(both.data?.message).toContain('Your spend cap was saved.');
+		expect(await voiceView(db, userId)).toMatchObject({ spendCapUsd: 5, voice: null });
+		// A cap posted as it was stored is saved all the same, and said so.
+		const same = (await save({ voice: 'v-1', voiceSpendCap: '5' }, '')) as Refusal;
+		expect(same.data?.message).toContain('Your spend cap was saved.');
 	});
 
 	it('refuses a voice picked for a base URL that has moved since', async () => {
@@ -323,6 +332,16 @@ describe('Voice settings', () => {
 			saved: true
 		});
 		expect((await voiceView(db, userId)).spendCapUsd).toBe(5);
+		// With picks made for the server before, the cap still saves, and the
+		// answer says so.
+		const both = (await save({
+			voice: 'v-1',
+			voiceSpendCap: '6',
+			voiceShownEndpoint: shown
+		})) as Refusal;
+		expect(both.status).toBe(409);
+		expect(both.data?.message).toContain('Your spend cap was saved.');
+		expect(await voiceView(db, userId)).toMatchObject({ spendCapUsd: 6, voice: null });
 	});
 
 	it('names a connection whose service it cannot read with', async () => {

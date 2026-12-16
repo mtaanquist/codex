@@ -7,6 +7,8 @@
 	import { tick, untrack } from 'svelte';
 	import { ownAction, reloadKeepingTyped } from '#lib/autosave-form';
 	import {
+		connectionSwitching,
+		holdsConnection,
 		onConnectionChange,
 		savedForm,
 		statusOf,
@@ -202,6 +204,7 @@
 	// stored for the one in use.
 	const endpointSave = savedForm({
 		form: () => endpointForm,
+		busy: () => connectionSwitching('assistant'),
 		always: ['shownProfile'],
 		bound: {
 			names: (name) => ['extraParams', 'webSearch', 'cacheTtl', 'toolProfile'].includes(name),
@@ -211,11 +214,16 @@
 	const roleIds = new Set<string>(ROLE_META.map((role) => role.id));
 	const modelsSave = savedForm({
 		form: () => modelsForm,
+		busy: () => connectionSwitching('assistant'),
 		always: ['shownProfile'],
 		// A role's pick and every Tune field of it (named <role>-<field>).
 		bound: { names: (name) => roleIds.has(name.split('-')[0]), note: ASSISTANT_MOVED },
 		onCleared: () => (tuneEdits = {})
 	});
+	// A pick of another connection waits for these, and they for it (see
+	// holdsConnection).
+	const endpointWaits = holdsConnection('assistant', 'Assistant: Connection', endpointSave);
+	const modelsWaits = holdsConnection('assistant', 'Assistant: Models per role', modelsSave);
 	// Another connection in use: what was typed for the one before goes.
 	onConnectionChange(
 		() => data.assistant.profileId ?? '',
@@ -267,6 +275,7 @@
 	let embeddingsForm = $state<HTMLFormElement>();
 	const embeddingsSave = savedForm({
 		form: () => embeddingsForm,
+		busy: () => connectionSwitching('embeddings'),
 		always: ['embeddingsShownProfile'],
 		bound: {
 			names: (name) => name === 'embeddingsModel',
@@ -290,6 +299,7 @@
 	};
 	const connectionHref = (id: string) =>
 		withQuery(resolve('/account/[[section]]', { section: 'connections' }), { connection: id });
+	const embeddingsWaits = holdsConnection('embeddings', 'Assistant: Embeddings', embeddingsSave);
 	onConnectionChange(
 		() => data.embeddings.profileId ?? '',
 		() => embeddingsSave.dropBound()
@@ -319,6 +329,14 @@
 
 	// What leaving would lose, a Tune window's changes included (see
 	// leaveGuard, which the page runs over every section).
+	// "Leave without saving": the edits go (see leaveGuard's onLeave).
+	export function discard() {
+		tuningRole = null;
+		for (const saved of [identitySave, endpointSave, modelsSave, embeddingsSave]) {
+			void saved.discard();
+		}
+	}
+
 	export function leaveState(): LeaveState {
 		const forms = [identitySave, endpointSave, modelsSave, embeddingsSave];
 		return {
@@ -592,7 +610,7 @@
 				{@render enterSaves()}
 				<!-- A save shown for another connection than the one in use is refused. -->
 				<input type="hidden" name="shownProfile" value={data.assistant.profileId ?? ''} />
-				<div class="settings-wait" inert={endpointSave.saving} aria-busy={endpointSave.saving}>
+				<div class="settings-wait" inert={endpointWaits()} aria-busy={endpointWaits()}>
 					<!-- Built again when another connection is in use or a save is refused with a 409. -->
 					{#key endpointSave.rebuilt}
 						{#if anthropicShown}
@@ -793,7 +811,7 @@
 					{#each Object.entries(tuneEdits) as [name, value] (name)}
 						<input type="hidden" {name} {value} />
 					{/each}
-					<div class="settings-wait" inert={modelsSave.saving} aria-busy={modelsSave.saving}>
+					<div class="settings-wait" inert={modelsWaits()} aria-busy={modelsWaits()}>
 						{#if knownModels.length > 20}
 							<div class="field">
 								<label for="model_filter">Filter models</label>
@@ -923,7 +941,7 @@
 					connections={data.connections}
 					providers={data.connectionProviders.embeddings}
 					secretsAvailable={data.secretsAvailable}
-					useNew={false}
+					useNew="none-in-use"
 					confirmPick={confirmEmbeddingsSwitch}
 				/>
 			{/if}
@@ -942,7 +960,7 @@
 					name="embeddingsShownProfile"
 					value={data.embeddings.profileId ?? ''}
 				/>
-				<div class="settings-wait" inert={embeddingsSave.saving} aria-busy={embeddingsSave.saving}>
+				<div class="settings-wait" inert={embeddingsWaits()} aria-busy={embeddingsWaits()}>
 					{#key embeddingsSave.rebuilt}
 						<div class="field">
 							<label class="check-row">
