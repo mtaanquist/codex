@@ -369,6 +369,33 @@ test('switching to an embeddings connection on another server asks first, and sw
 	await expect(row.locator('.list-sub')).not.toContainText('another embeddings model or server');
 });
 
+// #2629: a pick refused because the connection went in another tab puts the
+// select back on the one in use, and the gone one leaves the list.
+test('a refused connection pick shows the connection in use again', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'assistant', id, 'Gone e2e', 'custom', 'http://gone.local/v1' from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	const pick = page.locator('#assistant-endpoint').getByLabel('Connection', { exact: true });
+	await withDb((pool) =>
+		pool.query(
+			`delete from connection_profiles where name = 'Gone e2e'
+			   and user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		)
+	);
+	const refused = page.waitForResponse(/\?\/useConnection$/);
+	await pick.selectOption({ label: 'Gone e2e' });
+	expect((await refused).ok()).toBe(false);
+	await expect(pick.locator('option:checked')).toHaveText('Assistant - e2e');
+	await expect(pick.locator('option', { hasText: 'Gone e2e' })).toHaveCount(0);
+});
+
 // #2607: picking another connection on the page waits while a form holds
 // changes kept for the connection in use, so they are not dropped.
 test('a connection pick waits for unsaved connection settings on the page', async ({ page }) => {

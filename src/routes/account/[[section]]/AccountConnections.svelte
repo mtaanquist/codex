@@ -131,9 +131,11 @@
 		if ((event.target as HTMLInputElement).name) dirty.add(name);
 	};
 
-	// One press at a time per form. A landed press clears the form's edits;
-	// a 409 (the base URL moved elsewhere) reloads and empties the form, so a
-	// key is never posted again for the old server.
+	// One press at a time per form. A landed press clears the form's edits; a
+	// 409 (the base URL moved elsewhere) reloads and keeps what was typed, but
+	// a key box is emptied (after a landed press too), so a key is never posted
+	// again for the old server. No form.reset(): Svelte's value= sets no
+	// defaultValue, so a reset would empty the boxes of stored settings (#2628).
 	// The press that came back with no answer, and what its form says.
 	let unanswered = $state<{ scope: string; message: string } | null>(null);
 	function press(
@@ -141,7 +143,6 @@
 		opts: {
 			ask?: (posted: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
-			reset?: boolean;
 			// The change of a use's connection this press makes, if any: it goes
 			// through the page's gate (see connectionGate).
 			change?: (posted: FormData) => { type: ProfileType; toNone: boolean } | null;
@@ -170,11 +171,17 @@
 						await reloadWithin(invalidateAll);
 						return;
 					}
-					await update({ reset: opts.reset ?? true });
-					if (result.type === 'failure' && result.status === 409) {
-						await invalidateAll();
-						formElement.reset();
-						dirty.delete(name);
+					await update({ reset: false });
+					const stale = result.type === 'failure' && result.status === 409;
+					if (stale) await invalidateAll();
+					if (stale || result.type === 'success') {
+						const keys = formElement.querySelectorAll<HTMLInputElement>('input[type="password"]');
+						for (const key of keys) {
+							key.value = '';
+							// So a reload that keeps typed text does not put the key back.
+							key.dispatchEvent(new Event('input', { bubbles: true }));
+						}
+						if (keys.length > 0) dirty.delete(name);
 					}
 					if (result.type === 'success') {
 						dirty.delete(name);
@@ -274,7 +281,7 @@
 		}
 	});
 
-	const afterModels = press('models', { reset: false, done: () => (added = []) });
+	const afterModels = press('models', { done: () => (added = []) });
 </script>
 
 <div class="admin-head">

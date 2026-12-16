@@ -22,6 +22,7 @@ const {
 	failedSaves,
 	flushBeforeNavigate,
 	savingForms,
+	noAnswerMessage,
 	ownAction,
 	PRESS_TIME_LIMIT_MS,
 	SAVE_TIME_LIMIT_MS
@@ -1155,5 +1156,23 @@ describe('flushBeforeNavigate holding a navigation', () => {
 		flushBeforeNavigate(nav);
 		await retries[0]({ result: { type: 'redirect', location: to }, update: vi.fn() });
 		expect(goto).toHaveBeenLastCalledWith(new URL(`http://localhost${link}`));
+	});
+});
+
+describe('noAnswerMessage', () => {
+	it('says no answer came for a lost connection or a time limit, and a server error for its status', () => {
+		const lost = { type: 'error', error: { message: 'Failed to fetch', status: 500 } } as const;
+		const timedOut = {
+			type: 'error',
+			error: { message: 'The request timed out.', status: 408 }
+		} as const;
+		const server = {
+			type: 'error',
+			status: 500,
+			error: { message: 'Internal Error', status: 500 }
+		} as const;
+		expect(noAnswerMessage(lost)).toMatch(/^No answer came/);
+		expect(noAnswerMessage(timedOut)).toMatch(/^No answer came/);
+		expect(noAnswerMessage(server)).toMatch(/^Something went wrong/);
 	});
 });
