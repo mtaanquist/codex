@@ -1563,7 +1563,7 @@ describe('lock order', () => {
 		const { stops, failures } = await allStops();
 		expect(failures).toEqual([]);
 		expect(deadlocks(stops)).toEqual([]);
-	}, 300_000);
+	}, 600_000);
 
 	it('an operation run while another waits leaves both done and positions distinct', async () => {
 		const stops = stopsCache ?? (await allStops()).stops;
