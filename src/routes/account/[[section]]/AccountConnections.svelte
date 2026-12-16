@@ -9,6 +9,7 @@
 	import {
 		noAnswerMessage,
 		PRESS_TIME_LIMIT_MS,
+		reloadKeepingTyped,
 		reloadWithin,
 		SAVE_TIME_LIMIT_MS
 	} from '#lib/autosave-form';
@@ -195,12 +196,15 @@
 				try {
 					if (result.type === 'error') {
 						unanswered = { scope: `connection-${name}`, message: noAnswerMessage(result) };
-						await reloadWithin(invalidateAll);
+						await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 						return;
 					}
-					await update({ reset: false });
+					// Keeping typed text: the first reload after the page loads would
+					// write stored values over it (see reloadKeepingTyped).
+					const landed = result.type === 'success' ? formElement : undefined;
+					await reloadKeepingTyped(() => update({ reset: false }), landed);
 					const stale = result.type === 'failure' && result.status === 409;
-					if (stale) await invalidateAll();
+					if (stale) await reloadKeepingTyped(invalidateAll);
 					if ((stale || result.type === 'success') && emptyKeys(formElement) > 0) {
 						dirty.delete(name);
 					}
