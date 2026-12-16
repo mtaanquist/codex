@@ -7,23 +7,17 @@ import {
 	sceneChunks,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The search index route on the account page, and the scene save that queues
 // a story's upkeep, against the test database with the queue stubbed.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'embeddings-index-route-secret';
 
@@ -55,8 +49,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const route = await import('../../src/routes/api/assistant/embeddings-index/+server');
 const sceneRoute = await import('../../src/routes/api/scenes/[id=uuid]/+server');
@@ -110,17 +102,12 @@ beforeEach(async () => {
 	cancelled.length = 0;
 	upkeep.length = 0;
 	queueReply = 'job-1';
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'idx@example.com', displayName: 'I', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'idx@example.com', displayName: 'I' });
 	userId = user.id;
 	await embeddingsOn();
-	await saveEmbeddingsConfig(db, userId, {
+	await seedEmbeddings(db, userId, {
 		enabled: true,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
@@ -173,11 +160,9 @@ describe('the search index route', () => {
 		// No estimate sent back: nothing starts.
 		expect((await call('POST', { universeId })).status).toBe(412);
 		// The settings moved to another server and price after the estimate.
-		await saveEmbeddingsConfig(db, userId, {
+		await seedEmbeddings(db, userId, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://other.test/v1',
-			apiKey: '',
 			model: 'fake-embed',
 			pricePerToken: 0.000002
 		});
@@ -192,13 +177,10 @@ describe('the search index route', () => {
 		const stale = { model: fresh.model, server: fresh.server, price: 0.000001 };
 		expect((await call('POST', { universeId, estimated: stale })).status).toBe(412);
 		// No price at all reads as null, not as a missing field.
-		await saveEmbeddingsConfig(db, userId, {
+		await seedEmbeddings(db, userId, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://other.test/v1',
-			apiKey: '',
-			model: 'fake-embed',
-			pricePerToken: null
+			model: 'fake-embed'
 		});
 		const unpriced = (await (await call('POST', { universeId, estimate: true })).json()) as {
 			price: unknown;

@@ -10,14 +10,7 @@ import { ensureTestDatabase } from './test-db';
 // The series forms on the universe settings page, the read-only series line in a
 // story's Details, and the library's series data.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;

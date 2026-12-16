@@ -7,6 +7,7 @@ import {
 import type { Database } from './auth.ts';
 import { accountLlmConfig, effectivePricing } from './llm/config.ts';
 import { embeddingsSettings } from './llm/embeddings/config.ts';
+import { normaliseProviderId, providerPreset } from './llm/providers/presets.ts';
 import { recentAssistantUsage, type UsageKind, type UsageSummary } from './llm/usage.ts';
 import { recentSpeechUsage } from './tts/usage.ts';
 
@@ -16,17 +17,25 @@ import { recentSpeechUsage } from './tts/usage.ts';
 // USAGE_LOADERS, and its title on the page; a source that counts something
 // other than tokens adds a unit as well.
 
+// The provider an older row recorded, by the name the writer picked it by.
+function providerLabel(id: string | null): string | null {
+	return id === null ? null : (providerPreset(normaliseProviderId(id))?.label ?? 'Custom endpoint');
+}
+
 export type UsageSourceId = 'assistant' | 'embeddings' | 'voice';
 
 // What a source's counts measure. Chat requests count tokens sent and received,
 // embeddings only tokens sent, and the voice service characters read.
 export type UsageUnit = 'tokens' | 'tokens-sent' | 'characters';
 
-export type UsageListRow = {
+type UsageListRow = {
 	id: string;
 	// What the request was for: the Assistant role, or 'embeddings'.
 	role: string;
 	model: string;
+	// The connection the request went through: its profile's name,
+	// else the provider an older row recorded; null when neither is known.
+	connection: string | null;
 	promptTokens: number | null;
 	completionTokens: number | null;
 	estimated: boolean;
@@ -86,6 +95,9 @@ function priced(
 			id: row.id,
 			role: row.role,
 			model: row.model,
+			// An older embeddings row has no profile, and its provider is not an Assistant one.
+			connection:
+				row.profileName ?? (row.role === 'embeddings' ? null : providerLabel(row.provider)),
 			promptTokens: row.promptTokens,
 			completionTokens: row.completionTokens,
 			estimated: row.estimated,
@@ -140,6 +152,7 @@ async function voiceSource(db: Database, userId: string, page: number): Promise<
 			id: row.id,
 			role: 'voice',
 			model: row.model,
+			connection: row.profileName,
 			promptTokens: null,
 			completionTokens: null,
 			estimated: row.estimated,

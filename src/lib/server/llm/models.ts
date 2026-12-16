@@ -1,25 +1,13 @@
 import type { Database } from '../auth';
-import {
-	pickModel,
-	resolveLlmConfig,
-	roleExtraParams,
-	saveDiscoverySnapshots,
-	type ModelContextMap,
-	type ModelPricing
-} from './config';
+import { pickModel, resolveLlmConfig, roleExtraParams } from './config';
 import { advisedHttpRequest, egressHttpRequest, egressPolicy } from './egress';
 import { providerFor } from './providers';
 import type { ProviderId } from './providers/presets';
 import type { Connection, HttpRequest, ModelInfo, Provider } from './providers/types';
 
-// Endpoint setup helpers, all through the same egress guard as completions, for
-// the account Assistant settings (UI deferred):
-//  - model discovery (GET /v1/models), so the writer picks from a dropdown
-//    instead of typing a model name;
-//  - a "test connection" that sends a tiny prompt and returns the model's reply,
-//    so the writer sees it actually works (the SMTP "send a test" analogue).
-// Each takes the submitted endpoint/key (or the saved config) and works before
-// the master toggle is on, since the writer is mid-setup.
+// Endpoint setup helpers, through the same egress guard as completions: model discovery
+// (GET /v1/models) and a test prompt. They take the submitted endpoint and key (or the
+// saved config) and work before the Assistant is turned on.
 
 export type ModelListResult = { ok: true; models: ModelInfo[] } | { ok: false; reason: string };
 
@@ -45,48 +33,6 @@ export async function listEndpointModels(
 		};
 	}
 }
-
-// Discover models from the account's saved config. Works before the master
-// toggle is on (the writer is mid-setup); only an endpoint is required.
-export async function discoverModels(
-	db: Database,
-	userId: string,
-	deps: DiscoveryDeps = {}
-): Promise<DiscoveryResult> {
-	const { config } = await resolveLlmConfig(db, userId);
-	const result = await listEndpointModels(
-		db,
-		{ endpoint: config.endpoint, apiKey: config.apiKey },
-		config.provider,
-		deps
-	);
-	// Snapshot any reported prices so the usage log can estimate costs, and any
-	// reported context windows so the Assistant can size what it sends; an
-	// endpoint that reports neither clears the previous snapshots. A window the
-	// writer entered by hand lives in a separate map and survives this.
-	if (result.ok) {
-		const pricing: ModelPricing = {};
-		const context: ModelContextMap = {};
-		for (const model of result.models) {
-			if (model.pricing) pricing[model.id] = model.pricing;
-			if (model.contextLength) context[model.id] = model.contextLength;
-		}
-		const stored = await saveDiscoverySnapshots(db, userId, config, { pricing, context });
-		if (!stored) {
-			return {
-				ok: false,
-				reason:
-					'The provider or base URL changed while models were being looked up. Discover models again.'
-			};
-		}
-	}
-	return result.ok ? { ...result, provider: config.provider, endpoint: config.endpoint } : result;
-}
-
-// The connection a discovery ran on rides along with its list.
-export type DiscoveryResult =
-	| (ModelListResult & { ok: false })
-	| { ok: true; models: ModelInfo[]; provider: ProviderId; endpoint: string };
 
 export type TestConnectionResult = { ok: true; reply: string } | { ok: false; reason: string };
 

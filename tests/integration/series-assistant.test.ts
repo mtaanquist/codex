@@ -15,6 +15,8 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase } from './test-db';
+import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // What the Assistant and the MCP endpoint know of a book series: the reading
 // order, each story's series and number, and the rule that the earlier books
@@ -37,8 +39,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig, saveStoryLlmOverride } = await import('#lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings/config');
+const { saveStoryLlmOverride } = await import('#lib/server/llm/config');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex, nearestChunks } =
 	await import('#lib/server/llm/embeddings/scene-index');
 const { embed } = await import('#lib/server/llm/embeddings/embed');
@@ -127,11 +128,9 @@ beforeEach(async () => {
 		models: { chat: 'chat-model' },
 		toolCallBudget: 8
 	});
-	await saveEmbeddingsConfig(db, userId, {
+	await seedEmbeddings(db, userId, {
 		enabled: true,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
@@ -395,10 +394,7 @@ describe('search_passages with a series scope', () => {
 	});
 
 	it("refuses another writer's series and a story from another universe", async () => {
-		const [stranger] = await db
-			.insert(users)
-			.values({ email: 'stranger@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const stranger = await seedUser(db, { email: 'stranger@example.com', displayName: 'S' });
 		const [theirs] = await db
 			.insert(universes)
 			.values({ ownerId: stranger.id, name: 'Theirs' })

@@ -16,6 +16,7 @@ import { textHash } from '../../src/lib/text-hash';
 import { chapterLabels } from '../../src/lib/chapter-role';
 import type { EditionContent } from '../../src/lib/server/publish';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The previous release's data, upgraded. A database of its own is migrated to
 // where the last release left it (upgrade/previous-release.json), seeded with
@@ -29,7 +30,6 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'upgrade-path-test-secret';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
 const { enrichUniverse } = await import('../../src/lib/server/llm/enrich');
 const { planArc } = await import('../../src/lib/server/llm/arc-summary');
@@ -42,6 +42,7 @@ const { accountLimits } = await import('../../src/lib/server/quotas');
 const { NO_LIMITS } = await import('../../src/lib/quota');
 const { publicEdition, isPublicAsset } = await import('../../src/lib/server/publish');
 const { sweepUnusedAssets } = await import('../../src/lib/server/unused-assets');
+const { listProfiles } = await import('../../src/lib/server/connection-profiles');
 
 const id = (suffix: string) => `00000000-0000-4000-8000-0000000000${suffix}`;
 const USER = id('a1');
@@ -109,6 +110,9 @@ async function resetDatabase() {
 }
 
 let before: Record<string, unknown>;
+// The picks and profiles as migrations 0158 to 0160 left them, before the
+// save below.
+let migrated: Record<string, unknown>;
 
 beforeAll(async () => {
 	await resetDatabase();
@@ -129,6 +133,23 @@ beforeAll(async () => {
 	await pool.query(readFileSync(join(import.meta.dirname, 'upgrade', 'seed.sql'), 'utf8'));
 	before = await writing();
 	await migrate(db, { migrationsFolder: 'drizzle' });
+	migrated = (
+		await pool.query(
+			`select u.llm_config->'byProfile'->(u.assistant_profile_id::text) as assistant,
+			   u.llm_config->'byProfile'->(u.embeddings_profile_id::text) as embeddings,
+			   u.voice_config->'byProfile'->(u.narration_profile_id::text) as narration,
+			   (select models from connection_profiles where id = u.assistant_profile_id) as "assistantModels",
+			   (select settings from connection_profiles where id = u.assistant_profile_id) as "assistantSettings",
+			   (select models from connection_profiles where id = u.embeddings_profile_id) as "embeddingsModels",
+			   (select models from connection_profiles where id = u.narration_profile_id) as "narrationModels",
+			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from universes where id = $2) as harbour,
+			   (select llm_config->'byProfile'->(u.assistant_profile_id::text) from stories where id = $3) as tide,
+			   (select voice_config->'byProfile'->(u.narration_profile_id::text) from universes where id = $2) as "harbourVoice",
+			   (select voice_config->'byProfile' from stories where id = $3) as "tideVoices"
+			 from users u where u.id = $1`,
+			[USER, HARBOUR, TIDE]
+		)
+	).rows[0];
 
 	await saveAccountLlmConfig(db, USER, {
 		enabled: true,
@@ -151,6 +172,49 @@ afterAll(async () => {
 describe('upgrading from the previous release', () => {
 	it('keeps every piece of the writer text through the migrations', async () => {
 		expect(await writing()).toEqual(before);
+	});
+
+	it('turns each connection into a profile the use points at, key kept', async () => {
+		const views = await listProfiles(db, USER);
+		expect(views.map((view) => [view.type, view.name, view.hasKey, view.inUse])).toEqual([
+			['assistant', 'Assistant - Custom endpoint', true, true],
+			['embeddings', 'Embeddings - OpenAI', true, true],
+			['narration', 'Voice - ElevenLabs', true, true]
+		]);
+	});
+
+	it('carries the picks, prices and settings of each connection onto its profile (0158 to 0160)', () => {
+		expect(migrated).toEqual({
+			assistant: {
+				models: { reviewer: 'review-model' },
+				tuning: { reviewer: { temperature: 0.2 } },
+				toolProfile: 'minimal'
+			},
+			embeddings: { model: 'text-embedding-3-small' },
+			narration: {
+				voice: { id: 'v1', name: 'Vera' },
+				model: 'eleven_turbo_v2',
+				format: 'mp3_44100_128'
+			},
+			assistantModels: {
+				'review-model': { priceManual: { prompt: 0.000001, completion: 0.000002 } }
+			},
+			assistantSettings: { extraParams: { top_p: 0.9 } },
+			embeddingsModels: { 'text-embedding-3-small': { pricePerToken: 0.00000002 } },
+			narrationModels: { eleven_turbo_v2: { pricePer1kCharsUsd: 0.3 } },
+			harbour: { models: { coauthor: 'harbour-model' } },
+			tide: { models: { continuation: 'tide-model' } },
+			harbourVoice: {
+				voice: {
+					kind: 'provider',
+					provider: 'elevenlabs',
+					endpoint: '',
+					id: 'v2',
+					name: 'Harbour Voice'
+				}
+			},
+			tideVoices: { none: { voice: { kind: 'device', name: 'Wren' } } }
+		});
 	});
 
 	it('continues the capped review without reviewing its scenes again', async () => {

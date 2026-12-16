@@ -4,60 +4,47 @@ import { sceneAudioChunks, scenes } from '../db/schema.ts';
 import { scheduleObjectDeletions } from '../assets.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { sceneChunkHashes, voiceKey, type SceneVoice, speechServer } from './chunk-hash.ts';
-import { voiceView } from './settings.ts';
+import { accountVoice, narrationViews } from './settings.ts';
 import { layerVoice, scopeVoices } from './scope-voice.ts';
 
-// Removes saved speech audio no longer used: a chunk whose hash is not among
-// the chunks of its scene's saved text in the voice the scene is read in now
-// (the story's or universe's choice over the writer's default; see
-// scope-voice.ts), with the writer's model and format (the paragraph was edited, or the voice changed). Run by the
-// nightly unused-asset job, never on save, so autosave never waits on it.
-// Only a chunk not played for UNUSED_AUDIO_DAYS goes, which also keeps a chunk
-// saved for text newer than the body this run read, and lets a writer try
-// another voice for a few days and come back without paying again.
-//
-// Only scenes that may hold an unused chunk are cut: one saved since the chunk
-// was made (scenes.updated_at past the chunk's created_at), or one with a chunk
-// read in another voice than the scene's current one (voice_key). A change to
-// a body that keeps updated_at as it was is not seen here; such a chunk is
-// still removed once it has gone unplayed for long enough (see below).
-//
-// Any chunk not played for UNPLAYED_AUDIO_DAYS goes too, even one still read:
-// saved audio can always be made again, and this frees room for a writer at
-// the admin's limit (see audioSaving in saved-audio.ts).
+// Removes saved speech audio no longer used, from the nightly unused-asset job (never on
+// save): a chunk not among its scene's current chunks in the voice, model and format the
+// scene is read in now, unplayed for UNUSED_AUDIO_DAYS (so a writer can try another voice
+// and come back). Only scenes saved since a chunk was made, or with a chunk in another
+// voice, are cut. Any chunk unplayed for UNPLAYED_AUDIO_DAYS goes too: it can always be
+// made again (see audioSaving in saved-audio.ts).
 
-export const UNUSED_AUDIO_DAYS = 7;
-export const UNPLAYED_AUDIO_DAYS = 90;
+const UNUSED_AUDIO_DAYS = 7;
+const UNPLAYED_AUDIO_DAYS = 90;
 
-// The service voice each of a writer's stories is read in, or null for the
-// device voice, whose audio is never saved. The key does not matter here: a
-// writer who takes their key out keeps their saved audio. Read once per
-// story.
+// The service voices each of a writer's stories is read in, one for each of
+// the writer's Narration profiles whose voice there is a service voice: a
+// switch of profile discards no saved audio, so the voices picked under a
+// profile not in use count as in use too. None means the device voice, whose
+// audio is never saved. The key does not matter here: a writer who takes
+// their key out keeps their saved audio. Read once per story.
 async function storyVoices(
 	db: Database,
 	userId: string
-): Promise<(storyId: string) => Promise<SceneVoice | null>> {
-	const view = await voiceView(db, userId);
-	const account = {
-		provider: view.provider,
-		endpoint: view.endpoint,
-		voice: view.voice ? { kind: 'provider' as const, ...view.voice } : { kind: 'device' as const }
-	};
-	const known = new Map<string, SceneVoice | null>();
+): Promise<(storyId: string) => Promise<SceneVoice[]>> {
+	const views = await narrationViews(db, userId);
+	const known = new Map<string, SceneVoice[]>();
 	return async (storyId) => {
 		if (known.has(storyId)) return known.get(storyId)!;
-		const chosen = await scopeVoices(db, userId, { storyId });
-		const { voice } = layerVoice(account, chosen.universe, chosen.story);
-		const found: SceneVoice | null =
-			view.provider && voice.kind === 'provider'
-				? {
-						provider: view.provider,
-						server: speechServer(view.endpoint),
-						voiceId: voice.id,
-						model: view.model,
-						format: view.format
-					}
-				: null;
+		const found: SceneVoice[] = [];
+		for (const view of views) {
+			const chosen = await scopeVoices(db, userId, { storyId }, view);
+			const { voice } = layerVoice(accountVoice(view), chosen.universe, chosen.story);
+			if (view.provider && voice.kind === 'provider') {
+				found.push({
+					provider: view.provider,
+					server: speechServer(view.endpoint),
+					voiceId: voice.id,
+					model: view.model,
+					format: view.format
+				});
+			}
+		}
 		known.set(storyId, found);
 		return found;
 	};
@@ -69,14 +56,14 @@ async function sweepScene(
 	db: Database,
 	userId: string,
 	sceneId: string,
-	voice: SceneVoice | null
+	voices: SceneVoice[]
 ): Promise<Freed[]> {
 	const stale = sql`now() - make_interval(days => ${UNUSED_AUDIO_DAYS})`;
 	const [scene] = await db
 		.select({ bodyMd: scenes.bodyMd })
 		.from(scenes)
 		.where(eq(scenes.id, sceneId));
-	const keep = scene && voice ? sceneChunkHashes(scene.bodyMd, voice) : [];
+	const keep = scene ? voices.flatMap((voice) => sceneChunkHashes(scene.bodyMd, voice)) : [];
 	return db.transaction(async (tx) => {
 		const rows = await tx
 			.delete(sceneAudioChunks)
@@ -150,10 +137,11 @@ export async function sweepUnusedSpeechAudio(
 				.groupBy(sceneAudioChunks.sceneId, scenes.storyId);
 			for (const { sceneId, storyId, edited, voiceKeys } of candidates) {
 				try {
-					const voice = await voiceFor(storyId);
-					// With the device voice every chunk is unused.
-					if (voice && !edited && voiceKeys.every((key) => key === voiceKey(voice))) continue;
-					const gone = await sweepScene(db, userId, sceneId, voice);
+					const voices = await voiceFor(storyId);
+					const current = new Set(voices.map(voiceKey));
+					// With only the device voice every chunk is unused.
+					if (voices.length > 0 && !edited && voiceKeys.every((key) => current.has(key))) continue;
+					const gone = await sweepScene(db, userId, sceneId, voices);
 					count += gone.length;
 					bytes += gone.reduce((sum, row) => sum + row.byteSize, 0);
 				} catch (error) {

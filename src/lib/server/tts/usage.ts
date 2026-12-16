@@ -1,18 +1,16 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { advisoryLock } from '../row-locks.ts';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import type { Database } from '../auth.ts';
-import { speechUsage } from '../db/schema.ts';
+import { connectionProfiles, speechUsage } from '../db/schema.ts';
 import { USAGE_PAGE_SIZE, USAGE_TOTALS_DAYS } from '../llm/usage.ts';
 import { pageIndex } from '../paging.ts';
 
-// Speech spend: every request to the writer's speech service is a row in
-// speech_usage, priced per character at the price the writer entered. The
-// spend cap is monthly: what this calendar month's rows cost, in the writer's
-// time zone, plus the request about to go out must fit under it. The row is
-// written before the request is sent, under a per-account lock, so two tabs
-// listening at once take turns and cannot both pass the check for the last of
-// the allowance. A row saved while no price was set has no cost and does not
-// count toward the cap: pricing it now would charge characters read on another
-// (perhaps free) service at this one's price.
+// Speech spend: each request is a speech_usage row priced per character at the writer's
+// price, against a monthly cap in the writer's time zone. The row is written before the
+// request under a per-account lock, so two tabs cannot both pass the last of the cap. A
+// row saved with no price set costs nothing and does not count: pricing it now would charge
+// characters read on another (perhaps free) service at this one's price.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -51,6 +49,8 @@ export function speechSpendThisMonth(db: Database, userId: string, timeZone: str
 export type SpeechReservationInput = {
 	userId: string;
 	sceneId: string | null;
+	// The Narration profile read with.
+	profileId: string | null;
 	provider: string;
 	model: string;
 	voiceId: string;
@@ -69,8 +69,8 @@ export type SpeechReservation =
 
 // Holds this request's cost against the month before it is sent. Without a
 // price and without a cap the characters are recorded and nothing is checked.
-// A cap without a price refuses: the price is cleared when the writer moves to
-// another service or server, and the cap must not stop applying silently.
+// A cap without a price refuses: a connection or model with no price entered
+// must not make the cap stop applying silently.
 export async function reserveSpeech(
 	db: Database,
 	input: SpeechReservationInput
@@ -80,40 +80,50 @@ export async function reserveSpeech(
 	if (cap !== undefined && price === undefined)
 		return { ok: false, reason: 'no-price', capUsd: cap };
 	const cost = price === undefined ? null : speechCostUsd(input.characters, price);
-	return db.transaction(async (tx) => {
-		if (cost !== null && cap !== undefined) {
-			await tx.execute(
-				sql`select pg_advisory_xact_lock(hashtext(${`speech-spend:${input.userId}`}))`
-			);
-			// Read after the lock: under read committed this statement sees every
-			// reservation committed by a request that held the lock before.
-			const spent = await spentThisMonth(tx, input.userId, input.timeZone);
-			if (spent.costUsd + cost > cap + 1e-9) {
-				return {
-					ok: false,
-					reason: 'cap',
-					spentUsd: spent.costUsd,
-					capUsd: cap,
-					overCap: cost > cap + 1e-9
-				};
+	// The profile may be deleted since it was read: the row then names none.
+	const hold = (profileId: string | null): Promise<SpeechReservation> =>
+		db.transaction(async (tx) => {
+			if (cost !== null && cap !== undefined) {
+				await advisoryLock(tx, 'speech-spend', input.userId);
+				// Read after the lock: under read committed this statement sees every
+				// reservation committed by a request that held the lock before.
+				const spent = await spentThisMonth(tx, input.userId, input.timeZone);
+				if (spent.costUsd + cost > cap + 1e-9) {
+					return {
+						ok: false,
+						reason: 'cap',
+						spentUsd: spent.costUsd,
+						capUsd: cap,
+						overCap: cost > cap + 1e-9
+					};
+				}
 			}
-		}
-		const [row] = await tx
-			.insert(speechUsage)
-			.values({
-				userId: input.userId,
-				sceneId: input.sceneId,
-				provider: input.provider,
-				model: input.model,
-				voiceId: input.voiceId,
-				characters: input.characters,
-				estimated: true,
-				pricePer1kCharsUsd: price ?? null,
-				costUsd: cost
-			})
-			.returning({ id: speechUsage.id });
-		return { ok: true as const, id: row.id };
-	});
+			const [row] = await tx
+				.insert(speechUsage)
+				.values({
+					userId: input.userId,
+					sceneId: input.sceneId,
+					profileId: profileId
+						? sql`(select ${connectionProfiles.id} from ${connectionProfiles} where ${connectionProfiles.id} = ${profileId})`
+						: null,
+					provider: input.provider,
+					model: input.model,
+					voiceId: input.voiceId,
+					characters: input.characters,
+					estimated: true,
+					pricePer1kCharsUsd: price ?? null,
+					costUsd: cost
+				})
+				.returning({ id: speechUsage.id });
+			return { ok: true as const, id: row.id };
+		});
+	try {
+		return await hold(input.profileId);
+	} catch (err) {
+		// Deleted between the look-up and the commit: once more, naming none.
+		if (input.profileId && isForeignKeyViolation(err)) return hold(null);
+		throw err;
+	}
 }
 
 // The service answered: record what it billed, priced at the price the row
@@ -146,6 +156,8 @@ export type SpeechUsageSummary = {
 	recent: {
 		id: string;
 		model: string;
+		// The connection read with; null once it is deleted, or from before profiles.
+		profileName: string | null;
 		characters: number;
 		estimated: boolean;
 		costUsd: number | null;
@@ -177,12 +189,14 @@ export async function recentSpeechUsage(
 		.select({
 			id: speechUsage.id,
 			model: speechUsage.model,
+			profileName: connectionProfiles.name,
 			characters: speechUsage.characters,
 			estimated: speechUsage.estimated,
 			costUsd: speechUsage.costUsd,
 			createdAt: speechUsage.createdAt
 		})
 		.from(speechUsage)
+		.leftJoin(connectionProfiles, eq(connectionProfiles.id, speechUsage.profileId))
 		.where(eq(speechUsage.userId, userId))
 		.orderBy(desc(speechUsage.createdAt), desc(speechUsage.id))
 		.limit(USAGE_PAGE_SIZE + 1)

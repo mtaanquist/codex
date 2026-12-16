@@ -16,14 +16,10 @@ export type ChapterSummaryRequest = {
 	inputAtUpgrade: string;
 };
 
-// The request a chapter summary would be written from as things stand, with
-// its fingerprint: the chapter's title and the summaries of its live scenes in
-// reading order. A scene summary the Assistant wrote before the scene last
-// changed is left out, so a chapter summary written from it reads as out of
-// date as soon as the scene is edited; the summaries pass rewrites the scene
-// summary first and the chapter from the result. Null when none of its scenes
-// has a summary to go on. The length the writer chose shapes the request
-// sent, not the fingerprint, so changing it leaves stored summaries current.
+// The request a chapter summary would be written from now, with its fingerprint: the
+// title and its live scenes' summaries in order, leaving out any written before the
+// scene last changed (so the chapter reads stale once a scene is edited). Null when no
+// scene has a summary. The chosen length does not enter the fingerprint.
 export function chapterSummaryRequest(
 	title: string | null,
 	chapterScenes: SceneSummarySource[],

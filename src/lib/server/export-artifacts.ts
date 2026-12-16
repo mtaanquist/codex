@@ -21,7 +21,13 @@ import { buildEpub } from './epub.ts';
 import { authorNotSuspended, type EditionContent } from './publish.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { findAssetReferences, renderMarkdown, rewriteAssetReferences } from '../markdown.ts';
-import { DEFAULT_PAGE_SETUP, pageCss, pdfRenderOptions, type PageSetup } from '../page-setup.ts';
+import {
+	DEFAULT_PAGE_SETUP,
+	escapeHtml,
+	pageCss,
+	pdfRenderOptions,
+	type PageSetup
+} from '../page-setup.ts';
 import { storyPageSetup } from './page-setup.ts';
 
 // Stored export artifacts: when an edition publishes, the worker generates
@@ -29,7 +35,7 @@ import { storyPageSetup } from './page-setup.ts';
 // the asset bucket, the way a release carries assets. Everything here is
 // derived data; regeneration overwrites in place. Runs in the worker.
 
-export type ArtifactFormat = 'markdown' | 'epub' | 'pdf';
+type ArtifactFormat = 'markdown' | 'epub' | 'pdf';
 
 // A frozen edition reshaped for the shared export builders. Chapters get
 // synthetic ids; editions do not keep the original ones.
@@ -55,14 +61,6 @@ export function editionStoryContent(content: EditionContent): StoryContent {
 			}))
 		]
 	};
-}
-
-function escapeHtml(text: string): string {
-	return text
-		.replaceAll('&', '&amp;')
-		.replaceAll('<', '&lt;')
-		.replaceAll('>', '&gt;')
-		.replaceAll('"', '&quot;');
 }
 
 // A complete print-ready HTML document for the PDF renderer, styled by the

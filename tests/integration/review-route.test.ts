@@ -7,25 +7,18 @@ import {
 	reviewSuggestions,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
 
 // The guest review page's actions, called as the real handlers with a
 // reviewer cookie, against the test database.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-test-secret';
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/notify', () => ({ notifyReviewActivity: vi.fn(async () => undefined) }));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
@@ -51,10 +44,7 @@ beforeAll(async () => {
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
 	resetRateLimits();
-	const [author] = await db
-		.insert(users)
-		.values({ email: 'a@example.com', displayName: 'Avery', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const author = await seedUser(db, { email: 'a@example.com', displayName: 'Avery' });
 	authorId = author.id;
 	const [universe] = await db
 		.insert(universes)

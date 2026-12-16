@@ -30,6 +30,7 @@
 	import type { ViewItem } from '#lib/components/ViewMenu.svelte';
 	import StoryOutline from '#lib/components/StoryOutline.svelte';
 	import StoryRowMenu, {
+		rowMenuAt,
 		type RowMenuState,
 		type RowMenuTarget
 	} from '#lib/components/StoryRowMenu.svelte';
@@ -140,7 +141,7 @@
 	const LEAVE_UNSAVED =
 		'The latest changes to this scene could not be saved. Leave anyway and lose them? Cancel to stay on the scene.';
 	const LEAVE_KEPT_IN_TRASH =
-		'This scene is in the trash, so the latest changes could not be saved to it. They are kept in its History. Leave anyway? Cancel to stay on the scene.';
+		'This scene, or its story or universe, is in the trash, so the latest changes could not be saved to it. They are kept in its History. Leave anyway? Cancel to stay on the scene.';
 	const uploading = () => openEditors().some((editor) => editor.isUploading());
 	const LEAVE_UPLOADING =
 		'An image is still uploading into this scene and may not be added if you leave now. Leave anyway? Cancel to stay until it is in.';
@@ -598,14 +599,9 @@
 		});
 	}
 
-	// Records a proposal card's outcome on its stored chat turn, so the card
-	// stays decided (or reopens after a revert) across reloads. Best effort:
-	// the split or merge itself already landed.
-	// Confirms a split the Assistant proposed in chat. The exact passage is
-	// re-located server-side against the stored text, so the open editor's
-	// pending save lands first; on success the new scene opens. The passage
-	// may have moved into another scene (an earlier confirmed proposal), so
-	// the response names the scene that was actually cut.
+	// Confirms a split the Assistant proposed in chat: the passage is located again on the
+	// server, so the editor's pending save lands first; the response names the scene cut,
+	// which may be another one by now. On success the new scene opens.
 	async function confirmAssistantSplit(proposal: {
 		sceneId: string;
 		before: string;
@@ -788,16 +784,8 @@
 	let rowMenuTrigger: HTMLElement | null = null;
 
 	function openRowMenu(event: MouseEvent, target: RowMenuTarget) {
-		event.preventDefault();
 		rowMenuTrigger = event.currentTarget as HTMLElement;
-		// A keyboard-invoked context menu (Shift+F10) reports (0,0); anchor it to
-		// the row instead of dropping it in the corner.
-		if (event.clientX === 0 && event.clientY === 0) {
-			const rect = rowMenuTrigger.getBoundingClientRect();
-			rowMenu = { x: rect.left, y: rect.bottom, target };
-		} else {
-			rowMenu = { x: event.clientX, y: event.clientY, target };
-		}
+		rowMenu = rowMenuAt(event, target);
 	}
 
 	function closeRowMenu(refocus = false) {

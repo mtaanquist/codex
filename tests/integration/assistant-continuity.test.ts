@@ -23,8 +23,8 @@ import type {
 	Provider,
 	ProviderToolCall
 } from '../../src/lib/server/llm/providers/types';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig, saveModelPricing } = await import('../../src/lib/server/llm/config');
 const { reviewStoryContinuity, reviewUniverseContinuity } =
 	await import('../../src/lib/server/llm/scene-review');
 const { createSeries, setStorySeries } = await import('../../src/lib/server/series');

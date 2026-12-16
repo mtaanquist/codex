@@ -9,7 +9,15 @@ import {
 	type Synthesis,
 	type SynthesisRequest
 } from './types.ts';
-import { abortReason, audioStream, readErrorBody, sendRequest } from './stream.ts';
+import {
+	abortReason,
+	audioStream,
+	failIfNotOk,
+	readErrorBody,
+	looksLikeAudio,
+	plainErrorBody,
+	sendRequest
+} from './stream.ts';
 
 // The ElevenLabs adapter. The endpoint comes from the connection like the
 // Assistant adapters, so the settings layer stores ELEVENLABS_BASE_URL and
@@ -81,8 +89,7 @@ function parseErrorBody(text: string): { code?: string; message?: string } {
 	} catch {
 		// Not JSON: fall through to the raw text.
 	}
-	const trimmed = text.trim();
-	return trimmed ? { message: trimmed.slice(0, 300) } : {};
+	return plainErrorBody(text);
 }
 
 const CODE_KINDS: Record<string, SpeechErrorKind> = {
@@ -97,7 +104,7 @@ const CODE_KINDS: Record<string, SpeechErrorKind> = {
 
 // The error code wins over the status: ElevenLabs answers an exhausted quota
 // with a 401, the same status as a bad key.
-export function errorFromReply(
+function errorFromReply(
 	status: number,
 	text: string,
 	context: 'voice' | 'account'
@@ -115,21 +122,9 @@ export function errorFromReply(
 	return new SpeechProviderError(kind, { status, detail: message });
 }
 
-async function failIfNotOk(
-	res: HttpResponse,
-	context: 'voice' | 'account',
-	signal?: AbortSignal
-): Promise<void> {
-	if (res.status >= 200 && res.status < 300) return;
-	let text = '';
-	try {
-		text = await readErrorBody(res);
-	} catch {
-		if (signal?.aborted) throw abortReason(signal);
-		// Otherwise the status alone is enough to classify.
-	}
-	throw errorFromReply(res.status, text, context);
-}
+// errorFromReply for a request about a voice or about the account.
+const voiceError = (status: number, text: string) => errorFromReply(status, text, 'voice');
+const accountError = (status: number, text: string) => errorFromReply(status, text, 'account');
 
 async function readJson<T>(res: HttpResponse, signal?: AbortSignal): Promise<T> {
 	try {
@@ -157,12 +152,6 @@ export function contentTypeFor(format: string): string {
 	if (format.startsWith('wav')) return 'audio/wav';
 	if (format.startsWith('ulaw')) return 'audio/basic';
 	return 'application/octet-stream';
-}
-
-// A 2xx that is plainly not audio: a JSON error body or a proxy's web page.
-function looksLikeAudio(contentType: string | undefined): boolean {
-	if (!contentType) return true;
-	return !/json|html|^text\//i.test(contentType);
 }
 
 function countCharacters(text: string): number {
@@ -212,7 +201,7 @@ export const elevenLabsProvider: SpeechProvider = {
 				headers: headers(conn),
 				signal
 			});
-			await failIfNotOk(res, 'account', signal);
+			await failIfNotOk(res, accountError, signal);
 			const body = await readJson<{
 				voices?: unknown;
 				has_more?: unknown;
@@ -253,7 +242,7 @@ export const elevenLabsProvider: SpeechProvider = {
 			body,
 			signal
 		});
-		await failIfNotOk(res, 'voice', signal);
+		await failIfNotOk(res, voiceError, signal);
 		const replyType = res.headers['content-type'];
 		if (!looksLikeAudio(replyType)) {
 			let detail: string | undefined;
@@ -284,7 +273,7 @@ export const elevenLabsProvider: SpeechProvider = {
 			headers: headers(conn),
 			signal
 		});
-		await failIfNotOk(res, 'account', signal);
+		await failIfNotOk(res, accountError, signal);
 		const body = await readJson<{
 			character_count?: unknown;
 			character_limit?: unknown;

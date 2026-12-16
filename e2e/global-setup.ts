@@ -157,11 +157,7 @@ export default async function globalSetup() {
 		 values ($1, 'Assistant Tester', $2, 'user', now(), now(), $3)
 		 on conflict (email) do update set password_hash = excluded.password_hash,
 		   llm_config = excluded.llm_config`,
-		[
-			'assistant-e2e@example.com',
-			passwordHash,
-			JSON.stringify({ enabled: true, endpoint: 'http://127.0.0.1:9/v1' })
-		]
+		['assistant-e2e@example.com', passwordHash, JSON.stringify({ enabled: true })]
 	);
 	// An account with the Assistant on for the prices journey, which rewrites
 	// its endpoint, prices and usage rows; the spec seeds each test itself.
@@ -170,12 +166,24 @@ export default async function globalSetup() {
 		 values ($1, 'Prices Tester', $2, 'user', now(), now(), $3)
 		 on conflict (email) do update set password_hash = excluded.password_hash,
 		   llm_config = excluded.llm_config`,
-		[
-			'prices-e2e@example.com',
-			passwordHash,
-			JSON.stringify({ enabled: true, endpoint: 'http://127.0.0.1:9/v1' })
-		]
+		['prices-e2e@example.com', passwordHash, JSON.stringify({ enabled: true })]
 	);
+	// Each starts on one Assistant connection, a custom endpoint nothing
+	// listens on, and no other.
+	for (const email of ['assistant-e2e@example.com', 'prices-e2e@example.com']) {
+		await pool.query(
+			`delete from connection_profiles where type = 'assistant' and user_id = (select id from users where email = $1)`,
+			[email]
+		);
+		await pool.query(
+			`with made as (
+			   insert into connection_profiles (type, user_id, name, provider, endpoint)
+			   select 'assistant', id, 'Assistant - e2e', 'custom', 'http://127.0.0.1:9/v1' from users where email = $1
+			   returning id, user_id)
+			 update users set assistant_profile_id = made.id from made where users.id = made.user_id`,
+			[email]
+		);
+	}
 	// An account for the Voice settings journey, which connects a voice service:
 	// on the shared account, the listening and palette specs running alongside
 	// would see a service voice. Starts with no voice settings each run.
@@ -185,6 +193,18 @@ export default async function globalSetup() {
 		 on conflict (email) do update set password_hash = excluded.password_hash,
 		   voice_config = '{}'::jsonb`,
 		['voice-e2e@example.com', passwordHash]
+	);
+	// An account for the Connections journey, which adds connection profiles;
+	// starts with none each run.
+	await pool.query(
+		`insert into users (email, display_name, password_hash, role, email_verified_at, approved_at)
+		 values ($1, 'Connections Tester', $2, 'user', now(), now())
+		 on conflict (email) do update set password_hash = excluded.password_hash`,
+		['connections-e2e@example.com', passwordHash]
+	);
+	await pool.query(
+		`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+		['connections-e2e@example.com']
 	);
 	// A standing invite code for the invited sign-up journey; resetting the use
 	// count keeps repeated runs valid.

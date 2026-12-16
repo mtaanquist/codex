@@ -11,7 +11,7 @@ export type PageMargins = 'narrow' | 'normal' | 'wide';
 // screen, so an untouched setup changes neither surface. 'custom' takes the
 // family named in `fontCustom`, falling back to the default stack.
 export type PageFont = 'default' | 'georgia' | 'times' | 'sans' | 'custom';
-export type ParagraphStyle = 'indent' | 'spaced';
+type ParagraphStyle = 'indent' | 'spaced';
 // 'custom' uses `lineSpacingCm` (a physical length) instead of a multiplier.
 export type LineSpacing = 'single' | 'normal' | 'relaxed' | 'double' | 'custom';
 // The extra binding margin on the inner (spine) edge, alternating per page.
@@ -337,7 +337,7 @@ export function pdfRenderOptions(setup: PageSetup, title: string): Record<string
 	};
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
 	return text
 		.replaceAll('&', '&amp;')
 		.replaceAll('<', '&lt;')

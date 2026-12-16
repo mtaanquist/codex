@@ -227,15 +227,29 @@ this. They exist now and are inert (`{}`) in v1.
   role's tuning, the endpoint, the key, prices and context windows stay the
   account's. Both levels are set from an Assistant section on the universe's
   and the story's settings (`ScopeModels.svelte`), shown once the Assistant
-  is set up; the mute stays per story. A provider switch clears these picks
-  and the model each chat picked with the composer's model chip
-  (`assistant_chats.settings.model`, in every chat, also those in the
-  trash), since they name the old provider's models; the account page lists
-  the chat picks of live stories and universes (`chatChosenModels`, at most
-  50) beside the scope picks, and asks before a switch when it lists any.
-  The chip's effort row saves only the effort (`PATCH { effort }`, merged
+  is set up; the mute stays per story. These picks are kept per Assistant
+  profile (`llm_config.byProfile[profile id]` on the universe and the
+  story), and so is the model a chat picked with the composer's model chip
+  (`assistant_chats.settings.model`, stamped with `settings.profileId`): under
+  another profile the chat runs on the usual model, and switching back brings
+  the pick back. The chip's effort row saves only the effort (`PATCH { effort }`, merged
   into the stored settings), so a stale tab cannot put back an old model
   (#2511).
+
+The connection itself (provider, base URL, key, what is known of the
+models, tested capabilities, cache lifetime, web search, extra request
+settings) lives on a **connection profile** (#2412, `connection_profiles`,
+see schema.md): the Assistant, embeddings and narration each point at a
+profile of their own type (`users.*_profile_id`), and switching profiles
+clears nothing, since the picks are kept per profile id
+(`llm_config.byProfile`). Profiles are made and edited on Account >
+Connections; each use picks one with `ConnectionPicker`. A profile's provider
+is fixed; its base URL changes as its own confirmed step, which drops the key
+and what the old server reported when the server changes (`updateProfile`). Migration 0158
+carried every configured connection over; the old keys above stay, unread,
+for one release. `#lib/server/connection-profiles.ts` lists, creates,
+updates, duplicates and deletes profiles and resolves a use's profile with
+its key; no view and no tool ever carries the key.
 
 Configuration lives in the account settings (a new Assistant section) and,
 for the per-story pieces, in story settings next to the existing editor
@@ -245,25 +259,31 @@ error.
 
 ### Embeddings model (#1784)
 
-Semantic search (#1176) needs an embeddings model, set per writer under the
-`embeddings` key of `users.llm_config`, bring-your-own like the chat model:
-`enabled` (off by default), a provider (`openai`, `voyage`, or `custom`),
-endpoint, encrypted key, model, a per-token price the writer types, and the
-vector size the last Test connection found. It has its own endpoint and key
-because the Assistant's provider may have none (Claude does not); a writer on
-Claude picks a second provider here. It runs only while the Assistant's kill
-switch is off, since the switch promises nothing reaches a model. A change
-of provider or base URL is its own action (`switchEmbeddingsConnection`), sent
-as soon as the writer picks a provider or leaves the base URL box; Save sends
-the rest and cannot move the connection. The key never follows a switch of
-provider or custom server. A typed price is dropped when the model or server
-changes, unless a new one comes in the same save (a price typed while a custom
-base URL is still empty is kept for the first base URL entered); a provider
-switch also clears the model name. The page asks first when a switch would
-clear the model or price, and posts what it counted as `mayClear`; a switch
-that would clear something not on that list (another tab changed the settings
-meanwhile) is refused, as is a save whose shown provider or base URL is no
-longer the stored one.
+Semantic search (#1176) needs an embeddings model, bring-your-own like the
+chat model. The connection is an Embeddings profile (#2416,
+`users.embeddings_profile_id`): a provider (`openai`, `voyage`, or `custom`),
+base URL, encrypted key, and per model a price the writer types and the
+vector size the last test found. The use keeps `enabled` (off by default) and
+`autoIndex` under `users.llm_config.embeddings`, and the model picked for each
+profile under `llm_config.byProfile[profile id].model`; one SQL fragment
+(`embeddingsSource`) feeds the parser `readEmbeddings` in
+`#lib/server/llm/embeddings/config.ts`. It has its own profile because the
+Assistant's provider may have none (Claude does not). Nothing runs while the
+Assistant is off, since the switch promises nothing reaches a model. A save
+of the Embeddings form posts the profile it was shown for
+(`embeddingsShownProfile`) and is refused with a 409 once another is in use.
+
+Every change of the Embeddings profile in use, its base URL or its model goes
+through `embeddingsChange` on the account page: it stops running index jobs
+(`cancelEmbeddingsJobs`) and answers with a notice that says whether the
+index is now out of date or current (`embeddingsMove`), or that embeddings are
+not set up yet. The page asks one plain question before each such change (a
+pick of another profile or none, an add in use, a base URL change or delete
+of the profile in use, a new model): running indexing stops, and on another
+model or server search needs a new index (`#lib/embeddings-switch.ts`). The
+index stays keyed by model and server (`embeddingsServer`), not by profile, so
+two profiles on one server share it and switching back makes it current
+again.
 
 One adapter (`#lib/server/llm/embeddings/openai.ts`) speaks the OpenAI
 `/v1/embeddings` shape, which OpenAI, Voyage AI, Ollama, LM Studio and LocalAI
@@ -404,14 +424,16 @@ replaces the rows. An empty custom base URL is "not set up", not a server
 change. The saved key is bound to the server it was saved for (`keyServer`) and
 is never sent to another; it comes back into use on a return. A run passes its
 model and server to `embed` (`expect`), which refuses to send once the settings
-moved, and a save that moves the model or server cancels the writer's running
-and queued index jobs, as does a save that leaves embeddings not ready (turned
-off, or the custom base URL emptied), and the reply says so. Each write of a
-scene's rows, and the record of a finished index, also reads the users row `FOR
-SHARE` and checks the model and server against the run's, so a run that finds
-them changed mid-way stops. The account page asks before a provider switch only
-for what it clears (a typed price, the model name), and the save's reply says
-when a finished index was made with the old model or server. Starting a full
+moved, and any change of the Embeddings profile in use, its base URL or the
+model cancels the writer's running and queued index jobs, as does a save that
+leaves embeddings not ready (turned off, or the custom base URL emptied), and
+the reply says so (see Embeddings model above). Each write of a scene's rows,
+and the record of a finished index, also reads the users row `FOR SHARE` and
+checks the model and server against the run's, so a run that finds them
+changed mid-way stops; a change that committed while it waited may still read
+the profile as it was, which the writer's own cancel and the next check catch.
+The reply says when a finished index was made with another model or server,
+or that it is current. Starting a full
 index clears `completed_at`, so one that stops early reads as not finished.
 Upkeep that would send more than `EMBED_CONFIRM_TOKENS` (a long story pasted or
 imported) or that reaches the spend cap clears `completed_at` instead, handing
@@ -982,7 +1004,8 @@ full stack. A review-thread reply has its own assembly
 (`assembleReviewReplyContext`), since guests read the reply and write part of
 the thread: the story frame without the world description, and the guest quick
 cards (summary, aliases, first three details) of the entities mentioned in the
-story's live scenes. No relationships and no full records. The passage under
+story's live scenes. No relationships and no full records; the reply reads a
+whole entry with `get_entity` when it needs one (#2564). The passage under
 discussion is already excerpted into its task message.
 
 The world context budget, and the side panel's transcript budget, are shares
@@ -2487,8 +2510,9 @@ calls the gateway, which proxies through the egress guard.
   for a "tools: supported / not" line. Save these onto the config (via
   `saveAccountLlmConfig`) so the gateway withholds tools when unsupported.
 - [built] On `/account/assistant`: a "Test connection" button (`testAssistant`
-  action) and a "Discover models" button (`discoverAssistantModels`) that fills
-  the per-role model `<select>`s. Capability probing on this screen is deferred
+  action). "Discover models" is on the Assistant profile under Account >
+  Connections (`discoverConnectionModels`), and fills the per-role model
+  `<select>`s from what it stored on the profile. Capability probing on this screen is deferred
   (no "tools: supported" line yet); the probe helpers remain available.
 
 ### Admin egress policy (the SSRF control)
@@ -2962,7 +2986,10 @@ calls the gateway, which proxies through the egress guard.
 - [built] The review-reply turn posts where guest reviewers can read it and
   carries their comments, so its reads are held to the thread's own story:
   `list_scenes` and `get_scene` under `toolScope.storyOnly` (live scenes of that
-  story only), and no `get_entity`, `find_appearances`, or `search_text`.
+  story only), `get_entity` for a whole entry beyond the quick card, held to
+  the entries those quick cards show and their links among them (#2564:
+  guests may read what the reply quotes from it, as people the writer
+  invited), and no `find_appearances` or `search_text`.
 - [built] Review-thread replies run as a background job (#2275): queue
   `assistant-reply`, policy `stately`, `singletonKey` `reply:<threadId>`
   (one thread; an edit of a pattern note has a thread of its own), grouped by

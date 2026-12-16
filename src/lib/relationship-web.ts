@@ -29,7 +29,7 @@ export type WebFilter = {
 
 export type WebNode = WebEntity & { degree: number };
 
-export function linkCategory(link: WebLink): string {
+function linkCategory(link: WebLink): string {
 	return link.category ?? 'other';
 }
 

@@ -11,13 +11,11 @@ import {
 	notifications,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
-import { saveAccountLlmConfig } from '../../src/lib/server/llm/config';
 import { runChapterDraft } from '../../src/lib/server/llm/scene-draft';
 import { discardSceneDraft, requestChapterDraft } from '../../src/lib/server/scene-drafts';
 import {
@@ -28,6 +26,8 @@ import {
 } from '../../src/lib/server/queues';
 import { createHandlers } from '../../src/worker/handlers';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // #1334: a chapter draft through a real pg-boss queue and the worker's own
 // handler, from the request to the notice. Only the model is stubbed. The
@@ -97,10 +97,7 @@ beforeEach(async () => {
 	whileWriting = null;
 	await boss.deleteAllJobs(ASSISTANT_DRAFT_QUEUE);
 	await pool.query('truncate table notifications, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'q@example.com', displayName: 'Quinn', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const owner = await seedUser(db, { email: 'q@example.com', displayName: 'Quinn' });
 	ownerId = owner.id;
 	await saveAccountLlmConfig(db, ownerId, {
 		enabled: true,

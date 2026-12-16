@@ -11,7 +11,9 @@
 	import { createAutosave, PAGE_HIDE_WAIT_MS } from '#lib/autosave';
 	import {
 		createSceneSaver,
+		SCENE_GONE_NOTICE,
 		SCENE_IN_TRASH_NOTICE,
+		SceneGoneError,
 		SceneInTrashError,
 		storedFingerprint,
 		watchStoredScene,
@@ -231,6 +233,8 @@
 	let inTrash = $state(false);
 	// Set when the last save was refused that way: the server kept its text.
 	let trashKept = false;
+	// Set when a save found the scene deleted for good: nothing keeps the text.
+	let gone = $state(false);
 	// Counts saves that landed, so a check for newer text can tell one landed
 	// while it was out.
 	let landed = 0;
@@ -281,10 +285,13 @@
 			} catch (err) {
 				trashKept = err instanceof SceneInTrashError;
 				if (trashKept && !tornDown) inTrash = true;
+				// Kept in the trash after all: an earlier 404's "not saved anywhere" no longer holds.
+				if (trashKept) gone = false;
+				if (err instanceof SceneGoneError && !tornDown) gone = true;
 				throw err;
 			}
 			landed++;
-			inTrash = trashKept = false;
+			inTrash = trashKept = gone = false;
 			unsaved.landed();
 		}
 	});
@@ -961,7 +968,10 @@
 		{:else if kept}
 			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
 		{/if}
-		<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : markError} live />
+		<FormStatus
+			error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : markError}
+			live
+		/>
 		{@render lostImagesNotice()}
 		<div class="editor-cm" bind:this={editorEl}></div>
 	</div>
@@ -1033,7 +1043,10 @@
 					oninput={scheduleSave}
 					onchange={flushTitle}
 				/>
-				<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : markError} live />
+				<FormStatus
+					error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : markError}
+					live
+				/>
 				{@render lostImagesNotice()}
 				<div class="editor-cm" bind:this={editorEl}></div>
 			</div>

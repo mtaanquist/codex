@@ -21,6 +21,7 @@ import { purgeAccount } from '../../src/lib/server/account-deletion';
 import { asc, sql } from 'drizzle-orm';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -43,15 +44,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table series, stories, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'series@example.com', displayName: 'S', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'series@example.com', displayName: 'S' });
 	ownerId = owner.id;
-	const [other] = await db
-		.insert(users)
-		.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-		.returning();
+	const other = await seedUser(db, { email: 'other@example.com', displayName: 'O' });
 	otherId = other.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;

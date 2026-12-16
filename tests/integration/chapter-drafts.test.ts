@@ -21,6 +21,7 @@ import {
 	type Provider
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // Chapter drafts (#1168, step 2): one background job drafts a chapter's scenes
 // in order, each into its own staged scene draft. These tests hold what the
@@ -62,8 +63,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { EndpointReplyError, withBilledUsage } =
 	await import('../../src/lib/server/llm/providers/types');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const {
 	runChapterDraft,
 	failChapterDraft,

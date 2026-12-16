@@ -9,8 +9,7 @@ import {
 	entityCategories,
 	loreEntries,
 	places,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	entityAliasColumn,
@@ -21,6 +20,7 @@ import {
 } from '../../src/lib/server/entity-lookups';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -44,15 +44,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table characters, places, lore_entries, universes, users cascade');
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'lookups@example.com', displayName: 'A', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'lookups@example.com', displayName: 'A' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'lookups2@example.com', displayName: 'B', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'lookups2@example.com', displayName: 'B' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;

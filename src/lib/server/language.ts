@@ -66,7 +66,7 @@ export async function universeLanguage(
 
 // The story of a scene, for the callers that hold only a scene id. A
 // trashed scene reads as nothing set.
-export async function sceneLanguage(
+async function sceneLanguage(
 	db: Database,
 	sceneId: string,
 	ownerId?: string,

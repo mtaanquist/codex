@@ -1114,6 +1114,15 @@ describe('get_entity_image', () => {
 
 	it('sends the image as image content after the text', async () => {
 		const imageId = await galleryImage(alice, 'Map');
+		// Whatever the writer's Assistant connection says its model reads: the
+		// app on the other end decides (#2401, #2415).
+		await pool.query(
+			`with made as (insert into connection_profiles (type, user_id, name, provider, endpoint, models)
+			 values ('assistant', $1, 'Text only', 'custom', 'https://llm.example.com/v1', '{"m": {"contextManual": 8000}}')
+			 returning id)
+			 update users set assistant_profile_id = (select id from made) where id = $1`,
+			[alice.userId]
+		);
 		const identity = (await resolveBearer(db, alice.token))!;
 		const objects = new Map([[`codex-assets/Map`, PNG]]);
 		const result = await callMcpTool(

@@ -48,7 +48,7 @@ import type { ReviewSettings } from '../review-runs.ts';
 // scene where it shows and, scene by scene, the linked edits that fix it. The
 // scene reviews that follow are handed the notes so they do not repeat them.
 
-export { BOOK_PATTERN_CAP, CHAPTER_PATTERN_CAP };
+export { BOOK_PATTERN_CAP };
 // An apply round stages one edit per instance in one scene.
 const APPLY_TOOL_BUDGET = 32;
 // The most scenes one pattern's fixes are suggested in, in reading order, so a
@@ -830,14 +830,10 @@ export async function runPatternPass(
 	return { notes, failures, capped, prior };
 }
 
-// The edits for this pattern a scene already has: those still pending and
-// those the writer rejected, each as proposed (one put back while it held the
-// writer's own wording shows the proposal; a follow-up an undo withdrew is
-// left out). Normally none: a scene is asked about once. A round the spend
-// cap stopped part-way leaves the scene unmarked with some edits staged (and
-// the writer may reject some before the run goes on), and the continuation
-// that asks again is shown them so it neither stages one twice nor suggests a
-// turned-down edit again.
+// The edits for this pattern a scene already has, pending or rejected, as proposed
+// (follow-ups an undo withdrew left out). Normally none; after a round the spend cap
+// stopped part-way, the continuation is shown them so it neither stages one twice nor
+// suggests a turned-down edit again.
 async function earlierPatternEdits(
 	db: Database,
 	patternThreadId: string,

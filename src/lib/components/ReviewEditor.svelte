@@ -30,7 +30,9 @@
 	import {
 		createSceneSaver,
 		MAX_BASE_HASHES,
+		SCENE_GONE_NOTICE,
 		SCENE_IN_TRASH_NOTICE,
+		SceneGoneError,
 		SceneInTrashError,
 		watchStoredScene,
 		type SceneConflict
@@ -149,6 +151,8 @@
 	let notSent = $state<NotSent>(false);
 	// Set when a save was refused because the scene is in the trash.
 	let inTrash = $state(false);
+	// Set when a save found the scene deleted for good: nothing keeps the text.
+	let gone = $state(false);
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
 	// The texts of the latest saves, by fingerprint, so a change the server made
@@ -178,10 +182,15 @@
 			try {
 				await saver.save({ keepalive, bodyMd: body });
 			} catch (err) {
-				if (err instanceof SceneInTrashError) inTrash = true;
+				if (err instanceof SceneInTrashError) {
+					inTrash = true;
+					// Kept in the trash after all: an earlier 404's "not saved anywhere" no longer holds.
+					gone = false;
+				}
+				if (err instanceof SceneGoneError) gone = true;
 				throw err;
 			}
-			inTrash = false;
+			inTrash = gone = false;
 			// What we just persisted is now the server's truth, so the external
 			// sync below does not mistake it for someone else's change.
 			settle(body);
@@ -202,7 +211,12 @@
 			// keeps them with this window's other refused versions (shown in
 			// History). If they could not be sent, nothing is loaded.
 			const delivered = await autosave.settle();
-			if (!view || !conflict || paused) return;
+			// No conflict left: those edits were taken, so nothing loads.
+			if (!view || !conflict) {
+				notSent = false;
+				return;
+			}
+			if (paused) return;
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
@@ -689,7 +703,7 @@
 			{:else if kept !== null}
 				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
 			{/if}
-			<FormStatus error={inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
+			<FormStatus error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
 			<ReviewSceneHead
 				{chapterTitle}
 				sceneTitle={scene.title}

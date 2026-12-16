@@ -6,13 +6,13 @@ import { isUniqueViolation } from './db-errors.ts';
 import { chapterInSentence } from '../chapter-role.ts';
 import { chapterOrdinal, ordinalOf } from './chapter-sql.ts';
 import { assistantDrafts, chapters, scenes, stories } from './db/schema.ts';
-import { recordRevision } from './revisions.ts';
+import { recordRevision, SCENE_IN_TRASH, STORY_IN_TRASH } from './revisions.ts';
 import { BY_ASSISTANT, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { clientDisplayName } from '../mcp-access.ts';
-import { ownedScene } from './scene-access.ts';
+import { ownedScene, sceneInTrash } from './scene-access.ts';
 import { saveSceneBody } from './scene-save.ts';
 import { lockStoryScene, makeRoomAfter } from './scene-split-merge.ts';
-import { inLiveStory, storyIsLive } from './universe-scope.ts';
+import { inLiveStory, storyIsLive, storyLive } from './universe-scope.ts';
 import { MAX_APP_DRAFTS_WAITING } from './mcp/constants.ts';
 import { usableSceneSummary } from './summary-currency.ts';
 import { storyAssistantPreferences } from './assistant-preferences.ts';
@@ -86,7 +86,7 @@ const SCENE_GONE: ActionFailure = {
 	code: 'not_found',
 	reason: 'That scene no longer exists.'
 };
-export const SCENE_HAS_TEXT: ActionFailure = {
+const SCENE_HAS_TEXT: ActionFailure = {
 	ok: false,
 	code: 'conflict',
 	reason:
@@ -309,7 +309,7 @@ export async function requestSceneDraft(
 
 // The longest draft an app may stage, in characters: room for the longest
 // scene a draft may be asked for.
-export const APP_DRAFT_MAX_CHARS = 60_000;
+const APP_DRAFT_MAX_CHARS = 60_000;
 
 // A draft a connected app wrote, staged ready to read. It takes the same
 // place as one the Assistant wrote: one undecided draft a scene, shown on the
@@ -472,6 +472,15 @@ function acceptedText(edited: string | undefined, stored: string): string {
 	return isBlankDraft(text) ? '' : text;
 }
 
+// Why the writer's scene cannot take a draft: it, or its story or universe, is in the
+// trash, or it is gone for good.
+async function sceneUnavailable(db: Database, userId: string, sceneId: string) {
+	if (!(await sceneInTrash(db, userId, sceneId))) return SCENE_GONE;
+	return (await ownedScene(db, userId, sceneId, { deleted: true }))
+		? SCENE_IN_TRASH
+		: STORY_IN_TRASH;
+}
+
 /**
  * Puts a ready draft into its own scene, only while that scene has no prose.
  * The check and the write share one transaction under the scene's row lock,
@@ -493,15 +502,18 @@ export async function fillSceneFromDraft(
 	if (!draft || !draft.sceneId) return NOT_FOUND;
 	if (draft.status !== 'ready') return notReady(draft.status);
 	const sceneId = draft.sceneId;
-	if (!(await ownedScene(db, userId, sceneId))) return SCENE_GONE;
+	if (!(await ownedScene(db, userId, sceneId))) return await sceneUnavailable(db, userId, sceneId);
 
 	return await db.transaction(async (tx) => {
 		const [scene] = await tx
-			.select({ bodyMd: scenes.bodyMd, title: scenes.title })
+			.select({ bodyMd: scenes.bodyMd, title: scenes.title, storyId: scenes.storyId })
 			.from(scenes)
 			.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
 			.for('update');
-		if (!scene) return SCENE_GONE;
+		// A trash that committed while the lock was awaited: refuse here, or the save below
+		// would keep the draft as a refused edit in History (#2615).
+		if (!scene) return await sceneUnavailable(tx, userId, sceneId);
+		if (!(await storyLive(tx, scene.storyId))) return STORY_IN_TRASH;
 		const ready = await lockReadyDraft(tx, userId, draftId);
 		if (!ready) return notReady((await ownedDraft(tx, userId, draftId))?.status);
 		if (changedElsewhere(ready.textMd, edited, baseHashes)) return CHANGED;
@@ -519,8 +531,14 @@ export async function fillSceneFromDraft(
 			baseHashes: [...new Set([textHash(''), textHash(scene.bodyMd.trim() ? '' : scene.bodyMd)])],
 			overwrite: false
 		});
-		// The save refuses before it writes anything, so nothing is half applied.
-		if (!saved.ok) return 'missing' in saved ? SCENE_GONE : SCENE_HAS_TEXT;
+		// A refused save writes no scene text, so nothing is half applied (a conflict's refused
+		// edit cannot happen here: the base hashes were read under the same lock). A story trash
+		// committing between the storyLive check above and the save's own lock still keeps the
+		// draft text as a refused edit, and the fill says the story is in the trash (#2648).
+		if (!saved.ok) {
+			if ('inTrash' in saved) return STORY_IN_TRASH;
+			return 'missing' in saved ? SCENE_GONE : SCENE_HAS_TEXT;
+		}
 		await tx
 			.update(assistantDrafts)
 			.set({ status: 'accepted', textMd: text })
@@ -554,11 +572,11 @@ export async function addDraftAsScene(
 	if (draft.status !== 'ready') return notReady(draft.status);
 	const sceneId = draft.sceneId;
 	const owned = await ownedScene(db, userId, sceneId);
-	if (!owned) return SCENE_GONE;
+	if (!owned) return await sceneUnavailable(db, userId, sceneId);
 
 	return await db.transaction(async (tx) => {
 		const scene = await lockStoryScene(tx, owned.storyId, sceneId);
-		if (!scene) return SCENE_GONE;
+		if (!scene) return await sceneUnavailable(tx, userId, sceneId);
 		const ready = await lockReadyDraft(tx, userId, draftId);
 		if (!ready) return notReady((await ownedDraft(tx, userId, draftId))?.status);
 		if (changedElsewhere(ready.textMd, edited, baseHashes)) return CHANGED;

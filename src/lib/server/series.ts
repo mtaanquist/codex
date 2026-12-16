@@ -11,12 +11,12 @@ import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { movedScenes } from './scene-order.ts';
 import { OUT_OF_SERIES } from '../activity-log.ts';
 
-export const SERIES_TITLE_MAX = 200;
-export const SERIES_DESCRIPTION_MAX = 20_000;
+const SERIES_TITLE_MAX = 200;
+const SERIES_DESCRIPTION_MAX = 20_000;
 
 export type SeriesInput = { title: string; descriptionMd: string | null };
 
-export type SeriesStory = { id: string; slug: string; title: string; number: number };
+type SeriesStory = { id: string; slug: string; title: string; number: number };
 
 export type SeriesRow = {
 	id: string;
@@ -42,7 +42,7 @@ export function storyReadingOrder(alias?: string): SQL {
 }
 
 /** Trims and checks a series title and description; a reason on rejection. */
-export function cleanSeriesInput(
+function cleanSeriesInput(
 	input: SeriesInput
 ): { ok: true; value: SeriesInput } | { ok: false; reason: string } {
 	const title = input.title.trim();
@@ -123,14 +123,10 @@ export async function storySeriesPlace(
 	return row ? { seriesId: row.id, title: row.title, number: row.number } : null;
 }
 
-// Lock order for every series write, matching restoreStory and the purges:
-// the account row (shared), then the universe row (shared), then series rows
-// (lowest id first), then story rows. A universe or account purge locks the
-// account first, so a series write either finishes before it or waits at the
-// start; and every series write locks a series before its stories, so a move
-// and a reorder take turns instead of deadlocking.
-// Null when the universe is gone; else whether it is the standalone-stories
-// universe, which holds no series.
+// Lock order for every series write, as restoreStory and the purges take it: account
+// (shared), universe (shared), series by id, then stories, so a purge, a move and a
+// reorder take turns instead of deadlocking. Null when the universe is gone; else whether
+// it is the standalone-stories universe, which holds no series.
 async function lockOwnerAndUniverse(
 	tx: Tx,
 	ownerId: string,
@@ -146,7 +142,7 @@ async function lockOwnerAndUniverse(
 	return row ? { standalone: row.standalone } : null;
 }
 
-export const STANDALONE_NO_SERIES = 'Standalone stories cannot be put in a series.';
+const STANDALONE_NO_SERIES = 'Standalone stories cannot be put in a series.';
 
 // The series rows the owner has in the universe, locked for update in id order.
 async function lockSeries(
@@ -273,12 +269,9 @@ export async function deleteSeries(
 }
 
 /**
- * Puts a story into a series at the end, or takes it out with seriesId null.
- * The series must be in the story's own universe. Choosing the series the
- * story is already in leaves its place alone. Trashed stories can move too.
- * Null when the story or its universe is gone. With from, the move only
- * happens while the story is still in that series (null: in none); otherwise
- * it is refused as moved, so a page showing an old list cannot move it.
+ * Puts a story at the end of a series in its own universe, or out of any with null
+ * (choosing its current series keeps its place). Null when the story or universe is gone.
+ * With from, refused as moved unless the story is still in that series.
  */
 export async function setStorySeries(
 	db: Database,

@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { checkoutId } from '../tests/checkout-id';
 
 // The end-to-end suite gets its own database, the way the integration tests get
@@ -21,4 +22,15 @@ export function e2eDatabaseUrl(): string {
 		process.env.E2E_DATABASE_URL ??
 		`postgres://codex:codex@localhost:5432/codex_e2e_${checkoutId()}`
 	);
+}
+
+/** Runs `run` with a connection to the suite's database, for seeding and
+ * checking rows directly. */
+export async function withDb<T>(run: (pool: pg.Pool) => Promise<T>): Promise<T> {
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	try {
+		return await run(pool);
+	} finally {
+		await pool.end();
+	}
 }

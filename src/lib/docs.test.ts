@@ -15,6 +15,7 @@ describe('docTopics', () => {
 			'reviewing',
 			'connecting-apps',
 			'account',
+			'connections',
 			'security',
 			'sign-in-provider',
 			'shortcuts',

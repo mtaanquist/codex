@@ -7,10 +7,8 @@ import {
 	characters,
 	entityMentions,
 	places,
-	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	declareMembership,
@@ -20,6 +18,7 @@ import {
 } from '../../src/lib/server/membership';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -44,15 +43,9 @@ beforeEach(async () => {
 		'truncate table character_story_memberships, place_story_memberships, entity_mentions, scenes, places, characters, stories, universes, users cascade'
 	);
 
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'mem@example.com', displayName: 'Mem', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'mem@example.com', displayName: 'Mem' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'mem2@example.com', displayName: 'Mem2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'mem2@example.com', displayName: 'Mem2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
 	universeId = universe.id;
@@ -76,10 +69,10 @@ beforeEach(async () => {
 		.returning();
 	placeId = place.id;
 
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, bodyMd: 'Mentioned only walks in.' })
-		.returning();
+	const scene = await seedScene(db, storyId, {
+		globalPosition: 1,
+		bodyMd: 'Mentioned only walks in.'
+	});
 	await db.insert(entityMentions).values({
 		sourceType: 'scene',
 		sourceId: scene.id,
@@ -116,10 +109,7 @@ describe('declareMembership and removeMembership', () => {
 		).toMatchObject({ ok: false, code: 'not_found' });
 
 		const [other] = await db.insert(universes).values({ ownerId, name: 'Other' }).returning();
-		const [foreignStory] = await db
-			.insert(stories)
-			.values({ universeId: other.id, ownerId, title: 'F' })
-			.returning();
+		const foreignStory = await seedStory(db, ownerId, { universeId: other.id, title: 'F' });
 		expect(
 			await declareMembership(db, ownerId, 'character', memberOnlyId, foreignStory.id)
 		).toMatchObject({ ok: false });

@@ -14,16 +14,11 @@ import {
 import { errorFields, logEvent } from '../log.ts';
 import { savedAudioLimit } from '../settings.ts';
 
-// Saved speech audio: each chunk the speech service reads is kept in the
-// asset bucket, filed under the scene and the chunk hash (which covers the
-// prepared text, voice, model and format), so listening to it again sends
-// nothing to the service and costs nothing. Without a bucket nothing is saved.
-// Only a chunk that arrived whole is saved; a reply cut off partway is not.
-// The admin sets one limit on how much saved audio each writer may have
-// (audioSaving); past it, chunks still stream but are not saved.
-// A chunk no longer used (its paragraph edited, or the voice changed) is
-// removed by the nightly sweep (audio-sweep.ts), and a scene's audio goes when
-// the scene, its story, its universe or the account is deleted for good.
+// Saved speech audio: each chunk read is kept in the asset bucket under the scene and
+// the chunk hash (text, voice, model, format), so listening again costs nothing. Only a
+// whole chunk is saved, and only within the admin's per-writer limit (audioSaving).
+// Unused chunks go in the nightly sweep (audio-sweep.ts), and a scene's audio with the
+// scene, story, universe or account.
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
@@ -53,7 +48,7 @@ export async function audioSaving(db: Database, userId: string): Promise<AudioSa
 }
 
 // The bytes of the writer's saved audio.
-export async function savedAudioBytes(db: Database, userId: string): Promise<number> {
+async function savedAudioBytes(db: Database, userId: string): Promise<number> {
 	const [row] = await db
 		.select({ bytes: sql<number>`coalesce(sum(${sceneAudioChunks.byteSize}), 0)::float8` })
 		.from(sceneAudioChunks)
@@ -61,7 +56,7 @@ export async function savedAudioBytes(db: Database, userId: string): Promise<num
 	return row?.bytes ?? 0;
 }
 
-export type SavedChunk = {
+type SavedChunk = {
 	body: ReadableStream<Uint8Array>;
 	contentType: string;
 	requestId: string | null;
@@ -70,7 +65,7 @@ export type SavedChunk = {
 // A service request id older than this is not passed on for continuity. It is
 // not known whether ElevenLabs refuses an old one or only ignores it, so an
 // old saved chunk starts the next one afresh rather than risk a refusal.
-export const CONTINUITY_ID_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const CONTINUITY_ID_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 
 // What looking for a saved chunk found. saved is null on a miss; mayStore is
 // false when the chunk made instead must not be saved: the bucket failed to

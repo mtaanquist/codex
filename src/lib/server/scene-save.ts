@@ -5,7 +5,7 @@ import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
-import { inLiveStory } from './universe-scope.ts';
+import { inLiveStory, storyLive } from './universe-scope.ts';
 import { supersededSave, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
 import { wordCount } from '#lib/word-count';
@@ -41,8 +41,8 @@ export type SceneSaveResult =
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	| { ok: false; conflict: { bodyMd: string; title: string | null } }
-	// inTrash: the scene is in the trash (or merged away); the save's text was
-	// kept as a refused edit.
+	// inTrash: the scene, or its story or universe, is in the trash (or the scene
+	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
 
 function recordRename(tx: Database, sceneId: string, previousTitle: string | null) {
@@ -171,15 +171,20 @@ export async function saveSceneBody(
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
 				.for('update');
-			return row;
+			// Read again in a statement of its own: the condition above misses a
+			// trash that committed while the lock was awaited (see storyLive).
+			return row && (await storyLive(tx, row.storyId)) ? row : undefined;
 		};
 		let current: Awaited<ReturnType<typeof lockLive>> | undefined = await lockLive();
 		if (!current) {
-			const trash = await keepTrashedSave(tx, sceneId, save);
+			let trash = await keepTrashedSave(tx, sceneId, save);
+			// Restored meanwhile: locked live, it takes the save as usual; trashed again before
+			// that lock, it is kept like any other, however often the two alternate (#2631, #2641).
+			while (trash === 'live' && !(current = await lockLive())) {
+				trash = await keepTrashedSave(tx, sceneId, save);
+			}
 			if (trash === 'kept')
 				return { ok: false as const, missing: true as const, inTrash: true as const };
-			// Restored meanwhile: now locked live, it takes the save as usual.
-			current = trash === 'live' ? await lockLive() : undefined;
 			if (!current) return { ok: false as const, missing: true as const };
 		}
 		if (supersededSave(current, save.order)) {

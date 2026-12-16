@@ -11,8 +11,7 @@ import {
 	reviewComments,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -25,8 +24,9 @@ import type {
 	Provider,
 	ProviderToolCall
 } from '../../src/lib/server/llm/providers/types';
+import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
 const { createThread } = await import('../../src/lib/server/review');
 
@@ -81,10 +81,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table review_suggestions, review_comments, review_threads, scenes, chapters, stories, universes, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'r@example.com', displayName: 'Rae', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'r@example.com', displayName: 'Rae' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

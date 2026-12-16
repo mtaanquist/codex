@@ -1,15 +1,17 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { assistantUsage, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { assistantUsage, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/types';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Review passes with a finished search index (#2186): a scene pass and a
 // continuity confirm round also send the passages from elsewhere in the
@@ -23,8 +25,7 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-related-passages-secret';
 
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
 const { enableEmbeddingIndex, completeEmbeddingIndex, indexScenes } =
 	await import('../../src/lib/server/llm/embeddings/scene-index');
@@ -137,10 +138,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table scene_chunks, embedding_indexes, assistant_usage, assistant_job_spend, review_suggestions, review_comments, review_threads, revisions, scenes, chapters, stories, universes, app_settings, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'r@example.com', displayName: 'Rae', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'r@example.com', displayName: 'Rae' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)
@@ -156,11 +154,9 @@ beforeEach(async () => {
 		models: { reviewer: 'review-model' },
 		toolCallBudget: 8
 	});
-	await saveEmbeddingsConfig(db, userId, {
+	await seedEmbeddings(db, userId, {
 		enabled: true,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
@@ -268,7 +264,8 @@ describe('a scene pass', () => {
 
 	it('asks for no passages when the context window cannot fit one', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":8000}}'::jsonb where id = $1`,
+			`update connection_profiles set models = '{"review-model":{"contextManual":8000}}'::jsonb
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		await reviewScene();
@@ -338,13 +335,13 @@ describe('a scene pass', () => {
 	});
 
 	it('sends no passages when the index is not finished on the current model', async () => {
-		await saveEmbeddingsConfig(db, userId, { model: 'other-embed', mayClear: ['price'] });
+		await saveEmbeddingsConfig(db, userId, { model: 'other-embed' });
 		await reviewScene();
 		expect(embedded).toEqual([]);
 		expect(userText(seen[0])).not.toContain(REVIEW_RELATED_HEADING);
 
 		seen = [];
-		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed', mayClear: ['price'] });
+		await saveEmbeddingsConfig(db, userId, { model: 'fake-embed' });
 		await db
 			.update(schema.embeddingIndexes)
 			.set({ completedAt: null })
@@ -367,10 +364,7 @@ describe('a scene pass', () => {
 	});
 
 	it('never sends passages from another writer in the same universe', async () => {
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'w2@example.com', displayName: 'Wen', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'w2@example.com', displayName: 'Wen' });
 		await saveAccountLlmConfig(db, other.id, {
 			enabled: true,
 			assistantName: '',
@@ -379,11 +373,9 @@ describe('a scene pass', () => {
 			apiKey: 'sk',
 			models: { reviewer: 'review-model' }
 		});
-		await saveEmbeddingsConfig(db, other.id, {
+		await seedEmbeddings(db, other.id, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: 'fake-embed'
 		});
 		const [theirs] = await db
@@ -428,7 +420,9 @@ describe('a scene pass', () => {
 	});
 
 	it('drops the passages and stops as capped when the cap holds the query back', async () => {
-		await saveEmbeddingsConfig(db, userId, { pricePerToken: 1 });
+		await db.execute(
+			sql`update connection_profiles set models = '{"fake-embed":{"pricePerToken":1}}' where user_id = ${userId}`
+		);
 		const meter = new SpendMeter({
 			capUsd: 0.000001,
 			pricing: { 'review-model': { prompt: 0, completion: 0 } }
@@ -665,7 +659,8 @@ describe('a continuity confirm round', () => {
 
 	it('asks for no passages when the survey budget leaves no room for one', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"modelContextManual":{"review-model":2000}}'::jsonb where id = $1`,
+			`update connection_profiles set models = '{"review-model":{"contextManual":2000}}'::jsonb
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		replies = oneCandidate();

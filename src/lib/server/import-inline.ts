@@ -2,32 +2,22 @@
 // into HTML whose bold and italic nest, so Turndown writes them back as the
 // writer's emphasis.
 
-export type Format = { bold: boolean; italic: boolean; href: string | null };
+import { escapeHtml } from '../page-setup';
+
+type Format = { bold: boolean; italic: boolean; href: string | null };
 
 // An html run with a format carries text (a footnote mark, say), so the
 // formatting around it opens for it as it would for text.
 export type Run =
 	({ kind: 'text'; text: string } & Format) | { kind: 'html'; html: string; format?: Format };
 
-export function escapeHtml(text: string): string {
-	return text
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;');
-}
-
 type Tag = 'a' | 'em' | 'strong';
 const TAG_ORDER: Tag[] = ['a', 'em', 'strong'];
 
-// Joins runs into HTML. Office suites split text into many spans that look
-// the same, so the formatting is followed as a set of open tags rather than
-// wrapped run by run: a tag stays open while the text keeps it, and bold
-// inside italic nests inside the italic. "*a**b*" or "*She* ***never****.*"
-// would not read back as the writer's emphasis. Runs that change no
-// formatting (spaces, a line break, a picture) wait for the next run that
-// does, so they land outside any tag that closes there: "*a  \n*b" would show
-// its asterisks.
+// Joins runs into HTML, following formatting as a set of open tags rather than wrapping
+// run by run (office suites split text into many alike spans), so nesting reads back as
+// the writer's emphasis. Runs that change no formatting wait for the next that does, so
+// they land outside a tag that closes there.
 export function joinRuns(runs: Run[]): string {
 	let html = '';
 	let held = '';

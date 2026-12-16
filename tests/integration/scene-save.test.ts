@@ -10,8 +10,7 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody, type SceneSave } from '../../src/lib/server/scene-save';
 import { listRefusedEdits, REFUSED_EDITS_PER_ITEM } from '../../src/lib/server/refused-edits';
@@ -19,6 +18,7 @@ import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refuse
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -69,25 +69,16 @@ beforeAll(async () => {
 	await pool.query(
 		'truncate table revisions, scene_markers, scenes, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'save@example.com', displayName: 'Save', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'save@example.com', displayName: 'Save' });
 	ownerId = owner.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
 	storyId = story.id;
 });
 
 beforeEach(async () => {
 	await pool.query('truncate table revisions, refused_edits, scene_markers, scenes cascade');
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId, globalPosition: 1, title: 'Gate', bodyMd: START })
-		.returning();
+	const scene = await seedScene(db, storyId, { globalPosition: 1, title: 'Gate', bodyMd: START });
 	sceneId = scene.id;
 });
 

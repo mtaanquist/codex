@@ -2,21 +2,16 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The route that asks the Assistant to answer in a review thread, against the
 // test database with the queue stubbed.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-reply-route-secret';
 
@@ -35,7 +30,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { addComment, createSuggestion, createThread, ensureSuggestionThread } =
 	await import('#lib/server/review');
@@ -70,10 +64,7 @@ async function call(asUser: string, body: unknown): Promise<{ status: number; js
 }
 
 async function user(email: string): Promise<string> {
-	const [row] = await db
-		.insert(users)
-		.values({ email, displayName: email, passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const row = await seedUser(db, { email, displayName: email });
 	await saveAccountLlmConfig(db, row.id, {
 		enabled: true,
 		assistantName: 'Muse',

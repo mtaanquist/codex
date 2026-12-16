@@ -1,6 +1,12 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { apiErrorMessage } from '#lib/format';
+	import {
+		draftCost,
+		readDraftState,
+		readSurely,
+		revealCard,
+		stepKeepingFocus
+	} from '#lib/draft-card';
 	import { createConfirmGuard } from '#lib/confirm-guard';
 	import {
 		dropDraftForm,
@@ -130,47 +136,16 @@
 		return { storyId, chapterId };
 	}
 
-	// The chapter's undecided drafts, null when it has none, undefined when
-	// they could not be read (offline, a server fault): not the same as none.
-	async function readRun(): Promise<ChapterDraftView | null | undefined> {
-		try {
-			const query = new URLSearchParams(scope());
-			const response = await fetch(`/api/assistant/draft/chapter?${query}`);
-			if (!response.ok) return undefined;
-			return ((await response.json()) as { run: ChapterDraftView | null }).run;
-		} catch {
-			return undefined;
-		}
-	}
-
-	// Reads the drafts, trying again until there is an answer. Null also when
-	// the card has gone meanwhile; callers check `alive`.
-	async function readRunSurely(): Promise<ChapterDraftView | null> {
-		const startedAt = Date.now();
-		for (;;) {
-			const found = await readRun();
-			if (!alive) return null;
-			if (found !== undefined) {
-				unread = false;
-				return found;
-			}
-			unread = true;
-			await pollPause(startedAt);
-			if (!alive) return null;
-		}
-	}
-
-	// Runs a change to what the card shows, and keeps keyboard focus when the
-	// control that had it went away: on the card while it still shows, else
-	// back with the panel.
-	async function step(change: () => void) {
-		const inside = card?.contains(document.activeElement) ?? false;
-		change();
-		await tick();
-		if (!inside || card?.contains(document.activeElement)) return;
-		if (card) card.focus();
-		else onClose?.();
-	}
+	// The chapter's undecided drafts (see readDraftState).
+	const readRun = () =>
+		readDraftState<ChapterDraftView>('/api/assistant/draft/chapter', scope(), 'run');
+	const readRunSurely = () =>
+		readSurely(
+			readRun,
+			() => alive,
+			(value) => (unread = value)
+		);
+	const step = (change: () => void) => stepKeepingFocus(() => card, change, onClose);
 
 	let polling = false;
 	// Shows the chapter's drafts and keeps the list current while scenes are
@@ -214,10 +189,7 @@
 		}
 	}
 
-	async function reveal() {
-		await tick();
-		card?.scrollIntoView({ block: 'nearest' });
-	}
+	const reveal = () => revealCard(() => card);
 
 	// Counts what has taken the card over, so a form still loading does not
 	// open over it.
@@ -227,6 +199,7 @@
 	// left open, else empty with the chapter's scenes to choose from.
 	async function openForm(typed: string, focus = true) {
 		const mine = ++opening;
+		cost.drop();
 		error = '';
 		estimate = null;
 		leftOut = 0;
@@ -347,30 +320,23 @@
 		};
 	}
 
-	// Counts what the drafts would send before anything runs.
+	const cost = draftCost<ChapterDraftEstimate>('/api/assistant/draft/chapter');
 	async function checkCost() {
 		if (!formReady || working) return;
 		working = true;
 		error = '';
 		estimate = null;
-		const counting = JSON.stringify(formBody());
 		try {
-			const response = await fetch('/api/assistant/draft/chapter', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ ...formBody(), estimate: true })
-			});
-			if (response.ok) {
-				const counted = (await response.json()) as ChapterDraftEstimate;
-				// The form changed while it was counted: this is the cost of
-				// something else.
-				if (view === 'form' && JSON.stringify(formBody()) === counting) {
-					estimate = counted;
-					guard.shown();
-				}
-			} else error = await apiErrorMessage(response, 'The Assistant could not count the draft.');
-		} catch {
-			error = 'Something went wrong reaching the Assistant.';
+			const counting = JSON.stringify(formBody());
+			const counted = await cost.count(
+				formBody(),
+				() => view === 'form' && JSON.stringify(formBody()) === counting
+			);
+			if (counted.error) error = counted.error;
+			if (counted.estimate) {
+				estimate = counted.estimate;
+				guard.shown();
+			}
 		} finally {
 			working = false;
 		}

@@ -15,6 +15,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { Provider, StreamEvent } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // The shared assistant endpoint wrapper: the SSE pump persists a reply only
 // when the turn ends cleanly, and the gates refuse a muted story or a muted
@@ -45,9 +46,9 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride, saveUniverseModels } =
+const { saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
-const { deleteChat, listChat, listChats, resolveChat } =
+const { CHAT_PROFILE_CHANGED, deleteChat, listChat, listChats, resolveChat } =
 	await import('../../src/lib/server/llm/chat-history');
 const {
 	assistantSseResponse,
@@ -279,11 +280,17 @@ describe('assistantSseResponse', () => {
 			enabled: true,
 			assistantName: '',
 			persona: 'balanced',
-			endpoint: 'http://127.0.0.1:9/v1',
+			endpoint: 'https://llm.example.com/v1',
 			apiKey: 'sk',
 			models: { chat: 'chat-model' },
 			toolCallBudget: 8
 		});
+		// Saving refuses a loopback address, so the connection is moved there by hand.
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://127.0.0.1:9/v1'
+			 where id = (select assistant_profile_id from users where id = $1)`,
+			[userId]
+		);
 		// The stub sends through the real guarded transport, which the default
 		// policy refuses for a loopback address before connecting.
 		providerSlot.current = {
@@ -976,7 +983,8 @@ describe('chats over the endpoints', () => {
 	it('drops a new chat again when a step before its first turn fails', async () => {
 		// A stored key that no longer decrypts makes the config unreadable.
 		await pool.query(
-			`update users set llm_config = llm_config || '{"apiKeyEnc":"not-a-secret"}'::jsonb where id = $1`,
+			`update connection_profiles set api_key_enc = 'not-a-secret'
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const before = (await listChats(db, userId, { storyId })).length;
@@ -991,7 +999,8 @@ describe('chats over the endpoints', () => {
 
 	it('says the message was not stored when a step before storing it fails', async () => {
 		await pool.query(
-			`update users set llm_config = llm_config || '{"apiKeyEnc":"not-a-secret"}'::jsonb where id = $1`,
+			`update connection_profiles set api_key_enc = 'not-a-secret'
+			 where id = (select assistant_profile_id from users where id = $1)`,
 			[userId]
 		);
 		const response = await chatPost({
@@ -1003,6 +1012,89 @@ describe('chats over the endpoints', () => {
 		expect(response.headers.get('x-chat-stored')).toBe('0');
 		expect((await response.json()).message).toMatch(/before your message was stored/);
 		expect(await listChat(db, userId, chatId)).toEqual([]);
+	});
+
+	it('refuses a model pick made under an Assistant profile no longer in use (#2583)', async () => {
+		const {
+			rows: [{ profile }]
+		} = await pool.query<{ profile: string }>(
+			'select assistant_profile_id as profile from users where id = $1',
+			[userId]
+		);
+		const patch = (body: unknown) =>
+			chatsRoute.PATCH({
+				params: { id: chatId },
+				request: new Request('http://localhost', {
+					method: 'PATCH',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(body)
+				}),
+				locals: { user: { id: userId } }
+			} as unknown as Parameters<typeof chatsRoute.PATCH>[0]);
+		expect((await patch({ settings: { model: 'x' }, profileId: profile })).status).toBe(200);
+
+		// The panel's model list came from another profile (switched in another tab).
+		const stale = '33333333-3333-4333-8333-333333333333';
+		const refused = await patch({ settings: { model: 'y' }, profileId: stale });
+		expect(refused.status).toBe(409);
+		const body = await refused.json();
+		expect(body).toMatchObject({ message: CHAT_PROFILE_CHANGED, profileId: profile });
+		expect(body.model.model).toBe('chat-model');
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ model: 'x' });
+		expect((await patch({ settings: { model: 'y' }, profileId: null })).status).toBe(409);
+		expect((await patch({ settings: { model: 'y' }, profileId: 'not-a-uuid' })).status).toBe(409);
+		// The same pick again under the profile in use writes nothing and is fine.
+		expect((await patch({ settings: { model: 'x' }, profileId: profile })).status).toBe(200);
+		// The effort alone and clearing the pick are not checked: neither names a model.
+		expect((await patch({ effort: 'high' })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({
+			model: 'x',
+			effort: 'high'
+		});
+		expect((await patch({ settings: {}, profileId: stale })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({});
+		// An effort with no model (Default) is not a pick from the list either.
+		expect((await patch({ settings: { effort: 'low' }, profileId: stale })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ effort: 'low' });
+		// A tab from before the check sends no profile id and saves as before.
+		expect((await patch({ settings: { model: 'z' } })).status).toBe(200);
+		expect((await (await onChat('GET', chatId)).json()).settings).toEqual({ model: 'z' });
+
+		// A new chat's first send with such a pick stores nothing and leaves no chat.
+		const before = (await listChats(db, userId, { storyId })).length;
+		const sent = await chatPost({
+			storyId,
+			newChatId: '44444444-4444-4444-8444-444444444444',
+			messages: [{ role: 'user', content: 'Hi.' }],
+			settings: { model: 'y' },
+			profileId: stale
+		});
+		expect(sent.status).toBe(409);
+		expect(sent.headers.get('x-chat-stored')).toBe('0');
+		expect((await sent.json()).profileId).toBe(profile);
+		expect(await listChats(db, userId, { storyId })).toHaveLength(before);
+		// With no model picked there is nothing to check: the send goes ahead,
+		// and an effort alone is saved.
+		const plain = await chatPost({
+			storyId,
+			newChatId: '55555555-5555-4555-8555-555555555555',
+			messages: [{ role: 'user', content: 'Hi.' }],
+			settings: {},
+			profileId: stale
+		});
+		expect(plain.status).toBe(200);
+		await plain.text();
+		const effortChat = '66666666-6666-4666-8666-666666666666';
+		const effortOnly = await chatPost({
+			storyId,
+			newChatId: effortChat,
+			messages: [{ role: 'user', content: 'Hi.' }],
+			settings: { effort: 'high' },
+			profileId: stale
+		});
+		expect(effortOnly.status).toBe(200);
+		await effortOnly.text();
+		expect((await (await onChat('GET', effortChat)).json()).settings).toEqual({ effort: 'high' });
 	});
 
 	it("refuses to save the model on another writer's chat", async () => {
@@ -1060,9 +1152,17 @@ describe('the model list', () => {
 				return [{ id: 'b-model' }, { id: 'a-model' }];
 			}
 		};
+		// With the Assistant profile the list is for, which a pick from it carries (#2583).
+		const {
+			rows: [{ profile }]
+		} = await pool.query<{ profile: string }>(
+			'select assistant_profile_id as profile from users where id = $1',
+			[userId]
+		);
 		expect(await (await getModels()).json()).toEqual({
 			models: ['a-model', 'b-model', 'chat-model'],
-			complete: true
+			complete: true,
+			profileId: profile
 		});
 	});
 
@@ -1073,7 +1173,10 @@ describe('the model list', () => {
 				throw new Error('no listing');
 			}
 		};
-		expect(await (await getModels()).json()).toEqual({ models: ['chat-model'], complete: false });
+		expect(await (await getModels()).json()).toMatchObject({
+			models: ['chat-model'],
+			complete: false
+		});
 	});
 
 	it('refuses while the Assistant is off', async () => {

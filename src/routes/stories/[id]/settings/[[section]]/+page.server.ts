@@ -50,9 +50,13 @@ import { ownedStory } from '#lib/server/story-access';
 import { browseTagSuggestions, saveStoryVisibility } from '#lib/server/browse';
 import { browseEnabled } from '#lib/server/settings';
 import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
-import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
+import {
+	modelsFromForm,
+	scopeModelSettings,
+	shownProfileFromForm
+} from '#lib/server/llm/scope-models';
 import { formText } from '#lib/server/validation';
-import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
 import { isCoverColor } from '#lib/entity-color';
@@ -353,16 +357,28 @@ export const actions: Actions = {
 	},
 	saveAssistantModels: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { models: modelsFromForm(await request.formData()) });
+		const data = await request.formData();
+		const saved = await saveStoryLlmOverride(
+			db,
+			story.id,
+			{ models: modelsFromForm(data) },
+			shownProfileFromForm(data)
+		);
+		if (!saved.ok) {
+			return fail(saved.stale ? 409 : 400, { action: 'assistant-models', message: saved.reason });
+		}
 		return { action: 'assistant-models', saved: true };
 	},
 	saveVoice: async ({ request, params, locals }) => {
 		const { story } = await ownedStory(params.id, locals.user!.id);
-		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
-		if (!read.ok) return fail(400, { action: 'voice', message: read.reason });
+		const account = await voiceView(db, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), account);
+		if (!read.ok) return fail(read.stale ? 409 : 400, { action: 'voice', message: read.reason });
 		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
 		if ('unchanged' in read) return { action: 'voice', saved: false };
-		await saveScopeVoice(db, { storyId: story.id }, read.voice);
+		if (!(await saveScopeVoice(db, { storyId: story.id }, account.profileId, read.voice))) {
+			return fail(409, { action: 'voice', message: SCOPE_VOICE_STALE });
+		}
 		return { action: 'voice', saved: true };
 	},
 	savePreferences: async ({ request, params, locals }) => {

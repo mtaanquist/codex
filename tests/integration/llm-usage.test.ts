@@ -14,9 +14,10 @@ import {
 	type HttpRequest,
 	type Provider
 } from '../../src/lib/server/llm/providers/types';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
+import { seedEmbeddings } from './seed';
 
-const { accountLlmView, saveAccountLlmConfig, saveModelPricing } =
-	await import('../../src/lib/server/llm/config');
+const { accountLlmView } = await import('../../src/lib/server/llm/config');
 const { WEB_SEARCH_FEE_USD, cacheReadRate, usageRowCostUsd } =
 	await import('../../src/lib/assistant-cost');
 const { complete, completeDetailed, stream } = await import('../../src/lib/server/llm/gateway');
@@ -389,6 +390,59 @@ describe('estimate-vs-actual token accounting', () => {
 	});
 });
 
+describe('recordAssistantUsage and the connection profile', () => {
+	it('keeps the row, with no profile, when the profile was deleted while the request ran', async () => {
+		const profileId = await seedEmbeddings(db, userId);
+		const usage = { promptTokens: 10, completionTokens: 0 };
+		await recordAssistantUsage(db, { userId, role: 'embeddings', model: 'm', profileId, usage });
+		await pool.query(`delete from connection_profiles where id = $1`, [profileId]);
+		await recordAssistantUsage(db, { userId, role: 'embeddings', model: 'm', profileId, usage });
+		const { rows } = await pool.query(
+			`select profile_id from assistant_usage where user_id = $1 order by created_at`,
+			[userId]
+		);
+		// The first row's profile is cleared by the foreign key, the second written without one.
+		expect(rows).toEqual([{ profile_id: null }, { profile_id: null }]);
+	});
+
+	it('keeps the row when the profile is deleted while the row is written', async () => {
+		const profileId = await seedEmbeddings(db, userId);
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query(`delete from connection_profiles where id = $1`, [profileId]);
+			const { rows: me } = await other.query('select pg_backend_pid() as pid');
+			const recording = recordAssistantUsage(db, {
+				userId,
+				role: 'embeddings',
+				model: 'm',
+				profileId,
+				usage: { promptTokens: 10, completionTokens: 0 }
+			});
+			// The foreign key check waits on the delete, then fails once it commits.
+			let blocked = false;
+			for (let i = 0; i < 200 && !blocked; i++) {
+				const { rows } = await pool.query(
+					`select count(*)::int as n from pg_stat_activity
+					 where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
+					[me[0].pid]
+				);
+				blocked = rows[0].n > 0;
+				if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			await other.query('commit');
+			expect(blocked).toBe(true);
+			await recording;
+		} finally {
+			other.release();
+		}
+		const { rows } = await pool.query(`select profile_id from assistant_usage where user_id = $1`, [
+			userId
+		]);
+		expect(rows).toEqual([{ profile_id: null }]);
+	});
+});
+
 describe('recentAssistantUsage', () => {
 	it('sums thirty-day totals per model for cost estimates', async () => {
 		await recordAssistantUsage(db, {
@@ -594,6 +648,17 @@ describe('usage provider (#1373)', () => {
 		const { recent, byModel } = await recentAssistantUsage(db, userId);
 		expect(recent[0]).toMatchObject({ provider: 'deepseek', model: 'chat-model' });
 		expect(byModel).toEqual([expect.objectContaining({ provider: 'deepseek' })]);
+	});
+
+	it('records the connection the request went through (#2415)', async () => {
+		await configureProvider('deepseek');
+		await complete(
+			db,
+			{ userId, role: 'chat', messages: [] },
+			{ provider: cachedProvider, http: noHttp }
+		);
+		const [{ profileName }] = (await recentAssistantUsage(db, userId)).recent;
+		expect(profileName).toBe('Assistant - DeepSeek');
 	});
 
 	it('prices a row by its recorded provider after the saved one changes', async () => {

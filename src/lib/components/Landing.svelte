@@ -7,16 +7,10 @@
 	import { signupOffered, type SignupMode } from '#lib/signup-mode';
 	import type { InstanceType } from '#lib/instance-type';
 
-	// The signed-out page shows the workspace instead of describing it, and one
-	// switch over that one figure stands in for three audiences.
-	//
-	// Who can make an account decides what the page offers, so it takes the mode
-	// rather than a boolean: 'invite' accepts new accounts but not requests, so
-	// offering a codeless visitor the sign-up page would send them nowhere.
-	//
-	// A private Codex (the default) gets the short face: the title, the
-	// sign-in, and one line on who can get an account. The full page speaks
-	// as a service ("let us run it"), which only a public instance can say.
+	// The signed-out page shows the workspace rather than describing it. It takes the
+	// signup mode, not a boolean: 'invite' takes accounts but not requests, so a codeless
+	// visitor must not be sent to sign up. A private Codex (the default) gets the short
+	// face; the full page speaks as a service, which only a public instance can.
 	let { mode = 'approval', type = 'personal' }: { mode?: SignupMode; type?: InstanceType } =
 		$props();
 

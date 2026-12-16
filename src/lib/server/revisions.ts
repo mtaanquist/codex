@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
 	entityCategories,
@@ -23,15 +24,16 @@ import {
 	entityInUniverse,
 	entityNameColumn,
 	entityNaming,
+	entityRelationshipRows,
 	entityTable,
-	namesByType,
 	ownedLiveEntity,
 	ownsStoryInUniverse,
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
+import { sceneInTrash } from './scene-access.ts';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
-import { noteIsLive, storyIsLive } from './universe-scope.ts';
+import { noteIsLive, storyIsLive, storyLive } from './universe-scope.ts';
 import type { ActionFailure } from './action-result.ts';
 
 export type RevisionEntityType =
@@ -63,16 +65,11 @@ async function isPinnedBaseRevision(db: Database, revisionId: string): Promise<b
 	return Boolean(suggestion);
 }
 
-// Records a revision. An autosave skips when nothing changed (body, and for
-// entities the structured snapshot), and otherwise coalesces into the latest
-// entry when that entry is a recent autosave (rolling its content and
-// timestamp forward); past the window, or when the latest entry is a
-// checkpoint, it appends a new row. Checkpoints always insert: the point of
-// one is the marker, even on unchanged text. Rows are stamped with the time
-// of the write, not of the transaction's start, so a split or merge that
-// waited on the scene lock still sorts after the autosave it waited for.
-// Any reason but autosave returns the new row's id (an accept records where
-// it landed with it).
+// Records a revision. An autosave skips when nothing changed and otherwise rolls into
+// the latest entry while that is a recent autosave; checkpoints always insert. Rows are
+// stamped with the write's time, not the transaction's start, so a split that waited on
+// the scene lock sorts after the autosave it waited for. Any reason but autosave returns
+// the new row's id.
 export async function recordRevision(
 	db: Database,
 	entityType: RevisionEntityType,
@@ -104,7 +101,7 @@ export async function recordRevision(
 	// both write. A per-entity transaction-scoped advisory lock serialises them,
 	// so the second save sees the first's result.
 	return await db.transaction(async (tx) => {
-		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${entityType}:${entityId}`}))`);
+		await advisoryLock(tx, entityType, entityId);
 		const [latest] = await tx
 			.select({
 				id: revisions.id,
@@ -147,7 +144,26 @@ export async function recordRevision(
 	});
 }
 
-export function isSnapshotType(type: RevisionEntityType): type is EntityType {
+// A scene text change made outside the editor (a review accept, a restore),
+// under the caller's row lock; `before` is the body read under that lock. The
+// autosave and find and replace write their own way (save order, exact anchors).
+export async function writeSceneText(
+	tx: Database,
+	sceneId: string,
+	before: string,
+	after: string,
+	reason: Exclude<RevisionReason, 'autosave'>,
+	label?: string
+): Promise<{ recorded: boolean; id?: string }> {
+	await tx
+		.update(scenes)
+		.set({ bodyMd: after, wordCount: wordCount(after) })
+		.where(eq(scenes.id, sceneId));
+	await remapMarkerAnchors(tx, sceneId, before, after);
+	return await recordRevision(tx, 'scene', sceneId, after, reason, { label });
+}
+
+function isSnapshotType(type: RevisionEntityType): type is EntityType {
 	return type === 'character' || type === 'place' || type === 'lore_entry';
 }
 
@@ -161,56 +177,18 @@ async function snapshotRelationships(
 	type: EntityType,
 	id: string
 ): Promise<SnapshotRelationship[]> {
-	const rows = await db
-		.select({
-			relationTypeId: entityRelationships.relationTypeId,
-			fromType: entityRelationships.fromType,
-			fromId: entityRelationships.fromId,
-			toType: entityRelationships.toType,
-			toId: entityRelationships.toId,
-			notesMd: entityRelationships.notesMd,
-			forwardLabel: relationTypes.forwardLabel,
-			reverseLabel: relationTypes.reverseLabel,
-			bidirectional: relationTypes.bidirectional
-		})
-		.from(entityRelationships)
-		.innerJoin(relationTypes, eq(entityRelationships.relationTypeId, relationTypes.id))
-		.where(
-			and(
-				eq(entityRelationships.universeId, universeId),
-				isNull(entityRelationships.storyId),
-				or(
-					and(eq(entityRelationships.fromType, type), eq(entityRelationships.fromId, id)),
-					and(eq(entityRelationships.toType, type), eq(entityRelationships.toId, id))
-				)
-			)
-		)
-		.orderBy(asc(entityRelationships.id));
-
-	const serialized = rows.map((row): SnapshotRelationship => {
-		const isFrom = row.fromType === type && row.fromId === id;
-		return {
-			relationTypeId: row.relationTypeId,
-			role: isFrom ? 'from' : 'to',
-			otherType: (isFrom ? row.toType : row.fromType) as EntityType,
-			otherId: isFrom ? row.toId : row.fromId,
-			notesMd: row.notesMd,
-			label: isFrom || row.bidirectional ? row.forwardLabel : (row.reverseLabel ?? ''),
-			otherName: ''
-		};
-	});
-	for (const otherType of ['character', 'place', 'lore_entry'] as const) {
-		const ids = serialized
-			.filter((relationship) => relationship.otherType === otherType)
-			.map((relationship) => relationship.otherId);
-		const names = await namesByType(db, otherType, ids);
-		for (const relationship of serialized) {
-			if (relationship.otherType === otherType) {
-				relationship.otherName = names.get(relationship.otherId) ?? 'Unknown';
-			}
-		}
-	}
-	return serialized;
+	const rows = await entityRelationshipRows(db, universeId, type, id, [
+		asc(entityRelationships.id)
+	]);
+	return rows.map((row): SnapshotRelationship => ({
+		relationTypeId: row.relationTypeId,
+		role: row.isFrom ? 'from' : 'to',
+		otherType: row.otherType,
+		otherId: row.otherId,
+		notesMd: row.notesMd,
+		label: row.label,
+		otherName: row.otherName
+	}));
 }
 
 async function categoryNameById(db: Database, categoryId: string | null): Promise<string | null> {
@@ -227,7 +205,7 @@ async function categoryNameById(db: Database, categoryId: string | null): Promis
 // notes a restore replaces. A note's or scene's title is not part of its
 // History, so a differing title rides in the label.
 export const REPLACED_LABEL = 'Replaced from another window';
-export const BEFORE_RESTORE_LABEL = 'Before restore';
+const BEFORE_RESTORE_LABEL = 'Before restore';
 
 export function labelWithTitle(label: string, title: string | null): string {
 	return `${label} (${title ? `title "${title}"` : 'no title'})`;
@@ -381,6 +359,19 @@ export async function ownedEntityBody(
 	// Chapters have no revisable body yet.
 	return null;
 }
+
+export const SCENE_IN_TRASH: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason: 'This scene is in the trash. Restore it from the trash first, then try again.'
+};
+
+export const STORY_IN_TRASH: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason:
+		'This story, or its universe, is in the trash. Restore it from the trash first, then try again.'
+};
 
 const ITEM_NOT_FOUND: ActionFailure = {
 	ok: false,
@@ -558,14 +549,10 @@ async function reconcileRelationships(
 	return [...touched.values()];
 }
 
-// Restore never overwrites history: the entity gets the revision's content
-// and a new 'restore' revision lands on top of the timeline (a scene that
-// already has the revision's text is left as it is, with no new row). An entity
-// revision with a snapshot restores the whole entity - name, aliases or
-// keywords, summary, category, details, and the relationship set - while
-// older body-only rows restore the body and leave the rest as it is. Parts
-// of a snapshot that point at things deleted since (a category, a relation
-// type, a related entity) are skipped rather than recreated.
+// Restore never rewrites history: the content comes back and a 'restore' revision lands
+// on top (none when the scene already reads so). An entity snapshot restores the whole
+// entity, an older body-only row just the body; parts pointing at things deleted since
+// are skipped, not recreated.
 export async function restoreRevision(
 	db: Database,
 	userId: string,
@@ -574,7 +561,12 @@ export async function restoreRevision(
 	entityId: string
 ): Promise<{ ok: true; universeId?: string; mentionsAffected?: boolean } | ActionFailure> {
 	const entity = await ownedEntityBody(db, userId, entityType, entityId);
-	if (!entity) return ITEM_NOT_FOUND;
+	if (!entity) {
+		// The writer's scene, in a story or universe in the trash.
+		return entityType === 'scene' && (await sceneInTrash(db, userId, entityId))
+			? STORY_IN_TRASH
+			: ITEM_NOT_FOUND;
+	}
 	const revision = await getRevision(db, revisionId, entityType, entityId);
 	if (!revision) return { ok: false, code: 'not_found', reason: 'That revision does not exist.' };
 
@@ -583,17 +575,20 @@ export async function restoreRevision(
 		return await db.transaction(async (tx) => {
 			// Gone since the check above (deleted for good): nothing to restore,
 			// and no History to leave behind.
-			const current = await lockRevisable(tx, entityType, entityId);
+			const [current] = await tx
+				.select({ bodyMd: scenes.bodyMd, storyId: scenes.storyId, deletedAt: scenes.deletedAt })
+				.from(scenes)
+				.where(eq(scenes.id, entityId))
+				.for('update');
 			if (!current) return ITEM_NOT_FOUND;
+			// Checked under the lock: the scene, its story or universe may have gone
+			// to the trash (or the scene into a merge) since the check above.
+			if (current.deletedAt) return SCENE_IN_TRASH;
+			if (!(await storyLive(tx, current.storyId))) return STORY_IN_TRASH;
 			// Already this text: writing it again would only mark the scene's
 			// summary out of date and pay for the same summary twice.
 			if (current.bodyMd === revision.bodyMd) return { ok: true as const };
-			await tx
-				.update(scenes)
-				.set({ bodyMd: revision.bodyMd, wordCount: wordCount(revision.bodyMd) })
-				.where(eq(scenes.id, entityId));
-			await remapMarkerAnchors(tx, entityId, current.bodyMd, revision.bodyMd);
-			await recordRevision(tx, entityType, entityId, revision.bodyMd, 'restore');
+			await writeSceneText(tx, entityId, current.bodyMd, revision.bodyMd, 'restore');
 			return { ok: true as const };
 		});
 	}

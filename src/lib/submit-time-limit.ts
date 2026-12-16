@@ -13,7 +13,7 @@ export function limitTime(controller: AbortController, ms: number) {
 	limits.set(controller, ms);
 }
 
-export const TIMED_OUT = {
+const TIMED_OUT = {
 	type: 'error',
 	error: { message: 'The request timed out.', status: 408 }
 } as const satisfies ActionResult;

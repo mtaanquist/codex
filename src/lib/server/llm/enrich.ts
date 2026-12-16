@@ -26,7 +26,6 @@ import {
 	splitExcerptParts,
 	type EnrichEstimate,
 	type ExcerptScene,
-	type EnrichMode,
 	type EnrichTextMode
 } from './enrich-context.ts';
 import { entityAppearances, type PlanAppearance } from '../plan-data.ts';
@@ -58,7 +57,7 @@ import { resolveLlmConfig, roleReplySettings } from './config.ts';
 
 export type EnrichScope = { storyId: string } | { universeId: string };
 
-export const MAX_APPEARANCES = 16;
+const MAX_APPEARANCES = 16;
 const MAX_ENRICH_TOKENS = 700;
 // Failed reads in a row after which the pass stops rather than keep calling an
 // endpoint that is down. A cut-off reply is not counted: the endpoint answered.
@@ -257,18 +256,11 @@ async function stillReadable(
 	return parts.map((part) => part.filter((scene) => readable.has(scene.storyId)));
 }
 
-// The button's read, run as a background job: the full text of the scenes that
-// mention the entity with the scene before and after each, or the whole book.
-// Text that does not fit one request is read in parts in reading order, each
-// told what the earlier ones found. Each part's finds are staged as it is
-// read, so a later part that fails, or a job that is stopped, keeps what the
-// earlier parts found. With a job id the spend cap applies between parts.
-// A read of the scenes that mention the entity, in a universe with an
-// embeddings index, also sends the passages closest in meaning to what is
-// known about it from scenes it would not read otherwise, after them.
-// A read that ran to the end and read every scene the /enrich pass would
-// stores that pass's fingerprint, so the pass does not read the entity again
-// until its input changes.
+// The button's read, as a background job: the scenes that mention the entity (with
+// their neighbours, plus the closest passages by meaning where there is an index) or
+// the whole book, in parts that each know what earlier parts found. Finds are staged per
+// part, so a later failure or a stop keeps them; the spend cap applies between parts. A
+// complete read of what /enrich would read stores that pass's fingerprint.
 export async function enrichEntityFromText(
 	db: Database,
 	opts: EnrichOptions & { mode: EnrichTextMode; jobId?: string },
@@ -506,8 +498,6 @@ export async function enrichEntityFromText(
 		...(capped ? { capped: true, ...spentFields(meter) } : {})
 	};
 }
-
-export type { EnrichMode };
 
 // What the button's reads would send for this entity, counted without sending
 // anything; null when the entity is not the user's or not in the scope.
@@ -839,16 +829,11 @@ async function readBeforeFingerprintsIsCurrent(
 	return rows[0]?.current === true;
 }
 
-// The background pass: enrich every entity in the universe whose request has
-// changed since its last read, staging suggestions for the writer exactly as
-// the inline button does. An entity is out of date when the request that
-// would be sent now has a different fingerprint from the one stored with its
-// last read (assistant_enriched_input); no save marks it. A read is stored
-// with the fingerprint of the request it sent, so an edit made while the model
-// reads is picked up next time. A failed read is not stored, so the next pass
-// tries it again. Stops between entities at the spend cap or when the job is
-// stopped, and stops early when the Assistant is turned off or the endpoint
-// keeps failing.
+// The background pass: enrich every entity whose request fingerprint differs from the
+// one stored with its last read (assistant_enriched_input), staging suggestions as the
+// button does. A read stores the fingerprint it sent, so edits made meanwhile are picked
+// up next time; a failed read is not stored. Stops between entities at the spend cap, a
+// stop, the Assistant turned off, or an endpoint that keeps failing.
 export async function enrichUniverse(
 	db: Database,
 	opts: { userId: string; universeId: string; jobId?: string; signal?: AbortSignal },

@@ -15,11 +15,15 @@ import { listUserExports, markExportFailed, requestExport } from '#lib/server/us
 import { queueUserExport } from '#lib/server/jobs';
 import { exportLimit, importLimit } from '#lib/server/rate-limit';
 import { formText } from '#lib/server/validation';
-import { saveScopeVoice, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
+import { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
 import { voiceView } from '#lib/server/tts/settings';
 import { assistantLayout, saveUniverseModels } from '#lib/server/llm/config';
-import { modelsFromForm, scopeModelSettings } from '#lib/server/llm/scope-models';
+import {
+	modelsFromForm,
+	scopeModelSettings,
+	shownProfileFromForm
+} from '#lib/server/llm/scope-models';
 import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/server/proposals';
 import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
@@ -445,16 +449,32 @@ export const actions: Actions = {
 	},
 	saveAssistantModels: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
-		await saveUniverseModels(db, universe.id, modelsFromForm(await request.formData()));
+		const data = await request.formData();
+		const saved = await saveUniverseModels(
+			db,
+			universe.id,
+			modelsFromForm(data),
+			shownProfileFromForm(data)
+		);
+		if (!saved.ok) {
+			return fail(saved.stale ? 409 : 400, {
+				action: 'assistant-models' as const,
+				message: saved.reason
+			});
+		}
 		return { action: 'assistant-models' as const, saved: true };
 	},
 	saveVoice: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
-		const read = scopeVoiceFromForm(await request.formData(), await voiceView(db, locals.user!.id));
-		if (!read.ok) return fail(400, { action: 'voice' as const, message: read.reason });
+		const account = await voiceView(db, locals.user!.id);
+		const read = scopeVoiceFromForm(await request.formData(), account);
+		if (!read.ok)
+			return fail(read.stale ? 409 : 400, { action: 'voice' as const, message: read.reason });
 		// Nothing to store yet (see scopeVoiceFromForm), so nothing is said.
 		if ('unchanged' in read) return { action: 'voice' as const, saved: false };
-		await saveScopeVoice(db, { universeId: universe.id }, read.voice);
+		if (!(await saveScopeVoice(db, { universeId: universe.id }, account.profileId, read.voice))) {
+			return fail(409, { action: 'voice' as const, message: SCOPE_VOICE_STALE });
+		}
 		return { action: 'voice' as const, saved: true };
 	},
 	delete: async ({ params, locals }) => {

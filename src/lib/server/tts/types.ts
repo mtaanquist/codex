@@ -29,7 +29,7 @@ export type SpeechVoice = {
 	labels?: Record<string, string>;
 };
 
-export type SynthesisOptions = {
+type SynthesisOptions = {
 	// The adapter's default applies when unset.
 	model?: string;
 	// Audio format in the service's own spelling (ElevenLabs: mp3_44100_64).
@@ -41,7 +41,7 @@ export type SynthesisOptions = {
 // Request ids of the neighbouring pieces of a text that was split, so the
 // service can keep the voice continuous across them. Adapters that do not
 // support it ignore it.
-export type SynthesisContinuity = {
+type SynthesisContinuity = {
 	previousRequestIds?: string[];
 	nextRequestIds?: string[];
 };
@@ -97,7 +97,7 @@ export type SpeechProbe = {
 	failure?: SpeechProviderError;
 };
 
-export type ProbeRequest = {
+type ProbeRequest = {
 	voice?: string;
 	model?: string;
 	format?: string;
@@ -155,12 +155,12 @@ export type SpeechErrorKind =
 // Plain-words messages for the writer, one per kind. 'rejected' adds the
 // service's own message after it.
 const MESSAGES: Record<SpeechErrorKind, string> = {
-	auth: 'The voice service did not accept your API key. Check the key in your Voice settings.',
+	auth: 'The voice service did not accept your API key. Check the key of your voice connection under Connections.',
 	quota: 'Your voice service account does not have enough credits left for this.',
 	'rate-limit': 'The voice service is busy right now. Wait a moment and try again.',
 	unavailable: 'The voice service is having trouble right now. Try again later.',
 	unreachable:
-		'This Codex server could not reach the voice service. Check your Voice settings, or try again later.',
+		'This Codex server could not reach the voice service. Check the base URL of your voice connection under Connections, or try again later.',
 	'voice-not-found':
 		'The voice service could not find the chosen voice. Pick another voice in your Voice settings.',
 	'too-long': 'The text is too long for one request to this voice model.',

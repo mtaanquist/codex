@@ -1,33 +1,20 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { seedStory, seedUniverse } from './library';
 import { confirmPrompt } from './confirm';
 
 // Book series: make one on the universe settings page, add two stories,
 // reorder them from the keyboard, and see the order kept after a reload and in
 // the library.
 
-async function newStory(page: Page, universe: string, title: string) {
-	await gotoReady(page, '/');
-	await startStoryInUniverse(page, universe);
-	await page.getByLabel('New story').fill(title);
-	await page.getByRole('button', { name: 'Create story' }).click();
-	await expect(page).toHaveURL(/\/stories\//);
-}
-
 test('series: create, add two stories, reorder, and keep the order', async ({ page }) => {
 	const stamp = Date.now();
 	const universe = `Serial ${stamp}`;
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(universe);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(`/universes/serial-${stamp}`);
+	const { id, slug } = await seedUniverse(universe);
+	await seedStory(id, 'First Light');
+	await seedStory(id, 'Second Dawn');
 
-	await newStory(page, universe, 'First Light');
-	await newStory(page, universe, 'Second Dawn');
-
-	await gotoReady(page, `/universes/serial-${stamp}`);
+	await gotoReady(page, `/universes/${slug}`);
 	await page.getByRole('button', { name: 'New series' }).first().click();
 	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('The Long Road');
@@ -68,7 +55,7 @@ test('series: create, add two stories, reorder, and keep the order', async ({ pa
 	await expect(place.getByRole('combobox')).toHaveCount(0);
 	await expect(place.getByRole('link', { name: "universe's settings" })).toHaveAttribute(
 		'href',
-		`/universes/serial-${stamp}#series`
+		`/universes/${slug}#series`
 	);
 
 	// The library groups the two under the series, in reading order.
@@ -83,12 +70,8 @@ test('series: a save refused because the series went keeps focus in the section'
 	page
 }) => {
 	const stamp = Date.now();
-	const universe = `Vanish ${stamp}`;
-	await gotoReady(page, '/');
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(universe);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await expect(page).toHaveURL(`/universes/vanish-${stamp}`);
+	const { slug } = await seedUniverse(`Vanish ${stamp}`);
+	await gotoReady(page, `/universes/${slug}`);
 	await page.getByRole('button', { name: 'New series' }).first().click();
 	await page.getByRole('menuitem', { name: 'New series' }).click();
 	await page.getByLabel('Series title').fill('Short Run');
@@ -98,7 +81,7 @@ test('series: a save refused because the series went keeps focus in the section'
 	// Open the edit form, then delete the series in another tab.
 	await page.getByRole('button', { name: 'Edit Short Run' }).click();
 	const other = await page.context().newPage();
-	await gotoReady(other, `/universes/vanish-${stamp}`);
+	await gotoReady(other, `/universes/${slug}`);
 	await other.getByRole('button', { name: 'Delete Short Run' }).click();
 	await confirmPrompt(other, 'Delete series');
 	await expect(other.getByRole('heading', { name: 'Short Run' })).toHaveCount(0);

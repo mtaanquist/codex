@@ -74,7 +74,7 @@ export function audioStream(
 // writer (cut to 300 characters later). A misbehaving server could send a
 // large page with an error status, so the rest is never read: the connection
 // is closed once enough has arrived.
-export const ERROR_BODY_MAX_BYTES = 8 * 1024;
+const ERROR_BODY_MAX_BYTES = 8 * 1024;
 
 export async function readErrorBody(
 	res: Pick<HttpResponse, 'body'>,
@@ -99,4 +99,33 @@ export async function readErrorBody(
 	} finally {
 		await iterator.return?.();
 	}
+}
+
+// A non-2xx reply as the adapter's error, from as much of the body as is
+// read (the status alone classifies it when none can be).
+export async function failIfNotOk(
+	res: HttpResponse,
+	toError: (status: number, text: string) => SpeechProviderError,
+	signal?: AbortSignal
+): Promise<void> {
+	if (res.status >= 200 && res.status < 300) return;
+	let text = '';
+	try {
+		text = await readErrorBody(res);
+	} catch {
+		if (signal?.aborted) throw abortReason(signal);
+	}
+	throw toError(res.status, text);
+}
+
+// An error body that is not the service's JSON: its text, cut short.
+export function plainErrorBody(text: string): { message?: string } {
+	const trimmed = text.trim();
+	return trimmed ? { message: trimmed.slice(0, 300) } : {};
+}
+
+// A 2xx that is plainly not audio: a JSON error body or a proxy's web page.
+export function looksLikeAudio(contentType: string | undefined): boolean {
+	if (!contentType) return true;
+	return !/json|html|^text\//i.test(contentType);
 }

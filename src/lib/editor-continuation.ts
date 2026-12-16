@@ -1,16 +1,10 @@
 import { Decoration, EditorView, keymap, WidgetType } from '@codemirror/view';
 import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
 
-// LLM continuation: the writer presses the request key and the Assistant offers
-// an inline grey continuation of the prose at the cursor. Tab accepts it, Esc
-// (or typing, or moving the cursor) dismisses it. This is its own extension,
-// distinct from the entity autocomplete ghost-text - they share the look, not
-// the source: this one comes from the model over the network, that one from a
-// local name match.
-//
-// First cut: the suggestion is requested on demand (not auto-fired on every
-// pause, which would hammer a metered endpoint) and arrives buffered, not
-// streamed. On-pause triggering and token streaming are later refinements.
+// LLM continuation: on the request key the Assistant offers grey inline prose at the
+// cursor; Tab accepts, Esc, typing or moving dismisses. Same look as the entity ghost
+// text, different source. Requested on demand only, not on every pause, since the
+// endpoint is metered, and buffered rather than streamed.
 
 // How much preceding prose to send as the thing to continue.
 const LOOKBEHIND = 4000;

@@ -21,13 +21,13 @@ import {
 	storyDrafts
 } from './db/schema.ts';
 import type { ActionFailure } from './action-result.ts';
-import { recordRevision } from './revisions.ts';
-import { lockStoryScenes } from './row-locks.ts';
-import { remapMarkerAnchors } from './markers.ts';
+import { recordRevision, STORY_IN_TRASH, writeSceneText } from './revisions.ts';
+import { advisoryLock, lockStoryScenes } from './row-locks.ts';
 import { uniqueSlug } from './slugs.ts';
 import { isSerializationFailure, isUniqueViolation } from './db-errors.ts';
 import { copiedSummaryStamp, summaryIsCurrent } from './summary-currency.ts';
 import { holdStoryQuota, quotaFailure } from './quotas.ts';
+import { storyLive } from './universe-scope.ts';
 import { storyPreferencesForCopy } from './assistant-preferences.ts';
 import { wordCount } from '#lib/word-count';
 import { isUuid } from '#lib/slug';
@@ -53,7 +53,7 @@ type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
 // The scenes.metadata key on a scene added back from a saved draft: the id
 // the scene had when the draft was saved.
-export const FROM_DRAFT_SCENE = 'fromDraftScene';
+const FROM_DRAFT_SCENE = 'fromDraftScene';
 // And the id it had in the first draft of a chain of add-backs.
 const FIRST_DRAFT_SCENE = 'firstDraftScene';
 
@@ -174,7 +174,7 @@ export async function workingOutline(
 
 // Everything the draft freezes, read through one connection. The caller
 // runs it inside a repeatable-read transaction.
-export async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<DraftContent> {
+async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<DraftContent> {
 	const { chapters: chapterRows, scenes: sceneRows } = await workingOutline(tx, story.id);
 
 	const categoryRows = await tx
@@ -502,16 +502,14 @@ export async function restoreDraftScene(
 		// Puts the saved text on a live scene, keeping its current text in
 		// History first.
 		async function restoreOnto(target: { id: string; bodyMd: string }) {
+			// Checked under the lock: the story may have gone to the trash since the
+			// caller's check.
+			if (!(await storyLive(tx, storyId))) return STORY_IN_TRASH;
 			if (target.bodyMd !== savedBody) {
 				await recordRevision(tx, 'scene', target.id, target.bodyMd, 'checkpoint', {
 					label: before
 				});
-				await tx
-					.update(scenes)
-					.set({ bodyMd: savedBody, wordCount: wordCount(savedBody) })
-					.where(eq(scenes.id, target.id));
-				await remapMarkerAnchors(tx, target.id, target.bodyMd, savedBody);
-				await recordRevision(tx, 'scene', target.id, savedBody, 'restore', { label });
+				await writeSceneText(tx, target.id, target.bodyMd, savedBody, 'restore', label);
 			}
 			return { ok: true as const, sceneId: target.id, created: false };
 		}
@@ -527,9 +525,7 @@ export async function restoreDraftScene(
 		// copy is found the same way the draft page pairs scenes, so restoring
 		// lands on the scene the page showed as changed. The lock keeps a double
 		// submit from making two copies.
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtext(${`draft-restore:${storyId}:${sceneId}`}))`
-		);
+		await advisoryLock(tx, 'draft-restore', storyId, sceneId);
 		const { scenes: liveScenes } = await workingOutline(tx, storyId);
 		const pairs = matchScenes(draft.content.scenes, liveScenes);
 		const pairedId = liveScenes.find((scene) => pairs.get(scene.id) === sceneId)?.id;
@@ -544,6 +540,7 @@ export async function restoreDraftScene(
 		// Before the maximum positions are read, so a split shifting scenes
 		// finishes first and the copy does not share a position with one.
 		await lockStoryScenes(tx, storyId);
+		if (!(await storyLive(tx, storyId))) return STORY_IN_TRASH;
 		const [chapter] = saved.chapterId
 			? await tx
 					.select({ id: chapters.id })

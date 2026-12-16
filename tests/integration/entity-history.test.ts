@@ -23,7 +23,7 @@ import {
 	restoreRevision
 } from '../../src/lib/server/revisions';
 import { createRelationship, deleteRelationship } from '../../src/lib/server/relationships';
-import { saveCharacter } from '../../src/lib/server/characters';
+import { saveEntity } from '../../src/lib/server/entity-save';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -103,9 +103,9 @@ afterAll(async () => {
 
 // Alice with an alias, a summary, details and a category, saved once.
 async function settleAlice() {
-	await saveCharacter(db, aliceId, ownerId, {
+	await saveEntity(db, 'character', aliceId, ownerId, {
 		name: 'Alice',
-		aliases: ['Allie'],
+		tags: ['Allie'],
 		summaryMd: 'A smuggler with debts.',
 		bodyMd: 'A smuggler.',
 		details: [{ label: 'Status', value: 'Alive' }],
@@ -205,9 +205,9 @@ describe('restore returns the whole entity', () => {
 
 		// Then everything changes: name, aliases, summary, details, category
 		// cleared, relationship replaced.
-		await saveCharacter(db, aliceId, ownerId, {
+		await saveEntity(db, 'character', aliceId, ownerId, {
 			name: 'Alys',
-			aliases: [],
+			tags: [],
 			summaryMd: null,
 			bodyMd: 'A captain now.',
 			details: [{ label: 'Status', value: 'Missing' }],

@@ -6,14 +6,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { PgBoss } from 'pg-boss';
 import * as schema from '../../src/lib/server/db/schema';
-import {
-	chapters,
-	characters,
-	scenes,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { chapters, characters, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import {
@@ -33,6 +26,7 @@ import {
 	NARRATION_QUEUE,
 	replyKey
 } from '../../src/lib/server/queues';
+import { seedUser } from './seed';
 
 // Against a real pg-boss, because the list reads its job table directly: this
 // pins the query to the installed version's table, columns and states.
@@ -59,10 +53,7 @@ let universeId: string;
 let storyId: string;
 
 async function user(email: string): Promise<string> {
-	const [row] = await db
-		.insert(users)
-		.values({ email, displayName: 'P', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const row = await seedUser(db, { email, displayName: 'P' });
 	return row.id;
 }
 

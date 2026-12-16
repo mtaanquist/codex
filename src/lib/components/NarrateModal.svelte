@@ -174,7 +174,8 @@
 				</p>
 				<p class="narrate-line">
 					{#if estimate.costUsd === null}
-						There is no price in your Voice settings, so the cost cannot be worked out.
+						There is no price for this model on your voice connection, so the cost cannot be worked
+						out.
 					{:else}
 						Estimated cost: about {usd(estimate.costUsd)}.
 					{/if}

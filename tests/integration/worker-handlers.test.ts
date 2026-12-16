@@ -23,8 +23,7 @@ import {
 	scenes,
 	stories,
 	universes,
-	userExports,
-	users
+	userExports
 } from '../../src/lib/server/db/schema';
 import {
 	assetMigrationResult,
@@ -49,6 +48,7 @@ import {
 import { EndpointReplyError, stoppedByWriter } from '../../src/lib/server/llm/providers/types';
 import { ReviewRunLoadError } from '../../src/lib/server/review-runs';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory as seedStoryRow, seedUser } from './seed';
 
 // The worker's job handlers run here without pg-boss: jobs are plain objects
 // and the boss is a stand-in that records what was queued. The Assistant,
@@ -111,10 +111,7 @@ function job<T>(data: T): JobWithMetadata<T> {
 }
 
 async function makeUser(email: string) {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: email.split('@')[0], passwordHash: 'x', role: 'user' })
-		.returning();
+	const user = await seedUser(db, { email, displayName: email.split('@')[0] });
 	return user;
 }
 
@@ -124,10 +121,7 @@ async function seedStory() {
 		.insert(universes)
 		.values({ ownerId: owner.id, name: 'Mythos' })
 		.returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId: owner.id, title: 'Halden' })
-		.returning();
+	const story = await seedStoryRow(db, owner.id, { universeId: universe.id, title: 'Halden' });
 	return { owner, universe, story };
 }
 
@@ -1000,10 +994,7 @@ describe('a reply in a review thread', () => {
 describe('a scene draft', () => {
 	async function seedDraft() {
 		const { owner, story } = await seedStory();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, title: 'The Crossing' })
-			.returning();
+		const scene = await seedScene(db, story.id, { globalPosition: 1, title: 'The Crossing' });
 		const [draft] = await db
 			.insert(assistantDrafts)
 			.values({
@@ -1158,10 +1149,7 @@ describe('a chapter draft', () => {
 			.returning();
 		const draftIds: string[] = [];
 		for (let i = 0; i < 3; i++) {
-			const [scene] = await db
-				.insert(scenes)
-				.values({ storyId: story.id, chapterId: chapter.id, globalPosition: i + 1 })
-				.returning();
+			const scene = await seedScene(db, story.id, { chapterId: chapter.id, globalPosition: i + 1 });
 			const [draft] = await db
 				.insert(assistantDrafts)
 				.values({
@@ -1246,10 +1234,7 @@ describe('a chapter draft', () => {
 			.insert(chapters)
 			.values({ storyId: story.id, position: 1 })
 			.returning();
-		const [earlier] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, chapterId: first.id, globalPosition: 0 })
-			.returning();
+		const earlier = await seedScene(db, story.id, { chapterId: first.id, globalPosition: 0 });
 		const { handlers } = harness({
 			// The earlier chapter's only scene is trashed while the run goes, so
 			// this one moves from Chapter 2 to Chapter 1.
@@ -1666,10 +1651,7 @@ describe('digests are marked before they are sent', () => {
 
 	it('advances the reviewer watermark even when the send fails', async () => {
 		const { owner, story } = await seedStory();
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, bodyMd: 'Text.' })
-			.returning();
+		const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: 'Text.' });
 		const [invitation] = await db
 			.insert(reviewInvitations)
 			.values({ storyId: story.id, createdBy: owner.id, tokenHash: 'hash' })
@@ -1799,10 +1781,7 @@ describe('trash purge', () => {
 				deletedAt: new Date()
 			})
 			.returning();
-		const [live] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId: owner.id, title: 'Live' })
-			.returning();
+		const live = await seedStoryRow(db, owner.id, { universeId: universe.id, title: 'Live' });
 		await db.update(stories).set({ deletedAt: longAgo() }).where(eq(stories.id, old.id));
 		const { handlers } = harness();
 

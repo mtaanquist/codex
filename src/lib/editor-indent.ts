@@ -9,8 +9,8 @@ import { paragraphMarkerPlugin } from './editor-paragraph-markers';
 // writer hides command markers - tucks away except on the line being edited.
 // It sits after any alignment marker, so an aligned paragraph can also indent.
 
-export type IndentMarkerSpan = { from: number; to: number; hidden: boolean };
-export type IndentLine = { from: number; level: number };
+type IndentMarkerSpan = { from: number; to: number; hidden: boolean };
+type IndentLine = { from: number; level: number };
 export type IndentPlan = { markers: IndentMarkerSpan[]; lines: IndentLine[] };
 
 // Pure over the state, so it is testable without a DOM. activeLines are the

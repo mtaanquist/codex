@@ -1,14 +1,18 @@
-import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { assistantChats, stories, universes, users } from '../db/schema.ts';
-import { decryptSecret, encryptSecret, secretsAvailable } from '../crypto.ts';
-import { normaliseAssistantName, normalisePersona, type Persona } from './prompts/persona.ts';
+import { connectionProfiles, stories, universes, users } from '../db/schema.ts';
 import {
-	adapterKind,
-	normaliseProviderId,
-	providerPreset,
-	type ProviderId
-} from './providers/presets.ts';
+	asObject,
+	normaliseProfileModels,
+	normaliseProfileSettings,
+	resolveUseProfile,
+	useProfile,
+	type Profile,
+	type ProfileModel,
+	type ProfileModels
+} from '../connection-profiles.ts';
+import { normaliseAssistantName, normalisePersona, type Persona } from './prompts/persona.ts';
+import { adapterKind, normaliseProviderId, type ProviderId } from './providers/presets.ts';
 import { suggestedModel } from './providers/model-guide.ts';
 import {
 	RESERVED_PARAM_KEYS,
@@ -47,17 +51,14 @@ import type { TokenPrice } from '../../assistant-cost.ts';
 // here so server callers keep one import. 'utility' was added after the other
 // four, so an older config has no utility model; pickModel's fallback keeps
 // those accounts on the chat model, exactly as before.
-export { ASSISTANT_ROLES, EFFORT_LEVELS };
+export { ASSISTANT_ROLES };
 export type { AssistantRole, EffortLevel, ExtraParams, RoleTuning, TuningMap };
 
 export type ModelMap = Partial<Record<AssistantRole, string>>;
 
-// The fields an adapter owns, which a stored parameter may never rewrite, live
-// in #lib/reserved-params, which the settings page can check them with too.
-// Re-exported here so callers of the config keep one import.
-export { RESERVED_PARAM_KEYS, reservedParamKeys };
-
-function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
+// Drops the fields an adapter owns (see #lib/reserved-params), which a stored
+// parameter may never rewrite.
+export function normaliseExtraParams(raw: unknown): ExtraParams | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
 	const out: ExtraParams = {};
 	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -110,8 +111,13 @@ function normaliseToolProfile(raw: unknown): ToolProfile {
 	return raw === 'minimal' ? 'minimal' : 'full';
 }
 
-// Stored in users.llm_config. The key is encrypted at rest (see crypto.ts), the
-// same way the SMTP password is.
+// What the Assistant runs with, read from two places: users.llm_config holds
+// what belongs to the use (the switch, the name and tone, the lookups and the
+// spend caps) and, under byProfile[profile id], the picks made for each
+// Assistant profile (role models, tuning, tool profile); the profile the
+// account points at (users.assistant_profile_id, see connection-profiles.ts)
+// holds the connection, its settings and what is known of its models. The
+// connection fields stored in llm_config before profiles stay there, unread.
 export type StoredAccountConfig = {
 	// The master kill switch (the opt-in). Off by default; the writer flips it on
 	// once and the Assistant becomes available across their stories.
@@ -120,12 +126,13 @@ export type StoredAccountConfig = {
 	// cosmetic-to-the-task: the name is shown in the UI, the persona nudges tone.
 	assistantName: string;
 	persona: Persona;
-	// Which provider the endpoint is: a preset (Anthropic, OpenAI, ...) or
-	// 'custom' for a bring-your-own OpenAI-compatible endpoint. Configs saved
-	// before this field existed normalise to 'custom' and behave as before.
+	// The Assistant profile the account points at; null when none, and then
+	// the provider is 'custom' with no endpoint.
+	profileId: string | null;
 	provider: ProviderId;
 	endpoint: string;
-	apiKeyEnc: string | null;
+	// A usable key is saved on the profile (see useProfile).
+	hasKey: boolean;
 	models: ModelMap;
 	// Per-role thinking, effort, temperature, reply length and extra parameters;
 	// each adapter reads the ones it can act on.
@@ -149,25 +156,22 @@ export type StoredAccountConfig = {
 	reviewAreaBudget: number;
 	// Which tools a tool-enabled turn offers (see TOOL_PROFILES).
 	toolProfile: ToolProfile;
-	// Capabilities detected by the "test connection" probe and stored with the
-	// config; set by hand for an endpoint that cannot stream or call tools.
+	// Capabilities stored with the profile; set by hand for an endpoint that
+	// cannot stream or call tools.
 	supportsStreaming?: boolean;
 	supportsTools?: boolean;
-	// Per-token USD prices. modelPricing is the snapshot from the last model
-	// discovery, for the endpoints that report prices (OpenRouter), replaced
-	// whenever discovery runs. modelPricingManual is what the writer typed, for
-	// the many endpoints that report none (Claude, OpenAI, a local server), and
-	// always wins (the modelContextManual pattern). Nothing else ever supplies a
-	// price: a model in neither map has no known price.
+	// Per-token USD prices, from the profile's models. modelPricing is what the
+	// last model discovery reported (OpenRouter reports prices), modelPricingManual
+	// what the writer typed, which always wins. A model in neither map has no
+	// known price.
 	modelPricing?: ModelPricing;
 	modelPricingManual?: ModelPricing;
 	// How long Claude keeps a cached prompt prefix: five minutes unless the
 	// writer chose an hour. Only the Anthropic adapter reads it.
 	cacheTtl: CacheTtl;
-	// Context windows in tokens, per model id. modelContext is the snapshot from
-	// the last discovery, replaced whenever discovery runs; modelContextManual is
-	// what the writer typed and always wins, because a local server's operative
-	// window is what it was launched with, not what the model card claims.
+	// Context windows in tokens, per model id: the last discovery's, and the
+	// writer's own, which always win, because a local server's operative window
+	// is what it was launched with, not what the model card claims.
 	modelContext?: ModelContextMap;
 	modelContextManual?: ModelContextMap;
 	// The models the writer marked as able to read images, by model id. Only
@@ -196,13 +200,14 @@ export type ModelContextMap = Record<string, number>;
 
 export type ModelVisionMap = Record<string, true>;
 
-function normaliseVision(raw: unknown): ModelVisionMap | undefined {
+export function normaliseVision(raw: unknown): ModelVisionMap | undefined {
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-	const out: ModelVisionMap = {};
+	const out: ModelVisionMap = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (model === '__proto__') continue;
 		if (value === true && model.trim()) out[model] = true;
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 /** Whether the writer marked this model as able to read images. */
@@ -215,17 +220,19 @@ export type ModelPricing = Record<string, TokenPrice>;
 export const CACHE_TTLS = ['5m', '1h'] as const;
 export type CacheTtl = (typeof CACHE_TTLS)[number];
 
-function normaliseCacheTtl(raw: unknown): CacheTtl {
+export function normaliseCacheTtl(raw: unknown): CacheTtl {
 	return raw === '1h' ? '1h' : '5m';
 }
 
 // A price is kept only when both halves are real, non-negative numbers: a
 // negative or half-entered price would make a run look cheaper than it is.
-function normalisePricing(raw: unknown): ModelPricing | undefined {
+export function normalisePricing(raw: unknown): ModelPricing | undefined {
 	if (!raw || typeof raw !== 'object') return undefined;
-	const out: ModelPricing = {};
+	// No prototype, so a model named constructor is a plain key; __proto__
+	// is dropped (SvelteKit cannot send it to the page).
+	const out: ModelPricing = Object.create(null);
 	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
-		if (!value || typeof value !== 'object') continue;
+		if (model === '__proto__' || !value || typeof value !== 'object') continue;
 		const { prompt, completion, cacheRead, webSearch } = value as {
 			prompt?: unknown;
 			completion?: unknown;
@@ -248,7 +255,7 @@ function normalisePricing(raw: unknown): ModelPricing | undefined {
 				: {};
 		out[model] = { prompt, completion, ...read, ...search };
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
 // The prices everything downstream reads: the discovered snapshot with the
@@ -261,85 +268,38 @@ export function effectivePricing(config: {
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-// Test-only: seeds the discovered price snapshot directly, without the row
-// lock or the provider check. The app stores snapshots with
-// saveDiscoverySnapshots.
-export async function saveModelPricing(
-	db: Database,
-	userId: string,
-	pricing: ModelPricing
-): Promise<void> {
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelPricing: pricing })}::jsonb`
-		})
-		.where(eq(users.id, userId));
-}
-
-function normaliseContext(raw: unknown): ModelContextMap | undefined {
-	if (!raw || typeof raw !== 'object') return undefined;
-	const out: ModelContextMap = {};
-	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
-		const tokens = Number(value);
-		if (Number.isFinite(tokens) && tokens > 0) out[model] = Math.floor(tokens);
-	}
+// One field of the profile's models as a map by model id, or undefined when
+// no model has it.
+function modelField<T>(
+	models: ProfileModels,
+	key: keyof ProfileModel
+): Record<string, T> | undefined {
+	const out = Object.fromEntries(
+		Object.entries(models).flatMap(([id, model]) =>
+			model[key] === undefined ? [] : [[id, model[key] as T]]
+		)
+	);
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
-// Test-only, like saveModelPricing: seeds the discovered context windows.
-// The writer's own entries live in a separate map and are not touched.
-export async function saveModelContext(
-	db: Database,
-	userId: string,
-	context: ModelContextMap
-): Promise<void> {
-	await db
-		.update(users)
-		.set({
-			llmConfig: sql`${users.llmConfig} || ${JSON.stringify({ modelContext: context })}::jsonb`
-		})
-		.where(eq(users.id, userId));
+export function normaliseContext(raw: unknown): ModelContextMap | undefined {
+	if (!raw || typeof raw !== 'object') return undefined;
+	const out: ModelContextMap = Object.create(null);
+	for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+		const tokens = Number(value);
+		if (model !== '__proto__' && Number.isFinite(tokens) && tokens > 0)
+			out[model] = Math.floor(tokens);
+	}
+	return Object.keys(out).length > 0 ? { ...out } : undefined;
 }
 
-// Store both snapshots of a model discovery, only if the provider and the
-// endpoint's origin are still the ones it asked: a discovery can take minutes,
-// and a switch or a move meanwhile emptied the snapshots for the new server
-// (#1983). Returns whether they were stored.
-export async function saveDiscoverySnapshots(
-	db: Database,
-	userId: string,
-	asked: { provider: ProviderId; endpoint: string },
-	snapshots: { pricing: ModelPricing; context: ModelContextMap }
-): Promise<boolean> {
-	return db.transaction(async (tx) => {
-		const [row] = await tx
-			.select({ llmConfig: users.llmConfig })
-			.from(users)
-			.where(eq(users.id, userId))
-			.for('no key update');
-		const stored = normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>);
-		if (
-			stored.provider !== asked.provider ||
-			originOf(stored.endpoint) !== originOf(asked.endpoint)
-		)
-			return false;
-		const value = { modelPricing: snapshots.pricing, modelContext: snapshots.context };
-		await tx
-			.update(users)
-			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(value)}::jsonb` })
-			.where(eq(users.id, userId));
-		return true;
-	});
-}
-
-// Stored in stories.llm_config: a mute and/or a model selection, nothing else.
+// Stored in stories.llm_config: a mute, and under byProfile[profile id] the
+// models picked for each of the owner's Assistant profiles (as on universes).
 export type StoredStoryOverride = {
 	enabled?: false;
-	models?: ModelMap;
 };
 
-export const DEFAULT_TOOL_BUDGET = 20;
+const DEFAULT_TOOL_BUDGET = 20;
 export const MAX_TOOL_BUDGET = 100;
 export const DEFAULT_REVIEW_AREA_BUDGET = 64;
 export const MIN_REVIEW_AREA_BUDGET = 16;
@@ -368,45 +328,58 @@ export function normaliseReviewAreaBudget(raw: unknown): number {
 	return Math.max(MIN_REVIEW_AREA_BUDGET, Math.min(Math.floor(raw), MAX_REVIEW_AREA_BUDGET));
 }
 
-function normaliseCapability(raw: unknown): boolean | undefined {
+export function normaliseCapability(raw: unknown): boolean | undefined {
 	return raw === true ? true : raw === false ? false : undefined;
 }
 
-function normaliseAccount(raw: Record<string, unknown>): StoredAccountConfig {
+// The Assistant profile as the account reads it, without its key.
+// hasKey is left out where nothing reads it (a save's patch, resolveLlmConfig).
+type AccountProfile = Pick<Profile, 'id' | 'provider' | 'endpoint' | 'models' | 'settings'> & {
+	hasKey?: boolean;
+};
+
+function normaliseAccount(
+	raw: Record<string, unknown>,
+	profile: AccountProfile | null
+): StoredAccountConfig {
+	const picks = profile ? asObject(asObject(raw.byProfile)[profile.id]) : {};
+	const settings = profile?.settings ?? {};
+	const models = profile?.models ?? {};
+	const provider = normaliseProviderId(profile?.provider);
+	// The Anthropic API always streams and calls tools, so a manual opt-out
+	// never disables surfaces there.
+	const claude = adapterKind(provider) === 'anthropic';
 	return {
 		enabled: raw.enabled === true,
 		assistantName: normaliseAssistantName(raw.assistantName),
 		persona: normalisePersona(raw.persona),
-		provider: normaliseProviderId(raw.provider),
-		endpoint: typeof raw.endpoint === 'string' ? raw.endpoint.trim() : '',
-		apiKeyEnc: typeof raw.apiKeyEnc === 'string' && raw.apiKeyEnc ? raw.apiKeyEnc : null,
-		models: normaliseModels(raw.models),
-		tuning: normaliseTuning(raw.tuning),
-		extraParams: normaliseExtraParams(raw.extraParams),
-		webSearch: raw.webSearch === true,
+		profileId: profile?.id ?? null,
+		provider,
+		endpoint: profile?.endpoint ?? '',
+		hasKey: profile?.hasKey ?? false,
+		models: normaliseModels(picks.models),
+		tuning: normaliseTuning(picks.tuning),
+		extraParams: settings.extraParams,
+		webSearch: settings.webSearch === true,
 		toolCallBudget: normaliseBudget(raw.toolCallLimit),
 		reviewAreaBudget: normaliseReviewAreaBudget(raw.reviewAreaBudget),
-		toolProfile: normaliseToolProfile(raw.toolProfile),
-		supportsStreaming: normaliseCapability(raw.supportsStreaming),
-		supportsTools: normaliseCapability(raw.supportsTools),
-		modelPricing: normalisePricing(raw.modelPricing),
-		modelPricingManual: normalisePricing(raw.modelPricingManual),
-		cacheTtl: normaliseCacheTtl(raw.cacheTtl),
-		modelContext: normaliseContext(raw.modelContext),
-		modelContextManual: normaliseContext(raw.modelContextManual),
-		modelVision: normaliseVision(raw.modelVision),
+		toolProfile: normaliseToolProfile(picks.toolProfile),
+		supportsStreaming: claude || settings.supportsStreaming,
+		supportsTools: claude || settings.supportsTools,
+		modelPricing: modelField(models, 'price'),
+		modelPricingManual: modelField(models, 'priceManual'),
+		cacheTtl: normaliseCacheTtl(settings.cacheTtl),
+		modelContext: modelField(models, 'context'),
+		modelContextManual: modelField(models, 'contextManual'),
+		modelVision: modelField(models, 'vision'),
 		spendCapUsd: normaliseUsd(raw.spendCapUsd),
 		spendWarnUsd: normaliseUsd(raw.spendWarnUsd)
 	};
 }
 
 function normaliseOverride(raw: Record<string, unknown>): StoredStoryOverride {
-	const out: StoredStoryOverride = {};
 	// Only a mute is meaningful; a story cannot turn the Assistant on.
-	if (raw.enabled === false) out.enabled = false;
-	const models = normaliseModels(raw.models);
-	if (Object.keys(models).length > 0) out.models = models;
-	return out;
+	return raw.enabled === false ? { enabled: false } : {};
 }
 
 // The gate every surface checks (see assistant.md "Gating and discoverability").
@@ -470,12 +443,20 @@ export async function assistantLayout(
 	};
 }
 
-export async function accountLlmConfig(db: Database, userId: string): Promise<StoredAccountConfig> {
+async function rawAccount(db: Database, userId: string): Promise<Record<string, unknown>> {
 	const [row] = await db
 		.select({ llmConfig: users.llmConfig })
 		.from(users)
 		.where(eq(users.id, userId));
-	return normaliseAccount((row?.llmConfig ?? {}) as Record<string, unknown>);
+	return asObject(row?.llmConfig);
+}
+
+export async function accountLlmConfig(db: Database, userId: string): Promise<StoredAccountConfig> {
+	const [raw, profile] = await Promise.all([
+		rawAccount(db, userId),
+		useProfile(db, userId, 'assistant')
+	]);
+	return normaliseAccount(raw, profile);
 }
 
 async function storyOverride(db: Database, storyId: string): Promise<StoredStoryOverride> {
@@ -491,21 +472,31 @@ async function storyOverride(db: Database, storyId: string): Promise<StoredStory
 // story (a universe chat, a pass over a universe's entries, a character arc).
 export type LlmScope = { storyId?: string; universeId?: string };
 
+// The models picked on a universe or a story for one Assistant profile.
+function profileModels(column: AnyColumn, profileId: string | null): SQL<unknown> {
+	return profileId
+		? sql<unknown>`${column} -> 'byProfile' -> ${profileId}::text -> 'models'`
+		: sql<unknown>`null`;
+}
+
 // What a scope adds to the account's settings: the story's mute, and the
-// models chosen on the story and on its universe (each empty when nothing is
-// set there). The universe is the story's own when a story is given. Models
-// count only from the user's own story and universe; the mute is read
-// whoever owns the story, since it can only switch things off.
+// models chosen on the story and on its universe for the profile in use
+// (each empty when nothing is set there; a pick made for another profile is
+// kept for it, not read). The universe is the story's own when a story is
+// given. Models count only from the user's own story and universe; the mute
+// is read whoever owns the story, since it can only switch things off.
 async function scopeOverrides(
 	db: Database,
 	userId: string,
-	scope: LlmScope
+	scope: LlmScope,
+	profileId: string | null
 ): Promise<{ override?: StoredStoryOverride; universe: ModelMap; story: ModelMap }> {
-	const universeModels = sql<unknown>`${universes.llmConfig} -> 'models'`;
+	const universeModels = profileModels(universes.llmConfig, profileId);
 	if (scope.storyId) {
 		const [row] = await db
 			.select({
 				llmConfig: stories.llmConfig,
+				storyModels: profileModels(stories.llmConfig, profileId),
 				universeModels,
 				storyOwner: stories.ownerId,
 				universeOwner: universes.ownerId
@@ -513,11 +504,10 @@ async function scopeOverrides(
 			.from(stories)
 			.innerJoin(universes, eq(universes.id, stories.universeId))
 			.where(eq(stories.id, scope.storyId));
-		const override = normaliseOverride((row?.llmConfig ?? {}) as Record<string, unknown>);
 		return {
-			override,
+			override: normaliseOverride(asObject(row?.llmConfig)),
 			universe: row?.universeOwner === userId ? normaliseModels(row.universeModels) : {},
-			story: row?.storyOwner === userId ? (override.models ?? {}) : {}
+			story: row?.storyOwner === userId ? normaliseModels(row.storyModels) : {}
 		};
 	}
 	if (!scope.universeId) return { universe: {}, story: {} };
@@ -529,61 +519,16 @@ async function scopeOverrides(
 }
 
 // The models chosen on the universe and on the story, for the settings pages.
+// The universe's and story's picks for the given Assistant profile of the
+// account (StoredAccountConfig.profileId).
 export async function scopeModels(
 	db: Database,
 	userId: string,
-	scope: LlmScope
+	scope: LlmScope,
+	profileId: string | null
 ): Promise<{ universe: ModelMap; story: ModelMap }> {
-	const { universe, story } = await scopeOverrides(db, userId, scope);
+	const { universe, story } = await scopeOverrides(db, userId, scope, profileId);
 	return { universe, story };
-}
-
-// Every model the user has chosen on a universe or a story, so the account
-// page can offer a context window and a price for each.
-export async function scopeChosenModels(db: Database, userId: string): Promise<string[]> {
-	const [fromUniverses, fromStories] = await Promise.all([
-		db
-			.select({ models: sql<unknown>`${universes.llmConfig} -> 'models'` })
-			.from(universes)
-			.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`)),
-		db
-			.select({ models: sql<unknown>`${stories.llmConfig} -> 'models'` })
-			.from(stories)
-			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`))
-	]);
-	const ids = [...fromUniverses, ...fromStories].flatMap((row) =>
-		Object.values(normaliseModels(row.models))
-	);
-	return [...new Set(ids)].sort();
-}
-
-// Every model the user picked for a chat of their own from the composer's
-// model chip, in a story or universe that is not in the trash, so the account
-// page can offer the same settings for each. Bounded, as every chat may pick
-// its own.
-const MAX_CHAT_MODELS = 50;
-
-export async function chatChosenModels(db: Database, userId: string): Promise<string[]> {
-	const model = sql<string>`${assistantChats.settings} ->> 'model'`;
-	const rows = await db
-		.selectDistinct({ model })
-		.from(assistantChats)
-		.leftJoin(stories, eq(stories.id, assistantChats.storyId))
-		.innerJoin(
-			universes,
-			eq(universes.id, sql`coalesce(${assistantChats.universeId}, ${stories.universeId})`)
-		)
-		.where(
-			and(
-				eq(assistantChats.userId, userId),
-				sql`${model} <> ''`,
-				isNull(stories.deletedAt),
-				isNull(universes.deletedAt)
-			)
-		)
-		.orderBy(model)
-		.limit(MAX_CHAT_MODELS);
-	return rows.map((row) => row.model);
 }
 
 // The most specific choice wins, role by role: the story's, then the
@@ -598,6 +543,9 @@ export function layerModels(account: ModelMap, universe: ModelMap, story: ModelM
 export type ResolvedConfig = {
 	assistantName: string;
 	persona: Persona;
+	// The Assistant profile the request runs on (see StoredAccountConfig),
+	// recorded on its usage row.
+	profileId?: string | null;
 	provider: ProviderId;
 	endpoint: string;
 	apiKey: string;
@@ -636,17 +584,22 @@ export async function resolveLlmConfig(
 	scope?: string | LlmScope
 ): Promise<Resolved> {
 	const where: LlmScope = typeof scope === 'string' ? { storyId: scope } : (scope ?? {});
-	const account = await accountLlmConfig(db, userId);
-	const chosen = await scopeOverrides(db, userId, where);
+	const [raw, profile] = await Promise.all([
+		rawAccount(db, userId),
+		resolveUseProfile(db, userId, 'assistant')
+	]);
+	const account = normaliseAccount(raw, profile);
+	const chosen = await scopeOverrides(db, userId, where, account.profileId);
 	const gate = assistantGate(account, chosen.override);
 	return {
 		gate,
 		config: {
 			assistantName: account.assistantName,
 			persona: account.persona,
+			profileId: account.profileId,
 			provider: account.provider,
 			endpoint: account.endpoint,
-			apiKey: account.apiKeyEnc ? decryptSecret(account.apiKeyEnc) : '',
+			apiKey: profile?.apiKey ?? '',
 			models: layerModels(account.models, chosen.universe, chosen.story),
 			tuning: account.tuning,
 			extraParams: account.extraParams,
@@ -753,65 +706,14 @@ export function roleMaxTokens(config: ResolvedConfig, role: AssistantRole): numb
 	return config.tuning[role]?.maxTokens;
 }
 
-// A key-free view for the account settings page and the layout gate (deferred
-// frontend); never exposes the key, only whether one is set.
-export type AccountLlmView = {
-	configured: boolean;
-	enabled: boolean;
-	assistantName: string;
-	persona: Persona;
-	provider: ProviderId;
-	endpoint: string;
-	hasKey: boolean;
-	models: ModelMap;
-	tuning: TuningMap;
-	extraParams?: ExtraParams;
-	webSearch: boolean;
-	toolCallBudget: number;
-	reviewAreaBudget: number;
-	toolProfile: ToolProfile;
-	supportsStreaming?: boolean;
-	supportsTools?: boolean;
-	// Kept apart for the settings screen: what discovery found, and what the
-	// writer typed over it.
-	modelPricing?: ModelPricing;
-	modelPricingManual?: ModelPricing;
-	cacheTtl: CacheTtl;
-	modelContext?: ModelContextMap;
-	modelContextManual?: ModelContextMap;
-	modelVision?: ModelVisionMap;
-	spendCapUsd?: number;
-	spendWarnUsd?: number;
-};
+// A key-free view for the account settings page; never exposes the key, only
+// whether one is set.
+export type AccountLlmView = StoredAccountConfig & { configured: boolean };
 
 export async function accountLlmView(db: Database, userId: string): Promise<AccountLlmView> {
+	// The stored config holds no key (only hasKey), so all of it may be shown.
 	const c = await accountLlmConfig(db, userId);
-	return {
-		configured: c.endpoint.length > 0,
-		enabled: c.enabled,
-		assistantName: c.assistantName,
-		persona: c.persona,
-		provider: c.provider,
-		endpoint: c.endpoint,
-		hasKey: c.apiKeyEnc !== null,
-		models: c.models,
-		tuning: c.tuning,
-		extraParams: c.extraParams,
-		webSearch: c.webSearch,
-		toolCallBudget: c.toolCallBudget,
-		reviewAreaBudget: c.reviewAreaBudget,
-		toolProfile: c.toolProfile,
-		supportsStreaming: c.supportsStreaming,
-		supportsTools: c.supportsTools,
-		modelPricing: c.modelPricing,
-		modelPricingManual: c.modelPricingManual,
-		cacheTtl: c.cacheTtl,
-		modelContext: c.modelContext,
-		modelContextManual: c.modelContextManual,
-		modelVision: c.modelVision,
-		spendCapUsd: c.spendCapUsd,
-		spendWarnUsd: c.spendWarnUsd
-	};
+	return { configured: c.endpoint.length > 0, ...c };
 }
 
 // A field left out keeps what is stored when the save is written (the
@@ -822,78 +724,32 @@ export type SaveAccountInput = {
 	enabled?: boolean;
 	assistantName?: string;
 	persona?: Persona;
-	// Absent keeps the stored provider, which is 'custom' (a bring-your-own
-	// endpoint) for an account that has never picked one.
-	provider?: ProviderId;
-	endpoint?: string;
-	// Blank keeps the stored key, so the writer can edit other fields without
-	// re-entering it (the SMTP/S3 pattern).
-	apiKey?: string;
+	// Kept for the profile in use (byProfile), restored when it is used again.
 	models?: ModelMap;
 	tuning?: TuningMap;
-	// Account-wide extra request fields; absent keeps what is stored, {} clears
-	// it (the modelContextManual pattern).
+	toolProfile?: ToolProfile;
+	// Stored on the profile in use. Extra request fields; absent keeps what is
+	// stored, {} clears it.
 	extraParams?: ExtraParams;
-	// Absent keeps the stored setting (the partial-save pattern).
 	webSearch?: boolean;
+	cacheTtl?: CacheTtl;
 	// Absent keeps the stored limit (or the default, when none was ever set).
 	toolCallBudget?: number;
 	// Absent keeps the stored figure (or the default, when none was ever set).
 	reviewAreaBudget?: number;
-	// Absent keeps the stored profile (the partial-save pattern).
-	toolProfile?: ToolProfile;
-	// The writer's own context windows; absent keeps the stored map, {} clears it.
-	modelContextManual?: ModelContextMap;
-	// The models marked as able to read images; absent keeps the stored map,
-	// {} clears it.
-	modelVision?: ModelVisionMap;
-	// The writer's own per-token prices; absent keeps the stored map, {} clears
-	// it. A provider or endpoint change clears it too (see saveAccountLlmConfig).
-	modelPricingManual?: ModelPricing;
-	// Absent keeps the stored setting (the partial-save pattern).
-	cacheTtl?: CacheTtl;
 	// The spend ceiling and the estimate's warning threshold, in USD. Absent
 	// keeps what is stored; null, zero, or anything unreadable clears it.
 	spendCapUsd?: number | null;
 	spendWarnUsd?: number | null;
-	supportsStreaming?: boolean;
-	supportsTools?: boolean;
-	// The connection (provider and base URL) the form was shown with. When the
-	// stored one differs, nothing is saved: the form's fields were for another
-	// connection, and a key typed there would go to the wrong server. The
-	// account page's forms always send both; a change of connection sends them
-	// too, so it only applies over the connection the writer saw.
-	shownProvider?: ProviderId;
-	shownEndpoint?: string;
-	// What a change of connection may clear: what the page counted when it
-	// asked first, or knew there was nothing to ask about. A change that would
-	// clear anything else (saved meanwhile in another tab) is refused as
-	// stale, so the page reloads and asks again. Absent skips the check.
-	mayClear?: ConnectionClear[];
+	// The profile the form was shown for ('' for none). When the account
+	// points at another one now (switched in another tab), nothing is saved:
+	// the form's picks and settings were for that one.
+	profileId?: string;
 	// Fields worked out from the stored config as it is when the save is
 	// written, under the row lock: a save that changes some entries of a map
 	// keeps the entries another save wrote meanwhile.
-	patch?: (
-		stored: StoredAccountConfig
-	) => Pick<
-		SaveAccountInput,
-		'models' | 'tuning' | 'modelContextManual' | 'modelPricingManual' | 'modelVision'
-	>;
-	// The request a change of connection came with. Once it is aborted (the
-	// page gave up on it and said so), nothing is written.
-	signal?: AbortSignal;
+	patch?: (stored: StoredAccountConfig) => Pick<SaveAccountInput, 'models' | 'tuning'>;
 };
-
-import type { ConnectionClear } from '../../assistant-connection.ts';
-export { CONNECTION_CLEARS, type ConnectionClear } from '../../assistant-connection.ts';
-
-export function originOf(endpoint: string): string {
-	try {
-		return new URL(endpoint).origin;
-	} catch {
-		return endpoint;
-	}
-}
 
 export function hostOf(endpoint: string): string {
 	try {
@@ -903,28 +759,74 @@ export function hostOf(endpoint: string): string {
 	}
 }
 
-function withoutExtraParams(tuning: TuningMap): TuningMap {
-	const out: TuningMap = {};
-	for (const [role, own] of Object.entries(tuning) as [AssistantRole, RoleTuning][]) {
-		const rest = { ...own };
-		delete rest.extraParams;
-		if (Object.keys(rest).length > 0) out[role] = rest;
+export function originOf(endpoint: string): string {
+	try {
+		return new URL(endpoint).origin;
+	} catch {
+		return endpoint;
 	}
-	return out;
 }
 
-// cleared lists what a change of connection cleared, and clearedPrices names
-// the models whose typed prices it dropped because the provider or the
-// endpoint's host changed, so the caller can say so. stale says the form was
-// shown for another provider or endpoint than the stored one (see
-// shownProvider), or the change would clear something it was not asked about
-// (see mayClear), so the page should load the stored settings.
+// stale says the form was shown for another profile than the one in use
+// now, so the page should load the stored settings.
+// elsewhere: the save was shown for another profile than the one in use and
+// sent only the Assistant's own fields, so it landed; savedSome says whether
+// a stored value changed.
 export type SaveResult =
-	| { ok: true; clearedPrices?: string[]; cleared?: ConnectionClear[] }
-	| { ok: false; reason: string; stale?: true };
+	{ ok: true; elsewhere?: { savedSome: boolean } } | { ok: false; reason: string; stale?: true };
 
 // A change of connection the page gave up on before it was written.
 export const NOT_CHANGED = 'Not changed, because the request was stopped. Try again.';
+
+const NO_PROFILE = 'Pick a connection for the Assistant first.';
+
+const OTHER_PROFILE =
+	'Not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab. Check the settings and make your change again.';
+
+// The fields saved for the profile in use, as the writer knows them.
+const PROFILE_FIELDS: [keyof SaveAccountInput, string][] = [
+	['models', 'models'],
+	['tuning', 'model settings'],
+	['patch', 'models and model settings'],
+	['toolProfile', 'tools offered'],
+	['extraParams', 'extra request settings'],
+	['webSearch', 'web search'],
+	['cacheTtl', 'how long repeated text is kept ready']
+];
+
+// What a save keeps for the Assistant use whatever the profile.
+const ACCOUNT_FIELDS = [
+	'enabled',
+	'assistantName',
+	'persona',
+	'toolCallBudget',
+	'reviewAreaBudget',
+	'spendCapUsd',
+	'spendWarnUsd'
+] as const;
+
+// A save made for another profile than the one in use: the fields of the
+// Assistant use (spend cap, warning, lookups) are still saved, so a safety
+// setting is never lost; those for the profile are not, and the reason
+// names them. Null when nothing for the profile was sent.
+function staleSave(
+	input: SaveAccountInput
+): { rest: SaveAccountInput; answer: (savedSome: boolean) => SaveResult } | null {
+	const notSaved = PROFILE_FIELDS.filter(([key]) => input[key] !== undefined).map(
+		([, label]) => label
+	);
+	if (notSaved.length === 0) return null;
+	const rest: SaveAccountInput = { ...input, profileId: undefined };
+	for (const [key] of PROFILE_FIELDS) delete rest[key];
+	return {
+		rest,
+		answer: (savedSome) => ({
+			ok: false,
+			stale: true,
+			reason: `Your changes to ${notSaved.join(', ')} were not saved, because the Assistant now uses another connection, picked somewhere else such as in another tab.${savedSome ? ' Your other changes were saved.' : ''} Check the settings and make your change again.`
+		})
+	};
+}
 
 export async function saveAccountLlmConfig(
 	db: Database,
@@ -933,74 +835,71 @@ export async function saveAccountLlmConfig(
 ): Promise<SaveResult> {
 	return db.transaction(async (tx) => {
 		const [row] = await tx
-			.select({ llmConfig: users.llmConfig })
+			.select({ llmConfig: users.llmConfig, profileId: users.assistantProfileId })
 			.from(users)
 			.where(eq(users.id, userId))
 			.for('no key update');
-		const raw = (row?.llmConfig ?? {}) as Record<string, unknown>;
+		const profileId = row?.profileId ?? null;
+		// The answer to a save shown for another profile, once it is known
+		// whether a stored value changed.
+		let answer: ((savedSome: boolean) => SaveResult) | null = null;
+		if (input.profileId !== undefined && input.profileId !== (profileId ?? '')) {
+			const stale = staleSave(input);
+			if (stale) ({ rest: input, answer } = stale);
+			else answer = (savedSome) => ({ ok: true, elsewhere: { savedSome } });
+		}
+		const [profile] = profileId
+			? await tx
+					.select()
+					.from(connectionProfiles)
+					.where(eq(connectionProfiles.id, profileId))
+					.for('update')
+			: [];
+		const raw = asObject(row?.llmConfig);
 		// The account form posts the lookups per area box as shown, so the
 		// default it showed is not taken as a choice: an account that never set
 		// one keeps following the default.
 		const pinsDefault =
 			raw.reviewAreaBudget === undefined && input.reviewAreaBudget === DEFAULT_REVIEW_AREA_BUDGET;
-		return writeAccountLlmConfig(
+		const stored = profile
+			? {
+					id: profile.id,
+					provider: profile.provider,
+					endpoint: profile.endpoint,
+					models: normaliseProfileModels('assistant', profile.models),
+					settings: normaliseProfileSettings('assistant', profile.settings)
+				}
+			: null;
+		const result = await writeAccountLlmConfig(
 			tx,
 			userId,
-			normaliseAccount(raw),
+			raw,
+			stored,
 			pinsDefault ? { ...input, reviewAreaBudget: undefined } : input
 		);
+		if (!answer || !result.ok) return result;
+		// The form posts some boxes as shown, so only a stored change counts.
+		const [after] = await tx
+			.select({ llmConfig: users.llmConfig })
+			.from(users)
+			.where(eq(users.id, userId));
+		const was = normaliseAccount(raw, null);
+		const now = normaliseAccount(asObject(after?.llmConfig), null);
+		return answer(ACCOUNT_FIELDS.some((key) => was[key] !== now[key]));
 	});
 }
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 
-// Why a save is refused because the stored connection is not the one the form
-// was shown with, or null when it is (or the caller sent none).
-export function staleConnection(
-	stored: { provider: string; endpoint: string },
-	shown: { provider?: unknown; endpoint?: unknown; shownProvider?: string; shownEndpoint?: string }
-): string | null {
-	const providerMoved =
-		shown.shownProvider !== undefined && shown.shownProvider !== stored.provider;
-	const endpointMoved =
-		shown.shownEndpoint !== undefined && shown.shownEndpoint.trim() !== stored.endpoint;
-	if (!providerMoved && !endpointMoved) return null;
-	if (shown.provider !== undefined || shown.endpoint !== undefined) {
-		return 'Not changed, because the provider or base URL was changed somewhere else, such as in another tab. Check the settings and try again.';
-	}
-	return providerMoved
-		? 'Not saved, because the provider changed. Check the settings and make your change again.'
-		: 'Not saved, because the base URL changed. Check the settings and make your change again.';
-}
-
 async function writeAccountLlmConfig(
 	tx: Tx,
 	userId: string,
-	existing: StoredAccountConfig,
+	raw: Record<string, unknown>,
+	profile: AccountProfile | null,
 	input: SaveAccountInput
 ): Promise<SaveResult> {
-	const refusal = staleConnection(existing, input);
-	if (refusal) return { ok: false, reason: refusal, stale: true };
+	const existing = normaliseAccount(raw, profile);
 	if (input.patch) input = { ...input, ...input.patch(existing) };
-	// Absent keeps the stored provider (the partial-save pattern).
-	const provider =
-		input.provider === undefined ? existing.provider : normaliseProviderId(input.provider);
-	// A preset owns its endpoint: the stored URL comes from the preset table, not
-	// the form, so a stale or tampered field cannot point a preset elsewhere.
-	const preset = providerPreset(provider);
-	const endpoint = preset ? preset.baseUrl : (input.endpoint ?? existing.endpoint).trim();
-	if (endpoint) {
-		let url: URL;
-		try {
-			url = new URL(endpoint);
-		} catch {
-			return { ok: false, reason: 'Enter a valid endpoint URL.' };
-		}
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-			return { ok: false, reason: 'The endpoint must be an http or https URL.' };
-		}
-	}
-
 	// A parameter that would rewrite a field the adapter owns is refused rather
 	// than dropped, so the writer finds out why it did not take effect.
 	const reserved = new Set<string>();
@@ -1013,227 +912,140 @@ async function writeAccountLlmConfig(
 	if (reserved.size > 0) {
 		return { ok: false, reason: reservedParamsMessage([...reserved]) };
 	}
-
-	// A change of connection clears what belonged to the old one, unless this
-	// call sends a new value for it. A key belongs to the provider and endpoint
-	// it was saved for: it would be sent somewhere new. The discovered snapshots
-	// describe the old endpoint too. A preset's URL is fixed, so only a custom
-	// endpoint is compared, by origin, and a first URL typed after the key is
-	// not a change. A provider switch also starts the model picks and the extra
-	// request settings over, since they name the old provider's models and
-	// parameters.
-	const providerChanged = provider !== existing.provider;
-	const connectionChanged =
-		providerChanged ||
-		(!preset && !!existing.endpoint && originOf(endpoint) !== originOf(existing.endpoint));
-	// Typed prices go only when the server itself changes: a new port or
-	// scheme on the same machine is the same models at the same prices, and
-	// dropping the prices there would leave the spend cap with nothing to meter.
-	const serverChanged =
-		providerChanged ||
-		(!preset && !!existing.endpoint && hostOf(endpoint) !== hostOf(existing.endpoint));
-	let apiKeyEnc = connectionChanged ? null : existing.apiKeyEnc;
-	// A key of only spaces is no key: the stored one stays.
-	const apiKey = input.apiKey?.trim();
-	if (apiKey) {
-		if (!secretsAvailable()) {
-			return { ok: false, reason: 'Set APP_SECRET on the server before storing an API key.' };
-		}
-		apiKeyEnc = encryptSecret(apiKey);
-	}
-
-	// The Anthropic API always streams and calls tools, so a preset config never
-	// carries a manual opt-out that would disable surfaces.
-	const supportsStreaming = preset?.adapter === 'anthropic' ? true : input.supportsStreaming;
-	const supportsTools = preset?.adapter === 'anthropic' ? true : input.supportsTools;
-	const tuning =
-		input.tuning !== undefined
-			? normaliseTuning(input.tuning)
-			: providerChanged
-				? withoutExtraParams(existing.tuning)
-				: existing.tuning;
-	const models =
-		input.models !== undefined
-			? normaliseModels(input.models)
-			: providerChanged
-				? {}
-				: existing.models;
-	const extraParams =
-		input.extraParams !== undefined
-			? (normaliseExtraParams(input.extraParams) ?? {})
-			: providerChanged
-				? {}
-				: undefined;
-	const pricingManual =
-		input.modelPricingManual !== undefined
-			? (normalisePricing(input.modelPricingManual) ?? {})
-			: serverChanged
-				? {}
-				: undefined;
-	// So do the "Can read images" marks: another server can serve the same
-	// model id without image input, and every request with an image would fail.
-	const visionCleared =
-		input.modelVision === undefined &&
-		serverChanged &&
-		Object.values(existing.modelVision ?? {}).some(Boolean);
-	const clearedPrices =
-		input.modelPricingManual === undefined && serverChanged
-			? Object.keys(existing.modelPricingManual ?? {})
-			: [];
-	const hasParams = (params: ExtraParams | undefined) => !!params && Object.keys(params).length > 0;
-	// Counted as the page counts them, so an empty choice is not something to
-	// ask about.
-	const scopeModelsCleared = providerChanged && (await scopeChosenModels(tx, userId)).length > 0;
-	const chatModelsCleared = providerChanged && (await chatChosenModels(tx, userId)).length > 0;
-	const cleared = (
-		[
-			['key', connectionChanged && !!existing.apiKeyEnc && !apiKey],
-			[
-				'picks',
-				providerChanged &&
-					input.models === undefined &&
-					Object.values(existing.models).some(Boolean)
-			],
-			['scopeModels', scopeModelsCleared],
-			['chatModels', chatModelsCleared],
-			[
-				'extraParams',
-				providerChanged &&
-					((input.extraParams === undefined && hasParams(existing.extraParams)) ||
-						(input.tuning === undefined &&
-							ASSISTANT_ROLES.some((role) => hasParams(existing.tuning[role]?.extraParams))))
-			],
-			['prices', clearedPrices.length > 0],
-			['vision', visionCleared]
-		] as [ConnectionClear, boolean][]
-	)
-		.filter(([, clears]) => clears)
-		.map(([kind]) => kind);
-	if (input.mayClear && cleared.some((kind) => !input.mayClear!.includes(kind))) {
-		return {
-			ok: false,
-			stale: true,
-			reason:
-				'Not changed, because settings were saved somewhere else meanwhile, such as in another tab. Check them and make the change again.'
-		};
-	}
-	if (input.signal?.aborted) return { ok: false, reason: NOT_CHANGED };
-	const value: StoredAccountConfig = {
-		enabled: input.enabled ?? existing.enabled,
-		assistantName: normaliseAssistantName(input.assistantName ?? existing.assistantName),
-		persona: normalisePersona(input.persona ?? existing.persona),
-		provider,
-		endpoint,
-		apiKeyEnc,
-		models,
-		tuning,
-		...(extraParams === undefined ? {} : { extraParams }),
-		webSearch: input.webSearch === undefined ? existing.webSearch : input.webSearch === true,
-		toolCallBudget:
-			input.toolCallBudget === undefined
-				? existing.toolCallBudget
-				: normaliseBudget(input.toolCallBudget),
-		reviewAreaBudget:
-			input.reviewAreaBudget === undefined
-				? existing.reviewAreaBudget
-				: normaliseReviewAreaBudget(input.reviewAreaBudget),
-		toolProfile:
-			input.toolProfile === undefined
-				? existing.toolProfile
-				: normaliseToolProfile(input.toolProfile),
-		...(input.modelContextManual === undefined
+	const profileId = existing.profileId;
+	const picks = {
+		...(input.models === undefined ? {} : { models: normaliseModels(input.models) }),
+		...(input.tuning === undefined ? {} : { tuning: normaliseTuning(input.tuning) }),
+		...(input.toolProfile === undefined
 			? {}
-			: { modelContextManual: normaliseContext(input.modelContextManual) ?? {} }),
-		...(input.modelVision !== undefined
-			? { modelVision: normaliseVision(input.modelVision) ?? {} }
-			: serverChanged
-				? { modelVision: {} }
-				: {}),
-		// A typed price belongs to the server it was looked up for: another one
-		// can serve the same model id at another price, and the spend cap would
-		// meter at the old one. The cap then reports the model as unpriced until
-		// the writer enters the prices again.
-		...(pricingManual === undefined ? {} : { modelPricingManual: pricingManual }),
-		cacheTtl: input.cacheTtl === undefined ? existing.cacheTtl : normaliseCacheTtl(input.cacheTtl),
-		...(supportsStreaming !== undefined ? { supportsStreaming } : {}),
-		...(supportsTools !== undefined ? { supportsTools } : {})
+			: { toolProfile: normaliseToolProfile(input.toolProfile) })
 	};
-	// The spend fields are written as null rather than left out when they are
-	// being cleared: a jsonb merge cannot delete a key by omitting it.
-	const spend: Record<string, number | null> = {};
-	if (input.spendCapUsd !== undefined) spend.spendCapUsd = normaliseUsd(input.spendCapUsd) ?? null;
-	if (input.spendWarnUsd !== undefined) {
-		spend.spendWarnUsd = normaliseUsd(input.spendWarnUsd) ?? null;
+	const settings = {
+		...(input.extraParams === undefined ? {} : { extraParams: input.extraParams }),
+		...(input.webSearch === undefined ? {} : { webSearch: input.webSearch === true }),
+		...(input.cacheTtl === undefined ? {} : { cacheTtl: input.cacheTtl })
+	};
+	const forProfile = Object.keys(picks).length + Object.keys(settings).length > 0;
+	if (forProfile && !profileId) {
+		return { ok: false, reason: NO_PROFILE };
 	}
-	// What the last discovery reported describes the old provider's models.
-	const snapshots = connectionChanged ? { modelPricing: {}, modelContext: {} } : {};
-	// A jsonb merge, so any unknown keys (a future config field) survive.
+
+	const value: Record<string, unknown> = {};
+	if (input.enabled !== undefined) value.enabled = input.enabled;
+	if (input.assistantName !== undefined) {
+		value.assistantName = normaliseAssistantName(input.assistantName);
+	}
+	if (input.persona !== undefined) value.persona = normalisePersona(input.persona);
 	// The limits are written only when the writer set them, the lookups per
 	// reply under its own key (see StoredAccountConfig), so an account that
 	// never chose one follows the default.
-	const { toolCallBudget, reviewAreaBudget, ...rest } = value;
-	const limit = input.toolCallBudget === undefined ? {} : { toolCallLimit: toolCallBudget };
-	const areaLimit = input.reviewAreaBudget === undefined ? {} : { reviewAreaBudget };
-	const stored: Record<string, unknown> = {
-		...rest,
-		...limit,
-		...areaLimit,
-		...spend,
-		...snapshots
-	};
-	await tx
-		.update(users)
-		.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(stored)}::jsonb` })
-		.where(eq(users.id, userId));
-	if (providerChanged) {
-		// The picks on universes and stories name the old provider's models
-		// too, and would be sent to the new one. A story's mute stays.
-		await tx
-			.update(universes)
-			.set({
-				llmConfig: sql`${universes.llmConfig} - 'models'`,
-				updatedAt: sql`${universes.updatedAt}`
-			})
-			.where(and(eq(universes.ownerId, userId), sql`${universes.llmConfig} ? 'models'`));
-		await tx
-			.update(stories)
-			.set({
-				llmConfig: sql`${stories.llmConfig} - 'models'`,
-				updatedAt: sql`${stories.updatedAt}`
-			})
-			.where(and(eq(stories.ownerId, userId), sql`${stories.llmConfig} ? 'models'`));
-		// So do the models picked for single chats, also those in the trash
-		// (a restored chat would send its pick to the new provider). The page
-		// asks about the ones it lists (chatChosenModels), the same set
-		// chatModelsCleared counts.
-		await tx
-			.update(assistantChats)
-			.set({ settings: sql`${assistantChats.settings} - 'model'` })
-			.where(and(eq(assistantChats.userId, userId), sql`${assistantChats.settings} ? 'model'`));
+	if (input.toolCallBudget !== undefined) {
+		value.toolCallLimit = normaliseBudget(input.toolCallBudget);
 	}
-	return {
-		ok: true,
-		...(clearedPrices.length > 0 ? { clearedPrices } : {}),
-		...(cleared.length > 0 ? { cleared } : {})
-	};
+	if (input.reviewAreaBudget !== undefined) {
+		value.reviewAreaBudget = normaliseReviewAreaBudget(input.reviewAreaBudget);
+	}
+	// Written as null rather than left out when cleared: a jsonb merge cannot
+	// delete a key by omitting it.
+	if (input.spendCapUsd !== undefined) value.spendCapUsd = normaliseUsd(input.spendCapUsd) ?? null;
+	if (input.spendWarnUsd !== undefined) {
+		value.spendWarnUsd = normaliseUsd(input.spendWarnUsd) ?? null;
+	}
+	// The whole map is written back from what was read under the users row
+	// lock (saveAccountLlmConfig), which any other UPDATE of the row waits for,
+	// so the other uses' entries (embeddings, merged in SQL) are not lost.
+	if (profileId && Object.keys(picks).length > 0) {
+		const byProfile = asObject(raw.byProfile);
+		value.byProfile = {
+			...byProfile,
+			[profileId]: { ...asObject(byProfile[profileId]), ...picks }
+		};
+	}
+	// A jsonb merge, so any unknown keys (a future config field) survive.
+	if (Object.keys(value).length > 0) {
+		await tx
+			.update(users)
+			.set({ llmConfig: sql`${users.llmConfig} || ${JSON.stringify(value)}::jsonb` })
+			.where(eq(users.id, userId));
+	}
+	if (profile && Object.keys(settings).length > 0) {
+		await tx
+			.update(connectionProfiles)
+			.set({
+				settings: normaliseProfileSettings('assistant', { ...profile.settings, ...settings }),
+				updatedAt: sql`now()`
+			})
+			.where(eq(connectionProfiles.id, profile.id));
+	}
+	return { ok: true };
+}
+
+// The models picked on a universe or a story, under the owner's Assistant
+// profile (see scopeOverrides): {} clears them, so it runs on the account's
+// again. Merged in as {byProfile}, nothing while the owner has no profile.
+function profileModelsValue(column: AnyColumn, owner: AnyColumn, models: ModelMap): SQL {
+	const profileId = sql`(select ${users.assistantProfileId}::text from ${users} where ${users.id} = ${owner})`;
+	const byProfile = sql`coalesce(${column} -> 'byProfile', '{}'::jsonb)`;
+	const own = sql`(coalesce(${byProfile} -> ${profileId}, '{}'::jsonb) - 'models')`;
+	const value = JSON.stringify(Object.keys(models).length > 0 ? { models } : {});
+	return sql`jsonb_build_object('byProfile', ${byProfile} || jsonb_build_object(${profileId}, ${own} || ${value}::jsonb))`;
+}
+
+// What a save of universe or story picks needs of the owner's Assistant
+// profile: one to keep the picks for, and the one the form was shown for
+// ('' for none; undefined when the caller names none).
+function ownerProfileIs(
+	owner: AnyColumn,
+	shown: string | undefined,
+	picks: boolean
+): SQL | undefined {
+	const profileId = sql`(select ${users.assistantProfileId}::text from ${users} where ${users.id} = ${owner})`;
+	return and(
+		shown === undefined ? undefined : sql`coalesce(${profileId}, '') = ${shown}`,
+		picks ? sql`${profileId} is not null` : undefined
+	);
+}
+
+// Why a save of universe or story picks wrote nothing, from the owner's
+// Assistant profile now.
+async function scopeRefusal(
+	owner: Promise<{ profileId: string | null }[]>,
+	shown: string | undefined
+): Promise<SaveResult> {
+	const [row] = await owner;
+	return !row?.profileId && !shown
+		? { ok: false, reason: NO_PROFILE }
+		: { ok: false, reason: OTHER_PROFILE, stale: true };
 }
 
 // Replaces the models chosen for a universe; an empty map clears them, so the
-// universe runs on the account's again. The caller checks ownership.
+// universe runs on the account's again. The caller checks ownership. Nothing
+// is saved when the owner has no Assistant profile to keep them for, or it is
+// no longer shownProfile (stale, see SaveAccountInput.profileId).
 export async function saveUniverseModels(
 	db: Database,
 	universeId: string,
-	models: ModelMap
-): Promise<void> {
-	const clean = normaliseModels(models);
-	const expression: SQL =
-		Object.keys(clean).length > 0
-			? sql`${universes.llmConfig} || ${JSON.stringify({ models: clean })}::jsonb`
-			: sql`${universes.llmConfig} - 'models'`;
-	await db
+	models: ModelMap,
+	shownProfile?: string
+): Promise<SaveResult> {
+	const value = profileModelsValue(universes.llmConfig, universes.ownerId, normaliseModels(models));
+	const saved = await db
 		.update(universes)
-		.set({ llmConfig: expression, updatedAt: sql`${universes.updatedAt}` })
-		.where(eq(universes.id, universeId));
+		.set({
+			llmConfig: sql`${universes.llmConfig} || ${value}`,
+			updatedAt: sql`${universes.updatedAt}`
+		})
+		.where(and(eq(universes.id, universeId), ownerProfileIs(universes.ownerId, shownProfile, true)))
+		.returning({ id: universes.id });
+	if (saved.length > 0) return { ok: true };
+	return scopeRefusal(
+		db
+			.select({ profileId: users.assistantProfileId })
+			.from(universes)
+			.innerJoin(users, eq(users.id, universes.ownerId))
+			.where(eq(universes.id, universeId)),
+		shownProfile
+	);
 }
 
 // Sets or clears a story's override: a value writes the key, null removes it so
@@ -1243,22 +1055,40 @@ export async function saveUniverseModels(
 export async function saveStoryLlmOverride(
 	db: Database,
 	storyId: string,
-	patch: { enabled?: false | null; models?: ModelMap | null }
-): Promise<void> {
-	const set: Record<string, unknown> = {};
-	const clear: string[] = [];
-	if (patch.enabled === null) clear.push('enabled');
-	else if (patch.enabled === false) set.enabled = false;
-	const models = patch.models ? normaliseModels(patch.models) : undefined;
-	if (patch.models === null || (models && Object.keys(models).length === 0)) clear.push('models');
-	else if (models) set.models = models;
-
-	let expression: SQL = sql`${stories.llmConfig} || ${JSON.stringify(set)}::jsonb`;
-	for (const key of clear) {
-		expression = sql`(${expression}) - ${key}::text`;
+	patch: { enabled?: false | null; models?: ModelMap | null },
+	// As in saveUniverseModels.
+	shownProfile?: string
+): Promise<SaveResult> {
+	let expression: SQL =
+		patch.enabled === null
+			? sql`${stories.llmConfig} - 'enabled'`
+			: patch.enabled === false
+				? sql`${stories.llmConfig} || '{"enabled":false}'::jsonb`
+				: sql`${stories.llmConfig}`;
+	if (patch.models !== undefined) {
+		const models = normaliseModels(patch.models ?? {});
+		expression = sql`(${expression}) || ${profileModelsValue(stories.llmConfig, stories.ownerId, models)}`;
 	}
 	// Nothing else to write: arcs, enrich reads and chapter summaries are out of
 	// date by their request fingerprints, and a mute or an unmute changes the
 	// requests of exactly the ones that read this story.
-	await db.update(stories).set({ llmConfig: expression }).where(eq(stories.id, storyId));
+	const saved = await db
+		.update(stories)
+		.set({ llmConfig: expression })
+		.where(
+			and(
+				eq(stories.id, storyId),
+				ownerProfileIs(stories.ownerId, shownProfile, patch.models !== undefined)
+			)
+		)
+		.returning({ id: stories.id });
+	if (saved.length > 0) return { ok: true };
+	return scopeRefusal(
+		db
+			.select({ profileId: users.assistantProfileId })
+			.from(stories)
+			.innerJoin(users, eq(users.id, stories.ownerId))
+			.where(eq(stories.id, storyId)),
+		shownProfile
+	);
 }

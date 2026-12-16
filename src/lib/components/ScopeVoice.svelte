@@ -26,6 +26,11 @@
 			inherited: string;
 			service: { label: string; connected: boolean } | null;
 			savedStale: boolean;
+			profileId: string;
+			endpoint: string;
+			connection: string | null;
+			otherPicks: boolean;
+			sharedDevice: 'shown' | 'behind' | null;
 		};
 		// Whether the section is the one on screen; the voice list is fetched then.
 		active: boolean;
@@ -35,35 +40,70 @@
 
 	const DEVICE = 'device';
 	const TYPED = 'typed';
-	// Shown while the saved voice belongs to a service the account left, so
-	// picking "use the voice from above" is a change that clears it.
+	// Shown while the saved voice belongs to another server than the
+	// connection in use (or to a service while none is), so picking "use the
+	// voice from above" is a change that clears it.
 	const STALE = 'stale';
 	const SERVICE_PREFIX = 'service:';
 
+	// The pick a page shows for what is saved.
+	function shown(from: typeof settings) {
+		const saved = from.saved;
+		const onService = saved?.kind === 'provider' && !from.savedStale;
+		return {
+			start: saved,
+			onService,
+			choice:
+				saved?.kind === 'device'
+					? DEVICE
+					: saved?.kind === 'provider'
+						? onService
+							? `${SERVICE_PREFIX}${saved.id}`
+							: STALE
+						: '',
+			deviceName: saved?.kind === 'device' ? (saved.name ?? '') : ''
+		};
+	}
+
 	// The form owns the pick once shown; the page reloads its data after a save.
 	// svelte-ignore state_referenced_locally
-	const start = settings.saved;
-	// svelte-ignore state_referenced_locally
-	const startsOnService = start?.kind === 'provider' && !settings.savedStale;
-	let choice = $state(
-		start?.kind === 'device'
-			? DEVICE
-			: startsOnService
-				? `${SERVICE_PREFIX}${start.id}`
-				: start?.kind === 'provider'
-					? STALE
-					: ''
-	);
-	let deviceName = $state(start?.kind === 'device' ? (start.name ?? '') : '');
+	const first = shown(settings);
+	let start = $state(first.start);
+	let startsOnService = $state(first.onService);
+	let choice = $state(first.choice);
+	let deviceName = $state(first.deviceName);
 	let typedId = $state('');
+	// The connection and its server: a new base URL on the same connection
+	// can make the saved voice one of another server.
+	function connectionKey(from: typeof settings): string {
+		return `${from.profileId} ${from.endpoint}`;
+	}
+	// The connection in use or its server changed (a 409 reloads the data after a switch
+	// elsewhere): the pick shown is then the one saved for the new connection,
+	// so a voice of the old service is never saved under the new one.
+	// svelte-ignore state_referenced_locally
+	let shownFor = connectionKey(settings);
+	$effect.pre(() => {
+		if (connectionKey(settings) === shownFor) return;
+		shownFor = connectionKey(settings);
+		({ start, onService: startsOnService, choice, deviceName } = shown(settings));
+		typedId = '';
+	});
 
 	type Listed = { id: string; name: string; category: string };
 	let listed = $state<Listed[]>([]);
 	let listError = $state<string | null>(null);
-	let asked = false;
+	// The connection the list was asked for (null: none set up to ask), so it
+	// is asked again after a switch, a new base URL, or once it is set up.
+	let askedFor: string | null | undefined;
 	$effect(() => {
-		if (!active || asked || !settings.service?.connected) return;
-		asked = true;
+		if (!active) return;
+		const key = settings.service?.connected ? connectionKey(settings) : null;
+		if (askedFor === key) return;
+		askedFor = key;
+		listed = [];
+		listError = null;
+		if (key === null) return;
 		const controller = new AbortController();
 		fetch('/api/speech/voices', {
 			signal: controller.signal,
@@ -72,19 +112,24 @@
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { voices: Listed[]; message?: string };
+				// A late reply for the connection before.
+				if (askedFor !== key) return;
 				listed = body.voices;
 				listError = body.message ?? null;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) listError = 'The voice list could not be loaded.';
+				if (!controller.signal.aborted && askedFor === key) {
+					listError = 'The voice list could not be loaded.';
+				}
 			});
 	});
 
 	// The saved service voice stays listed before (or without) the list.
 	const voices = $derived.by(() => {
 		const all = [...listed];
-		if (startsOnService && start?.kind === 'provider' && !all.some((v) => v.id === start.id)) {
-			all.unshift({ id: start.id, name: start.name, category: '' });
+		const saved = start;
+		if (startsOnService && saved?.kind === 'provider' && !all.some((v) => v.id === saved.id)) {
+			all.unshift({ id: saved.id, name: saved.name, category: '' });
 		}
 		return all;
 	});
@@ -131,7 +176,8 @@
 		{:else}
 			Choose the voice that reads this story's scenes aloud.
 		{/if}
-		The voice service, its key and the spend cap are set in your Voice settings.
+		Which voice connection reads, and the spend cap, are set in your Voice settings. A voice chosen here
+		is kept for the connection it was chosen with.
 	</p>
 </div>
 <div class="settings-group">
@@ -141,11 +187,15 @@
 		use:enhance={submit}
 		onchange={autosubmitForm}
 	>
+		<input type="hidden" name="voiceShownProfile" value={settings.profileId} />
+		<input type="hidden" name="voiceShownEndpoint" value={settings.endpoint} />
 		<div class="field">
 			<label for="scope-voice">Voice</label>
 			<select id="scope-voice" name="voice" class="select" bind:value={choice}>
 				{#if choice === STALE}
-					<option value={STALE}>Voice from a service you no longer use</option>
+					<option value={STALE}>
+						{settings.connection ? 'Voice from another server' : 'Voice from a voice service'}
+					</option>
 				{/if}
 				<option value="">Use the voice from {above} ({settings.inherited})</option>
 				<option value={DEVICE}>Device voice</option>
@@ -162,13 +212,34 @@
 			</select>
 			{#if settings.savedStale}
 				<p class="field-hint">
-					The voice chosen here belongs to a voice service you no longer use, so the voice from
-					{above} reads instead. Choose another voice.
+					{#if settings.connection}
+						The voice chosen here belongs to another server than your voice connection uses now, so
+						the voice from {above} reads instead. Choose another voice.
+					{:else}
+						The voice chosen here is from a voice service, and your account reads with the device
+						voice, so the voice from {above} reads instead. Pick a voice connection in your Voice settings,
+						or choose another voice.
+					{/if}
+				</p>
+			{:else if settings.otherPicks}
+				<p class="field-hint">
+					{#if settings.connection}
+						No voice is chosen here for {settings.connection} yet, so the voice from {above} reads.
+					{:else}
+						No voice is chosen here while your account reads with the device voice, so the voice
+						from {above} reads.
+					{/if}
+					{#if settings.connection}
+						The voices chosen here for your other connections, or while your account read with the
+						device voice, are kept.
+					{:else}
+						The voices chosen here for your connections are kept.
+					{/if}
 				</p>
 			{:else if settings.service && !settings.service.connected}
 				<p class="field-hint">
-					Finish connecting {settings.service.label} in your Voice settings (its API key, or its base
-					URL) to list its voices.
+					Finish setting up {settings.connection ?? settings.service.label} under Connections (its API
+					key, or its base URL) to list its voices.
 				</p>
 			{:else if listError && settings.service}
 				<p class="field-hint">
@@ -176,7 +247,21 @@
 				</p>
 			{:else if !settings.service}
 				<p class="field-hint">
-					To choose a voice from a voice service, connect one in your Voice settings first.
+					To choose a voice from a voice service, pick a voice connection in your Voice settings
+					first.
+				</p>
+			{/if}
+			{#if settings.sharedDevice === 'shown'}
+				<p class="field-hint">
+					This Device voice was chosen while your account read with the device voice, so it reads
+					for every connection with no voice of its own here. Using the voice from {above} removes it
+					for all of them.
+				</p>
+			{:else if settings.sharedDevice === 'behind'}
+				<p class="field-hint">
+					A Device voice was also chosen here while your account read with the device voice. Using
+					the voice from {above} brings that Device voice back for this connection; use it again to remove
+					the Device voice for every connection with no voice of its own here.
 				</p>
 			{/if}
 		</div>

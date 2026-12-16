@@ -1,0 +1,14 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"entry": [
+		"scripts/*.ts",
+		"src/lib/server/import-document-worker.ts",
+		"src/env.ts",
+		"src/params.ts"
+	],
+	"project": ["src/**/*.{ts,js,svelte}", "scripts/**/*.ts", "tests/**/*.ts", "e2e/**/*.ts"],
+	"playwright": {
+		"entry": ["e2e/**/*.ts"]
+	},
+	"ignoreBinaries": ["pg_restore", "psql"]
+}

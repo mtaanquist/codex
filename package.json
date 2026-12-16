@@ -28,6 +28,7 @@
 		"test:unit": "vitest",
 		"test:e2e": "playwright test",
 		"lint": "prettier --check . && eslint . --max-warnings 0",
+		"knip": "svelte-kit sync && knip",
 		"format": "prettier --write ."
 	},
 	"devDependencies": {
@@ -52,6 +53,7 @@
 		"eslint-config-prettier": "^10.1.9",
 		"eslint-plugin-svelte": "^3.24.1",
 		"globals": "^17.15.0",
+		"knip": "^6.56.0",
 		"prettier": "^3.10.2",
 		"prettier-plugin-svelte": "^4.2.0",
 		"svelte": "^5.60.2",
@@ -71,6 +73,7 @@
 		"@codemirror/search": "^6.7.3",
 		"@codemirror/state": "^6.6.0",
 		"@codemirror/view": "^6.44.2",
+		"@lezer/highlight": "^1.2.5",
 		"@mixmark-io/domino": "^2.2.0",
 		"@modelcontextprotocol/server": "^2.4.0",
 		"@node-rs/argon2": "^2.2.2",

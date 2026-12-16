@@ -1,7 +1,7 @@
 import { accountActivity } from '#lib/server/activity-log';
 import { accountEvents } from '#lib/server/activity-events';
 import { requestTimeZone } from '#lib/server/timezone';
-import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
+import { error, fail, type Cookies } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions, PageServerLoad } from './$types';
@@ -14,12 +14,8 @@ import {
 	setPenNameIfUnset,
 	listSessions,
 	parseLinks,
-	revokeOtherSessions,
-	revokeOwnSession,
 	saveIdentity,
-	saveProfile,
-	setAccountPassword,
-	startEmailChange
+	saveProfile
 } from '#lib/server/account';
 import {
 	effectiveAssetConfig,
@@ -27,57 +23,41 @@ import {
 	s3AssetStore,
 	setUserAvatar
 } from '#lib/server/assets';
-import { DELETION_GRACE_DAYS, scheduleAccountDeletion } from '#lib/server/account-deletion';
-import { SESSION_COOKIE } from '#lib/server/auth';
+import { DELETION_GRACE_DAYS } from '#lib/server/account-deletion';
 import { users } from '#lib/server/db/schema';
-import { cancelEmbeddingsJobs, queueEmail, queueUserExport } from '#lib/server/jobs';
+import { cancelEmbeddingsJobs, queueUserExport } from '#lib/server/jobs';
 import { listUserExports, markExportFailed, requestExport } from '#lib/server/user-exports';
 import { exportLimit, uploadLimit } from '#lib/server/rate-limit';
 import { saveLibraryView, savePreferences, userPreferences } from '#lib/server/preferences';
 import { createUserInvite, deleteUserInviteCode, listUserInviteCodes } from '#lib/server/invites';
 import {
 	accountLlmView,
-	chatChosenModels,
-	scopeChosenModels,
 	ASSISTANT_ROLES,
 	type ExtraParams,
 	type TuningMap,
 	saveAccountLlmConfig,
 	CACHE_TTLS,
 	type CacheTtl,
-	type ModelContextMap,
-	type ModelVisionMap,
-	type ModelPricing,
 	type ModelMap,
 	MAX_TOOL_BUDGET,
 	DEFAULT_REVIEW_AREA_BUDGET,
 	MAX_REVIEW_AREA_BUDGET,
 	MIN_REVIEW_AREA_BUDGET,
 	TOOL_PROFILES,
-	type ToolProfile,
-	CONNECTION_CLEARS
+	type ToolProfile
 } from '#lib/server/llm/config';
-import { CONNECTION_CLEAR_PHRASE } from '#lib/assistant-connection';
-import { VOICE_CLEAR_PHRASE } from '#lib/voice-connection';
-import { listPhrase } from '#lib/format';
-import { discoverModels, testAccountConnection } from '#lib/server/llm/models';
+import { testAccountConnection } from '#lib/server/llm/models';
 import {
-	EMBEDDING_PRESETS,
 	embeddingsSettings,
 	embeddingsView,
 	saveEmbeddingsConfig,
-	testEmbeddings,
-	type SaveEmbeddingsResult
+	testEmbeddings
 } from '#lib/server/llm/embeddings';
-import { normaliseEmbeddingProviderId } from '#lib/server/llm/embeddings/presets';
+import { embeddingsMove } from '#lib/server/llm/embeddings/config';
 import { embeddingIndexStatus } from '#lib/server/llm/embeddings/scene-index';
-import {
-	normaliseProviderId,
-	PROVIDER_PRESETS,
-	type ProviderId
-} from '#lib/server/llm/providers/presets';
-import { MODEL_GUIDE, ROLE_TIER, suggestedModel } from '#lib/server/llm/providers/model-guide';
-import { patchRoleTuning, resolveRoleModel } from '#lib/assistant-tuning';
+import { PROVIDER_PRESETS } from '#lib/server/llm/providers/presets';
+import { MODEL_GUIDE, ROLE_TIER } from '#lib/server/llm/providers/model-guide';
+import { patchRoleTuning } from '#lib/assistant-tuning';
 import { EXTRA_PARAMS_MESSAGE } from '#lib/reserved-params';
 import { accountUsage, USAGE_SOURCE_IDS } from '#lib/server/account-usage';
 import { normalisePersona, PERSONAS } from '#lib/server/llm/prompts/persona';
@@ -92,153 +72,44 @@ import {
 import { isAccentColor, isConcreteTheme, isTheme, normaliseAccent } from '#lib/appearance';
 import { notificationKindsFor, type NotificationMatrix } from '#lib/notifications';
 import { secretsAvailable } from '#lib/server/crypto';
-import {
-	beginEnrollment,
-	cancelPendingEnrollment,
-	confirmEnrollment,
-	disableTotp,
-	pendingEnrollment,
-	recoveryCodesRemaining,
-	regenerateRecoveryCodes,
-	totpStatus,
-	verifyUserTotp
-} from '#lib/server/two-factor';
-import { listPasskeys, removePasskey } from '#lib/server/passkeys';
-import {
-	checkReauth,
-	REAUTH_GRANT_COOKIE,
-	REAUTH_GRANT_COOKIE_OPTIONS,
-	reauthGrantExpiry,
-	reauthRefusal,
-	takeReauthError
-} from '#lib/server/reauth';
-import { MIN_PASSWORD } from '#lib/password';
-import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
-import { logEvent } from '#lib/server/log';
+import { pendingEnrollment, recoveryCodesRemaining, totpStatus } from '#lib/server/two-factor';
+import { listPasskeys } from '#lib/server/passkeys';
+import { REAUTH_GRANT_COOKIE, reauthGrantExpiry, takeReauthError } from '#lib/server/reauth';
 import {
 	accountProvider,
-	accountReturnPath,
-	authorizationUrlAllowed,
-	hasIdentityFor,
 	identityProviderName,
 	isConfiguredIssuer,
 	listIdentities,
-	OIDC_CHALLENGE_COOKIE,
-	OIDC_COOKIE_OPTIONS,
-	oidcConfiguration,
 	oidcLinkMessage,
-	oidcRedirectUri,
 	oidcSettings,
-	startOidcFlow,
-	takeOidcLinkResult,
-	unlinkIdentity
+	takeOidcLinkResult
 } from '#lib/server/oidc';
 import { identityRemoval, signInMethods } from '#lib/server/sign-in-methods';
 import QRCode from 'qrcode';
 import { formText } from '#lib/server/validation';
 import { accountLimits } from '#lib/server/quotas';
 import { imageLimit, MAX_IMAGE_BYTES } from '#lib/quota';
-import {
-	createPersonalToken,
-	listGrants,
-	listPersonalTokens,
-	revokeGrant
-} from '#lib/server/mcp/oauth';
+import { listGrants, listPersonalTokens } from '#lib/server/mcp/oauth';
 import { PERSONAL_TOKEN_DEFAULT_DAYS, PERSONAL_TOKEN_EXPIRY_DAYS } from '#lib/server/mcp/constants';
-import {
-	mcpAccountEnabled,
-	mcpInstanceEnabled,
-	setMcpAccountEnabled
-} from '#lib/server/mcp/settings';
+import { mcpAccountEnabled, mcpInstanceEnabled } from '#lib/server/mcp/settings';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
-import {
-	saveVoiceSettings,
-	testVoiceConnection,
-	VOICE_CLEARS,
-	voiceView
-} from '#lib/server/tts/settings';
+import { saveVoiceSettings, testVoiceConnection, voiceView } from '#lib/server/tts/settings';
 import { speechSpendThisMonth } from '#lib/server/tts/usage';
-import { normaliseSpeechProviderId, SPEECH_PRESETS } from '#lib/server/tts/presets';
-
-const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
-
-type ReauthEvent = {
-	locals: App.Locals;
-	cookies: Pick<Cookies, 'get'>;
-};
-
-// The sensitive actions ask who is there, so a bare session is not enough:
-// the password (read from `field`), or a fresh sign-in with the outside
-// provider, which leaves a grant cookie for a few minutes (see reauth.ts).
-// Password attempts share one throttle across the actions, so a borrowed
-// session cannot brute-force the password through them; passkey registration
-// is gated the same way in its own API endpoint. Returns the failure to answer
-// with, or null to go on.
-// With `acknowledge`, a form sent in place of the password on a provider
-// confirmation (reauthGrant, or no password typed) must also carry the "I
-// understand" tick (see ReauthField): the confirm dialog that stands between
-// one click and the action needs JavaScript. A typed password is checked as
-// usual instead and needs no tick, so a form that shows the password field
-// (the browser's clock may run out the grant before the server does) works.
-async function reconfirm(
-	event: ReauthEvent,
-	data: FormData,
-	scope: string,
-	{ field = 'password', acknowledge = false }: { field?: string; acknowledge?: boolean } = {}
-): Promise<ActionFailure<{ scope: string; message: string }> | null> {
-	const userId = event.locals.user!.id;
-	const outcome = await checkReauth(db, {
-		userId,
-		sessionId: event.locals.session!.id,
-		cookies: event.cookies,
-		password: formText(data, field),
-		usedGrant: formText(data, 'reauthGrant') === '1'
-	});
-	if (outcome.status === 'ok') {
-		// A grant only counts when no password was typed in its place (see
-		// checkReauth), so a grant here always stands in for the password.
-		if (acknowledge && outcome.via === 'grant' && formText(data, 'understood') !== 'on') {
-			return fail(400, { scope, message: 'Tick "I understand" to go on.' });
-		}
-		return null;
-	}
-	const provider =
-		outcome.status === 'needs_provider' || outcome.status === 'grant_expired'
-			? await accountProvider(db, userId)
-			: null;
-	return fail(outcome.status === 'limited' ? 429 : 400, {
-		scope,
-		message: reauthRefusal(
-			outcome,
-			provider?.name ?? null,
-			field === 'currentPassword'
-				? 'That is not your current password.'
-				: 'That password is not right.'
-		)
-	});
-}
-
-// Opening the account to outside programs (turning access on, making a
-// personal access token) hands out a credential that outlives the session, so
-// it asks who is there: the password or a fresh provider sign-in, and the
-// authenticator code when two-factor is on. Returns the failure to answer
-// with, or null to go on.
-async function confirmIdentity(event: ReauthEvent, data: FormData, scope: string) {
-	const userId = event.locals.user!.id;
-	const refused = await reconfirm(event, data, scope);
-	if (refused) return refused;
-	if ((await totpStatus(db, userId)).status === 'on') {
-		const code = formText(data, 'code').replace(/\s+/g, '');
-		if (!(await verifyUserTotp(db, userId, code))) {
-			return fail(400, {
-				scope,
-				message:
-					'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
-			});
-		}
-	}
-	return null;
-}
+import { SPEECH_PRESETS } from '#lib/server/tts/presets';
+import {
+	createProfile,
+	deleteProfile,
+	duplicateProfile,
+	listProfiles,
+	PROFILE_TYPES,
+	profileProviders,
+	setUseProfile,
+	updateProfile,
+	type ProfileModels,
+	type ProfileType
+} from '#lib/server/connection-profiles';
+import { discoverProfileModels, testProfile } from '#lib/server/connection-profile-checks';
+import { securityActions } from './security.server.ts';
 
 export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
 	// Profile rests on /account itself; the other sections have their own page.
@@ -251,6 +122,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			'notifications',
 			'pagesetup',
 			'assistant',
+			'connections',
 			'voice',
 			'invites',
 			'apps',
@@ -295,6 +167,9 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		if (pending) totpSetup = { ...pending, qr: await QRCode.toDataURL(pending.otpauthUri) };
 	}
 	const embeddings = await embeddingsView(db, user.id);
+	const embeddingIndexes = (await embeddingIndexStatus(db, user.id)).filter(
+		(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
+	);
 
 	return {
 		displayName: user.displayName,
@@ -310,12 +185,6 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		preferences: await userPreferences(db, user.id),
 		pageSetup: await userPageSetup(db, user.id),
 		assistant: await accountLlmView(db, user.id),
-		// Models chosen only on a universe or a story, which need a context
-		// window and a price like the account's own.
-		scopeModels: await scopeChosenModels(db, user.id),
-		// Models picked only for one chat, which can be marked as able to read
-		// images like any other.
-		chatModels: await chatChosenModels(db, user.id),
 		toolCallLimitMax: MAX_TOOL_BUDGET,
 		// Only the Activity page reads it; it pages through ?page=N.
 		activity:
@@ -357,7 +226,11 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 			docsUrl: p.docsUrl
 		})),
 		embeddings,
-		embeddingProviders: EMBEDDING_PRESETS,
+		// The writer's connection profiles, without keys (whole on Connections,
+		// the slim list for the Embeddings picker on Assistant, see
+		// connectionsData), and what each type can be made with.
+		...(await connectionsData(user.id, params.section)),
+		connectionProviders: profileProviders(),
 		// The Voice section: the speech service settings without the key, and
 		// the services on offer.
 		voice: await voiceView(db, user.id),
@@ -367,9 +240,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		secretsAvailable: secretsAvailable(),
 		// The search index of each universe. With embeddings off, only the
 		// indexed ones, so their passages can still be deleted.
-		embeddingIndexes: (await embeddingIndexStatus(db, user.id)).filter(
-			(index) => embeddings.ready || (index.state !== 'off' && index.state !== 'deleted')
-		),
+		embeddingIndexes,
 		// Which model to suggest for each role, on every provider.
 		modelGuide: { tiers: ROLE_TIER, providers: MODEL_GUIDE },
 		personas: PERSONAS.map((p) => ({ id: p.id, label: p.label, description: p.description })),
@@ -485,7 +356,9 @@ const TOKENS_PER_MILLION = 1_000_000;
 
 // Save the Endpoint form; null when it saved. Test connection submits the
 // same form and saves it first, so the test runs against what is on screen.
-async function saveEndpointForm(userId: string, data: FormData) {
+// test: for Test connection, which must not run on a connection the writer
+// was not shown.
+async function saveEndpointForm(userId: string, data: FormData, test = false) {
 	const profile = formText(data, 'toolProfile');
 	// An empty box clears the figure (null), rather than being left out, so the
 	// writer can remove a cap they set earlier. Anything that is not a
@@ -543,7 +416,6 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		? (cacheRaw as CacheTtl)
 		: undefined;
 	const result = await saveAccountLlmConfig(db, userId, {
-		apiKey: formText(data, 'apiKey'),
 		extraParams,
 		webSearch,
 		cacheTtl,
@@ -554,111 +426,88 @@ async function saveEndpointForm(userId: string, data: FormData) {
 		toolProfile: (TOOL_PROFILES as readonly string[]).includes(profile)
 			? (profile as ToolProfile)
 			: undefined,
-		// This form never changes the connection (see switchAssistantConnection),
-		// and saves nothing when it was shown for another one. The 409 reloads
-		// the page data.
-		...shownAssistantConnection(data)
+		// Saves nothing when it was shown for another connection. The 409
+		// reloads the page data.
+		...shownAssistantProfile(data)
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'assistant-endpoint', message: result.reason });
 	}
+	if (test && result.elsewhere) {
+		return fail(409, {
+			scope: 'assistant-endpoint',
+			message: `Not tested, because the Assistant now uses another connection, picked somewhere else such as in another tab.${result.elsewhere.savedSome ? ' Your other changes were saved.' : ''} Check the settings and test again.`
+		});
+	}
 	return null;
 }
 
-function shownAssistantConnection(data: FormData) {
-	return {
-		shownProvider: data.has('shownProvider')
-			? normaliseProviderId(data.get('shownProvider'))
-			: undefined,
-		shownEndpoint: data.has('shownEndpoint') ? formText(data, 'shownEndpoint') : undefined
-	};
+// The Assistant profile the form was shown for ('' for none).
+function shownAssistantProfile(data: FormData) {
+	return { profileId: data.has('shownProfile') ? formText(data, 'shownProfile') : undefined };
 }
 
-function shownEmbeddingsConnection(data: FormData) {
-	return {
-		shownProvider: data.has('embeddingsShownProvider')
-			? normaliseEmbeddingProviderId(data.get('embeddingsShownProvider'))
-			: undefined,
-		shownEndpoint: data.has('embeddingsShownEndpoint')
-			? formText(data, 'embeddingsShownEndpoint')
-			: undefined
-	};
-}
-
-// What a change of connection may clear: the comma list the page counted
-// when it asked first (see SaveAccountInput.mayClear). Absent skips the check.
-function mayClear<T extends string>(data: FormData, kinds: readonly T[]): T[] | undefined {
-	if (!data.has('mayClear')) return undefined;
-	return formText(data, 'mayClear')
-		.split(',')
-		.filter((kind): kind is T => (kinds as readonly string[]).includes(kind));
-}
-
-// What a change of embeddings model or server stopped or left out of date.
-async function embeddingsNotices(userId: string, result: SaveEmbeddingsResult & { ok: true }) {
-	// A run under the old model or server, or with embeddings no longer ready
-	// (turned off, or the base URL emptied), would only stop at its next request.
-	const { ready } = await embeddingsSettings(db, userId);
-	const stopped = result.moved || !ready ? await cancelEmbeddingsJobs(userId) : 0;
+// Runs a change that may move what embeddings run on (the model, the
+// profile in use, that profile's server), stops index runs under the old
+// model or server, and says what it stopped or left out of date. Only a
+// change to an Embeddings connection can (embeddings false runs it alone).
+async function embeddingsChange<T extends { ok: boolean }>(
+	userId: string,
+	embeddings: boolean,
+	change: () => Promise<T>
+): Promise<{ result: T; notice?: string }> {
+	if (!embeddings) return { result: await change() };
+	// shortcut: before and after are read outside the users row lock, so a save
+	// landing in between can skew the notice (runs still stop on their own
+	// check of model and server); read them under the change's lock if that matters.
+	const before = await embeddingsSettings(db, userId);
+	const result = await change();
+	if (!result.ok) return { result };
+	const after = await embeddingsSettings(db, userId);
+	const move = await embeddingsMove(db, userId, before, after);
+	// A run would only stop at its next request. Any switch stops it, as the
+	// page's question says.
+	const stopped =
+		move.moved || move.switched || (before.ready && !after.ready)
+			? await cancelEmbeddingsJobs(userId)
+			: 0;
 	const notices = [
-		result.modelCleared
-			? 'The model name was cleared because the provider changed. Enter the model the new provider serves.'
+		move.indexStale
+			? 'Your search index was made with another model or server. Index your universes again to search them by meaning. That takes a while and, on a paid service, costs money.'
 			: '',
-		result.priceCleared
-			? 'The price you typed was cleared because the model or the server changed. Enter the new price, or the spend cap cannot be applied.'
-			: '',
-		result.indexStale
-			? 'Your search index was made with the previous model or server. Index your universes again to search them by meaning.'
-			: '',
+		move.indexCurrent ? 'Your search index is current.' : '',
 		// Not ready says more than a move: the new model or server cannot run yet.
-		stopped > 0 && ready
-			? 'Indexing that was running has stopped. Index your universes again under Search index to use the new model or server.'
+		stopped > 0 && after.ready
+			? 'Indexing that was running has stopped. Index your universes again under Search index to finish.'
 			: '',
-		stopped > 0 && !ready
-			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings above and index your universes again under Search index.'
+		stopped > 0 && !after.ready
+			? 'Indexing that was running has stopped, because embeddings are now turned off or not fully set up. To keep searching by meaning, finish the settings and index your universes again under Search index.'
 			: ''
 	].filter(Boolean);
-	return notices.length > 0 ? notices.join(' ') : undefined;
+	return { result, ...(notices.length > 0 ? { notice: notices.join(' ') } : {}) };
 }
 
-// Save the Embeddings form. Its Test connection submits the same form, so the
-// test runs against what is on screen.
+async function isEmbeddings(userId: string, id: string) {
+	return (await listProfiles(db, userId, 'embeddings')).some((p) => p.id === id);
+}
+
+// Save the Embeddings form. Its Test submits the same form, so the test runs
+// against what is on screen.
 async function saveEmbeddingsForm(userId: string, data: FormData) {
-	const priceRaw = data.has('embeddingsPrice')
-		? formText(data, 'embeddingsPrice').trim()
-		: undefined;
-	const price = priceRaw === undefined ? undefined : priceRaw ? Number(priceRaw) : null;
-	if (typeof price === 'number' && (!Number.isFinite(price) || price < 0)) {
-		return fail(400, {
-			scope: 'embeddings',
-			message: 'Enter the price in dollars per million tokens, or leave it blank.'
-		});
-	}
-	const result = await saveEmbeddingsConfig(db, userId, {
-		enabled: checkboxField(data, 'embeddingsEnabled'),
-		autoIndex: checkboxField(data, 'embeddingsAutoIndex'),
-		apiKey: formText(data, 'embeddingsApiKey'),
-		model: data.has('embeddingsModel') ? formText(data, 'embeddingsModel') : undefined,
-		pricePerToken:
-			price === undefined ? undefined : price === null ? null : price / TOKENS_PER_MILLION,
-		// As on the Endpoint form.
-		...shownEmbeddingsConnection(data)
-	});
+	const { result, notice } = await embeddingsChange(userId, true, () =>
+		saveEmbeddingsConfig(db, userId, {
+			enabled: checkboxField(data, 'embeddingsEnabled'),
+			autoIndex: checkboxField(data, 'embeddingsAutoIndex'),
+			model: data.has('embeddingsModel') ? formText(data, 'embeddingsModel') : undefined,
+			shownProfileId: data.has('embeddingsShownProfile')
+				? formText(data, 'embeddingsShownProfile')
+				: undefined
+		})
+	);
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
 	}
-	return { notice: await embeddingsNotices(userId, result) };
-}
-
-// The service the Voice form was shown with ('' for none), as on the
-// Assistant forms.
-function shownVoiceConnection(data: FormData) {
-	return {
-		shownProvider: data.has('voiceShownProvider')
-			? formText(data, 'voiceShownProvider')
-			: undefined,
-		shownEndpoint: data.has('voiceShownEndpoint') ? formText(data, 'voiceShownEndpoint') : undefined
-	};
+	return { notice };
 }
 
 // Save the Voice form; null when it saved. Only the posted fields are
@@ -672,21 +521,19 @@ async function saveVoiceForm(userId: string, data: FormData) {
 		const value = Number(raw);
 		return Number.isFinite(value) && value >= 0 ? value : 'invalid';
 	};
-	const price = usd('voicePrice');
 	const cap = usd('voiceSpendCap');
-	if (price === 'invalid' || cap === 'invalid') {
+	if (cap === 'invalid') {
 		return fail(400, { scope: 'voice', message: 'Enter an amount in dollars, or leave it blank.' });
 	}
 	const posted = (name: string) => (data.has(name) ? formText(data, name) : undefined);
 	const result = await saveVoiceSettings(db, userId, {
-		apiKey: formText(data, 'voiceApiKey'),
 		voiceId: posted('voice'),
 		voiceName: posted('voiceName'),
 		model: posted('voiceModel'),
 		format: posted('voiceFormat'),
-		pricePer1kCharsUsd: price,
 		spendCapUsd: cap,
-		...shownVoiceConnection(data)
+		shownProfileId: posted('voiceShownProfile'),
+		shownEndpoint: posted('voiceShownEndpoint')
 	});
 	if (!result.ok) {
 		return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
@@ -694,7 +541,258 @@ async function saveVoiceForm(userId: string, data: FormData) {
 	return null;
 }
 
+// The Connections section reads the whole profiles; a section with a
+// connection picker (Assistant, Voice) reads the slim list.
+async function connectionsData(userId: string, section: string | undefined) {
+	const whole = section === 'connections';
+	const views =
+		whole || section === 'assistant' || section === 'voice' ? await listProfiles(db, userId) : [];
+	return {
+		connections: views.map(({ id, type, name, inUse }) => ({ id, type, name, inUse })),
+		connectionDetails: whole ? views : []
+	};
+}
+
+// The connection type a form names; anything else is refused by the module.
+function profileType(data: FormData): ProfileType {
+	return formText(data, 'type') as ProfileType;
+}
+
+// An amount the writer typed: blank is none, anything else must be a
+// non-negative number.
+function amountField(data: FormData, name: string): number | undefined | 'invalid' {
+	const raw = formText(data, name).trim();
+	if (!raw) return undefined;
+	const value = Number(raw);
+	return Number.isFinite(value) && value >= 0 ? value : 'invalid';
+}
+
+// The per-model settings a Connections page Models form posts, laid over
+// what is stored. The form posts only the boxes the writer edited (a price
+// pair whole, an unticked box as empty); a field not posted keeps what is
+// stored, so another tab's save of other models or boxes stays. A model's
+// entry from discovery stays.
+function postedModels(
+	type: ProfileType,
+	data: FormData,
+	stored: ProfileModels
+): ProfileModels | string {
+	// No prototype, so a model id such as __proto__ is just a key.
+	const models: ProfileModels = Object.assign(Object.create(null), stored);
+	const prefixes =
+		type === 'assistant' ? ['price-in-', 'price-out-', 'context-', 'vision-'] : ['price-'];
+	const posted = new Set<string>();
+	for (const name of data.keys()) {
+		const prefix = prefixes.find((p) => name.startsWith(p));
+		if (prefix) posted.add(name.slice(prefix.length));
+	}
+	// A half not posted keeps what is stored; a posted one is per million.
+	const half = (name: string, kept: number | undefined) => {
+		if (!data.has(name)) return kept;
+		const value = amountField(data, name);
+		return value === 'invalid' || value === undefined ? value : value / TOKENS_PER_MILLION;
+	};
+	for (const model of posted) {
+		if (!model.trim()) continue;
+		const entry = { ...models[model] };
+		if (type === 'assistant') {
+			const prompt = half(`price-in-${model}`, entry.priceManual?.prompt);
+			const completion = half(`price-out-${model}`, entry.priceManual?.completion);
+			const context = amountField(data, `context-${model}`);
+			if (prompt === 'invalid' || completion === 'invalid' || context === 'invalid') {
+				return `Enter amounts for ${model} as numbers, or leave them empty.`;
+			}
+			if (data.has(`price-in-${model}`) || data.has(`price-out-${model}`)) {
+				if ((prompt === undefined) !== (completion === undefined)) {
+					return `Enter both prices for ${model}, or leave both empty.`;
+				}
+				if (prompt === undefined || completion === undefined) delete entry.priceManual;
+				else entry.priceManual = { prompt, completion };
+			}
+			if (data.has(`context-${model}`)) {
+				if (context === undefined) delete entry.contextManual;
+				else entry.contextManual = context;
+			}
+			if (data.has(`vision-${model}`)) {
+				if (data.get(`vision-${model}`) === 'on') entry.vision = true;
+				else delete entry.vision;
+			}
+		} else {
+			const price = amountField(data, `price-${model}`);
+			if (price === 'invalid')
+				return `Enter the price for ${model} as a number, or leave it empty.`;
+			const key = type === 'embeddings' ? 'pricePerToken' : 'pricePer1kCharsUsd';
+			if (price === undefined) delete entry[key];
+			else entry[key] = type === 'embeddings' ? price / TOKENS_PER_MILLION : price;
+		}
+		models[model] = entry;
+	}
+	return models;
+}
+
 export const actions: Actions = {
+	// Connections (connection profiles). The key is never sent back; every
+	// change answers with a scope the page shows its message under.
+	createConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const type = profileType(data);
+		const userId = locals.user!.id;
+		// Added in use, an Embeddings connection switches embeddings to it.
+		const { result, notice } = await embeddingsChange(userId, type === 'embeddings', () =>
+			createProfile(db, userId, {
+				type,
+				provider: formText(data, 'provider'),
+				name: formText(data, 'name'),
+				endpoint: formText(data, 'endpoint'),
+				apiKey: formText(data, 'apiKey'),
+				use: data.get('use') === '1'
+			})
+		);
+		if (!result.ok) return fail(400, { scope: 'connection-create', type, message: result.reason });
+		return {
+			scope: 'connection-create',
+			type,
+			created: result.id,
+			...(notice ? { message: notice } : {})
+		};
+	},
+	useConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const type = profileType(data);
+		const userId = locals.user!.id;
+		const { result, notice } = await embeddingsChange(userId, type === 'embeddings', () =>
+			setUseProfile(db, userId, type, formText(data, 'profileId') || null)
+		);
+		if (!result.ok) return fail(400, { scope: 'connection-use', type, message: result.reason });
+		return { scope: 'connection-use', type, saved: true, ...(notice ? { message: notice } : {}) };
+	},
+	renameConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			name: formText(data, 'name')
+		});
+		if (!result.ok) return fail(400, { scope: 'connection-name', message: result.reason });
+		return { scope: 'connection-name', saved: true, versions: result.versions };
+	},
+	connectionKey: async ({ request, locals }) => {
+		const data = await request.formData();
+		const apiKey = formText(data, 'apiKey');
+		if (!apiKey.trim()) return fail(400, { scope: 'connection-key', message: 'Enter the key.' });
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			apiKey,
+			// Strict on purpose: a post without the base URL it was typed for is stale.
+			shownEndpoint: formText(data, 'shownEndpoint')
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-key', message: result.reason });
+		}
+		return { scope: 'connection-key', saved: true, versions: result.versions };
+	},
+	// Asked first on the page: the key goes when the server changes.
+	moveConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const userId = locals.user!.id;
+		const id = formText(data, 'id');
+		const { result, notice } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+			updateProfile(db, userId, id, {
+				endpoint: formText(data, 'endpoint'),
+				// Strict on purpose, as for the key.
+				shownEndpoint: formText(data, 'shownEndpoint')
+			})
+		);
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-url', message: result.reason });
+		}
+		const message = [
+			result.keyDropped
+				? 'Saved. The key was cleared because the server changed. Enter the key for the new server.'
+				: '',
+			notice ?? ''
+		]
+			.filter(Boolean)
+			.join(' ');
+		return {
+			scope: 'connection-url',
+			saved: true,
+			versions: result.versions,
+			...(message ? { message } : {})
+		};
+	},
+	duplicateConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await duplicateProfile(db, locals.user!.id, formText(data, 'id'), {
+			name: formText(data, 'name')
+		});
+		if (!result.ok) return fail(400, { scope: 'connection-duplicate', message: result.reason });
+		return { scope: 'connection-duplicate', created: result.id };
+	},
+	deleteConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		// Sent only for a connection in use: another one, or 'none'.
+		const picked = formText(data, 'replacement');
+		const replacement = picked === 'none' ? null : picked || undefined;
+		const userId = locals.user!.id;
+		// Deleting the one in use switches embeddings to the replacement; the
+		// list the page goes back to shows its notice under the Embeddings picker.
+		const id = formText(data, 'id');
+		const { result, notice } = await embeddingsChange(userId, await isEmbeddings(userId, id), () =>
+			deleteProfile(db, userId, id, replacement)
+		);
+		if (!result.ok) return fail(400, { scope: 'connection-delete', message: result.reason });
+		return { scope: 'connection-delete', deleted: true, ...(notice ? { notice } : {}) };
+	},
+	testConnection: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await testProfile(
+			db,
+			locals.user!.id,
+			formText(data, 'id'),
+			formText(data, 'model')
+		);
+		// Not a fail(): an embeddings test may have stored a vector size.
+		return result.ok
+			? { scope: 'connection-test', reply: result.message }
+			: { scope: 'connection-test', message: result.reason };
+	},
+	discoverConnectionModels: async ({ request, locals }) => {
+		const data = await request.formData();
+		const result = await discoverProfileModels(db, locals.user!.id, formText(data, 'id'));
+		if (!result.ok) return fail(400, { scope: 'connection-discover', message: result.reason });
+		return {
+			scope: 'connection-discover',
+			listed: result.models.map((model) => model.id),
+			versions: result.versions
+		};
+	},
+	saveConnectionModels: async ({ request, locals }) => {
+		const data = await request.formData();
+		const type = profileType(data);
+		if (!PROFILE_TYPES.includes(type)) error(400, 'Bad request');
+		let refused: string | null = null;
+		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
+			// Strict, as for the key: prices and marks typed for one server.
+			shownEndpoint: formText(data, 'shownEndpoint'),
+			// Another tab's save since the page loaded: the writer checks first.
+			shownUpdatedAt: data.has('shownVersion') ? formText(data, 'shownVersion') : undefined,
+			patch: (stored) => {
+				if (stored.type !== type) {
+					refused = 'The page was out of date. Try again.';
+					return null;
+				}
+				const models = postedModels(type, data, stored.models);
+				if (typeof models === 'string') {
+					refused = models;
+					return null;
+				}
+				return { models };
+			}
+		});
+		if (!result.ok) {
+			return fail(result.stale ? 409 : 400, { scope: 'connection-models', message: result.reason });
+		}
+		if (refused) return fail(400, { scope: 'connection-models', message: refused });
+		return { scope: 'connection-models', saved: true };
+	},
 	requestExport: async ({ locals }) => {
 		if (!exportLimit(locals.user!.id).allowed) {
 			return fail(429, {
@@ -879,51 +977,6 @@ export const actions: Actions = {
 		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
 		return refused ?? { scope: 'assistant-endpoint', saved: true };
 	},
-	// A change of provider or base URL, on its own: nothing else on the form
-	// rides with it. It applies only over the connection the page showed, and
-	// clears what belonged to the old one (see saveAccountLlmConfig).
-	switchAssistantConnection: async ({ request, locals }) => {
-		const data = await request.formData();
-		const result = await saveAccountLlmConfig(db, locals.user!.id, {
-			provider: normaliseProviderId(data.get('provider')),
-			endpoint: formText(data, 'endpoint'),
-			...shownAssistantConnection(data),
-			mayClear: mayClear(data, CONNECTION_CLEARS),
-			signal: request.signal
-		});
-		if (!result.ok) {
-			return fail(result.stale ? 409 : 400, {
-				scope: 'assistant-endpoint',
-				message: result.reason
-			});
-		}
-		// The reply names everything the change cleared, some of which the page
-		// does not show (choices on universes and stories, extra settings inside
-		// a role's Tune window). Without the typed prices the spend cap cannot be
-		// applied, so those are named by model.
-		const notices: string[] = [];
-		const choices = (result.cleared ?? []).flatMap((kind) =>
-			kind === 'prices' ? [] : [CONNECTION_CLEAR_PHRASE[kind]]
-		);
-		if (choices.length > 0) {
-			const phrase = listPhrase(choices);
-			const verb = choices.length === 1 && result.cleared?.[0] === 'key' ? 'was' : 'were';
-			notices.push(
-				`${phrase[0].toUpperCase()}${phrase.slice(1)} ${verb} cleared because the provider or base URL changed.`
-			);
-		}
-		const cleared = result.clearedPrices ?? [];
-		if (cleared.length > 0) {
-			notices.push(
-				`The prices you typed for ${cleared.join(', ')} were cleared because the endpoint changed. Enter them again under Models, or your spend cap cannot be applied.`
-			);
-		}
-		return {
-			scope: 'assistant-endpoint',
-			saved: true,
-			...(notices.length > 0 ? { message: `Saved. ${notices.join(' ')}` } : {})
-		};
-	},
 	saveAssistantModels: async ({ request, locals }) => {
 		const data = await request.formData();
 		const posted = (name: string) => (data.has(name) ? formText(data, name).trim() : undefined);
@@ -937,13 +990,9 @@ export const actions: Actions = {
 		// laid over what is stored when the save is written, under the row lock,
 		// so whatever another save wrote meanwhile stays. A blank field drops
 		// the stored entry.
-		let models: ModelMap = {};
-		let provider: ProviderId = 'custom';
-		const unpriced: string[] = [];
 		const result = await saveAccountLlmConfig(db, locals.user!.id, {
 			patch: (stored) => {
-				provider = stored.provider;
-				models = { ...stored.models };
+				const models: ModelMap = { ...stored.models };
 				const tuning: TuningMap = {};
 				for (const role of ASSISTANT_ROLES) {
 					const pick = posted(role);
@@ -952,60 +1001,11 @@ export const actions: Actions = {
 					const own = patchRoleTuning(stored.tuning[role], role, posted);
 					if (Object.keys(own).length > 0) tuning[role] = own;
 				}
-				// A context window per model (context-<model id>); a blank one drops
-				// the writer's entry, so the discovered value applies again.
-				const modelContextManual: ModelContextMap = { ...stored.modelContextManual };
-				for (const field of data.keys()) {
-					if (!field.startsWith('context-')) continue;
-					const model = field.slice('context-'.length);
-					const tokens = Number(posted(field));
-					if (Number.isFinite(tokens) && tokens > 0) modelContextManual[model] = Math.floor(tokens);
-					else delete modelContextManual[model];
-				}
-				// A pair of prices per model (price-in-<model id> and
-				// price-out-<model id>), in dollars per million tokens; a half not
-				// posted keeps what is stored. Both blank drops the writer's entry.
-				// Half a price, or one that is not an amount, cannot cost a request:
-				// that model's entry is left as it was, the rest of the form still
-				// saves, and the reply says which model to finish.
-				const modelPricingManual: ModelPricing = { ...stored.modelPricingManual };
-				const priced = new Set(
-					[...data.keys()].flatMap((field) => {
-						const match = /^price-(?:in|out)-(.+)$/.exec(field);
-						return match ? [match[1]] : [];
-					})
-				);
-				for (const model of priced) {
-					const was = stored.modelPricingManual?.[model];
-					const half = (name: string, kept: number | undefined) => {
-						const raw = posted(name);
-						if (raw === undefined) return kept;
-						if (!raw) return undefined;
-						const value = Number(raw);
-						return Number.isFinite(value) && value >= 0 ? value / TOKENS_PER_MILLION : null;
-					};
-					const prompt = half(`price-in-${model}`, was?.prompt);
-					const completion = half(`price-out-${model}`, was?.completion);
-					if (prompt === undefined && completion === undefined) delete modelPricingManual[model];
-					else if (prompt == null || completion == null) unpriced.push(model);
-					else modelPricingManual[model] = { prompt, completion };
-				}
-				// Whether a model can read images (vision-<model id>), a checkbox
-				// posted only when edited: on marks it, empty unmarks it.
-				const modelVision: ModelVisionMap = { ...stored.modelVision };
-				for (const field of data.keys()) {
-					if (!field.startsWith('vision-')) continue;
-					const model = field.slice('vision-'.length);
-					if (checkboxField(data, field)) modelVision[model] = true;
-					else delete modelVision[model];
-				}
-				return { models, tuning, modelContextManual, modelPricingManual, modelVision };
+				return { models, tuning };
 			},
-			// A provider switch that landed after the form was shown cleared the
-			// picks, prices and context windows; this save would put the old
-			// provider's back (#1956), or another host's prices (#1978). The 409
-			// reloads the page data, so the form shows the new connection.
-			...shownAssistantConnection(data)
+			// Picks made for another connection would go to this one. The 409
+			// reloads the page data, so the form shows the one in use.
+			...shownAssistantProfile(data)
 		});
 		if (!result.ok) {
 			return fail(result.stale ? 409 : 400, {
@@ -1013,29 +1013,10 @@ export const actions: Actions = {
 				message: result.reason
 			});
 		}
-		// A model this save took off its last role has no price boxes after the
-		// reload, so its unfinished pair is dropped without a word.
-		const onForm = new Set([
-			...ASSISTANT_ROLES.map((role) =>
-				resolveRoleModel(models, role, suggestedModel(provider, role))
-			),
-			...(await scopeChosenModels(db, locals.user!.id)),
-			...(await chatChosenModels(db, locals.user!.id))
-		]);
-		const unfinished = unpriced.filter((model) => onForm.has(model));
-		if (unfinished.length > 0) {
-			return {
-				scope: 'assistant-models',
-				saved: true,
-				message: `Saved, except the price for ${unfinished.join(', ')}. Enter both prices as dollar amounts, or leave both empty.`,
-				// The page keeps these models' price edits unsaved.
-				unfinished
-			};
-		}
 		return { scope: 'assistant-models', saved: true };
 	},
 	testAssistant: async ({ request, locals }) => {
-		const refused = await saveEndpointForm(locals.user!.id, await request.formData());
+		const refused = await saveEndpointForm(locals.user!.id, await request.formData(), true);
 		if (refused) return refused;
 		const result = await testAccountConnection(db, locals.user!.id);
 		// The save landed even when the test failed, so the page counts it saved.
@@ -1048,23 +1029,6 @@ export const actions: Actions = {
 		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());
 		if (!('notice' in saved)) return saved;
 		return { scope: 'embeddings', saved: true, ...(saved.notice ? { message: saved.notice } : {}) };
-	},
-	// As switchAssistantConnection, for the Embeddings form.
-	switchEmbeddingsConnection: async ({ request, locals }) => {
-		const data = await request.formData();
-		const userId = locals.user!.id;
-		const result = await saveEmbeddingsConfig(db, userId, {
-			provider: normaliseEmbeddingProviderId(data.get('embeddingsProvider')),
-			endpoint: formText(data, 'embeddingsEndpoint'),
-			...shownEmbeddingsConnection(data),
-			mayClear: mayClear(data, ['model', 'price'] as const),
-			signal: request.signal
-		});
-		if (!result.ok) {
-			return fail(result.stale ? 409 : 400, { scope: 'embeddings', message: result.reason });
-		}
-		const notice = await embeddingsNotices(userId, result);
-		return { scope: 'embeddings', saved: true, ...(notice ? { message: notice } : {}) };
 	},
 	testEmbeddings: async ({ request, locals }) => {
 		const saved = await saveEmbeddingsForm(locals.user!.id, await request.formData());
@@ -1087,40 +1051,17 @@ export const actions: Actions = {
 		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
 		return refused ?? { scope: 'voice', saved: true };
 	},
-	// A change of voice service or base URL, on its own, like
-	// switchAssistantConnection.
-	switchVoiceConnection: async ({ request, locals }) => {
-		const data = await request.formData();
-		const result = await saveVoiceSettings(db, locals.user!.id, {
-			provider: normaliseSpeechProviderId(data.get('voiceProvider')),
-			endpoint: data.has('voiceEndpoint') ? formText(data, 'voiceEndpoint') : undefined,
-			...shownVoiceConnection(data),
-			mayClear: mayClear(data, VOICE_CLEARS),
-			signal: request.signal
-		});
-		if (!result.ok) {
-			return fail(result.stale ? 409 : 400, { scope: 'voice', message: result.reason });
-		}
-		const cleared = (result.cleared ?? []).map((kind) => VOICE_CLEAR_PHRASE[kind]);
-		const phrase = listPhrase(cleared);
-		return {
-			scope: 'voice',
-			saved: true,
-			...(cleared.length > 0
-				? {
-						message: `Saved. ${phrase[0].toUpperCase()}${phrase.slice(1)} ${cleared.length === 1 ? 'was' : 'were'} cleared because the service or its address changed.`
-					}
-				: {})
-		};
-	},
 	// Lists the service's voices, which also shows whether the key works. A
 	// server checked by trying it also reads a short sample (see probeSummary).
 	testVoice: async ({ request, locals, cookies }) => {
-		const refused = await saveVoiceForm(locals.user!.id, await request.formData());
+		const data = await request.formData();
+		const refused = await saveVoiceForm(locals.user!.id, data);
 		if (refused) return refused;
 		const result = await testVoiceConnection(db, locals.user!.id, {
 			signal: request.signal,
-			timeZone: requestTimeZone(cookies)
+			timeZone: requestTimeZone(cookies),
+			// Tests the connection the form was saved for, not one switched to since.
+			profileId: data.has('voiceShownProfile') ? formText(data, 'voiceShownProfile') : undefined
 		});
 		const voices = (result.voices ?? []).map((voice) => ({
 			id: voice.id,
@@ -1140,17 +1081,6 @@ export const actions: Actions = {
 			scope: 'voice-test',
 			voices,
 			...(result.summary ? { summary: result.summary } : {})
-		};
-	},
-	discoverAssistantModels: async ({ locals }) => {
-		const result = await discoverModels(db, locals.user!.id);
-		if (!result.ok) return fail(400, { scope: 'assistant-discover', message: result.reason });
-		// The connection it ran on, so the page can drop a list that comes back
-		// after a change of connection.
-		return {
-			scope: 'assistant-discover',
-			models: result.models,
-			connection: `${result.provider} ${result.endpoint}`
 		};
 	},
 	saveNotifications: async ({ request, locals }) => {
@@ -1219,277 +1149,7 @@ export const actions: Actions = {
 		}
 		return { scope: 'library', saved: true };
 	},
-	startTotp: async ({ locals }) => {
-		if (!secretsAvailable()) {
-			return fail(503, {
-				scope: 'totp',
-				message: 'Two-factor authentication is not configured on this site.'
-			});
-		}
-		const result = await beginEnrollment(db, locals.user!.id, locals.user!.email);
-		if (!result.ok) return fail(400, { scope: 'totp', message: result.reason });
-		// The load now sees a pending enrolment and renders the setup step.
-		return { scope: 'totp', setupStarted: true };
-	},
-	confirmTotp: async ({ request, locals, cookies }) => {
-		// Gated at the step that turns it on: a borrowed session that enrols its
-		// own authenticator would lock the owner out, and a password reset does
-		// not clear two-factor.
-		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp');
-		if (refused) return refused;
-		const result = await confirmEnrollment(db, locals.user!.id, formText(data, 'code'));
-		if (!result.ok) return fail(400, { scope: 'totp', message: result.reason });
-		return { scope: 'totp', recoveryCodes: result.recoveryCodes };
-	},
-	cancelTotp: async ({ locals }) => {
-		// Server-side scoped to an unconfirmed setup: a confirmed enrolment
-		// only comes off through the password-gated disable action.
-		await cancelPendingEnrollment(db, locals.user!.id);
-		return { scope: 'totp', cancelled: true };
-	},
-	disableTotp: async ({ request, locals, cookies }) => {
-		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp', { acknowledge: true });
-		if (refused) return refused;
-		await disableTotp(db, locals.user!.id);
-		return { scope: 'totp', disabled: true };
-	},
-	regenerateRecovery: async ({ request, locals, cookies }) => {
-		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp');
-		if (refused) return refused;
-		const codes = await regenerateRecoveryCodes(db, locals.user!.id);
-		if (!codes) return fail(400, { scope: 'totp', message: 'Two-factor authentication is off.' });
-		return { scope: 'totp', recoveryCodes: codes };
-	},
-	removePasskey: async ({ request, locals, cookies }) => {
-		const data = await request.formData();
-		// Removing a sign-in credential is guarded by the password, the same as
-		// turning two-factor off: a borrowed session must not weaken sign-in.
-		const refused = await reconfirm({ locals, cookies }, data, 'passkeys');
-		if (refused) return refused;
-		const id = formText(data, 'passkeyId');
-		const removed = isUuid(id)
-			? await removePasskey(db, locals.user!.id, id, locals.session!.id)
-			: 'not_found';
-		if (removed === 'last_method') {
-			return fail(400, {
-				scope: 'passkeys',
-				message:
-					'This is your only way to sign in. Set a password or add another passkey before you remove it.'
-			});
-		}
-		if (removed !== 'removed') {
-			return fail(400, { scope: 'passkeys', message: 'That passkey could not be removed.' });
-		}
-		return { scope: 'passkeys', removed: true };
-	},
-	// Re-confirming with the outside provider in place of the password: starts
-	// a round trip that asks for a fresh sign-in there, and comes back to the
-	// account section it was started from.
-	startReauth: async ({ request, locals, url, cookies }) => {
-		const userId = locals.user!.id;
-		const data = await request.formData();
-		const back = accountReturnPath(formText(data, 'return')) ?? '/account/security';
-		const provider = await accountProvider(db, userId);
-		const name = provider?.name ?? 'The provider';
-		if (!provider?.connected) {
-			return fail(400, {
-				scope: 'reauth',
-				message: (await accountHasPassword(db, userId))
-					? 'No sign-in provider is connected to this account. Use your password instead.'
-					: NO_WAY_TO_CONFIRM
-			});
-		}
-		const config = await oidcConfiguration();
-		const unavailable = () =>
-			fail(503, {
-				scope: 'reauth',
-				message: `${name} is not available right now. Try again later.`
-			});
-		if (!config) return unavailable();
-		const { url: target, cookie } = await startOidcFlow(config, {
-			purpose: 'reauth',
-			userId,
-			redirectUri: oidcRedirectUri(publicOrigin(url)),
-			// Ask for the person to sign in again, not a provider session that
-			// happens to be open in this browser.
-			extraParameters: { prompt: 'login', max_age: '0' },
-			returnTo: back
-		});
-		if (!authorizationUrlAllowed(target)) return unavailable();
-		cookies.set(OIDC_CHALLENGE_COOKIE, cookie, OIDC_COOKIE_OPTIONS);
-		// The page navigates there, as for connectOidc.
-		return { scope: 'reauth', continueTo: target.href };
-	},
-	// Connecting a provider adds a way in that skips the authenticator code, so
-	// it asks for the password (or a fresh confirmation with the provider), and
-	// the code when two-factor is on, before sending the browser to the
-	// provider.
-	connectOidc: async ({ request, locals, url, cookies }) => {
-		const userId = locals.user!.id;
-		const data = await request.formData();
-		const denied = await confirmIdentity({ locals, cookies }, data, 'oidc');
-		if (denied) return denied;
-		const settings = oidcSettings();
-		const name = settings?.name ?? 'The provider';
-		const config = await oidcConfiguration(settings);
-		if (!config) {
-			return fail(503, { scope: 'oidc', message: oidcLinkMessage('unavailable', name)!.text });
-		}
-		if (await hasIdentityFor(db, userId, config.serverMetadata().issuer)) {
-			return fail(400, { scope: 'oidc', message: oidcLinkMessage('already_linked', name)!.text });
-		}
-		const { url: target, cookie } = await startOidcFlow(config, {
-			purpose: 'link',
-			userId,
-			redirectUri: oidcRedirectUri(publicOrigin(url)),
-			// A fresh sign-in at the provider, so a provider session someone else
-			// left open on this browser is not connected without a word. The
-			// callback checks the provider did ask (signedInDuringFlow).
-			extraParameters: { prompt: 'login', max_age: '0' }
-		});
-		// The page sends the browser to this address, so it must be a web
-		// address at the provider, not some other kind of link.
-		if (!authorizationUrlAllowed(target)) {
-			return fail(503, { scope: 'oidc', message: oidcLinkMessage('unavailable', name)!.text });
-		}
-		cookies.set(OIDC_CHALLENGE_COOKIE, cookie, OIDC_COOKIE_OPTIONS);
-		// The page policy's form-action 'self' stops some browsers following a
-		// redirect off-site after a form post, so the page navigates there.
-		return { scope: 'oidc', continueTo: target.href };
-	},
-	disconnectOidc: async ({ request, locals, cookies }) => {
-		const userId = locals.user!.id;
-		const data = await request.formData();
-		// Guarded like removing a passkey: a borrowed session must not change how
-		// the account signs in.
-		const refused = await reconfirm({ locals, cookies }, data, 'oidc');
-		if (refused) return refused;
-		const id = formText(data, 'identityId');
-		const result = isUuid(id) ? await unlinkIdentity(db, userId, id, locals.session!.id) : null;
-		if (!result?.ok) {
-			return fail(400, {
-				scope: 'oidc',
-				message:
-					result?.reason === 'needs_password'
-						? NEEDS_PASSWORD_TO_DISCONNECT
-						: result?.reason === 'last_method'
-							? 'Set a password or add a passkey before you disconnect this, so you can still sign in.'
-							: 'That could not be disconnected.'
-			});
-		}
-		logEvent('info', 'oidc.unlinked', { userId, identityId: id, issuer: result.issuer });
-		// A confirmation from the provider no longer counts once it is gone.
-		cookies.delete(REAUTH_GRANT_COOKIE, { path: REAUTH_GRANT_COOKIE_OPTIONS.path });
-		return { scope: 'oidc', disconnected: true };
-	},
-	changeEmail: async ({ request, locals, url, cookies }) => {
-		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'email');
-		if (refused) return refused;
-		const result = await startEmailChange(db, locals.user!.id, formText(data, 'newEmail'));
-		if (!result.ok) return fail(400, { scope: 'email', message: result.reason });
-		await queueEmail({ tokenId: result.tokenId, to: result.newEmail, origin: publicOrigin(url) });
-		return { scope: 'email', sent: true };
-	},
-	// Changes the password, or sets a first one for an account made through
-	// the outside provider (confirmed with a fresh sign-in there).
-	changePassword: async ({ request, locals, cookies }) => {
-		const data = await request.formData();
-		const newPassword = formText(data, 'newPassword');
-		if (newPassword.length < MIN_PASSWORD) {
-			return fail(400, {
-				scope: 'password',
-				message: `Use a password of at least ${MIN_PASSWORD} characters.`
-			});
-		}
-		const refused = await reconfirm({ locals, cookies }, data, 'password', {
-			field: 'currentPassword'
-		});
-		if (refused) return refused;
-		const result = await setAccountPassword(db, locals.user!.id, locals.session!.id, newPassword);
-		if (!result.ok) return fail(400, { scope: 'password', message: result.reason });
-		return { scope: 'password', saved: true };
-	},
-	// Revoking one session stays ungated on purpose, so a lost device can be
-	// signed out quickly. Signing out all others is password-gated below.
-	revokeSession: async ({ request, locals }) => {
-		const data = await request.formData();
-		const sessionId = formText(data, 'sessionId');
-		if (sessionId === locals.session!.id) {
-			return fail(400, { scope: 'sessions', message: 'Use sign out to end your current session.' });
-		}
-		await revokeOwnSession(db, locals.user!.id, sessionId);
-		return { scope: 'sessions', saved: true };
-	},
-	revokeOthers: async ({ request, locals, cookies }) => {
-		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'sessions');
-		if (refused) return refused;
-		await revokeOtherSessions(db, locals.user!.id, locals.session!.id);
-		return { scope: 'sessions', saved: true };
-	},
-	deleteAccount: async ({ request, locals, url, cookies }) => {
-		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'delete', { acknowledge: true });
-		if (refused) return refused;
-		const tokenId = await scheduleAccountDeletion(db, locals.user!.id);
-		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
-		// The account is now deactivated; end the current session.
-		cookies.delete(SESSION_COOKIE, { path: '/' });
-		redirect(303, '/login');
-	},
-	// Connected apps: the account's own switch for outside apps, and
-	// disconnecting one. Turning the switch off disconnects them all.
-	setExternalAccess: async ({ request, locals, cookies }) => {
-		if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
-		const data = await request.formData();
-		const enabled = formText(data, 'enabled') === 'on';
-		const userId = locals.user!.id;
-		// Turning it off asks for nothing. Turning it on is what lets an app
-		// in, so a signed-in browser alone is not enough.
-		if (enabled && !(await mcpAccountEnabled(db, userId))) {
-			const refused = await confirmIdentity({ locals, cookies }, data, 'access');
-			if (refused) return refused;
-		}
-		await setMcpAccountEnabled(db, userId, enabled);
-		return { scope: 'apps', saved: true };
-	},
-	revokeApp: async ({ request, locals }) => {
-		const grantId = formText(await request.formData(), 'grantId');
-		if (!isUuid(grantId) || !(await revokeGrant(db, locals.user!.id, grantId))) {
-			return fail(400, { scope: 'apps', message: 'That app is not connected any more.' });
-		}
-		return { scope: 'apps', saved: true };
-	},
-	// A personal access token, for a program of the writer's own. It acts as
-	// the writer does through an app, so making one re-checks the password,
-	// and the second factor when the account has one. The token is in this
-	// one response and nowhere after it.
-	createToken: async ({ request, locals, cookies }) => {
-		if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
-		const userId = locals.user!.id;
-		const data = await request.formData();
-		const refused = await confirmIdentity({ locals, cookies }, data, 'tokens');
-		if (refused) return refused;
-		const created = await createPersonalToken(db, {
-			userId,
-			name: formText(data, 'name'),
-			permissions: data.getAll('permission').map(String),
-			expiresInDays: Number(formText(data, 'expiresInDays'))
-		});
-		if (!created.ok) return fail(400, { scope: 'tokens', message: created.reason });
-		return { scope: 'tokens', token: created.token, tokenId: created.id };
-	},
-	revokePersonalToken: async ({ request, locals }) => {
-		const grantId = formText(await request.formData(), 'grantId');
-		if (!isUuid(grantId) || !(await revokeGrant(db, locals.user!.id, grantId))) {
-			return fail(400, { scope: 'tokens', message: 'That token is already revoked.' });
-		}
-		return { scope: 'tokens', saved: true };
-	},
+	...securityActions,
 	// The Invites section: generate a single-use code against the admin-set
 	// allowance, or revoke one that has not been used.
 	createInvite: async ({ locals }) => {

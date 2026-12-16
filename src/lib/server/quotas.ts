@@ -1,14 +1,9 @@
-// Enforcing a plan's limits (see #lib/quota.ts for which ones). An account's
-// plan is its users.plan_id, or the default plan when that is null; a limit
-// that is missing or null is no limit, so the seeded default plan changes
-// nothing. Billing has no part here.
-//
-// Counts are of live rows: a universe or story in the trash does not count,
-// and the standalone-stories universe is a container rather than a universe
-// the writer made, so it never counts either. Restoring from the trash is
-// checked like a create. Storage is the bytes of uploaded files
-// (users.storage_used_bytes, kept by assets.ts); text is not counted.
+// Enforcing a plan's limits (see #lib/quota.ts). The plan is users.plan_id or the
+// default; a missing or null limit is no limit. Counts are of live rows, never the
+// standalone-stories container; a restore is checked like a create. Storage is uploaded
+// bytes (users.storage_used_bytes); text is not counted.
 import { sql, type SQL } from 'drizzle-orm';
+import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
 	NO_LIMITS,
@@ -49,7 +44,7 @@ export async function accountLimits(db: Database, userId: string): Promise<Limit
 /** What counts toward max_universes and max_stories for the owner given by an
  * SQL expression (a bound id, or a column of an outer query): live universes
  * the writer made, and live stories in live universes. */
-export function liveCountsSql(owner: SQL) {
+function liveCountsSql(owner: SQL) {
 	return {
 		universes: sql<number>`(select count(*)::int from universes qu
 			where qu.owner_id = ${owner} and qu.deleted_at is null and not qu.standalone)`,
@@ -71,14 +66,10 @@ export async function countLive(
 }
 
 /**
- * Throws QuotaExceededError when adding this many universes or stories would
- * pass the account's limits. Call it inside the create's transaction, before
- * the insert: it takes a per-account lock (only when a limit applies) that
- * holds until the transaction ends, so two creates at once cannot both pass on
- * the same count. Take it after any row lock the transaction needs (see
- * holdStoryQuota). Outside a transaction it is a plain check, for refusing
- * early before slow work. With inserted, the transaction has already inserted
- * the rows it adds, so the count includes them.
+ * Throws QuotaExceededError when adding this many universes or stories would pass the
+ * limits. Inside the create's transaction (after its row locks, see holdStoryQuota) it
+ * takes a per-account lock so two creates cannot pass on one count; outside one it is a
+ * plain early check. With inserted, the count already includes the new rows.
  */
 export async function holdCountQuota(
 	tx: Database,
@@ -94,7 +85,7 @@ export async function holdCountQuota(
 	const universeLimit = addUniverses > 0 ? limits.max_universes : null;
 	const storyLimit = addStories > 0 ? limits.max_stories : null;
 	if (universeLimit === null && storyLimit === null) return;
-	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`quota:${userId}`}))`);
+	await advisoryLock(tx, 'quota', userId);
 	const live = await countLive(tx, userId);
 	const pending = inserted ? 0 : 1;
 	if (universeLimit !== null && live.universes + pending * addUniverses > universeLimit) {
@@ -106,12 +97,9 @@ export async function holdCountQuota(
 }
 
 /**
- * holdCountQuota for one new story in the universe. Lock order is the row,
- * then the quota lock, then the slug lock (restoreUniverse locks the universe
- * row before the quota). The story insert's foreign-key check would take the
- * universe row after the quota lock, so this takes it first, in key share mode
- * so that creates do not wait on each other. With inserted, the story row is
- * already in (see holdCountQuota).
+ * holdCountQuota for one new story in the universe: the universe row (key share, so
+ * creates do not wait on each other), the quota lock, then the slug lock, taken before
+ * the insert's foreign-key check would take the row after the quota lock.
  */
 export async function holdStoryQuota(
 	tx: Database,
@@ -142,13 +130,10 @@ export async function lockStorageOwners(tx: Database, userIds: string[]): Promis
 }
 
 /**
- * Adds bytes to the account's storage use, unless that would pass the limit.
- * The account row is locked first and the limit read under the lock, so
- * uploads at once take turns and each sees the plan as it is now. Run it in
- * the same transaction as the asset insert. A null limit on failure means the account is gone.
- * credit is the size of an image this one replaces, which the check counts as
- * freed though the use still holds it until the image is deleted; the use can
- * then read above the limit for a while.
+ * Adds bytes to the account's storage use unless that passes the limit, under the
+ * account row lock, in the asset insert's transaction (a null limit on failure: the
+ * account is gone). credit, the size of an image this replaces, counts as freed, so the
+ * use can read above the limit until that image is deleted.
  */
 export async function reserveStorage(
 	tx: Database,

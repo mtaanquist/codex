@@ -23,7 +23,7 @@ import {
 	universeRevisionCount,
 	universeTimeline
 } from '../../src/lib/server/revisions';
-import { saveCharacter } from '../../src/lib/server/characters';
+import { saveEntity } from '../../src/lib/server/entity-save';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -81,9 +81,9 @@ afterAll(async () => {
 // A revision for the scene and one for Alice, renamed to Alice Vane.
 async function seedRevisions() {
 	await recordRevision(db, 'scene', sceneId, 'First draft.');
-	await saveCharacter(db, aliceId, ownerId, {
+	await saveEntity(db, 'character', aliceId, ownerId, {
 		name: 'Alice Vane',
-		aliases: [],
+		tags: [],
 		summaryMd: null,
 		bodyMd: 'A smuggler with debts.'
 	});
@@ -219,10 +219,10 @@ describe('recordRevision', () => {
 });
 
 describe('save paths record revisions', () => {
-	it('saveCharacter writes a revision for a body change only', async () => {
-		await saveCharacter(db, aliceId, ownerId, {
+	it('saveEntity writes a revision for a body change only', async () => {
+		await saveEntity(db, 'character', aliceId, ownerId, {
 			name: 'Alice',
-			aliases: [],
+			tags: [],
 			summaryMd: null,
 			bodyMd: 'A smuggler with debts.'
 		});
@@ -230,9 +230,9 @@ describe('save paths record revisions', () => {
 		// A name-only save changes the snapshot, so it registers in History
 		// even though the body is untouched; it coalesces into the recent
 		// autosave entry rather than appending.
-		await saveCharacter(db, aliceId, ownerId, {
+		await saveEntity(db, 'character', aliceId, ownerId, {
 			name: 'Alice Vane',
-			aliases: [],
+			tags: [],
 			summaryMd: null,
 			bodyMd: 'A smuggler with debts.'
 		});

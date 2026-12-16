@@ -17,14 +17,7 @@ import { ensureTestDatabase } from './test-db';
 // Published, Admin > Reports and the moderator's view of one edition), and a
 // publish racing a takedown of the same story.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/jobs', () => ({
 	queueNotificationDigest: vi.fn(async () => undefined),
 	queueReviewerDigest: vi.fn(async () => undefined)

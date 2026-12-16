@@ -43,6 +43,19 @@ export function storyAssistantOn(): SQL {
 	return sql`not (${stories.llmConfig} @> '{"enabled": false}'::jsonb)`;
 }
 
+/** Whether the story and its universe are live, read in a statement of its
+ * own: taken after a row lock, it sees a trash that committed while the lock
+ * was awaited, which a condition in the locking statement would not. It
+ * narrows the race with a story or universe trash but does not close it: a
+ * trash takes no scene lock, so one may still commit just after this check. */
+export async function storyLive(tx: Pick<Database, 'select'>, storyId: string): Promise<boolean> {
+	const [row] = await tx
+		.select({ id: stories.id })
+		.from(stories)
+		.where(and(eq(stories.id, storyId), storyIsLive()));
+	return !!row;
+}
+
 /** A where-clause condition for a query with stories in its FROM: the story
  * is not in the trash and neither is its universe. */
 export function storyIsLive(): SQL {

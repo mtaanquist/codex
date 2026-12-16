@@ -10,12 +10,11 @@ import { chunkHash, chunkScene } from './chunks.ts';
 import { WHITE_SPACE_CLASS } from '../../white-space.ts';
 import { earlierBookThan, laterBookThan } from '../../series.ts';
 import {
-	embeddingsReady,
-	embeddingsServer,
 	embeddingsSettings,
+	embeddingsSource,
 	EmbeddingsKeyError,
 	heldEmbeddingsSettings,
-	normaliseEmbeddings,
+	readEmbeddings,
 	storyMuted,
 	type EmbeddingsSettings
 } from './config.ts';
@@ -252,7 +251,7 @@ export function indexStopReason(result: IndexResult): string {
 		return 'It reached your spend cap for background work. Raise the cap on the Assistant page, then select Continue.';
 	}
 	if (result.disabled) {
-		return 'Embeddings were turned off or are not fully set up (for example, the base URL is empty), or the Assistant was switched off. To keep searching by meaning, finish the Embeddings settings on the Assistant page and select Continue.';
+		return 'Embeddings were turned off or are not fully set up (for example, the connection has no base URL or no model is picked), or the Assistant was switched off. To keep searching by meaning, finish the embeddings connection under Connections and the model on the Assistant page, then select Continue.';
 	}
 	return result.error ?? 'It stopped before it finished. Select Continue to carry on.';
 }
@@ -602,18 +601,11 @@ export async function removeEmbeddingIndex(
 	});
 }
 
-// Only the keys of users.llm_config that currentStamp reads, for queries over
-// many writers: the rest holds large snapshots (pricing, context).
-const STAMP_CONFIG = sql.raw(
-	`jsonb_build_object('enabled', usr.llm_config -> 'enabled', 'embeddings', usr.llm_config -> 'embeddings')`
-);
-
-// The model and server a writer's embeddings run with now, when they may run.
-function currentStamp(llmConfig: unknown): Stamp | null {
-	const raw = (llmConfig ?? {}) as { enabled?: unknown; embeddings?: unknown };
-	const config = normaliseEmbeddings(raw.embeddings);
-	if (!embeddingsReady(raw.enabled === true, config)) return null;
-	return { model: config.model, server: embeddingsServer(config) };
+// The model and server a writer's embeddings run with now, when they may
+// run, from embeddingsSource().
+function currentStamp(source: unknown): Stamp | null {
+	const { settings } = readEmbeddings(source);
+	return settings.ready ? { model: settings.model, server: settings.server } : null;
 }
 
 // Whose index keeps this story current, if anyone's: its owner, when the
@@ -627,15 +619,15 @@ export async function storyIndexStamp(
 		owner_id: string;
 		model: string;
 		server: string | null;
-		llm_config: unknown;
+		source: unknown;
 	}>(sql`
-		select st.owner_id, ei.model, ei.server, usr.llm_config from stories st
+		select st.owner_id, ei.model, ei.server, ${embeddingsSource()} as source from stories st
 		join embedding_indexes ei on ei.user_id = st.owner_id and ei.universe_id = st.universe_id
 		join users usr on usr.id = st.owner_id
 		where st.id = ${storyId} and ei.completed_at is not null
 	`);
 	const row = rows[0];
-	const now = row && currentStamp(row.llm_config);
+	const now = row && currentStamp(row.source);
 	return now && now.model === row.model && now.server === row.server
 		? { userId: row.owner_id, ...now }
 		: null;
@@ -655,15 +647,15 @@ export async function storiesBehindIndex(
 ): Promise<{ userId: string; storyId: string }[]> {
 	// The settings are read here rather than in SQL, which cannot tell a
 	// server from its URL the way embeddingsServer does.
-	const { rows: writers } = await db.execute<{ id: string; llm_config: unknown }>(sql`
-		select usr.id, ${STAMP_CONFIG} as llm_config from users usr
+	const { rows: writers } = await db.execute<{ id: string; source: unknown }>(sql`
+		select usr.id, ${embeddingsSource()} as source from users usr
 		where exists (
 			select 1 from embedding_indexes ei
 			where ei.user_id = usr.id and ei.completed_at is not null
 		)
 	`);
 	const current = writers.flatMap((row) => {
-		const stamp = currentStamp(row.llm_config);
+		const stamp = currentStamp(row.source);
 		return stamp ? [{ user_id: row.id, ...stamp }] : [];
 	});
 	if (current.length === 0) return [];
@@ -749,16 +741,12 @@ export async function estimateEmbeddingIndex(
 	};
 }
 
-// The first index of a universe starts on its own when the writer has turned
-// on Index universes automatically and has embeddings set up and ready, and
-// has scene text there: after an import, a first scene, or the setting turned
-// on for universes written before. The worker's sweep looks every few minutes,
-// and an import asks at once. A universe that has an index row (on, waiting
-// for the writer, or stopped) or whose index the writer deleted is left alone,
-// so each universe starts on its own at most once. A universe that alone would
-// send more than a first index may without asking is claimed to wait for the
-// writer (see startAutoIndex); the rest start only while together they stay
-// within that (see autoIndexWithinTotal).
+// A universe's first index starts on its own when the writer turned on automatic
+// indexing, embeddings are ready and it has scene text; the worker's sweep looks every
+// few minutes and an import asks at once. At most once per universe: one with an index
+// row, or whose index was deleted, is left alone. A universe too large to start without
+// asking waits for the writer (startAutoIndex); the rest start while together they stay
+// within that (autoIndexWithinTotal).
 
 // How long an automatic start waits on a writer's held users row to claim a
 // universe.
@@ -777,15 +765,10 @@ function autoIndexWithinTotal(tokens: number[]): boolean[] {
 	return tokens.map((t) => !small(t) || total <= EMBED_CONFIRM_TOKENS);
 }
 
-// Under this key of users.llm_config, the ids of the universes the total rule
-// last held back, as a sorted jsonb array, so the account page can show them as
-// waiting for the writer. While a writer's candidates are exactly those, they
-// are not counted again: nothing starts until the set changes (a universe gets
-// its first text, or the writer indexes, deletes, trashes or mutes one). Text
-// that grows or shrinks inside the set is not seen until then, so a held
-// universe that grows past what a first index may send without asking stays
-// held rather than claimed to wait: either way it waits for the writer's Index,
-// which shows the estimate.
+// Under this llm_config key, the universes the total rule last held back (sorted jsonb),
+// shown on the account page as waiting. While a writer's candidates are exactly those,
+// nothing is counted again until the set changes; either way they wait for the writer's
+// Index, which shows the estimate.
 const AUTO_INDEX_HELD_KEY = 'embeddingAutoIndexHeld';
 function heldJson(llmConfig: string): SQL {
 	return sql.raw(`case
@@ -805,11 +788,11 @@ export async function universesToAutoIndex(
 	// Readiness is read here, as in storiesBehindIndex.
 	const { rows: writers } = await db.execute<{
 		id: string;
-		llm_config: unknown;
+		source: unknown;
 		held: string[] | null;
 		has_held: boolean;
 	}>(sql`
-		select usr.id, ${STAMP_CONFIG} as llm_config, ${heldJson('usr.llm_config')} as held,
+		select usr.id, ${embeddingsSource()} as source, ${heldJson('usr.llm_config')} as held,
 			usr.llm_config ? ${AUTO_INDEX_HELD_KEY}::text as has_held
 		from users usr
 		where usr.llm_config -> 'embeddings' ->> 'enabled' = 'true'
@@ -820,7 +803,7 @@ export async function universesToAutoIndex(
 	// ids (a hash, before the ids were kept) is cleared too.
 	const ready = new Map<string, Stamp & { held: string[] | null; hasHeld: boolean }>();
 	for (const row of writers) {
-		const stamp = currentStamp(row.llm_config);
+		const stamp = currentStamp(row.source);
 		if (stamp) ready.set(row.id, { ...stamp, held: row.held, hasHeld: row.has_held });
 	}
 	if (ready.size === 0) return [];
@@ -1038,15 +1021,10 @@ export async function startAutoIndex(
 // What autoIndexHeldBack gives when the index row is gone.
 export const AUTO_INDEX_GONE = 'The index was deleted before this started.';
 
-// Why a queued automatic first index should not run after all, or null to run
-// it. An index row that is gone (Delete index since the worker looked) stops
-// it. Once the writer has selected Index or Continue on the universe since it
-// was claimed (the row's created_at moved, see enableEmbeddingIndex), it runs
-// as theirs. Otherwise it waits for the writer, with its index left
-// unfinished, when they turned the setting off or the universe grew past what
-// a first index may send without asking (a long story added since). Settings
-// that moved or are no longer ready are left to the run to report: under them
-// every scene counts as one to read.
+// Why a queued automatic first index should not run, or null to run it: its row is gone
+// (deleted since), or, unless the writer has chosen Index or Continue since the claim,
+// the setting was turned off or the universe grew past what may be sent without asking.
+// Settings no longer ready are left to the run to report.
 export async function autoIndexHeldBack(
 	db: Database,
 	job: { userId: string; universeId: string; autoClaimedAt: string; expect?: RunExpect }
@@ -1122,7 +1100,7 @@ export async function embeddingIndexStatus(
 			) as held,
 			count(s.id)::int as scenes,
 			count(s.id) filter (
-				where not ${sceneStale(sql`${config.model}`, sql`${config.indexServer}`)}
+				where not ${sceneStale(sql`${config.model}`, sql`${config.server}`)}
 			)::int as indexed
 		from universes u
 		left join stories st on st.universe_id = u.id and st.owner_id = ${userId}
@@ -1143,7 +1121,7 @@ export async function embeddingIndexStatus(
 				: 'off'
 			: !r.completed
 				? 'partial'
-				: r.model === config.model && r.server === config.indexServer
+				: r.model === config.model && r.server === config.server
 					? 'current'
 					: 'model-changed',
 		held: !r.enabled && !r.deleted && r.held && config.ready && config.autoIndex,

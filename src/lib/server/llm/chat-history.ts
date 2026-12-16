@@ -4,6 +4,7 @@ import {
 	assistantChatMessages,
 	assistantChats,
 	assistantChatSummaries,
+	users,
 	type AssistantChatMeta
 } from '../db/schema';
 import { ENTITY_TYPES, entityTable } from '../entity-lookups.ts';
@@ -97,39 +98,99 @@ export async function getChat(
 			title: assistantChats.title,
 			settings: assistantChats.settings,
 			storyId: assistantChats.storyId,
-			universeId: assistantChats.universeId
+			universeId: assistantChats.universeId,
+			profileId: users.assistantProfileId
 		})
 		.from(assistantChats)
+		.innerJoin(users, eq(users.id, assistantChats.userId))
 		.where(and(eq(assistantChats.id, chatId), eq(assistantChats.userId, userId)));
 	if (!row) return null;
+	// A model pick belongs to the Assistant profile it was made under
+	// (setChatSettings): under another the chat runs on the usual model, and
+	// the pick is kept for when that profile is in use again.
+	const settings = readChatSettings(row.settings);
+	if (((row.settings as { profileId?: unknown } | null)?.profileId ?? null) !== row.profileId) {
+		delete settings.model;
+	}
 	return {
 		id: row.id,
 		title: row.title,
 		scope: row.storyId ? { storyId: row.storyId } : { universeId: row.universeId! },
-		settings: readChatSettings(row.settings)
+		settings
 	};
 }
 
 // Saves the model and effort picked for a chat; an empty setting clears it.
 // Only writes when the value changed, so a send that carries the same setting
-// as last time costs no write.
+// as last time costs no write. profileId: the Assistant profile the panel's
+// model list came from; when another one is in use now (switched in another
+// tab), nothing is saved and this returns false.
 export async function setChatSettings(
 	db: Database,
 	userId: string,
 	chatId: string,
-	settings: ChatModelSettings
-): Promise<void> {
-	const value = Object.keys(settings).length > 0 ? settings : null;
-	await db
+	settings: ChatModelSettings,
+	profileId?: string | null
+): Promise<boolean> {
+	const picked = Object.keys(settings).length > 0;
+	// Only a model belongs to a profile: an effort alone, or Default, is not checked.
+	const checked = settings.model !== undefined && profileId !== undefined;
+	if (checked && profileId !== null && !isUuid(profileId)) return false;
+	const inUse = sql`(select ${users.assistantProfileId} from ${users} where ${users.id} = ${userId})`;
+	// Saved with the Assistant profile in use, which the model pick is for.
+	const stored = assistantChats.settings;
+	const fresh = picked
+		? sql`${JSON.stringify(settings)}::jsonb || jsonb_strip_nulls(jsonb_build_object('profileId', ${inUse}))`
+		: sql`null::jsonb`;
+	// Default, with or without an effort, keeps a model picked under another
+	// profile, with that profile.
+	const value =
+		settings.model !== undefined
+			? fresh
+			: sql`case when ${stored} ? 'model' and ${stored} ->> 'profileId' is distinct from ${inUse}::text
+				then (${stored} - 'effort') || ${JSON.stringify(settings)}::jsonb else ${fresh} end`;
+	const written = await db
 		.update(assistantChats)
 		.set({ settings: value })
 		.where(
 			and(
 				eq(assistantChats.id, chatId),
 				eq(assistantChats.userId, userId),
-				sql`${assistantChats.settings} is distinct from ${value === null ? null : JSON.stringify(value)}::jsonb`
+				sql`${assistantChats.settings} is distinct from ${value}`,
+				// In the same statement, so a profile switch cannot land between check and write.
+				checked ? sql`${inUse} is not distinct from ${profileId ?? null}::uuid` : undefined
 			)
-		);
+		)
+		.returning({ id: assistantChats.id });
+	if (written.length > 0 || !checked) return true;
+	// Nothing written: the same setting is stored already, or the profile changed.
+	const [user] = await db
+		.select({ profileId: users.assistantProfileId })
+		.from(users)
+		.where(eq(users.id, userId));
+	return (user?.profileId ?? null) === profileId;
+}
+
+export const CHAT_PROFILE_CHANGED =
+	'The Assistant profile was changed in another window, so the model list has been reloaded. Pick the model again.';
+
+// What the panel's model chip starts from: the Assistant profile in use and
+// the usual chat model under it.
+export async function chatModelState(
+	db: Database,
+	userId: string,
+	scope: ChatScope
+): Promise<{ profileId: string | null; model: ChatModelInfo }> {
+	const [[user], model] = await Promise.all([
+		db.select({ profileId: users.assistantProfileId }).from(users).where(eq(users.id, userId)),
+		// The chip is a convenience: a config that cannot be read (a key that no
+		// longer decrypts) must not take the page down with it.
+		resolveLlmConfig(db, userId, scope).then(
+			(resolved) => chatModelInfo(resolved.config),
+			(): ChatModelInfo => ({ model: '', effort: null, claude: false })
+		)
+	]);
+	return { profileId: user?.profileId ?? null, model };
 }
 
 // Saves only the effort picked for a chat, keeping its model as stored, so a
@@ -210,19 +271,23 @@ export async function loadAssistantChat(
 	summarised: boolean;
 	settings: ChatModelSettings;
 	model: ChatModelInfo;
+	profileId: string | null;
 }> {
-	const [chats, model] = await Promise.all([
+	const [chats, { model, profileId }] = await Promise.all([
 		listChats(db, userId, scope),
-		// The chip is a convenience: a config that cannot be read (a key that no
-		// longer decrypts) must not take the page down with it.
-		resolveLlmConfig(db, userId, scope).then(
-			(resolved) => chatModelInfo(resolved.config),
-			(): ChatModelInfo => ({ model: '', effort: null, claude: false })
-		)
+		chatModelState(db, userId, scope)
 	]);
 	const current = chats[0];
 	if (!current)
-		return { chats, chatId: null, messages: [], summarised: false, settings: {}, model };
+		return {
+			chats,
+			chatId: null,
+			messages: [],
+			summarised: false,
+			settings: {},
+			model,
+			profileId
+		};
 	const [messages, [summary], chat] = await Promise.all([
 		listChat(db, userId, current.id),
 		db
@@ -237,7 +302,8 @@ export async function loadAssistantChat(
 		messages,
 		summarised: Boolean(summary),
 		settings: chat?.settings ?? {},
-		model
+		model,
+		profileId
 	};
 }
 
@@ -379,14 +445,9 @@ export async function setProposalConfirmed(
 	return matched;
 }
 
-// MAX_TURNS above bounds storage; the budget (chatBudgetTokens in
-// context/budgets.ts) bounds what the model is sent, so a long conversation
-// cannot crowd out the assembled world or overflow a small context window.
-// Greedily keep turns newest-first until the budget is spent, then restore
-// order; the oldest turns drop, like a scrollback that scrolls off the top.
-// The newest turn is always kept even if it alone exceeds the budget, so a
-// request never arrives empty. Pure, so the drop policy is testable without a
-// database.
+// Fits the transcript to the model's budget (chatBudgetTokens; MAX_TURNS bounds
+// storage): newest turns kept first, oldest dropped, the newest always kept so a request
+// never arrives empty. Pure, so the policy is testable.
 export function fitChatTurns(
 	turns: ChatMessage[],
 	budgetTokens = CHAT_BUDGET_TOKENS

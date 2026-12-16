@@ -24,9 +24,9 @@ import type {
 	Provider,
 	ProviderResponse
 } from '../../src/lib/server/llm/providers/types';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
-const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { reviewStoryScenes } = await import('../../src/lib/server/llm/scene-review');
 const { loadReviewRun } = await import('../../src/lib/server/review-runs');
 const { estimateStoryReview, wholeBookCheck } = await import('../../src/lib/server/llm/estimate');

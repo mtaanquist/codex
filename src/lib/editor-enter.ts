@@ -38,7 +38,7 @@ function apply(view: EditorView, spec: TransactionSpec): boolean {
 // rather than break the paragraph.
 const LIST_OR_QUOTE = /^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s?)/;
 
-export const proseEnter: Command = (view) => {
+const proseEnter: Command = (view) => {
 	// An open completion popup owns Enter (it accepts the selected entity);
 	// defer so the autocomplete keymap handles it.
 	if (completionStatus(view.state) === 'active') return false;
@@ -47,7 +47,7 @@ export const proseEnter: Command = (view) => {
 	return apply(view, paragraphBreakChange(view.state));
 };
 
-export const proseSoftBreak: Command = (view) => apply(view, softBreakChange(view.state));
+const proseSoftBreak: Command = (view) => apply(view, softBreakChange(view.state));
 
 // Higher precedence than the default keymap so Enter and Shift+Enter take the
 // paragraph behaviour rather than the stock single-newline insert.

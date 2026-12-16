@@ -79,6 +79,20 @@ describe('openaiProvider.chatStream', () => {
 		expect(events[0].type).toBe('error');
 	});
 
+	it('emits an error event when the request cannot be built', async () => {
+		let called = false;
+		const http: HttpRequest = async () => {
+			called = true;
+			return sseResponse([]);
+		};
+		// JSON.stringify throws on a BigInt.
+		const req = { model: 'm', messages: [], maxTokens: 16, extraParams: { n: BigInt(1) } };
+		const events = await drain(openaiProvider.chatStream(req, conn, http));
+		expect(events).toHaveLength(1);
+		expect(events[0].type).toBe('error');
+		expect(called).toBe(false);
+	});
+
 	it('asks for streamed usage and surfaces it as a usage event', async () => {
 		const frames = [
 			'data: {"choices":[{"delta":{"content":"Hi"}}]}\n',

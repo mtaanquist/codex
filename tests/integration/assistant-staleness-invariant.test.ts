@@ -40,8 +40,7 @@ import {
 	scenes,
 	stories,
 	storyDrafts,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
@@ -83,6 +82,8 @@ import {
 	decideEntitySuggestion,
 	stageEntitySuggestions
 } from '../../src/lib/server/entity-suggestions';
+import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET.
 process.env.APP_SECRET = process.env.APP_SECRET || 'stale-marks-invariant-secret';
@@ -93,8 +94,7 @@ const { enrichRequest, enrichUniverse } = await import('../../src/lib/server/llm
 const { storySkeleton } = await import('../../src/lib/server/llm/context/sources');
 const { assembleContext } = await import('../../src/lib/server/llm/context/assemble');
 const { summariseStory } = await import('../../src/lib/server/llm/summaries');
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 
 let chapterCount = 0;
 let draftCount = 0;
@@ -193,10 +193,7 @@ async function seedWorld(r: Rng) {
 	await pool.query(
 		'truncate table assistant_job_spend, entity_mentions, entity_suggestions, revisions, scenes, chapters, characters, places, lore_entries, stories, universes, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'w@example.com', displayName: 'W', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'w@example.com', displayName: 'W' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

@@ -11,15 +11,10 @@ import { isUuid } from '#lib/slug';
 import { checkNoNull } from '#lib/server/validation';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS, MAX_DRAFT_POV_CHARS } from '#lib/scene-draft';
 
-// A scene draft: the Assistant writes one whole scene from the writer's brief.
-// Only ever started here, by the writer's own request (the /draft command or
-// "Draft this scene" on the scene's menu); nothing else queues one, and it is
-// not a tool the model can call. The draft is written by a background job into
-// its own staged row and reaches a scene only when the writer accepts it (see
-// the [id] route). Asking for one, and counting one, are refused when the
-// Assistant is off for the account or the story. Reading a staged draft back
-// sends nothing to the provider and needs only its owner, so a draft already
-// written can still be found and decided after a mute.
+// A scene draft, written whole from the writer's brief by a background job into its own
+// staged row; started only by the writer here (never by the model), and reaching a scene
+// only on accept (see the [id] route). Refused while the Assistant is off for the account
+// or story; reading one back needs only the owner.
 
 const NO_MODEL = 'No model is chosen for Write. Pick one under Account, Assistant.';
 

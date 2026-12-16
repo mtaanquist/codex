@@ -96,15 +96,10 @@ export async function listAccountsDueForPurge(db: Database): Promise<string[]> {
 	return rows.map((row) => row.id);
 }
 
-// Hard-deletes an account and everything it owns, irreversibly. Every owned row
-// goes in one transaction in dependency order. The same transaction queues
-// every bucket object of the account (images, edition and export files, saved
-// audio, and the queued files of images already deleted) as due at once; they
-// are removed right after the commit, and any that fails, or that a crash
-// leaves behind, is removed by the next object sweep. Used by the scheduled
-// purge and by admin deletion.
-// The scheduled purge passes requireSchedule so a cancellation racing the
-// worker aborts the purge; admin deletion is immediate and skips that check.
+// Hard-deletes an account and everything it owns, in one transaction in dependency
+// order, queueing every bucket object as due at once (removed after the commit, or by
+// the next object sweep). requireSchedule (the scheduled purge) aborts when a
+// cancellation raced the worker; admin deletion skips that check.
 export async function purgeAccount(
 	db: Database,
 	userId: string,
@@ -113,17 +108,10 @@ export async function purgeAccount(
 ): Promise<void> {
 	const purgeOnce = () =>
 		db.transaction(async (tx) => {
-			// Re-assert the schedule under a row lock: a cancellation that landed
-			// after listAccountsDueForPurge read the due list must abort the purge.
-			// cancelAccountDeletion either ran before this (no row here, skip) or
-			// blocks on the lock until the purge commits (by then the account is
-			// already gone, and its clearing update matches nothing). Admin deletion
-			// is immediate and not scheduled, so it skips this check.
-			// The lock comes first either way: every storage path locks the account
-			// row before asset rows (see lockStorageOwners), and the purge deletes
-			// both. No key update, like those paths: it still turns a cancellation
-			// or an upload away, but lets a foreign-key check on the account through
-			// until the row itself is deleted at the end.
+			// The schedule is checked again under the row lock: a cancellation either ran first
+			// (skip) or waits for the commit. The lock comes first either way, as every storage path
+			// locks the account before asset rows (see lockStorageOwners); no key update lets
+			// foreign-key checks through until the row is deleted.
 			const [account] = await tx
 				.select({ scheduledAt: users.deletionScheduledAt })
 				.from(users)

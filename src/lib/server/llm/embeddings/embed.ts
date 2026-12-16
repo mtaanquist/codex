@@ -37,7 +37,7 @@ export const MODEL_CHANGED_MESSAGE =
 	'The embeddings model or server changed while indexing. Index again to use the new one.';
 // The writer changed the price after starting a full index: it runs only on
 // the price they saw in the estimate.
-export const PRICE_CHANGED_MESSAGE =
+const PRICE_CHANGED_MESSAGE =
 	'The embeddings price changed after indexing started. Check the new estimate and index again.';
 export class ModelChangedError extends Error {
 	constructor(message = MODEL_CHANGED_MESSAGE) {
@@ -217,6 +217,7 @@ async function embedBatch(
 				storyId: opts.storyId,
 				role: EMBEDDINGS_ROLE,
 				provider: config.provider,
+				profileId: config.profileId ?? undefined,
 				model: config.model,
 				usage: reply.usage,
 				price: config.price
@@ -315,18 +316,35 @@ export async function testEmbeddings(
 	try {
 		// Inside the try: a key saved under another APP_SECRET fails to decrypt.
 		const config = await resolveEmbeddings(db, userId);
-		if (!config.endpoint) return { ok: false, reason: 'Enter a base URL first.' };
-		if (!config.model) return { ok: false, reason: 'Enter a model name first.' };
+		const result = await testEmbeddingsConnection(db, connection(config), config.model, deps);
+		if (result.ok) await saveEmbeddingsDimensions(db, userId, config, result.dimensions);
+		return result;
+	} catch (err) {
+		return {
+			ok: false,
+			reason: err instanceof Error ? err.message : 'Could not reach the endpoint.'
+		};
+	}
+}
+
+// Embed one short text on a connection and report the vector size; stores
+// nothing (a connection profile's test stores it on the profile).
+export async function testEmbeddingsConnection(
+	db: Database,
+	conn: { endpoint: string; apiKey: string },
+	model: string,
+	deps: EmbedDeps = {}
+): Promise<TestEmbeddingsResult> {
+	if (!conn.endpoint) return { ok: false, reason: 'Enter a base URL first.' };
+	if (!model) return { ok: false, reason: 'Enter a model name first.' };
+	try {
 		const provider = deps.provider ?? openaiEmbeddings;
-		const http = await guardedHttp(db, deps);
 		const reply = await provider.embed(
-			{ model: config.model, input: ['This is a connection test.'] },
-			connection(config),
-			http
+			{ model, input: ['This is a connection test.'] },
+			conn,
+			await guardedHttp(db, deps)
 		);
-		const dimensions = reply.vectors[0].length;
-		await saveEmbeddingsDimensions(db, userId, config, dimensions);
-		return { ok: true, dimensions };
+		return { ok: true, dimensions: reply.vectors[0].length };
 	} catch (err) {
 		return {
 			ok: false,

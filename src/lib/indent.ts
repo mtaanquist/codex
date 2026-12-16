@@ -6,7 +6,7 @@
 
 export const MAX_INDENT = 6;
 // The width of one indent level.
-export const INDENT_STEP_EM = 1.5;
+const INDENT_STEP_EM = 1.5;
 
 const PREFIX = /^\\indent(\d+)?(?:\s+|$)/;
 

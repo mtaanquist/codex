@@ -9,15 +9,14 @@ import {
 	characters,
 	entityMentions,
 	scenes,
-	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { loadSceneMeta, loadStoryLive } from '../../src/lib/server/story-live';
 import { recordRevision } from '../../src/lib/server/revisions';
 import { numberedChapterCount } from '../../src/lib/server/chapter-sql';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -39,25 +38,16 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table entity_mentions, revisions, scene_markers, scenes, chapters, characters, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'live@example.com', displayName: 'Live', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'live@example.com', displayName: 'Live' });
 	const [universe] = await db
 		.insert(universes)
 		.values({ ownerId: owner.id, name: 'U' })
 		.returning();
 	ownerId = owner.id;
 	universeId = universe.id;
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId, ownerId: owner.id, title: 'Live' })
-		.returning();
+	const story = await seedStory(db, owner.id, { universeId, title: 'Live' });
 	storyId = story.id;
-	const [other] = await db
-		.insert(stories)
-		.values({ universeId, ownerId: owner.id, title: 'Other' })
-		.returning();
+	const other = await seedStory(db, owner.id, { universeId, title: 'Other' });
 	otherStoryId = other.id;
 	const [scene] = await db
 		.insert(scenes)
@@ -70,10 +60,11 @@ beforeEach(async () => {
 		})
 		.returning();
 	sceneId = scene.id;
-	const [otherScene] = await db
-		.insert(scenes)
-		.values({ storyId: otherStoryId, globalPosition: 1, bodyMd: 'Elsewhere.', wordCount: 1 })
-		.returning();
+	const otherScene = await seedScene(db, otherStoryId, {
+		globalPosition: 1,
+		bodyMd: 'Elsewhere.',
+		wordCount: 1
+	});
 	otherSceneId = otherScene.id;
 	await recordRevision(db, 'scene', sceneId, scene.bodyMd);
 	const [alice] = await db

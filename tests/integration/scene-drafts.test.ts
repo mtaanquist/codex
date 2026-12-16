@@ -22,6 +22,7 @@ import {
 } from '../../src/lib/server/llm/providers/types';
 import { cacheWriteRate } from '../../src/lib/assistant-cost';
 import { ensureTestDatabase } from './test-db';
+import { saveModelContext, saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // Scene drafts (#1168): the Assistant drafts one whole scene from the writer's
 // brief, in a background job, into a staged row. These tests hold the promise
@@ -59,8 +60,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { EndpointReplyError, withBilledUsage } =
 	await import('../../src/lib/server/llm/providers/types');
-const { saveAccountLlmConfig, saveModelContext, saveModelPricing, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const {
 	estimateSceneDraft,
 	runSceneDraft,
@@ -1866,9 +1866,15 @@ describe('Fill this scene', () => {
 	it('is refused for a scene in the trash', async () => {
 		const draftId = await readyDraft();
 		await trashScene(db, ownerId, target);
+		// Named as in the trash, so the writer knows a restore brings it back (#2650).
 		expect(await fillSceneFromDraft(db, ownerId, draftId)).toMatchObject({
 			ok: false,
-			code: 'not_found'
+			code: 'conflict',
+			reason: expect.stringMatching(/scene is in the trash/)
+		});
+		expect(await addDraftAsScene(db, ownerId, draftId)).toMatchObject({
+			ok: false,
+			reason: expect.stringMatching(/scene is in the trash/)
 		});
 		expect((await sceneRow(target)).bodyMd).toBe('');
 	});

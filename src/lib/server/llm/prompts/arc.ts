@@ -1,15 +1,7 @@
-// The character-arc instruction: from the scenes a character appears in, across
-// every story in the universe in reading order, the Assistant writes a short
-// account of what happens to them. Each scene is given as its summary where it
-// has one, otherwise the passage around the mention. The gateway prepends the
-// persona message; this is the task turn. No tools. Shipped-fixed in v1.
-//
-// The arc states no language: its request is the fingerprint that says
-// whether a stored arc is current, so naming the language would mark every
-// arc out of date when the setting changed. It is written from scene
-// summaries, which already follow the story's language. Its fingerprint is
-// taken from the short request whatever the length, for the same reason (see
-// arcRequests).
+// The character-arc instruction: from the scenes a character appears in across the
+// universe, in reading order (each as its summary, or the passage around the mention),
+// a short account of what happens to them. No tools. It states no language: its request
+// is the fingerprint that says whether a stored arc is current (see arcRequests).
 
 import type { SummaryLength } from './summary.ts';
 

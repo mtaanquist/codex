@@ -4,7 +4,8 @@
 // by a small reader of our own that expands no entities and follows no
 // document type declaration, and that stops at a fixed nesting depth.
 
-import { escapeHtml, joinRuns, type Run } from './import-inline';
+import { escapeHtml } from '../page-setup';
+import { joinRuns, type Run } from './import-inline';
 
 export class XmlError extends Error {}
 export class XmlTooDeep extends Error {}
@@ -12,7 +13,7 @@ export class XmlTooDeep extends Error {}
 export class OdtNotText extends Error {}
 
 export type XmlElement = { name: string; attrs: Record<string, string>; children: XmlNode[] };
-export type XmlNode = XmlElement | string;
+type XmlNode = XmlElement | string;
 
 // Far deeper than any document an office suite writes; past this, the
 // converter's own recursion would be at risk.
@@ -38,7 +39,7 @@ const NAMESPACES: Record<string, string> = {
 	'http://www.w3.org/XML/1998/namespace': 'xml'
 };
 
-const XML_ENTITIES: Record<string, string> = {
+export const XML_ENTITIES: Record<string, string> = {
 	lt: '<',
 	gt: '>',
 	amp: '&',
@@ -46,12 +47,14 @@ const XML_ENTITIES: Record<string, string> = {
 	apos: "'"
 };
 
-// The five XML entities and character references; anything else is left as
-// written.
-function decodeXml(text: string): string {
+// The named entities given (the five XML ones by default) and character
+// references, in one pass; anything else is left as written. A reference to a
+// code point that cannot be stored (NUL, a surrogate, or past U+10FFFF) reads
+// as U+FFFD, as an HTML parser does.
+export function decodeXml(text: string, named: Record<string, string> = XML_ENTITIES): string {
 	if (!text.includes('&')) return text;
 	return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, ref: string) => {
-		if (ref[0] !== '#') return Object.hasOwn(XML_ENTITIES, ref) ? XML_ENTITIES[ref] : whole;
+		if (ref[0] !== '#') return Object.hasOwn(named, ref) ? named[ref] : whole;
 		const code =
 			ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
 		return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)

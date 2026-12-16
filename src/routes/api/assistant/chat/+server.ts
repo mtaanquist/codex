@@ -26,6 +26,8 @@ import {
 } from '#lib/server/llm/context/assemble';
 import {
 	appendChat,
+	CHAT_PROFILE_CHANGED,
+	chatModelState,
 	dropChatIfEmpty,
 	getChat,
 	mergeAdjacentTurns,
@@ -48,18 +50,11 @@ import type { ChatMessage } from '#lib/server/llm/providers/types';
 import { storyLanguage } from '#lib/server/language';
 import { storyAssistantPreferences } from '#lib/server/assistant-preferences';
 
-// The chat surface: the browser POSTs its transcript and either the open story
-// (and scene) or the universe in view, the server assembles the in-scope world,
-// runs the gateway, and streams tokens back as Server-Sent Events. The key and
-// endpoint never leave the server. Turns persist in the chat named by chatId,
-// or a new chat when there is none (its id comes back as x-chat-id): the newest
-// user turn is stored when the request is accepted, the reply when its stream
-// completes.
-//
-// Tools are offered (grounding reads, suggest_edit/leave_comment writes); the
-// gateway withholds them when the endpoint cannot call them. A muted story
-// disables this even though its tab stays visible to un-mute, so the gate is
-// re-checked here.
+// The chat surface: the browser POSTs its transcript and the story (and scene) or
+// universe in view; the server assembles context, runs the gateway with tools, and
+// streams Server-Sent Events. Turns persist in chatId's chat, or a new one (x-chat-id):
+// the user turn when accepted, the reply when its stream completes. The gate is checked
+// again here, as a muted story's tab stays visible.
 
 type Turn = {
 	role: 'user' | 'assistant';
@@ -106,6 +101,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		newChatId?: unknown;
 		messages?: unknown;
 		settings?: unknown;
+		profileId?: unknown;
 	}>(request, locals);
 	let settings = readChatSettings(payload.settings);
 	const sceneId = typeof payload.sceneId === 'string' ? payload.sceneId : undefined;
@@ -157,7 +153,19 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		// without one, or with anything else, runs on the stored choice.
 		const raw = payload.settings;
 		if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-			await setChatSettings(db, userId, chatId, settings);
+			// The profile the chip's model list came from; absent skips the check.
+			const profileId =
+				typeof payload.profileId === 'string' || payload.profileId === null
+					? payload.profileId
+					: undefined;
+			if (!(await setChatSettings(db, userId, chatId, settings, profileId))) {
+				if (chat.created) await dropChatIfEmpty(db, chatId).catch(() => {});
+				const current = await chatModelState(db, userId, scope);
+				return Response.json(
+					{ message: CHAT_PROFILE_CHANGED, ...current },
+					{ status: 409, headers: { [CHAT_STORED_HEADER]: '0' } }
+				);
+			}
 		} else settings = (await getChat(db, userId, chatId))?.settings ?? {};
 
 		// Every budget scales with the context window of the model this chat runs on.

@@ -5,7 +5,7 @@
 
 import type { TokenPrice } from '../../../assistant-cost.ts';
 
-export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
+type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
 // An image sent to the model, as base64 bytes of one of the types both
 // adapters accept (see MODEL_IMAGE_TYPES).
@@ -258,6 +258,38 @@ export type HttpRequestInit = {
 };
 
 export type HttpRequest = (url: string, init: HttpRequestInit) => Promise<HttpResponse>;
+
+// An endpoint's reply body cut to one line short enough for an error message.
+export function truncate(text: string, max = 300): string {
+	const clean = text.replace(/\s+/g, ' ').trim();
+	return clean.length > max ? `${clean.slice(0, max)}...` : clean;
+}
+
+// Posts a streaming request and reads its events with parse; a failure to
+// build or send the request, or a non-2xx reply, becomes one error event (see
+// Provider.chatStream). The request is built inside, so a throw there does too.
+export async function* postStream(
+	http: HttpRequest,
+	request: () => { url: string; init: Omit<HttpRequestInit, 'method'> },
+	parse: (body: AsyncIterable<Uint8Array>) => AsyncIterable<StreamEvent>
+): AsyncGenerator<StreamEvent> {
+	let res;
+	try {
+		const { url, init } = request();
+		res = await http(url, { method: 'POST', ...init });
+	} catch (err) {
+		yield { type: 'error', message: err instanceof Error ? err.message : 'request failed' };
+		return;
+	}
+	if (res.status < 200 || res.status >= 300) {
+		yield {
+			type: 'error',
+			message: `Endpoint returned ${res.status}: ${truncate(await res.text())}`
+		};
+		return;
+	}
+	yield* parse(res.body);
+}
 
 export interface Provider {
 	// Stream a completion as token deltas. Transport errors and non-2xx

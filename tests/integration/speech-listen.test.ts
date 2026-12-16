@@ -4,22 +4,17 @@ import type { AddressInfo } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { scenes, speechUsage, stories, universes, users } from '../../src/lib/server/db/schema';
+import { speechUsage, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { speechChunkHash, speechChunks } from '../../src/lib/speech-text';
+import { scopePick, setVoiceConfig } from './voice-profile';
 import { ensureTestDatabase } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 // Listening to a scene in a service voice: the real endpoint against the test
 // database, with the speech service played by a fake server over HTTP.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'speech-listen-secret';
 
@@ -76,10 +71,7 @@ function voiceConfig(extra: Record<string, unknown> = {}) {
 }
 
 async function setVoice(userId: string, extra: Record<string, unknown> = {}) {
-	await db
-		.update(users)
-		.set({ voiceConfig: voiceConfig(extra) })
-		.where(eq(users.id, userId));
+	await setVoiceConfig(db, userId, voiceConfig(extra));
 }
 
 beforeEach(async () => {
@@ -87,25 +79,13 @@ beforeEach(async () => {
 		'truncate table speech_usage, scenes, chapters, stories, universes, users cascade'
 	);
 	await saveEgressPolicy(db, { policy: 'open', allowlist: [] });
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'listen@example.com', displayName: 'L', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'listen@example.com', displayName: 'L' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 'listen2@example.com', displayName: 'L2', passwordHash: 'x', role: 'user' })
-		.returning();
+	const stranger = await seedUser(db, { email: 'listen2@example.com', displayName: 'L2' });
 	strangerId = stranger.id;
 	const [universe] = await db.insert(universes).values({ ownerId, name: 'U' }).returning();
-	const [story] = await db
-		.insert(stories)
-		.values({ universeId: universe.id, ownerId, title: 'S' })
-		.returning();
-	const [scene] = await db
-		.insert(scenes)
-		.values({ storyId: story.id, globalPosition: 1, bodyMd: BODY })
-		.returning();
+	const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'S' });
+	const scene = await seedScene(db, story.id, { globalPosition: 1, bodyMd: BODY });
 	sceneId = scene.id;
 	storyId = story.id;
 	universeId = universe.id;
@@ -183,9 +163,12 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 		expect(seen[0].url).toContain('/v1/text-to-speech/voice-1/stream');
 		expect(seen[0].body.text).toBe('The second paragraph, longer.');
 		const [row] = await usageRows();
+		const [owner] = await db.select().from(users).where(eq(users.id, ownerId));
 		expect(row).toMatchObject({
 			userId: ownerId,
 			sceneId,
+			// The Narration connection it went to.
+			profileId: owner.narrationProfileId,
 			characters: 20,
 			estimated: false,
 			costUsd: 0.02,
@@ -265,7 +248,7 @@ describe('GET /api/scenes/[id]/speech/[chunk]', () => {
 	});
 
 	it('refuses when no service voice is set', async () => {
-		await db.update(users).set({ voiceConfig: {} }).where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {});
 		const res = await listen(0);
 		expect(res.status).toBe(400);
 		expect((await res.json()).kind).toBe('no-service');
@@ -480,10 +463,7 @@ describe('GET /api/speech', () => {
 			format: FORMAT,
 			limit: 10_000
 		});
-		await db
-			.update(users)
-			.set({ voiceConfig: voiceConfig({ voice: undefined }) })
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, voiceConfig({ voice: undefined }));
 		const device = await speechInfo.GET({
 			locals: { user: { id: ownerId } },
 			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
@@ -492,10 +472,7 @@ describe('GET /api/speech', () => {
 	});
 
 	it('offers the service voice once its key is removed, playing saved audio only', async () => {
-		await db
-			.update(users)
-			.set({ voiceConfig: voiceConfig({ apiKeyEnc: null }) })
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, voiceConfig({ apiKeyEnc: null }));
 		const res = await speechInfo.GET({
 			locals: { user: { id: ownerId } },
 			url: new URL(`http://codex.test/api/speech?scene=${sceneId}`)
@@ -525,7 +502,10 @@ describe('the voice chosen for the story or universe', () => {
 		id: string,
 		voice: Record<string, unknown>
 	) => {
-		await db.update(table).set({ voiceConfig: { voice } }).where(eq(table.id, id));
+		await db
+			.update(table)
+			.set({ voiceConfig: await scopePick(db, ownerId, voice) })
+			.where(eq(table.id, id));
 	};
 	const storyVoice = () => ({
 		kind: 'provider',
@@ -589,20 +569,19 @@ describe('the voice chosen for the story or universe', () => {
 		});
 		const body = await (await info(sceneId)).json();
 		expect(body.service).toMatchObject({ voiceId: 'voice-1' });
-		expect(body.notice).toMatch(/no longer use/);
+		expect(body.notice).toMatch(/belongs to another server than your voice connection uses now/);
 		// The chunk endpoint agrees: the story's voice is not sent anywhere.
 		expect((await listen(0, { hash: hashOf(chunkTexts()[0], 'story-v') })).status).toBe(409);
 		expect(seen).toHaveLength(0);
 	});
 
-	it('names a story voice passed over after the account left its service', async () => {
+	it('reads the device voice, with no notice, once the account is on the device voice', async () => {
 		await setScopeVoice(stories, storyId, storyVoice());
-		await db.update(users).set({ voiceConfig: {} }).where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {});
 		const body = await (await info(sceneId)).json();
+		// The story's voice was chosen for the connection, not for the device voice.
 		expect(body.service).toBeNull();
-		expect(body.notice).toMatch(
-			/chosen for this story belongs to a voice service you no longer use/
-		);
+		expect(body.notice).toBeNull();
 	});
 
 	it('refuses a scene the writer cannot open', async () => {
@@ -625,19 +604,14 @@ describe('listening through an OpenAI-compatible speech server', () => {
 	const oaiTexts = () => speechChunks(BODY, 4096).map((chunk) => chunk.text);
 
 	async function setServer(extra: Record<string, unknown> = {}) {
-		await db
-			.update(users)
-			.set({
-				voiceConfig: {
-					provider: 'openai-compatible',
-					endpoint: `${fakeEndpoint}/v1`,
-					apiKeyEnc: null,
-					voice: { id: 'af_bella', name: 'af_bella' },
-					pricePer1kCharsUsd: 0,
-					...extra
-				}
-			})
-			.where(eq(users.id, ownerId));
+		await setVoiceConfig(db, ownerId, {
+			provider: 'openai-compatible',
+			endpoint: `${fakeEndpoint}/v1`,
+			apiKeyEnc: null,
+			voice: { id: 'af_bella', name: 'af_bella' },
+			pricePer1kCharsUsd: 0,
+			...extra
+		});
 	}
 
 	it('is offered with no key, cut to the protocol limit', async () => {

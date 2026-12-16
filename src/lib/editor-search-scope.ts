@@ -5,7 +5,7 @@ import { getSearchQuery, searchPanelOpen } from '@codemirror/search';
 // A row under the editor's find panel (Ctrl+F) that hands the search over to
 // the page, which opens find and replace across the chapter or the story.
 
-export type SearchScope = 'chapter' | 'story';
+type SearchScope = 'chapter' | 'story';
 export type WiderSearch = {
 	// Whether the scene sits in a chapter; an unfiled scene offers the story only.
 	hasChapter: () => boolean;

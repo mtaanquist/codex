@@ -13,11 +13,11 @@ import {
 	places,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'chat-history-test-secret';
 
@@ -53,10 +53,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table assistant_chat_messages, assistant_chat_summaries, assistant_chats, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'w@example.com', displayName: 'Wren', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'w@example.com', displayName: 'Wren' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)
@@ -124,10 +121,7 @@ describe('chat history', () => {
 			.returning({ id: loreEntries.id });
 		const gone = '11111111-1111-4111-8111-111111111111';
 		// Another writer's entry: its type is not read for this writer's chat.
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'o@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'o@example.com', displayName: 'Other' });
 		const [otherUniverse] = await db
 			.insert(universes)
 			.values({ ownerId: other.id, name: 'O' })
@@ -168,10 +162,7 @@ describe('chat history', () => {
 			meta: null
 		});
 		expect(await listChat(db, userId, chatId)).toHaveLength(0);
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'o@example.com', displayName: 'Other', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'o@example.com', displayName: 'Other' });
 		await say({ storyId }, chatId, 'mine');
 		expect(await listChat(db, other.id, chatId)).toHaveLength(0);
 		expect(await getChat(db, other.id, chatId)).toBeNull();
@@ -205,7 +196,8 @@ describe('chat history', () => {
 			messages: [],
 			summarised: false,
 			settings: {},
-			model: { model: '', effort: null, claude: false }
+			model: { model: '', effort: null, claude: false },
+			profileId: null
 		});
 	});
 
@@ -393,10 +385,7 @@ describe('setProposalConfirmed', () => {
 				{ splitSceneId: 'x', newSceneId: 'y' }
 			)
 		).toBe(false);
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'o@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'o@example.com', displayName: 'O' });
 		expect(
 			await setProposalConfirmed(
 				db,

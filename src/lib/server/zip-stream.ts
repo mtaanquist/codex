@@ -3,22 +3,12 @@ import { crc32 } from 'node:zlib';
 import { Deflate, deflateSync, strToU8 } from 'fflate';
 import type { AssetObjectStore } from './assets.ts';
 
-// Exports and edition files are written as a stream: entries go into the zip
-// one at a time and the output flows straight to the bucket, so neither the
-// finished archive nor every bundled image sits in memory at once. Runs in the
-// worker too.
-//
-// The zip records are written here rather than by fflate's streaming Zip,
-// which marks every entry as "sizes follow the data", stored ones included.
-// Streaming readers (Java's ZipInputStream, some EPUB readers) refuse a stored
-// entry marked that way. Entries in hand get real sizes up front; a streamed
-// entry is deflated (at level 0 for images, which are compressed already),
-// the one kind allowed to carry its sizes after the data.
+// Exports and edition files stream into the zip and on to the bucket, entry by entry,
+// so the archive never sits in memory (in the worker too). The records are written here,
+// not by fflate's streaming Zip, which marks stored entries "sizes follow the data" and
+// some EPUB readers refuse that: entries in hand get real sizes, streamed ones are
+// deflated (level 0 for images).
 
-// An entry's content: bytes already in hand (prose), or a function that opens
-// a stream (a bundled image read from the bucket), called only when the entry
-// is written.
-export type ZipSource = Uint8Array | (() => Promise<AsyncIterable<Uint8Array>>);
 // `stored` skips compression for an entry in hand: the EPUB mimetype, which
 // the spec requires uncompressed. Streamed entries are always deflated.
 export type ZipEntry =
@@ -46,7 +36,7 @@ const FLAG_UTF8 = 0x0800;
 // stored-deflate, so neither of its sizes can pass the offset after it, and
 // prose held in memory is far below 4 GB. Overridable so the boundary is
 // testable without 4 GB.
-export const ZIP_LIMITS = { entries: 0xffff, bytes: 0xffffffff };
+const ZIP_LIMITS = { entries: 0xffff, bytes: 0xffffffff };
 
 type EntryRecord = {
 	name: Uint8Array;

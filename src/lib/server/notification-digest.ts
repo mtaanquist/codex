@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
 	notifications,
@@ -96,7 +97,7 @@ export async function claimUserDigest(
 	origin: string
 ): Promise<Digest | null> {
 	return db.transaction(async (tx) => {
-		await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`digest:${userId}`}))`);
+		await advisoryLock(tx, 'digest', userId);
 		const digest = await buildUserDigest(tx, userId, origin);
 		if (digest) await markEmailed(tx, digest.ids);
 		return digest;
@@ -211,9 +212,7 @@ export async function claimReviewerDigest(
 	origin: string
 ): Promise<ReviewerDigest | null> {
 	return db.transaction(async (tx) => {
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtext(${`reviewer-digest:${reviewerId}`}))`
-		);
+		await advisoryLock(tx, 'reviewer-digest', reviewerId);
 		const digest = await buildReviewerDigest(tx, reviewerId, origin);
 		if (digest) await markReviewerNotified(tx, reviewerId, digest.upTo);
 		return digest;

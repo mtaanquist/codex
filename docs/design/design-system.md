@@ -88,8 +88,8 @@ Assets and contrast:
 - `--danger-contrast` - text on a `--danger-fill` (`.btn-danger`). The
   danger twin of `--accent-contrast`; never write `#fff` on danger.
 - `--status-final-ink`, `--status-draft-ink`, `--status-revised-ink`,
-  `--danger-ink` - the status and danger colours as text (`.btn-accept`,
-  `FormStatus`, error and "Saved." hints, warning icons and to-do counts), darkened in light
+  `--danger-ink` - the status and danger colours as text
+  (`FormStatus`, error and "Saved." hints, warning icons and to-do counts), darkened in light
   and warm, the plain token in dark. Never write `color: var(--danger)` or
   `color: var(--status-*)`; the plain tokens are for dots, borders and fills.
 - `--ink-share` - how much of a per-element colour survives when it is
@@ -437,29 +437,21 @@ Skip link (`primitives.css`):
 - `.skip-link` - "Skip to content", the first focusable element on every
   page (rendered once in the root layout). Off screen until focused.
 
-Forced-state hooks: every state rule in the shared CSS also matches
-`.is-hover`, `.is-active`, or `.is-focus` beside the real pseudo-state.
-These exist for one reason only, so the primitives sheet can render a full
-state matrix from the shipped declarations instead of restating them, which
-is how the drift started. Product Svelte code must never use them; if a
-component needs to look hovered, that is a real state and needs a real
-class. One pre-existing exception is grandfathered: `EditorToolbar` and
-`ViewMenu` put `.is-active` on `.md-tool`, which predates the hooks. It
-does not collide, because every hook selector is compound and needs the
-primitive's own class too, but do not copy the pattern.
+State styles live on the real pseudo-states (`:hover`, `:active`,
+`:focus-visible`) only; there are no forced-state classes to put on a
+primitive. If a component needs to look hovered, that is a real state and
+needs a real class.
 
 ### Buttons
 
 - `.btn` with `.btn-primary`, `.btn-secondary`, `.btn-ghost`, `.btn-danger`,
-  `.btn-accept`, size modifier `.btn-sm`. Defined in `pages.css`. This is
+  size modifier `.btn-sm`. Defined in `pages.css`. This is
   the only general button system.
 - `.btn-sm.btn-tight` narrows a small text button's side padding, for an
   action row that must fit in a narrow pane (the guided pass's step
   buttons). Use it instead of overriding `.btn` padding in a component.
 - `.btn-ghost.danger` is a quiet destructive action in a row of ghost
   buttons (Delete, Take down). Use it instead of inlining `--danger-ink`.
-- `.btn-accept` is the affirmative decision (accept a suggestion, approve a
-  pass), built on `--status-final`. It is a variant, not a second family.
 - Every variant carries `:hover:not(:disabled)`, `:active`,
   `:focus-visible`, and `:disabled` at 0.45 opacity. Disabled buttons do
   not light up on hover.
@@ -557,15 +549,14 @@ primitive's own class too, but do not copy the pattern.
   fields belong to a provider and base URL kept losing edits to timing races.
   A save posts only the fields edited (an `input` or `change` event) since the
   form last loaded or saved, plus the connection it was shown with in hidden
-  fields (`shownProvider`, `shownEndpoint`; `#lib/edited-fields`). A control
+  fields (`shownProfile`, `embeddingsShownProfile`; `#lib/edited-fields`). A control
   whose edit stands for other named fields names them in `data-edits` (one
   name, or a JSON array when a name can hold a space): each box of a price pair
   names both, so a pair is always posted whole. One save per form at a time:
   while it is on its way the form's fields sit in an `inert` `.settings-wait`
   wrapper, the Save button (`.btn-primary`, last in `.settings-actions`) says
   "Saving..." with `aria-disabled`, and another press does nothing; nothing is
-  queued. Save and the form's Test button are `aria-disabled` the same way
-  while the form's connection is changing. Each form with a Test or Discover
+  queued. Save and the form's Test button are `aria-disabled` the same way. Each form with a Test or Discover
   button starts with a `.visually-hidden` submit button (`enterSaves`), so
   Enter in a text box saves rather than pressing the test; a text box that
   is not a setting (the model filter) stops Enter. An edit whose control has
@@ -575,55 +566,33 @@ primitive's own class too, but do not copy the pattern.
   clears the edits and reloads the page data, except the edits the answer
   names as unfinished (`unfinished`: a price pair left half typed). A 409 (the
   stored connection is not the one shown) reloads, builds the form again from
-  what is stored (a `{#key}` block), empties a typed key with its hint, and
-  shows the server's message; any other refusal keeps the edits and shows the
-  message; no answer keeps them and says "May not have been saved. Check your
+  what is stored (a `{#key}` block) and shows the server's message; any
+  other refusal keeps the edits and shows the message; no answer keeps them and says "May not have been saved. Check your
   connection and press Save again." Discard changes (shown only with unsaved
   changes) builds the form again, after reloading the page data when the last
   save had no answer. Leaving the page or the section with unsaved changes
   asks first, once for all sections together (`leaveGuard` over each section's
   `leaveState`, called before the page's autosave flush); a link that stays on
-  the same path does not. A save
-  carrying a key posts the connection shown when the key box was first typed
-  into (`keyBox`), so a key is only stored for the connection it was typed
-  under. Tune's Done hands the fields edited in the window to the Models form
-  as unsaved changes (hidden fields, and "(not saved)" on the role's line);
-  Cancel, Escape and a click outside ask before discarding the window's
-  changes. The provider select and the custom base URL box (Assistant, Embeddings,
-  and the Voice form for an OpenAI-compatible server) have no `name`: a
-  change of either is its own step (`changeConnection`), posted to its own
-  action (`switchAssistantConnection`, `switchEmbeddingsConnection`, `switchVoiceConnection`) with only
-  the new provider and base URL and the ones the page showed (read before any
-  question), and the server refuses it with a 409 if those are no longer
-  stored. A base URL box applies when it loses focus or on Enter
-  (`onRealChange` in `#lib/saved-form.svelte`, which waits out the moment
-  kit's focus reset blurs it; `urlParts` tells a new server from a new path).
-  It is turned down while the forms it clears (Endpoint and Models;
-  Embeddings) hold unsaved changes or a save ("Save or discard your changes
-  first."); a base URL turned down this way is not kept in the box, which goes
-  back to the stored URL, and the note names the typed one ("..., then enter
-  <url> again."), so every form still posts the connection the page shows. It
-  asks before posting if it would clear something, counting the page data,
-  posts what it counted (`mayClear`), and the server refuses it with a 409
-  when it would clear anything else. The reply names everything it
-  cleared. The forms it clears wait in their `inert` wrappers while it posts;
-  the post and the reload after each have the save time limit, and the server
-  writes nothing once the request is aborted. A Discover models answer names
-  the connection it ran on, and the page drops one for a connection it no
-  longer shows. "The stored connection changed" is one event on the page
+  the same path does not. Tune's Done hands the fields edited in the window
+  to the Models form as unsaved changes (hidden fields, and "(not saved)" on
+  the role's line); Cancel, Escape and a click outside ask before discarding
+  the window's changes. A form whose fields belong to a connection profile
+  (Endpoint and Models; Embeddings; Voice) posts the profile it was shown
+  for, and the server refuses it with a 409 once another is in use. The
+  connection itself (provider, base URL, key, prices, context windows) is
+  edited on Account > Connections (`AccountConnections.svelte`), and a use
+  picks its profile with `ConnectionPicker`, which saves on change. "The stored connection changed" is one event on the page
   (`onConnectionChange`): whatever reload brings a new one, unsaved edits of
-  the fields bound to it (role picks, typed prices and extra settings; the
-  embeddings model and price) go, the form is built again and its status line
-  says so, a key typed for another connection empties with its hint, and an
+  the fields bound to it (role picks and extra settings; the embeddings
+  model) go, the form is built again and its status line says so, and an
   open Tune window holding changes opens again on the stored settings with a
-  notice. A new embeddings model saved elsewhere drops an unsaved embeddings
-  price the same way, unless the model was also edited here. The model filter
+  notice. The model filter
   hides options (`hidden`) rather than removing them, so a pick not saved yet
   stays picked. Other unsaved edits stay, and a reload that writes over one puts it
   back. The actions write only the fields posted and check nothing against the
   page but the shown connection, so per field the last save wins. The Models
-  save lays its posted picks, tuning (`patchRoleTuning`), context windows and
-  prices over the stored maps under the users-row lock (`patch` in
+  save lays its posted picks and tuning (`patchRoleTuning`) over those stored
+  for the profile in use under the users-row lock (`patch` in
   `SaveAccountInput`).
 - The admin connection forms (asset storage, backups, email relay) save with
   Save, and their test button (Test connection, Send test email) tries the
@@ -696,7 +665,7 @@ needed. The panel centres by default; `.modal-backdrop.top` anchors it at
 palette), so the top edge stays still as results come and go.
 
 Structure: `.modal-head` (with `.modal-head-main`, `.modal-title`,
-`.modal-sub`, `.modal-kind`), `.modal-body` (add `.rows` when it holds
+`.modal-sub`), `.modal-body` (add `.rows` when it holds
 `.menu-item` rows rather than prose), `.modal-foot` (with
 `.modal-foot-note` on the left for a hint or shortcut legend). The close
 control is an `.icon-btn.sm`; the primary action sits last in the footer.
@@ -1245,7 +1214,12 @@ a Notes panel, with its own New note and All notes), `PlanSidebar`,
 `EntityRelationships`, `ReviewSurface`, `ReviewPanel`, `ReviewCommentCard`,
 `ReviewSuggestionCard`, `ReviewSceneHead`, `AssistantProposal`, `AssistantDraft`, `AssistantChapterDraft`, `DraftCostNote`,
 `SearchIndexAsk` (the estimate question before a large search index, with its refusal line; driven by
-`SearchIndexFlow` in `#lib/search-index.svelte.ts`, on the account page and the universe page).
+`SearchIndexFlow` in `#lib/search-index.svelte.ts`, on the account page and the universe page),
+`ConnectionPicker` (which connection profile a use runs on: a select of the writer's profiles of one
+type saved on change through the account page's `useConnection` action, with "Add a connection"
+opening `ConnectionCreateForm` in place; with no profile of the type it shows the create form at once and
+the new profile is the one in use, so first-time setup is one step; holds its own forms, so never sits
+inside another form).
 
 Single-purpose surfaces: `Landing`, `CommandPalette`,
 `SceneEditor`, `StoryPreview`, `NoteEditor`, `RevisionPreview`,

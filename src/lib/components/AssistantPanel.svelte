@@ -31,6 +31,7 @@
 		summarised: boolean;
 		settings: ChatModelSettings;
 		model: ChatModelInfo;
+		profileId: string | null;
 	};
 </script>
 
@@ -310,7 +311,11 @@
 	// svelte-ignore state_referenced_locally
 	let chatSettings = $state<ChatModelSettings>(chat?.settings ?? {});
 	// svelte-ignore state_referenced_locally
-	const modelInfo: ChatModelInfo = chat?.model ?? { model: '', effort: null, claude: false };
+	let modelInfo = $state<ChatModelInfo>(chat?.model ?? { model: '', effort: null, claude: false });
+	// The Assistant profile the model chip's list is for, sent with a pick so
+	// the server can refuse it once another profile is in use (409).
+	// svelte-ignore state_referenced_locally
+	let profileId = $state<string | null>(chat?.profileId ?? null);
 	const chipModel = $derived(chatSettings.model ?? modelInfo.model);
 	const chipEffort = $derived(chatEffort(chatSettings, modelInfo));
 	let input = $state('');
@@ -411,10 +416,22 @@
 		}
 	}
 
-	// The message of a refused request, or '' when its body is not JSON.
-	async function errorMessage(response: Response): Promise<string> {
+	// The message of a refused request, or '' when its body is not JSON. A
+	// model pick refused because the Assistant profile changed (409) comes with
+	// the profile now in use and its usual model, which the chip takes; then
+	// profileChanged runs.
+	async function errorMessage(response: Response, profileChanged?: () => void): Promise<string> {
 		try {
-			const body = (await response.json()) as { message?: unknown };
+			const body = (await response.json()) as {
+				message?: unknown;
+				profileId?: string | null;
+				model?: ChatModelInfo;
+			};
+			if (response.status === 409 && body.model && body.profileId !== undefined) {
+				profileId = body.profileId;
+				modelInfo = body.model;
+				profileChanged?.();
+			}
 			return typeof body.message === 'string' ? body.message : '';
 		} catch {
 			return '';
@@ -431,16 +448,11 @@
 		if (id === nextChatId) freshChatId();
 	}
 
-	// Stream a reply into the empty assistant message the caller has already
-	// pushed. Shared by chat (send) and recap (catchUp): both POST JSON and read
-	// the same token/done/error Server-Sent Event frames. `title` names the chat
-	// if this request starts one. `storesTurnFirst` says the server stores the
-	// writer's turn before the reply (a chat message), so a chat it starts is
-	// kept whatever happens to the reply; otherwise (a recap) the server drops
-	// the new chat again unless a reply is stored, so the panel only adopts it
-	// then. Returns 'gone' when the open chat no longer exists, and 'refused'
-	// when the server turned the request away before storing anything (a rate
-	// limit, a setting, a bad request), with the reason in the reply.
+	// Streams a reply into the empty assistant message the caller pushed, for chat and
+	// recap alike. `title` names a chat this request starts; `storesTurnFirst` (a chat
+	// message) means the server keeps that chat whatever happens to the reply, while a
+	// recap's is adopted only once a reply is stored. Returns 'gone' when the open chat no
+	// longer exists and 'refused' when nothing was stored, with the reason in the reply.
 	async function streamInto(
 		url: string,
 		payload: object,
@@ -487,7 +499,12 @@
 				if (storesTurnFirst || existed || chatId === storedIn) adopt(storedIn);
 				else startedIn = storedIn;
 			}
-			const failure = response.ok ? '' : await errorMessage(response);
+			// The new chat's model pick was for another Assistant profile: it goes.
+			const failure = response.ok
+				? ''
+				: await errorMessage(response, () => {
+						if (creating && chatId === null) chatSettings = effortOnly(chatSettings);
+					});
 			if (response.status === 404 && failure === CHAT_MISSING) {
 				// The open chat was deleted elsewhere (another tab).
 				const gone = chatId;
@@ -653,7 +670,7 @@
 					})),
 				// A stored chat keeps its choice through the chip's own save, so a
 				// stale tab cannot overwrite it; a new chat sends it to be stored.
-				...(chatId ? {} : { settings: $state.snapshot(chatSettings) })
+				...(chatId ? {} : { settings: $state.snapshot(chatSettings), profileId })
 			},
 			chatTitle(question),
 			true
@@ -1234,30 +1251,38 @@
 			composer?.focus();
 		}
 	});
-	function changeSettings(next: ChatModelSettings, only?: 'effort') {
+	function changeSettings(next: ChatModelSettings, only?: 'effort', listProfile?: string | null) {
 		if (settingsLocked) return;
 		const previous = chatSettings;
 		chatSettings = next;
+		// The pick is for the profile its list came from.
+		if (listProfile !== undefined) profileId = listProfile;
 		if (chatId) saveSettings(next, previous, only);
 	}
+	const effortOnly = (settings: ChatModelSettings): ChatModelSettings =>
+		settings.effort ? { effort: settings.effort } : {};
 	// only: send just that setting, so the stored model is kept even if this
 	// tab has not seen a newer pick.
 	function saveSettings(next: ChatModelSettings, previous: ChatModelSettings, only?: 'effort') {
 		const savingFor = chatId;
+		// Taken now: a save queued behind a refused one is still for this profile.
+		const pickProfile = profileId;
 		// A save queued behind one in flight starts from an unsaved pick, so the
 		// stored choice is the one from before the first of them.
 		if (!settingsSaving || storedFor !== savingFor) {
 			storedSettings = previous;
 			storedFor = savingFor;
 		}
-		const failed = () => {
+		// reason: the server's, for a pick refused because the profile changed;
+		// then the stored model goes too, as it was for that other profile.
+		const failed = (reason = '') => {
 			if (settingsSaving !== saving) return;
-			if (chatId === savingFor)
-				chatSettings = (storedFor === savingFor && storedSettings) || previous;
+			const stored = (storedFor === savingFor && storedSettings) || previous;
+			if (chatId === savingFor) chatSettings = reason ? effortOnly(stored) : stored;
 			flashActivity(
 				'failed',
 				'Could not save the model',
-				'The chat keeps its earlier model. Try again in a moment.'
+				reason || 'The chat keeps its earlier model. Try again in a moment.'
 			);
 		};
 		const saving: Promise<void> = (settingsSaving ?? Promise.resolve())
@@ -1265,14 +1290,21 @@
 				fetch(`/api/assistant/chats/${savingFor}`, {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify(only ? { effort: next.effort } : { settings: next })
+					body: JSON.stringify(
+						only ? { effort: next.effort } : { settings: next, profileId: pickProfile }
+					)
 				})
 			)
-			.then((response) => {
-				if (!response.ok) failed();
-				else if (storedFor === savingFor) storedSettings = next;
+			.then(async (response) => {
+				if (response.ok) {
+					if (storedFor === savingFor) storedSettings = next;
+					return;
+				}
+				let changed = false;
+				const reason = await errorMessage(response, () => (changed = true));
+				failed(changed ? reason : '');
 			})
-			.catch(failed)
+			.catch(() => failed())
 			.finally(() => {
 				if (settingsSaving === saving) settingsSaving = null;
 			});

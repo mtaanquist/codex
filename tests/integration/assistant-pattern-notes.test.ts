@@ -10,8 +10,7 @@ import {
 	reviewThreads,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { MAX_REASON_LENGTH } from '../../src/lib/suggestion-reason';
@@ -21,6 +20,8 @@ import type {
 	ProviderToolCall
 } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Pattern notes and the guided pass over them (#1132): leave_pattern_note
 // stages a note with its linked edits, the link survives the note being
@@ -29,7 +30,6 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'pattern-notes-test-secret';
 
-const { saveAccountLlmConfig } = await import('../../src/lib/server/llm/config');
 const { dispatchToolCall } = await import('../../src/lib/server/llm/tools/dispatch');
 const {
 	clearReviews,
@@ -70,10 +70,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table review_suggestions, review_comments, review_threads, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'p@example.com', displayName: 'Pia', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'p@example.com', displayName: 'Pia' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)
@@ -285,10 +282,7 @@ describe('leave_pattern_note', () => {
 		expect(empty.staged).toBe(false);
 		expect(empty.result).toContain('leave_comment');
 
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'o@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'o@example.com', displayName: 'O' });
 		const stranger = await dispatchToolCall(
 			{ db, userId: other.id, universeId, storyId },
 			{
@@ -818,10 +812,7 @@ describe('rereadPatternEdit', () => {
 			await rereadPatternEdit(db, { userId, suggestionId: staged.suggestionId }, { provider })
 		).toEqual({ skipped: 'gone' });
 		const { suggestionId } = await acceptedEdit();
-		const [other] = await db
-			.insert(users)
-			.values({ email: 'q@example.com', displayName: 'Q', passwordHash: 'x', role: 'user' })
-			.returning({ id: users.id });
+		const other = await seedUser(db, { email: 'q@example.com', displayName: 'Q' });
 		expect(await rereadPatternEdit(db, { userId: other.id, suggestionId }, { provider })).toEqual({
 			skipped: 'gone'
 		});

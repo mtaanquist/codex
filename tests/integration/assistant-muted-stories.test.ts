@@ -8,11 +8,11 @@ import {
 	entityMentions,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 // A story muted for the Assistant stays out of universe-wide Assistant work:
 // its scenes are not listed, read, searched, or quoted to the model from any
@@ -49,10 +49,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table entity_mentions, scenes, characters, stories, universes, users cascade'
 	);
-	const [user] = await db
-		.insert(users)
-		.values({ email: 'm@example.com', displayName: 'Mira', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email: 'm@example.com', displayName: 'Mira' });
 	userId = user.id;
 	const [universe] = await db
 		.insert(universes)

@@ -202,14 +202,9 @@ export function slashQuery(input: string): string | null {
 }
 
 /**
- * The commands a menu query matches: a command whose name starts with the
- * query, or whose label has a word that does. The command named exactly comes
- * first, then the other names the query starts, then the label matches, each
- * in menu order, so Enter on a typed name runs that command. A single letter
- * names nothing yet, so its matches stay in menu order: Enter after one
- * letter must not jump to a command that starts work at once ("/s" is the
- * model switch, not a summaries run). An empty query matches every command
- * on the surface.
+ * The commands a menu query matches, by name prefix or a label word: the exact name
+ * first, then other names, then labels, so Enter on a typed name runs it. A single letter
+ * keeps menu order, so Enter after "/s" does not start work. Empty matches all.
  */
 export function matchCommands(query: string, universe = false): SlashCommand[] {
 	const q = query.trim().toLowerCase().replace(/^\//, '');

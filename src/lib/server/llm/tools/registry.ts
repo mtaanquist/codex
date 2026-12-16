@@ -6,22 +6,13 @@ import type { ToolSpec } from '../providers/types.ts';
 // the "writes are suggestions" invariant. The dispatcher (dispatch.ts) enforces
 // that split; this is just the catalogue and its JSON-Schema argument shapes.
 
-export type ToolKind = 'read' | 'write';
+type ToolKind = 'read' | 'write';
 
-// A scoped tool acts on a target carried in the dispatch context (a review
-// thread, a suggestion) rather than on ids the model supplies, and is only
-// offered when a surface names it explicitly - never in the default set.
-//
-// An external tool is offered only to an outside app connected through the
-// MCP endpoint (see #lib/server/mcp/tools). The in-app Assistant never gets
-// one: it already knows the open universe and story from the page. These are
-// the listed exceptions to "one toolbox for both"; keep the list short.
-// The guided pass card's tools (open_guided_pass, decide_suggestion) are not
-// here at all: they live in #lib/server/mcp/pass-card, so an accept can never
-// be offered to a model run inside Codex.
-//
-// A tool that needs the search index (needsIndex) is offered only where the
-// index can answer (see ./passages): on both surfaces, never by default.
+// A scoped tool acts on a target in the dispatch context (a thread, a suggestion), not
+// on ids from the model, and only where a surface names it. An external tool is offered
+// only to outside apps over MCP (the in-app Assistant already knows its page); keep that
+// list short. The pass card's tools live in #lib/server/mcp/pass-card, never here. A
+// needsIndex tool is offered only where the search index can answer (see ./passages).
 export type ToolDef = ToolSpec & {
 	kind: ToolKind;
 	scoped?: boolean;

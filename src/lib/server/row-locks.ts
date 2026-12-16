@@ -1,15 +1,21 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 
-// Write paths that lock rows of more than one kind take them in one order, so
-// two of them never each hold a row the other needs: a story's scenes, then
-// the story, then entities (characters, places, lore), then its chapters,
-// each kind lowest id first. A plain UPDATE locks its rows in whatever order
-// its plan meets them, so lock first when a statement touches several rows.
-// Rows that are only updated, not deleted, are locked for no key update: that
-// still lets a foreign-key check (key share) through, so inserting or moving a
-// scene into a chapter does not wait on a renumber.
+// Write paths lock rows of several kinds in one order: a story's scenes, the story,
+// entities, then chapters, each lowest id first (lock first; a plain UPDATE locks in plan
+// order). Rows only updated are locked for no key update, so foreign-key checks pass.
 // tests/integration/lock-order.test.ts checks the write paths against this.
+
+/** Takes the transaction-scoped advisory lock named by parts joined with ':'
+ * (scene:<id>, quota:<userId>, ...). Every such lock is taken here, so two
+ * sites that mean one lock (autosave's revision lock and review anchoring)
+ * cannot drift apart. */
+export async function advisoryLock(
+	tx: Pick<Database, 'execute'>,
+	...parts: string[]
+): Promise<void> {
+	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${parts.join(':')}))`);
+}
 
 /** Locks every scene row of the story, trashed ones too, then the story row,
  * which a story with no scenes yet still has. Adding, moving or renumbering
@@ -18,7 +24,7 @@ import type { Database } from './auth.ts';
  * before it added: a row inserted after the scene select started is not
  * locked by it. */
 export async function lockStoryScenes(tx: Database, storyId: string): Promise<void> {
-	await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`story-scenes:${storyId}`}))`);
+	await advisoryLock(tx, 'story-scenes', storyId);
 	await tx.execute(sql`select id from scenes where story_id = ${storyId} order by id for update`);
 	await tx.execute(sql`select id from stories where id = ${storyId} for no key update`);
 }

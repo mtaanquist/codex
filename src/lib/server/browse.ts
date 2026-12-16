@@ -40,7 +40,7 @@ type FilterTag = { name: string; slug: string; ids: string[]; names: string[] };
 // A filter's tag by slug, followed through merges to the entry that survives,
 // with every entry merged into it, so a story tagged with an old spelling
 // still matches. Null when there is no such entry or it was removed.
-export async function resolveFilterTag(
+async function resolveFilterTag(
 	db: Database,
 	kind: TagKind,
 	slug: string
@@ -306,7 +306,7 @@ export async function browseStories(
 	};
 }
 
-export const SIMILAR_LIMIT = 6;
+const SIMILAR_LIMIT = 6;
 // A shared free-form tag weighs ln(listed stories / listed stories with the
 // tag), so a rare tag counts for more. A shared genre adds a small fixed
 // weight. A match needs its shared tags alone to score over the minimum, so a

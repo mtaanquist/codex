@@ -3,9 +3,11 @@ import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isHttpError } from '@sveltejs/kit';
 import type pg from 'pg';
-import { assistantUsage, scenes, stories, universes, users } from '../../src/lib/server/db/schema';
+import { assistantUsage, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // Search by meaning (#1787), through its endpoint against the test database.
 // Only the embeddings provider is stubbed: a text's vector counts a few
@@ -32,14 +34,7 @@ const stub = vi.hoisted(() => ({
 	signal: undefined as AbortSignal | undefined
 }));
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('../../src/lib/server/llm/embeddings/openai.ts', () => ({
 	openaiEmbeddings: {
 		async embed(request: { input: string[] }, _c: unknown, _h: unknown, signal?: AbortSignal) {
@@ -72,9 +67,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	pool: pg.Pool;
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
-const { saveAccountLlmConfig, saveStoryLlmOverride } =
-	await import('../../src/lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('../../src/lib/server/llm/embeddings/config');
+const { saveStoryLlmOverride } = await import('../../src/lib/server/llm/config');
 const { EmbeddingsDisabledError, EmbeddingsKeyError } =
 	await import('../../src/lib/server/llm/embeddings');
 const { indexScenes, enableEmbeddingIndex, completeEmbeddingIndex } =
@@ -95,10 +88,7 @@ afterAll(async () => {
 });
 
 async function makeUser(email: string, model = 'fake-embed') {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: email.split('@')[0], passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email, displayName: email.split('@')[0] });
 	await saveAccountLlmConfig(db, user.id, {
 		enabled: true,
 		assistantName: '',
@@ -113,11 +103,9 @@ async function makeUser(email: string, model = 'fake-embed') {
 }
 
 async function useModel(id: string, model: string, enabled = true) {
-	await saveEmbeddingsConfig(db, id, {
+	await seedEmbeddings(db, id, {
 		enabled,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model,
 		pricePerToken: 0.000001
 	});
@@ -323,11 +311,9 @@ describe('searching by meaning', () => {
 		await indexUniverse(userId, universeId);
 		stub.attempts = 0;
 		stub.busyOnce = () =>
-			saveEmbeddingsConfig(db, userId, {
+			seedEmbeddings(db, userId, {
 				enabled: true,
-				provider: 'custom',
 				endpoint: 'http://other-embeddings.test/v1',
-				apiKey: '',
 				model: 'fake-embed',
 				pricePerToken: 0.000001
 			});
@@ -368,9 +354,8 @@ describe('searching by meaning', () => {
 		const secret = process.env.APP_SECRET;
 		process.env.APP_SECRET = 'another-secret';
 		try {
-			await saveEmbeddingsConfig(db, userId, {
+			await seedEmbeddings(db, userId, {
 				enabled: true,
-				provider: 'custom',
 				endpoint: 'http://embeddings.test/v1',
 				apiKey: 'sk-old',
 				model: 'fake-embed'

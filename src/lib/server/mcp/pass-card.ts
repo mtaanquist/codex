@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { advisoryLock } from '../row-locks.ts';
 import { isUuid } from '../../slug.ts';
 import { paragraphWindow } from '../../paragraphs.ts';
 import { patternEdits, patternName } from '../../review-ui.ts';
@@ -31,20 +32,12 @@ const LOCK_NOT_AVAILABLE = '55P03';
 import type { BearerIdentity } from './oauth.ts';
 import cardHtml from './pass-card.html?raw';
 
-// The guided pass over one of an app's pattern notes, shown as a card inside
-// the app itself (MCP Apps). The card is a small page the client loads from
-// PASS_CARD_URI; it gets the pass from open_guided_pass and accepts an edit
-// with decide_suggestion.
-//
-// Both tools are offered over MCP only, and only to a connection the writer
-// gave the apply permission: they are the listed exceptions to "one toolbox
-// for both" (see assistant.md). They are not in the Assistant's registry, so
-// no model run inside Codex can be handed decide_suggestion. The client hides
-// decide_suggestion from its model and lets only the card call it; that is
-// the real guard. Codex cannot see who pressed what, so the call must also
-// carry the card key that came with the pass in the result's _meta, which
-// the reference client passes to the card. Whether a client keeps _meta from
-// its model is not promised, so the key narrows the risk and does not close it.
+// The guided pass over an app's pattern note, shown as a card inside the app (MCP Apps),
+// loaded from PASS_CARD_URI; it reads the pass with open_guided_pass and accepts with
+// decide_suggestion. Both are MCP-only, for connections with the apply permission, and
+// not in the Assistant's registry, so no model in Codex can accept. The client hiding
+// decide_suggestion from its model is the real guard; the card key from the result's
+// _meta narrows the risk, since keeping _meta from the model is not promised.
 
 export const PASS_CARD_URI = 'ui://codex/guided-pass.html';
 export const PASS_CARD_MIME = 'text/html;profile=mcp-app';
@@ -128,7 +121,7 @@ export function cardTool(name: string): CardTool | undefined {
 	return CARD_TOOLS.find((tool) => tool.name === name);
 }
 
-export type CardEdit = {
+type CardEdit = {
 	id: string;
 	status: 'pending' | 'accepted' | 'rejected';
 	sceneTitle: string | null;
@@ -153,7 +146,7 @@ export type CardEdit = {
 	tooLong?: boolean;
 };
 
-export type PassCard = {
+type PassCard = {
 	universeId: string;
 	noteId: string;
 	storyTitle: string;
@@ -237,8 +230,7 @@ export function cardKeyValid(key: unknown, target: KeyTarget): boolean {
 
 // When the card fetches fresh keys it puts its own text in place of this; it
 // shows this as it is only when the pass comes back without keys.
-export const CARD_KEY_EXPIRED =
-	'This card was open for a long time. Ask the app to open the pass again.';
+const CARD_KEY_EXPIRED = 'This card was open for a long time. Ask the app to open the pass again.';
 
 // A card call the connection no longer allows. The card keeps this message and
 // does not ask for the pass again, which could not work. The card matches its
@@ -485,7 +477,7 @@ async function decide(call: CardCall): Promise<CardResult> {
 			await tx.execute(
 				sql.raw(`set local transaction_timeout = ${STAGING_TRANSACTION_TIMEOUT_MS}`)
 			);
-			await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${stagingKey(identity.userId)}))`);
+			await advisoryLock(tx, stagingKey(identity.userId));
 			if (!(await call.stillAllowed(tx))) return { text: '', isError: true, refused: true };
 			const inTx = { ...call, db: tx };
 			const note = await noteStory(inTx, noteId);

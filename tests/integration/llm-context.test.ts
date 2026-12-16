@@ -15,13 +15,13 @@ import {
 	notes,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { arcRequest } from '../../src/lib/server/llm/arc-request';
 import { chapterSummaryRequest } from '../../src/lib/server/llm/chapter-summary-request';
+import { seedUser } from './seed';
 
 const { assembleContext, assembleRecapContext, assembleSceneDelta, assembleStoryFrame } =
 	await import('../../src/lib/server/llm/context/assemble');
@@ -46,15 +46,9 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table entity_mentions, notes, lore_story_notes, lore_entries, character_story_notes, character_story_memberships, characters, entity_categories, scenes, chapters, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'o@example.com', displayName: 'Olwen', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const owner = await seedUser(db, { email: 'o@example.com', displayName: 'Olwen' });
 	ownerId = owner.id;
-	const [stranger] = await db
-		.insert(users)
-		.values({ email: 's@example.com', displayName: 'Sam', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const stranger = await seedUser(db, { email: 's@example.com', displayName: 'Sam' });
 	strangerId = stranger.id;
 
 	const [universe] = await db

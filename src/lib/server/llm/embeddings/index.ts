@@ -6,23 +6,12 @@ export {
 	EmbeddingsDisabledError,
 	ModelChangedError,
 	EMBED_BATCH_SIZE,
-	type EmbedOptions,
-	type EmbedResult,
-	type EmbedDeps,
-	type TestEmbeddingsResult
+	type EmbedDeps
 } from './embed.ts';
 export {
-	embeddingsReady,
 	embeddingsSettings,
 	embeddingsView,
-	resolveEmbeddings,
 	EmbeddingsKeyError,
-	saveEmbeddingsConfig,
-	type EmbeddingsSettings,
-	type EmbeddingsView,
-	type ResolvedEmbeddings,
-	type SaveEmbeddingsInput,
-	type SaveEmbeddingsResult
+	saveEmbeddingsConfig
 } from './config.ts';
-export { EMBEDDING_PRESETS, type EmbeddingProviderId } from './presets.ts';
-export type { EmbeddingsProvider, EmbeddingRequest, EmbeddingResponse } from './openai.ts';
+export type { EmbeddingsProvider } from './openai.ts';

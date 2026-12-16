@@ -20,8 +20,7 @@ import {
 	revisions,
 	scenes,
 	stories,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import {
 	buildAccountExport,
@@ -37,6 +36,7 @@ import { reviewLoader } from '../../src/lib/server/export-reviews';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { zipBytes } from '../../src/lib/server/zip-stream';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -59,10 +59,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table scenes, chapters, characters, stories, universes, users cascade'
 	);
-	const [owner] = await db
-		.insert(users)
-		.values({ email: 'export@example.com', displayName: 'Ex', passwordHash: 'x', role: 'user' })
-		.returning();
+	const owner = await seedUser(db, { email: 'export@example.com', displayName: 'Ex' });
 	ownerId = owner.id;
 });
 
@@ -93,10 +90,7 @@ describe('buildAccountExport', () => {
 			summaryMd: 'A smuggler.',
 			bodyMd: 'Long history.'
 		});
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId, title: 'Halden' })
-			.returning();
+		const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'Halden' });
 		const [chapter] = await db
 			.insert(chapters)
 			.values({ storyId: story.id, title: 'One', position: 1, summaryMd: 'They set out.' })
@@ -200,10 +194,7 @@ describe('buildAccountExport', () => {
 		]);
 		// Two stories with the same title, as the importer deliberately creates.
 		for (const n of [1, 2]) {
-			const [story] = await db
-				.insert(stories)
-				.values({ universeId: universe.id, ownerId, title: 'Halden' })
-				.returning();
+			const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'Halden' });
 			await db.insert(scenes).values({
 				storyId: story.id,
 				globalPosition: 1,
@@ -240,15 +231,13 @@ describe('buildAccountExport', () => {
 			.values({ universeId: universe.id, ownerId, name: 'Corvin' })
 			.returning();
 		await db.insert(places).values({ universeId: universe.id, ownerId, name: 'The Toll Road' });
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId, title: 'Halden' })
-			.returning();
+		const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'Halden' });
 		const body = 'The gate opened on the toll road.';
-		const [scene] = await db
-			.insert(scenes)
-			.values({ storyId: story.id, globalPosition: 1, title: 'Departure', bodyMd: body })
-			.returning();
+		const scene = await seedScene(db, story.id, {
+			globalPosition: 1,
+			title: 'Departure',
+			bodyMd: body
+		});
 
 		await db
 			.insert(characterStoryNotes)
@@ -338,10 +327,7 @@ describe('buildAccountExport', () => {
 
 	it('carries waiting drafts out and back in through the story import', async () => {
 		const [universe] = await db.insert(universes).values({ ownerId, name: 'Mythos' }).returning();
-		const [story] = await db
-			.insert(stories)
-			.values({ universeId: universe.id, ownerId, title: 'Halden' })
-			.returning();
+		const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'Halden' });
 		const [chapter] = await db
 			.insert(chapters)
 			.values({ storyId: story.id, title: 'One', position: 1 })

@@ -53,85 +53,159 @@ const vector = customType<{ data: number[]; driverData: string }>({
 	}
 });
 
-export const users = pgTable('users', {
-	id: uuid('id').primaryKey().defaultRandom(),
-	email: text('email').unique().notNull(),
-	// A new address awaiting confirmation; the live email only changes once the
-	// emailed link is clicked, so a typo never locks anyone out.
-	pendingEmail: text('pending_email'),
-	displayName: text('display_name').notNull(),
-	// Name to publish under when it differs from the display name; defaults to
-	// the display name at render time when null.
-	penName: text('pen_name'),
-	// Public profile slug ('@handle'); null until a public profile is claimed.
-	handle: citext('handle').unique(),
-	// Short bio shown on the public profile shelf.
-	bioMd: text('bio_md'),
-	// External links for the public shelf: an ordered array of { label, url }.
-	links: jsonb('links').notNull().default([]).$type<{ label: string; url: string }[]>(),
-	// Whether the author is taking commissions, with an optional line saying
-	// what they take on; both surface on the public shelf.
-	commissionsOpen: boolean('commissions_open').notNull().default(false),
-	commissionsMd: text('commissions_md'),
-	// Account-level avatar image; references assets(id) (kind 'avatar'). Null
-	// renders initials. Plain column, like stories.cover_asset_id.
-	avatarAssetId: uuid('avatar_asset_id'),
-	// Whether the '@handle' shelf is listed publicly.
-	profilePublic: boolean('profile_public').notNull().default(false),
-	// Admin grants this before a user may publish public pages.
-	publicArchiveEnabled: boolean('public_archive_enabled').notNull().default(false),
-	// Keeps all of this author's stories and their name off Browse, whatever
-	// each story's own setting says.
-	hiddenFromBrowse: boolean('hidden_from_browse').notNull().default(false),
-	// How many invite codes the user may generate for friends; each code
-	// admits one person. Counted against the codes they have created.
-	inviteAllowance: integer('invite_allowance').notNull().default(0),
-	// Null for an account made through an outside sign-in provider that has
-	// not set a password; such an account cannot use password sign-in.
-	passwordHash: text('password_hash'),
-	role: text('role', { enum: ['admin', 'moderator', 'user'] }).notNull(),
-	// The Assistant's BYO endpoint, key (encrypted at rest), and per-role
-	// models; see #lib/server/llm/config.ts.
-	llmConfig: jsonb('llm_config').notNull().default({}),
-	// The writer's own speech service (provider, key encrypted at rest), default
-	// voice, model, format, price and spend cap; see #lib/server/tts/settings.ts.
-	// Separate from llm_config: the Assistant's switch does not cover it.
-	voiceConfig: jsonb('voice_config').notNull().default({}),
-	// Theme, content width, autocomplete mode, entity underline toggle, etc.
-	preferences: jsonb('preferences').notNull().default({}),
-	// The account's default print/PDF page setup; stories may override per
-	// key through stories.page_setup.
-	pageSetup: jsonb('page_setup').notNull().default({}),
-	// The account's plan; null falls back to the default plan. See quotas.ts.
-	planId: uuid('plan_id').references((): AnyPgColumn => plans.id),
-	// Bytes of uploaded files the account owns (the sum of its assets'
-	// byte_size), kept in step by createAsset and every asset delete, and
-	// checked against the plan's storage_bytes. recountStorageUsed rebuilds it.
-	storageUsedBytes: bigint('storage_used_bytes', { mode: 'number' }).notNull().default(0),
-	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-	// Null until the email-confirm link is clicked.
-	emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
-	// Null until admin approves.
-	approvedAt: timestamp('approved_at', { withTimezone: true }),
-	// What the person wrote under "What are you working on?" when asking for
-	// an account that waits for approval. Shown to admins beside the request.
-	signupNote: text('signup_note'),
-	// Set when an admin suspends the account; blocks sign-in without deleting.
-	suspendedAt: timestamp('suspended_at', { withTimezone: true }),
-	// Set when the user schedules deletion; a worker purges after the grace
-	// window. The account is suspended for the duration so it cannot be used.
-	deletionScheduledAt: timestamp('deletion_scheduled_at', { withTimezone: true }),
-	// Updated on successful sign-in; useful for stale-account cleanup.
-	lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
-	// The account's own switch for access by outside apps (the MCP endpoint
-	// and its OAuth sign-in). Off until the writer turns it on; separate from
-	// the Assistant toggle in llm_config.
-	mcpEnabled: boolean('mcp_enabled').notNull().default(false),
-	// The writer's native language, a tag from #lib/writing-languages; null
-	// is not set. Copyedit and prose review look for slips carried over from
-	// it when it differs from the story's language.
-	nativeLanguage: text('native_language')
-});
+export const users = pgTable(
+	'users',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		email: text('email').unique().notNull(),
+		// A new address awaiting confirmation; the live email only changes once the
+		// emailed link is clicked, so a typo never locks anyone out.
+		pendingEmail: text('pending_email'),
+		displayName: text('display_name').notNull(),
+		// Name to publish under when it differs from the display name; defaults to
+		// the display name at render time when null.
+		penName: text('pen_name'),
+		// Public profile slug ('@handle'); null until a public profile is claimed.
+		handle: citext('handle').unique(),
+		// Short bio shown on the public profile shelf.
+		bioMd: text('bio_md'),
+		// External links for the public shelf: an ordered array of { label, url }.
+		links: jsonb('links').notNull().default([]).$type<{ label: string; url: string }[]>(),
+		// Whether the author is taking commissions, with an optional line saying
+		// what they take on; both surface on the public shelf.
+		commissionsOpen: boolean('commissions_open').notNull().default(false),
+		commissionsMd: text('commissions_md'),
+		// Account-level avatar image; references assets(id) (kind 'avatar'). Null
+		// renders initials. Plain column, like stories.cover_asset_id.
+		avatarAssetId: uuid('avatar_asset_id'),
+		// Whether the '@handle' shelf is listed publicly.
+		profilePublic: boolean('profile_public').notNull().default(false),
+		// Admin grants this before a user may publish public pages.
+		publicArchiveEnabled: boolean('public_archive_enabled').notNull().default(false),
+		// Keeps all of this author's stories and their name off Browse, whatever
+		// each story's own setting says.
+		hiddenFromBrowse: boolean('hidden_from_browse').notNull().default(false),
+		// How many invite codes the user may generate for friends; each code
+		// admits one person. Counted against the codes they have created.
+		inviteAllowance: integer('invite_allowance').notNull().default(0),
+		// Null for an account made through an outside sign-in provider that has
+		// not set a password; such an account cannot use password sign-in.
+		passwordHash: text('password_hash'),
+		role: text('role', { enum: ['admin', 'moderator', 'user'] }).notNull(),
+		// The Assistant's BYO endpoint, key (encrypted at rest), and per-role
+		// models; see #lib/server/llm/config.ts.
+		llmConfig: jsonb('llm_config').notNull().default({}),
+		// The writer's own speech service (provider, key encrypted at rest), default
+		// voice, model, format, price and spend cap; see #lib/server/tts/settings.ts.
+		// Separate from llm_config: the Assistant's switch does not cover it.
+		voiceConfig: jsonb('voice_config').notNull().default({}),
+		// Theme, content width, autocomplete mode, entity underline toggle, etc.
+		preferences: jsonb('preferences').notNull().default({}),
+		// The account's default print/PDF page setup; stories may override per
+		// key through stories.page_setup.
+		pageSetup: jsonb('page_setup').notNull().default({}),
+		// The account's plan; null falls back to the default plan. See quotas.ts.
+		planId: uuid('plan_id').references((): AnyPgColumn => plans.id),
+		// Bytes of uploaded files the account owns (the sum of its assets'
+		// byte_size), kept in step by createAsset and every asset delete, and
+		// checked against the plan's storage_bytes. recountStorageUsed rebuilds it.
+		storageUsedBytes: bigint('storage_used_bytes', { mode: 'number' }).notNull().default(0),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		// Null until the email-confirm link is clicked.
+		emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+		// Null until admin approves.
+		approvedAt: timestamp('approved_at', { withTimezone: true }),
+		// What the person wrote under "What are you working on?" when asking for
+		// an account that waits for approval. Shown to admins beside the request.
+		signupNote: text('signup_note'),
+		// Set when an admin suspends the account; blocks sign-in without deleting.
+		suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+		// Set when the user schedules deletion; a worker purges after the grace
+		// window. The account is suspended for the duration so it cannot be used.
+		deletionScheduledAt: timestamp('deletion_scheduled_at', { withTimezone: true }),
+		// Updated on successful sign-in; useful for stale-account cleanup.
+		lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+		// The account's own switch for access by outside apps (the MCP endpoint
+		// and its OAuth sign-in). Off until the writer turns it on; separate from
+		// the Assistant toggle in llm_config.
+		mcpEnabled: boolean('mcp_enabled').notNull().default(false),
+		// The writer's native language, a tag from #lib/writing-languages; null
+		// is not set. Copyedit and prose review look for slips carried over from
+		// it when it differs from the story's language.
+		nativeLanguage: text('native_language'),
+		// The connection profile each use runs on (see connection-profiles.ts).
+		// Each *_profile_type column is a constant, so the composite foreign key
+		// only ever matches a profile of that type. Deleting the profile sets only
+		// the id to null (written by hand in migration 0158; drizzle cannot say it).
+		assistantProfileId: uuid('assistant_profile_id'),
+		assistantProfileType: text('assistant_profile_type').notNull().default('assistant'),
+		embeddingsProfileId: uuid('embeddings_profile_id'),
+		embeddingsProfileType: text('embeddings_profile_type').notNull().default('embeddings'),
+		narrationProfileId: uuid('narration_profile_id'),
+		narrationProfileType: text('narration_profile_type').notNull().default('narration')
+	},
+	(table) => [
+		foreignKey({
+			name: 'users_assistant_profile_fk',
+			columns: [table.assistantProfileId, table.assistantProfileType],
+			foreignColumns: [connectionProfiles.id, connectionProfiles.type]
+		}).onDelete('set null'),
+		foreignKey({
+			name: 'users_embeddings_profile_fk',
+			columns: [table.embeddingsProfileId, table.embeddingsProfileType],
+			foreignColumns: [connectionProfiles.id, connectionProfiles.type]
+		}).onDelete('set null'),
+		foreignKey({
+			name: 'users_narration_profile_fk',
+			columns: [table.narrationProfileId, table.narrationProfileType],
+			foreignColumns: [connectionProfiles.id, connectionProfiles.type]
+		}).onDelete('set null'),
+		check('users_assistant_profile_type_check', sql`${table.assistantProfileType} = 'assistant'`),
+		check(
+			'users_embeddings_profile_type_check',
+			sql`${table.embeddingsProfileType} = 'embeddings'`
+		),
+		check('users_narration_profile_type_check', sql`${table.narrationProfileType} = 'narration'`)
+	]
+);
+
+// A saved connection to one model service for one job (type): the
+// Assistant's chat, embeddings, or narration. Per writer; the key is
+// encrypted with crypto.ts and never leaves the server. Shapes of models and
+// settings are normalised per type in #lib/server/connection-profiles.ts.
+export const connectionProfiles = pgTable(
+	'connection_profiles',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		type: text('type', { enum: ['assistant', 'embeddings', 'narration'] }).notNull(),
+		userId: uuid('user_id')
+			.references((): AnyPgColumn => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		name: text('name').notNull(),
+		// A preset of the type's provider list, or its custom server.
+		provider: text('provider').notNull(),
+		// The base URL; empty for a custom server not set up yet.
+		endpoint: text('endpoint').notNull().default(''),
+		apiKeyEnc: text('api_key_enc'),
+		// The server the key was saved for (see profileServer); the key is sent
+		// only there.
+		keyServer: text('key_server'),
+		// Per model id: prices, context windows, "Can read images", dimensions.
+		models: jsonb('models').notNull().default({}),
+		// Per type: tested capabilities and the connection's own extras.
+		settings: jsonb('settings').notNull().default({}),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+		updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		unique('connection_profiles_id_type').on(table.id, table.type),
+		unique('connection_profiles_user_type_name').on(table.userId, table.type, table.name),
+		check(
+			'connection_profiles_type_check',
+			sql`${table.type} in ('assistant', 'embeddings', 'narration')`
+		)
+	]
+);
 
 // A named bundle of entitlements. Every account is on one: its own plan_id,
 // or the default plan when that is null. The seeded default plan has no
@@ -2131,9 +2205,18 @@ export const assistantUsage = pgTable(
 		// and on every row from before it was stored; such a row is priced from
 		// the account's current list.
 		price: jsonb('price').$type<TokenPrice>(),
+		// The connection profile the request went through; null on rows from
+		// before profiles, and once that profile is deleted.
+		profileId: uuid('profile_id').references(() => connectionProfiles.id, {
+			onDelete: 'set null'
+		}),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
-	(table) => [index('assistant_usage_user_idx').on(table.userId, table.createdAt)]
+	(table) => [
+		index('assistant_usage_user_idx').on(table.userId, table.createdAt),
+		// Every profile delete sets profile_id to null through its foreign key.
+		index('assistant_usage_profile_idx').on(table.profileId)
+	]
 );
 
 // One row per request sent to the writer's speech service (listening to a
@@ -2162,12 +2245,17 @@ export const speechUsage = pgTable(
 		pricePer1kCharsUsd: doublePrecision('price_per_1k_chars_usd'),
 		costUsd: doublePrecision('cost_usd'),
 		requestId: text('request_id'),
+		// See assistant_usage.profile_id.
+		profileId: uuid('profile_id').references(() => connectionProfiles.id, {
+			onDelete: 'set null'
+		}),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [
 		index('speech_usage_user_idx').on(table.userId, table.createdAt),
 		// Every scene delete sets scene_id to null through this foreign key.
-		index('speech_usage_scene_idx').on(table.sceneId)
+		index('speech_usage_scene_idx').on(table.sceneId),
+		index('speech_usage_profile_idx').on(table.profileId)
 	]
 );
 
@@ -2348,16 +2436,11 @@ export const ASSISTANT_DRAFT_STATUSES = [
 // Who wrote a draft: the Assistant, or a connected app that staged it.
 export const ASSISTANT_DRAFT_SOURCES = ['assistant', 'app'] as const;
 
-// A scene the Assistant drafted from the writer's brief, staged for the writer
-// to keep or discard: the draft never reaches a scene until the writer accepts
-// it (see scene-drafts.ts). The background job writes text_md and moves the row
-// from pending through running to ready or failed; note says why a draft
-// failed, or that a ready one stopped at the length limit. scene_id is the
-// scene the draft was asked for. chapter_id and position are set on a draft
-// that is one of a chapter's, written scene by scene by one job (which they
-// share a job_id with): the chapter it was asked for, and its place in the
-// run. The rows go with their scene, story and user; a deleted chapter only
-// clears chapter_id.
+// A scene the Assistant drafted from the writer's brief, staged until the writer keeps
+// it (see scene-drafts.ts). The job moves status from pending to ready or failed; note
+// says why it failed or that it stopped at the length limit. chapter_id and position
+// place one of a chapter's drafts (sharing a job_id); a deleted chapter only clears
+// chapter_id.
 export const assistantDrafts = pgTable(
 	'assistant_drafts',
 	{

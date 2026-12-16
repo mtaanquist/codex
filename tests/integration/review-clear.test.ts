@@ -11,12 +11,12 @@ import {
 	scenes,
 	stories,
 	storyDrafts,
-	universes,
-	users
+	universes
 } from '../../src/lib/server/db/schema';
 import { saveDraft } from '../../src/lib/server/story-drafts';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { seedUser } from './seed';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-test-secret';
 
@@ -60,10 +60,7 @@ beforeEach(async () => {
 	await pool.query(
 		'truncate table story_drafts, review_suggestions, review_comments, review_threads, reviewers, review_invitations, revisions, scenes, chapters, stories, universes, users cascade'
 	);
-	const [author] = await db
-		.insert(users)
-		.values({ email: 'a@example.com', displayName: 'Avery', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const author = await seedUser(db, { email: 'a@example.com', displayName: 'Avery' });
 	authorId = author.id;
 	const [universe] = await db
 		.insert(universes)

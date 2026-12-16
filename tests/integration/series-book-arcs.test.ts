@@ -17,6 +17,7 @@ import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
 import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
+import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // Per-book character arcs for a book series: for a book whose universe arc
 // reads a later book of its series, the arc job also writes an arc from what
@@ -38,8 +39,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig, saveModelPricing, saveStoryLlmOverride } =
-	await import('#lib/server/llm/config');
+const { saveStoryLlmOverride } = await import('#lib/server/llm/config');
 const { dispatchToolCall, NO_STORY } = await import('#lib/server/llm/tools/dispatch');
 const { createPersonalToken, resolveBearer } = await import('#lib/server/mcp/oauth');
 const { callMcpTool } = await import('#lib/server/mcp/tools');

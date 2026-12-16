@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, autosubmitForm, ownAction } from '#lib/autosave-form';
 	import { resolveRoleModel, type AssistantRole } from '#lib/assistant-tuning';
@@ -18,7 +19,13 @@
 		saved = false
 	}: {
 		level: 'universe' | 'story';
-		settings: { saved: Models; inherited: Models; suggested: Record<AssistantRole, string> };
+		settings: {
+			saved: Models;
+			inherited: Models;
+			suggested: Record<AssistantRole, string>;
+			// The Assistant connection the picks are for.
+			profileId: string;
+		};
 		// The query for /api/assistant/models that names this universe or story.
 		modelsQuery: string;
 		// Whether the section is the one on screen; the list is fetched then.
@@ -30,25 +37,40 @@
 	// The form owns the picks once shown; the page reloads its data after a save.
 	// svelte-ignore state_referenced_locally
 	let picks = $state<Models>({ ...settings.saved });
+	// A save refused because the Assistant moved to another connection (409)
+	// reloads the data: the picks shown are then those saved for that one.
+	// svelte-ignore state_referenced_locally
+	let shownProfile = settings.profileId;
+	$effect.pre(() => {
+		if (settings.profileId === shownProfile) return;
+		shownProfile = settings.profileId;
+		picks = { ...settings.saved };
+	});
 
 	// What the endpoint lists. A listing that fails still leaves the models
 	// already chosen somewhere, so a pick is never dropped from its own list.
 	let listed = $state<string[]>([]);
 	let complete = $state(true);
-	let asked = false;
+	// Asked again once the Assistant is on another connection (after a 409).
+	let askedFor: string | null = null;
 	$effect(() => {
-		if (!active || asked) return;
-		asked = true;
+		const profileId = settings.profileId;
+		if (!active || askedFor === profileId) return;
+		if (askedFor !== null) listed = [];
+		askedFor = profileId;
+		complete = true;
 		const controller = new AbortController();
 		fetch(`/api/assistant/models?${modelsQuery}`, { signal: controller.signal })
 			.then(async (response) => {
 				if (!response.ok) throw new Error('failed');
 				const body = (await response.json()) as { models: string[]; complete: boolean };
+				// A late reply for the connection before.
+				if (askedFor !== profileId) return;
 				listed = body.models;
 				complete = body.complete;
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) complete = false;
+				if (!controller.signal.aborted && askedFor === profileId) complete = false;
 			});
 	});
 	const options = $derived(
@@ -93,6 +115,7 @@
 		use:enhance={autosaveSubmit}
 		onchange={autosubmitForm}
 	>
+		<input type="hidden" name="shownProfile" value={settings.profileId} />
 		<div class="role-table">
 			{#each ROLE_META as role (role.id)}
 				<div class="role-row">
@@ -127,7 +150,9 @@
 		{#if !complete}
 			<p class="field-hint">
 				The full list of models could not be loaded, so only the ones already chosen are shown.
-				Check the endpoint on your account page, then reload this page.
+				Check the Assistant connection under
+				<a href={resolve('/account/[[section]]', { section: 'connections' })}>Connections</a>, then
+				reload this page.
 			</p>
 		{/if}
 		<div class="settings-actions">

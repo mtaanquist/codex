@@ -21,12 +21,12 @@ import { seriesField, seriesPlaces, type SeriesPlace } from '../../series.ts';
 
 export const PASSAGE_SEARCH_TOOL = 'search_passages';
 
-export const DEFAULT_PASSAGES = 8;
+const DEFAULT_PASSAGES = 8;
 export const MAX_PASSAGES = 20;
 // A passage is at most MAX_CHUNK_CHARS (1,500) when indexed; this is the
 // backstop should that ever grow.
-export const MAX_PASSAGE_CHARS = 1500;
-export const MAX_QUERY_CHARS = 1000;
+const MAX_PASSAGE_CHARS = 1500;
+const MAX_QUERY_CHARS = 1000;
 
 export const NO_PASSAGE_INDEX =
 	'Passage search is not available in this universe: its search index is not built. Use search_text instead.';

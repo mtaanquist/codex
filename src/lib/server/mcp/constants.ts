@@ -52,7 +52,12 @@ export const MAX_URI_LENGTH = 2000;
 
 // Registrations one address may make per hour.
 export const REGISTER_PER_HOUR = 30;
-// Token and revoke requests one address may make per minute.
+// Token and revoke requests one address may make per minute. Also the number
+// of requests with a malformed token (not shaped like one this server issues)
+// the MCP endpoint takes per address per minute before it answers 429 instead
+// of 401. A token of the issued shape is never counted, found or not: guessing
+// one is not feasible, and an app's old token must get the 401 that makes it
+// refresh.
 export const TOKEN_PER_MINUTE = 120;
 
 // Tool calls one connected app may make per minute, and one writer across all
@@ -89,14 +94,9 @@ export const MAX_READ_CALLS_RUNNING = 3;
 // Reading calls of one writer that may wait for a place, and for how long. A
 // call past either is told to try again.
 export const MAX_READ_CALLS_WAITING = 20;
-// Passage searches one writer may have running at once, in the whole process,
-// and waiting. Each waits on the writer's own embeddings endpoint, which may
-// be slow, so they have places of their own rather than the reading calls'.
-// A search holds a connection only on a reading place: every query it makes
-// (its checks, the embeddings settings, the usage row and the passages)
-// takes one, so the process-wide number can be high without passing the
-// share of the pool above, and one writer's slow endpoint does not keep
-// another writer's searches waiting.
+// Passage searches per writer and per process. They wait on the writer's own
+// embeddings endpoint, so they have places of their own; a search holds a connection
+// only through the reading places, so one slow endpoint never holds up other writers.
 export const MAX_PASSAGE_CALLS_PER_WRITER = 1;
 export const MAX_PASSAGE_CALLS_RUNNING = 50;
 export const MAX_PASSAGE_CALLS_WAITING = 4;
@@ -114,27 +114,13 @@ export const STAGING_LOCK_TIMEOUT_MS = 2000;
 // The longest a staging call's transaction may last. Postgres ends it past
 // this, so nothing a call holds can outlast it.
 export const STAGING_TRANSACTION_TIMEOUT_MS = 30_000;
-// How much comparing of texts one call may do to work out where an edit now
-// sits in a scene that changed since (see DiffBudget). The comparison holds
-// the server's one thread, so this is what one call may cost the others. In
-// edit units (see DiffBudget): 400,000 a call (edit distance 630, about
-// 25 ms of character diff), and 4,000 (edit distance 63, under 1 ms) for each
-// further version of the scene an edit was made on once that is used up.
-// The line and sentence passes before the diff are not counted: one
-// comparison of a scene at the 2,000,000 character cap holds the thread for
-// 100 to 230 ms, and about 300 ms after the whole draft was replaced.
-// Past it an edit in a part of the scene that was not compared is reported
-// as possibly no longer applying (get_review_note) or not found (a follow-up
-// edit).
+// How much text comparing one call may do to place an edit in a changed scene (see
+// DiffBudget); it holds the server's one thread. 400,000 edit units (about 25 ms), then
+// 4,000 per further version. Past it an edit reads as possibly no longer applying
+// (get_review_note) or not found (a follow-up edit).
 export const APP_DIFF_BUDGET: DiffBudget = { perPair: 400_000, total: 400_000, floor: 4_000 };
 // Every request to the endpoint, of any kind, per writer per minute.
 export const REQUESTS_PER_MINUTE = 600;
-// Requests with a malformed token (not shaped like one this server issues),
-// per address per minute. Past this they get 429 instead of 401. A token of
-// the issued shape is never counted, found or not: guessing one is not
-// feasible, and an app's old token must get the 401 that makes it refresh.
-// The token endpoint allows the same number.
-export const FAILED_BEARER_PER_MINUTE = TOKEN_PER_MINUTE;
 
 // Clients cut a tool result off at about 150,000 characters, so results stay
 // under that with room for the JSON around a scene's text.

@@ -220,7 +220,7 @@
 	const noVoiceMessage = $derived(
 		queue.noVoice === 'unreachable'
 			? 'Your voice settings could not be reached, so there is no voice to read with. Close the player and open it again to try again.'
-			: 'This browser has no voices of its own. Pick a voice service and a voice in your Voice settings.'
+			: 'This browser has no voices of its own. Pick a voice connection and a voice in your Voice settings.'
 	);
 	const canNext = $derived(queue.index + 1 < queue.count);
 </script>

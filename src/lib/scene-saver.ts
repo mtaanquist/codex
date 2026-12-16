@@ -19,13 +19,22 @@ import { textHash } from './text-hash';
 
 export type SceneConflict = { bodyMd: string; title: string | null };
 
-// The scene is in the trash (deleted or merged away in another window). The
-// server kept the text as a refused edit, shown in the scene's History.
+// The scene, or its story or universe, is in the trash (or the scene was
+// merged away in another window). The server kept the text as a refused
+// edit, shown in the scene's History.
 export class SceneInTrashError extends UnretryableSaveError {}
 
-// What a scene editor shows once it learns its scene is in the trash.
+// The scene is gone for good (purged from the trash) or not this account's:
+// nothing keeps the text, so it lives only in this page (#2557).
+export class SceneGoneError extends UnretryableSaveError {}
+
+export const SCENE_GONE_NOTICE =
+	'This scene was deleted for good or can no longer be reached from this account, so what you type here is not saved anywhere. Copy your text out before you leave this page.';
+
+// What a scene editor shows once it learns its scene, story or universe is in
+// the trash (the save does not say which).
 export const SCENE_IN_TRASH_NOTICE =
-	'This scene was moved to the trash or merged into another scene. What you type here is not saved to it but kept in its History: restore the scene from the trash to get it back.';
+	'This scene, or its story or universe, was moved to the trash, or the scene was merged into another scene. What you type here is not saved to it but kept in its History: restore it from the trash to get it back.';
 
 export type SceneSaver = {
 	save: (opts: {
@@ -146,6 +155,7 @@ export function createSceneSaver(
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
 				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
+				if (response.status === 404) throw new SceneGoneError('the scene is gone');
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its text.
@@ -219,7 +229,7 @@ function storedTitle(title: string | null): string {
 // Returns check, to run it at another moment, and stop, which stops listening.
 // The window's own events check at most every RECHECK_AFTER_MS, so the
 // whole-story view's many editors do not each fetch on every return.
-export const RECHECK_AFTER_MS = 30_000;
+const RECHECK_AFTER_MS = 30_000;
 
 // One fingerprint for a scene's title and text.
 export function storedFingerprint(title: string | null, bodyMd: string): string {

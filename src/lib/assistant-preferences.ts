@@ -1,12 +1,7 @@
-// The writer's Assistant preferences for a story or a universe: a house style
-// (each choice from a fixed list), which of the review's habit checks to run
-// or leave alone, how the Assistant gives feedback and how long it writes, and
-// a limit per content warning on the admin's list. Stored as one small JSON
-// object of these known keys on the story and on the universe (a story's own
-// value wins, key by key), with one short markdown field beside it for habits
-// no list can know. A key that is absent is "Not set", which keeps the
-// Assistant's default: it infers the house style from the prose, checks every
-// habit, and works as it did before the choice existed.
+// The writer's Assistant preferences for a story or universe: house style, habit
+// checks, feedback, draft length, and a limit per content warning. One JSON object of
+// known keys on each (a story's key wins), plus a markdown notes field. An absent key is
+// "Not set" and keeps the Assistant's default.
 
 import { MAX_DRAFT_WORDS, MIN_DRAFT_WORDS } from './scene-draft.ts';
 
@@ -153,14 +148,14 @@ const MAX_WARNING_SLUG = 100;
 export const USE_UNIVERSE_NOTES = 'useUniverseNotes';
 
 export type HouseStyleKey = (typeof HOUSE_STYLE)[number]['key'];
-export type HouseStyleValue<K extends HouseStyleKey> = Extract<
+type HouseStyleValue<K extends HouseStyleKey> = Extract<
 	(typeof HOUSE_STYLE)[number],
 	{ key: K }
 >['options'][number]['value'];
 export type HabitCheck = (typeof HABIT_CHECKS)[number]['key'];
-export type CheckChoice = 'check' | 'leave';
-export type ChoiceKey = (typeof ASSISTANT_CHOICES)[number]['key'];
-export type ChoiceValue<K extends ChoiceKey> = Extract<
+type CheckChoice = 'check' | 'leave';
+type ChoiceKey = (typeof ASSISTANT_CHOICES)[number]['key'];
+type ChoiceValue<K extends ChoiceKey> = Extract<
 	(typeof ASSISTANT_CHOICES)[number],
 	{ key: K }
 >['options'][number]['value'];
@@ -296,7 +291,7 @@ function draftWordsValue(value: unknown): number | null {
 
 // Whether a key names a content warning by slug: the prefix, then a slug of
 // sane length on one line.
-export function isWarningKey(key: string): boolean {
+function isWarningKey(key: string): boolean {
 	if (!key.startsWith(WARNING_PREFIX)) return false;
 	const slug = key.slice(WARNING_PREFIX.length);
 	return (
@@ -408,18 +403,11 @@ export function readStyleSheetForm(data: FormData): StyleSheetForm {
 	return { ok: true, styleSheet };
 }
 
-// The preferences a story works under: each key the story's own, else the
-// universe's, else not set; the story's notes, else the universe's unless the
-// story turned those off (only the story's own choice counts); the story's
-// style sheet and, beside it, the universe's. warnings is
-// the live list of content warnings; a limit on a slug not on it, or merged
-// into one on it, is left out, and with no list given there are no content
-// limits.
-//
-// A warning's limit folds in the limits on the warnings merged into it, so a
-// merge needs no copying and an undone merge leaves nothing behind: each of
-// those slugs resolves as the story's own, else the universe's, and the
-// warning is "avoid" when any of them is, else "write" when any is.
+// The preferences a story works under: each key the story's, else the universe's; the
+// story's notes, else the universe's unless the story turned them off; both style
+// sheets. A limit on a slug not on the live warning list is left out. A warning's limit
+// folds in those merged into it ("avoid" if any is, else "write" if any is), so a merge
+// needs no copying and an undone merge leaves nothing behind.
 export function effectivePreferences(
 	story: {
 		preferences: unknown;
@@ -500,22 +488,12 @@ export function shownLimit(
 	return foldedLimit({ ...universe, ...own }, warning);
 }
 
-// The content-limit changes a form makes to one row (a story, or a
-// universe), given what it stores. The form posts only the limits the writer
-// changed (CHANGED_LIMITS_FIELD), and shows each live warning as shownLimit
-// does. A posted value that this row already holds changes no limit: on a
-// universe, one equal to the warning's folded limit; on a story, one that
-// every key of the warning and the warnings merged into it already holds (a
-// blank: none of them is set). The story's own keys decide, not what its
-// universe's add, which the save does not lock. Another value is the
-// writer's choice for the warning they see, so it is made the one that
-// applies at this level: on a universe it is stored on the warning's key and
-// the keys of the warnings merged into it are cleared; on a story it is
-// stored on all of those keys, so it wins over the universe's limit on any of
-// them (a blank clears them all, so the story follows the universe again).
-// The keys of warnings merged into it and removed since are treated the same
-// way, though they are not in the fold, so restoring one never brings back a
-// limit the writer replaced.
+// The content-limit changes a form makes to one row. A posted value the row already
+// holds (counting the warnings merged into it, the row's own keys only) changes nothing.
+// Another is stored so it applies at this level: on a universe on the warning's key,
+// clearing the merged keys; on a story on all of them, so it wins over the universe (a
+// blank clears them). Keys merged in and removed since are treated the same, so a
+// restore never brings back a replaced limit.
 export function limitChanges(
 	changes: PreferenceChanges,
 	stored: StoredPreferences,
@@ -620,7 +598,7 @@ export type PreferenceChanges = Record<string, string | number | null>;
 
 // The form's values as submitted, handed back on a refusal so the page shows
 // them again instead of losing what was typed.
-export type SubmittedPreferences = Record<string, string>;
+type SubmittedPreferences = Record<string, string>;
 
 const FIELD_KEYS = [
 	...HOUSE_STYLE.map((item) => item.key),
@@ -631,21 +609,11 @@ const FIELD_KEYS = [
 	'assistantNotes'
 ];
 
-// The preferences form as submitted: one select per key (blank is not set),
-// the draft length (blank is not set), one select per content warning, and
-// the notes (undefined when the post lacks the field, so they are kept). A
-// value that is not on its list is refused rather than dropped, so a tampered
-// form does not silently clear a setting.
-//
-// The form posts a select for every warning it shows, but a limit is read
-// only for a warning the post names as changed (CHANGED_LIMITS_FIELD) and
-// that is on the live list (liveSlugs), so a save of another field never
-// touches a limit. A form that names a changed warning no longer on the list
-// was opened before that warning was renamed, merged away or removed, so its
-// limits may not show what the list's changes moved there: it is marked
-// outdated and none of its limits are read, which leaves every stored limit
-// as it is. So is one that posts no warning list (WARNING_LIST_FIELD) with
-// its limits. Its other fields save as usual.
+// The preferences form as submitted; a value not on its list is refused, so a tampered
+// form never silently clears a setting. Undefined notes are kept. A limit is read only
+// for a warning the post names as changed (CHANGED_LIMITS_FIELD) and that is still live;
+// a form naming a changed warning no longer live, or posting limits without its warning
+// list, is outdated and none of its limits are read. Its other fields save as usual.
 export function readPreferencesForm(
 	data: FormData,
 	liveSlugs: readonly string[] = []

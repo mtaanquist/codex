@@ -8,8 +8,7 @@ import { storyReadingOrder } from '../series.ts';
 import { chapterShown } from '../chapter-sql.ts';
 import { estimateTokens, PERSONA_TOKENS, tokensForChars } from './context/budgets.ts';
 import { modelContextWindow, pickModel, resolveLlmConfig, roleMaxTokens } from './config.ts';
-import { adapterKind } from './providers/presets.ts';
-import { cacheWriteRate } from '../../assistant-cost.ts';
+import { firstReadRate } from './providers/presets.ts';
 import type { EntityKind } from '../entity-suggestions.ts';
 import { errorFields, logEvent } from '../log.ts';
 import { SpendCapError, type SpendMeter } from './spend.ts';
@@ -25,8 +24,7 @@ import { embeddingIndexFor, nearestChunks, type IndexScope } from './embeddings/
 // What a "find more" read of an entity sends: the short snippets around each
 // indexed mention (the background pass), the full text of the scenes that
 // mention it with the scene before and after each, or the whole book.
-export const ENRICH_MODES = ['snippets', 'scenes', 'book'] as const;
-export type EnrichMode = (typeof ENRICH_MODES)[number];
+type EnrichMode = 'snippets' | 'scenes' | 'book';
 export type EnrichTextMode = Exclude<EnrichMode, 'snippets'>;
 
 type Scope = { storyId: string } | { universeId: string };
@@ -57,7 +55,7 @@ const TASK_TOKENS = 600;
 // snippets.
 export const ENRICH_TEXT_REPLY_TOKENS = 1500;
 // A read estimated above this is confirmed by the writer before it runs.
-export const ENRICH_CONFIRM_TOKENS = 8000;
+const ENRICH_CONFIRM_TOKENS = 8000;
 // The story and chapter headings a scene may bring with it. An allowance.
 const HEADING_TOKENS = 16;
 
@@ -321,10 +319,7 @@ export async function enrichTextBudget(db: Database, userId: string, scope: Scop
 		// Claude caches every request, so its text bills at the cache-write rate
 		// (see cacheWriteRate). Each part's excerpts are new; the shared persona
 		// may be read back from the cache instead, so the figure errs high.
-		promptRate:
-			adapterKind(resolved.config.provider) === 'anthropic'
-				? cacheWriteRate(resolved.config.cacheTtl)
-				: 1
+		promptRate: firstReadRate(resolved.config)
 	};
 }
 
@@ -500,7 +495,7 @@ export async function relatedPassages(
 	}
 }
 
-export type EnrichReadEstimate = {
+type EnrichReadEstimate = {
 	scenes: number;
 	// A scene longer than one request is counted as if it could be cut
 	// anywhere; the read cuts at paragraph breaks, so it can take one more.

@@ -1,26 +1,15 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import {
-	embeddingIndexes,
-	scenes,
-	stories,
-	universes,
-	users
-} from '../../src/lib/server/db/schema';
+import { embeddingIndexes, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { seedEmbeddings, seedUser } from './seed';
+import { saveAccountLlmConfig } from './llm-seed';
 
 // The search index block on the universe page: who sees it, and when.
 
-vi.mock('#lib/server/db', async () => {
-	const { default: pgModule } = await import('pg');
-	const { drizzle } = await import('drizzle-orm/node-postgres');
-	const schemaModule = await import('../../src/lib/server/db/schema');
-	const { TEST_DATABASE_URL } = await import('./test-db');
-	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
-	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
-});
+vi.mock('#lib/server/db', () => import('./mock-db'));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'universe-search-index-secret';
 
@@ -28,8 +17,6 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAccountLlmConfig } = await import('#lib/server/llm/config');
-const { saveEmbeddingsConfig } = await import('#lib/server/llm/embeddings');
 const universePage = await import('../../src/routes/universes/[id]/[[section]]/+page.server');
 
 type User = { id: string };
@@ -38,10 +25,7 @@ let other: User;
 let universeId: string;
 
 async function makeUser(email: string): Promise<User> {
-	const [user] = await db
-		.insert(users)
-		.values({ email, displayName: 'W', passwordHash: 'x', role: 'user' })
-		.returning({ id: users.id });
+	const user = await seedUser(db, { email, displayName: 'W' });
 	return user;
 }
 
@@ -58,11 +42,9 @@ async function assistantOn(userId: string, enabled = true) {
 }
 
 async function embeddingsOn(userId: string, enabled = true) {
-	await saveEmbeddingsConfig(db, userId, {
+	await seedEmbeddings(db, userId, {
 		enabled,
-		provider: 'custom',
 		endpoint: 'http://embeddings.test/v1',
-		apiKey: '',
 		model: 'fake-embed',
 		pricePerToken: 0.000001
 	});
@@ -137,11 +119,9 @@ describe('the universe page search index', () => {
 	});
 
 	it('says when the universe is held back for the writer', async () => {
-		await saveEmbeddingsConfig(db, owner.id, {
+		await seedEmbeddings(db, owner.id, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: 'fake-embed',
 			pricePerToken: 0.000001,
 			autoIndex: true
@@ -178,11 +158,9 @@ describe('the universe page search index', () => {
 	it('hides while embeddings are off or not set up', async () => {
 		await embeddingsOn(owner.id, false);
 		expect((await load(owner)).searchIndex).toBeNull();
-		await saveEmbeddingsConfig(db, owner.id, {
+		await seedEmbeddings(db, owner.id, {
 			enabled: true,
-			provider: 'custom',
 			endpoint: 'http://embeddings.test/v1',
-			apiKey: '',
 			model: '',
 			pricePerToken: 0.000001
 		});
