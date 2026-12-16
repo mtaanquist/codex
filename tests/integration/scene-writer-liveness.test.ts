@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq, sql } from 'drizzle-orm';
@@ -86,6 +86,10 @@ beforeEach(async () => {
 		.values({ storyId, globalPosition: 1, bodyMd: BODY })
 		.returning({ id: scenes.id });
 	sceneId = scene.id;
+});
+
+afterEach(() => {
+	liveness.next.length = 0;
 });
 
 afterAll(async () => {
