@@ -345,6 +345,23 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		expect(kept.map((row) => row.bodyMd)).toEqual(['Typed between a restore and a trash.']);
 	});
 
+	it('lands an autosave when the story is live again after a second look (#2641)', async () => {
+		// Twice a trash the lock waited on, and each time the story is found restored.
+		liveness.next.push(
+			async () => false,
+			async () => false
+		);
+		const result = await saveSceneBody(db, sceneId, {
+			bodyMd: 'Typed while the story came and went.',
+			anchors: null,
+			baseHashes: null,
+			overwrite: false
+		});
+		expect(liveness.next).toEqual([]);
+		expect(result).toMatchObject({ ok: true });
+		expect(await sceneBody()).toBe('Typed while the story came and went.');
+	});
+
 	it('takes no accept when the universe goes to the trash', async () => {
 		const id = await suggestion();
 		const result = await trashStoryWhileLocked(

@@ -178,10 +178,11 @@ export async function saveSceneBody(
 		let current: Awaited<ReturnType<typeof lockLive>> | undefined = await lockLive();
 		if (!current) {
 			let trash = await keepTrashedSave(tx, sceneId, save);
-			// Restored meanwhile: now locked live, it takes the save as usual.
-			if (trash === 'live') current = await lockLive();
-			// Its story or universe trashed again before that lock: kept like any other (#2631).
-			if (trash === 'live' && !current) trash = await keepTrashedSave(tx, sceneId, save);
+			// Restored meanwhile: locked live, it takes the save as usual; trashed again before
+			// that lock, it is kept like any other, however often the two alternate (#2631, #2641).
+			while (trash === 'live' && !(current = await lockLive())) {
+				trash = await keepTrashedSave(tx, sceneId, save);
+			}
 			if (trash === 'kept')
 				return { ok: false as const, missing: true as const, inTrash: true as const };
 			if (!current) return { ok: false as const, missing: true as const };
