@@ -17,18 +17,22 @@ import {
 	type CacheTtl,
 	type ExtraParams
 } from './llm/config.ts';
-import { PROVIDER_IDS, providerPreset, type ProviderId } from './llm/providers/presets.ts';
 import {
+	PROVIDER_IDS,
+	PROVIDER_PRESETS,
+	providerPreset,
+	type ProviderId
+} from './llm/providers/presets.ts';
+import {
+	EMBEDDING_PRESETS,
 	EMBEDDING_PROVIDER_IDS,
 	embeddingPreset,
 	type EmbeddingProviderId
 } from './llm/embeddings/presets.ts';
 import { SPEECH_PROVIDER_IDS, type SpeechProviderId } from './tts/index.ts';
-import { speechPreset } from './tts/presets.ts';
+import { SPEECH_PRESETS, speechPreset } from './tts/presets.ts';
 import { endpointRefusal } from './llm/egress.ts';
-import { PROVIDER_PRESETS } from './llm/providers/presets.ts';
-import { EMBEDDING_PRESETS } from './llm/embeddings/presets.ts';
-import { SPEECH_PRESETS } from './tts/presets.ts';
+import { isUuid } from '../slug.ts';
 
 // Connection profiles: a writer's saved connections to model services, each
 // for one type of use (the Assistant's chat, embeddings, narration). A use
@@ -305,10 +309,6 @@ async function ownProfile(tx: Tx, userId: string, id: string): Promise<Row | und
 		.where(and(eq(connectionProfiles.id, id), eq(connectionProfiles.userId, userId)))
 		.for('update');
 	return row;
-}
-
-function isUuid(id: string): boolean {
-	return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 }
 
 export type ProfileResult = { ok: true; id: string } | { ok: false; reason: string };

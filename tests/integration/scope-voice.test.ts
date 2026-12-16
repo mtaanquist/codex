@@ -67,6 +67,12 @@ const saveUniverse = (fields: Record<string, string>, as = user) =>
 	universePage.actions.saveVoice(post(fields, { id: universeId }, as));
 
 let profileId: string;
+// The account's service, for scopeVoices.
+const on = (id: string | null) => ({
+	profileId: id,
+	provider: 'elevenlabs' as const,
+	endpoint: EL
+});
 
 async function setAccountVoice(config: Record<string, unknown>) {
 	return setVoiceConfig(db, user.id, config);
@@ -106,7 +112,7 @@ describe('saving the voice for a universe and a story', () => {
 			action: 'voice',
 			saved: true
 		});
-		expect(await scopeVoices(db, user.id, { storyId }, profileId)).toEqual({
+		expect(await scopeVoices(db, user.id, { storyId }, on(profileId))).toEqual({
 			universe: {
 				kind: 'provider',
 				provider: 'elevenlabs',
@@ -177,7 +183,7 @@ describe('saving the voice for a universe and a story', () => {
 		};
 		expect(result.status).toBe(400);
 		expect(result.data.message).toMatch(/Pick a voice connection/);
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toBeNull();
 	});
 
 	it('refuses a writer who does not own the story or universe', async () => {
@@ -185,7 +191,7 @@ describe('saving the voice for a universe and a story', () => {
 		await expect(saveUniverse({ voice: 'device' }, other)).rejects.toMatchObject({
 			status: 404
 		});
-		expect(await scopeVoices(db, user.id, { storyId }, profileId)).toEqual({
+		expect(await scopeVoices(db, user.id, { storyId }, on(profileId))).toEqual({
 			universe: null,
 			story: null
 		});
@@ -288,13 +294,38 @@ describe('saving the voice for a universe and a story', () => {
 		}
 	});
 
+	it("reads a service voice kept under 'none' while that service is in use (#2639)", async () => {
+		const voice = {
+			kind: 'provider',
+			provider: 'elevenlabs',
+			endpoint: EL,
+			id: 'old',
+			name: 'Old'
+		};
+		await db
+			.update(stories)
+			.set({ voiceConfig: { byProfile: { none: { voice } } } })
+			.where(eq(stories.id, storyId));
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toEqual(voice);
+		expect(
+			(
+				await scopeVoices(
+					db,
+					user.id,
+					{ storyId },
+					{ ...on(profileId), endpoint: 'https://x.example' }
+				)
+			).story
+		).toBeNull();
+	});
+
 	it('stores nothing when the connection was switched after the form was read', async () => {
 		await setUseProfile(db, user.id, 'narration', null);
 		expect(await saveScopeVoice(db, { storyId }, profileId, { kind: 'device', name: 'Late' })).toBe(
 			false
 		);
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
-		expect((await scopeVoices(db, user.id, { storyId }, null)).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, on(null))).story).toBeNull();
 		expect(await saveScopeVoice(db, { storyId }, null, { kind: 'device' })).toBe(true);
 	});
 
@@ -303,7 +334,7 @@ describe('saving the voice for a universe and a story', () => {
 			status: number;
 		};
 		expect(result.status).toBe(409);
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toBeNull();
 	});
 
 	it('passes over a saved voice once the account points at another server', async () => {
@@ -322,7 +353,7 @@ describe('saving the voice for a universe and a story', () => {
 		expect((await scopeVoiceSettings(db, user.id, { storyId })).savedStale).toBe(true);
 		// A voice chosen now keeps the new address, and counts again.
 		await saveStory({ voice: 'service:clone', voiceName: 'Clone' });
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toMatchObject({
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toMatchObject({
 			endpoint: 'https://speech.example.com'
 		});
 		expect((await resolveVoiceSettings(db, user.id, { storyId })).from).toBe('story');
@@ -332,11 +363,11 @@ describe('saving the voice for a universe and a story', () => {
 		await saveStory({ voice: 'service:old', voiceName: 'Old' });
 		await setAccountVoice({ provider: 'elevenlabs', endpoint: 'https://speech.example.com' });
 		expect(await saveStory({ voice: 'stale' })).toEqual({ action: 'voice', saved: false });
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toMatchObject({
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toMatchObject({
 			id: 'old'
 		});
 		expect(await saveStory({ voice: '' })).toEqual({ action: 'voice', saved: true });
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toBeNull();
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toBeNull();
 	});
 
 	it('leaves the voice alone while the voice id box is still empty', async () => {
@@ -345,7 +376,7 @@ describe('saving the voice for a universe and a story', () => {
 			action: 'voice',
 			saved: false
 		});
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toEqual({
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toEqual({
 			kind: 'device',
 			name: 'Samantha'
 		});
@@ -402,7 +433,7 @@ describe('saving the voice for a universe and a story', () => {
 
 	it("does not read another writer's choices into a scope", async () => {
 		await saveStory({ voice: 'device', deviceVoiceName: 'Samantha' });
-		expect(await scopeVoices(db, other.id, { storyId }, profileId)).toEqual({
+		expect(await scopeVoices(db, other.id, { storyId }, on(profileId))).toEqual({
 			universe: null,
 			story: null
 		});
@@ -439,7 +470,7 @@ describe('migration 0160 (universe and story voices per connection)', () => {
 			.from(universes)
 			.where(eq(universes.id, universeId));
 		expect(universe.voiceConfig).toEqual({ voice, byProfile: { [profileId]: { voice } } });
-		expect((await scopeVoices(db, user.id, { storyId }, profileId)).story).toEqual({
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toEqual({
 			kind: 'device',
 			name: 'Samantha'
 		});
@@ -463,7 +494,7 @@ describe('migration 0160 (universe and story voices per connection)', () => {
 			.from(universes)
 			.where(eq(universes.id, universeId));
 		expect(again.voiceConfig).toEqual(since.voiceConfig);
-		expect((await scopeVoices(db, user.id, { universeId }, profileId)).universe).toEqual({
+		expect((await scopeVoices(db, user.id, { universeId }, on(profileId))).universe).toEqual({
 			kind: 'device'
 		});
 	});

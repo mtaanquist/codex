@@ -51,7 +51,7 @@ export async function scopeVoiceSettings(
 ): Promise<ScopeVoiceSettings> {
 	const view = await voiceView(db, userId);
 	const [chosen, { keys, noneDevice }, profiles] = await Promise.all([
-		scopeVoices(db, userId, scope, view.profileId),
+		scopeVoices(db, userId, scope, view),
 		scopePicks(db, scope),
 		listProfiles(db, userId, 'narration')
 	]);

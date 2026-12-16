@@ -147,22 +147,26 @@ export function scopeKey(profileId: string | null | undefined): string {
 	return profileId ?? 'none';
 }
 
-// A level's pick for a profile, or else its device voice under 'none'.
-function pickFor(own: unknown, none: unknown): ScopeVoice | null {
+// A level's pick for a profile, or else its pick under 'none': a device voice,
+// or a service voice of the service in use (one saved before profiles, #2639).
+function pickFor(own: unknown, none: unknown, account: AccountService): ScopeVoice | null {
 	const shared = normaliseScopeVoice(none);
-	return normaliseScopeVoice(own) ?? (shared?.kind === 'device' ? shared : null);
+	const fits =
+		shared?.kind === 'device' ||
+		(shared?.kind === 'provider' && !!account.profileId && voiceOnService(shared, account));
+	return normaliseScopeVoice(own) ?? (fits ? shared : null);
 }
 
-// The voices chosen on the universe and on the story for one Narration
-// profile (null: none in use). A story brings its own universe. Only the
+// The voices chosen on the universe and on the story for the Narration
+// profile in use (profileId null: none). A story brings its own universe. Only the
 // user's own universe and story count.
 export async function scopeVoices(
 	db: Database,
 	userId: string,
 	scope: VoiceScope,
-	profileId: string | null | undefined
+	account: AccountService
 ): Promise<{ universe: ScopeVoice | null; story: ScopeVoice | null }> {
-	const path = `{byProfile,${scopeKey(profileId)},voice}`;
+	const path = `{byProfile,${scopeKey(account.profileId)},voice}`;
 	const universeVoice = sql<unknown>`${universes.voiceConfig} #> ${path}::text[]`;
 	const universeNone = sql<unknown>`${universes.voiceConfig} #> '{byProfile,none,voice}'`;
 	if ('storyId' in scope) {
@@ -183,15 +187,15 @@ export async function scopeVoices(
 				)
 			);
 		return {
-			universe: pickFor(row?.universeVoice, row?.universeNone),
-			story: pickFor(row?.storyVoice, row?.storyNone)
+			universe: pickFor(row?.universeVoice, row?.universeNone, account),
+			story: pickFor(row?.storyVoice, row?.storyNone, account)
 		};
 	}
 	const [row] = await db
 		.select({ universeVoice, universeNone })
 		.from(universes)
 		.where(and(eq(universes.id, scope.universeId), eq(universes.ownerId, userId)));
-	return { universe: pickFor(row?.universeVoice, row?.universeNone), story: null };
+	return { universe: pickFor(row?.universeVoice, row?.universeNone, account), story: null };
 }
 
 // The keys of the profiles a voice is chosen for at this level (see scopeKey),
