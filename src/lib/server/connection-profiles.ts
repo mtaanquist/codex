@@ -435,8 +435,11 @@ export type UpdateProfileInput = {
 	shownUpdatedAt?: string;
 };
 
+// `versions`: the profile's updatedAt before and after the save (ISO), so a
+// page can tell its own save from another tab's.
 export type UpdateProfileResult =
-	{ ok: true; keyDropped?: true } | { ok: false; reason: string; stale?: true };
+	| { ok: true; keyDropped?: true; versions?: { before: string; after: string } }
+	| { ok: false; reason: string; stale?: true };
 
 export async function updateProfile(
 	db: Database,
@@ -499,6 +502,7 @@ export async function updateProfile(
 			keyDropped = false;
 		}
 		const patched = input.patch?.({ ...toProfile(row), endpoint, models });
+		// Only for patch-only calls: a name, key or base URL passed too is not saved.
 		if (patched === null) return { ok: true };
 		const update = {
 			name: named?.name ?? row.name,
@@ -513,9 +517,14 @@ export async function updateProfile(
 					: normaliseProfileSettings(row.type, patched.settings),
 			updatedAt: sql`now()`
 		};
+		let after: Date;
 		try {
-			await tx.transaction((sp) =>
-				sp.update(connectionProfiles).set(update).where(eq(connectionProfiles.id, row.id))
+			[{ after }] = await tx.transaction((sp) =>
+				sp
+					.update(connectionProfiles)
+					.set(update)
+					.where(eq(connectionProfiles.id, row.id))
+					.returning({ after: connectionProfiles.updatedAt })
 			);
 		} catch (err) {
 			if (isUniqueViolation(err, 'connection_profiles_user_type_name')) {
@@ -534,7 +543,8 @@ export async function updateProfile(
 				.set({ voiceConfig: sql`${users.voiceConfig} #- array['byProfile', ${row.id}]` })
 				.where(eq(users.id, userId));
 		}
-		return keyDropped ? { ok: true, keyDropped: true } : { ok: true };
+		const versions = { before: row.updatedAt.toISOString(), after: after.toISOString() };
+		return keyDropped ? { ok: true, keyDropped: true, versions } : { ok: true, versions };
 	});
 }
 

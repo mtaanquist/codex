@@ -235,12 +235,20 @@ test('connections: a refused save keeps the stored settings on show', async ({ p
 		// This tab's own move keeps a key typed for the new server.
 		await page.waitForLoadState('networkidle');
 		await key.fill('sk-e2e-new-server');
+		// (Added, so its row stays when the move clears the stored prices.)
+		await detail.getByLabel('Model to add').fill('model-c');
+		await detail.getByRole('button', { name: 'Add model' }).click();
+		await detail.getByLabel('model-c context window in tokens').fill('4000');
 		await baseUrl.fill('http://new.local/v1');
 		await urlForm.getByRole('button', { name: 'Change base URL' }).click();
 		await confirmPrompt(page, 'Change base URL');
 		await expect(urlForm.getByText(/^Saved/)).toBeVisible();
 		await expect(baseUrl).toHaveValue('http://new.local/v1');
 		await expect(key).toHaveValue('sk-e2e-new-server');
+		// A price typed before this tab's own move saves for the new server.
+		const afterMove = page.waitForResponse(/\?\/saveConnectionModels$/);
+		await detail.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await (await afterMove).json()).type).toBe('success');
 	} finally {
 		await pool.end();
 	}
@@ -320,6 +328,26 @@ test('connections: two tabs saving prices keep both, and typing during a save st
 		).rows[0].models;
 		expect(stored['model-a']?.priceManual?.prompt).toBeCloseTo(0.000005);
 		expect(stored['model-b']?.priceManual?.prompt).toBeCloseTo(0.000007);
+
+		// #2646: this tab's own Rename reloads the page with another tab's save
+		// in it; the Models edit made before still answers to that save.
+		await priceIn(page, 'model-a').fill('9');
+		const third = await page.context().newPage();
+		await gotoReady(third, url);
+		await third.waitForLoadState('networkidle');
+		await priceIn(third, 'model-a').fill('4');
+		await save(third);
+		await expect(third.locator('#connection-detail').getByText('Saved.')).toBeVisible();
+		await third.close();
+		await name.fill('Renamed here');
+		await detail.getByRole('button', { name: 'Rename' }).click();
+		await expect(detail.getByRole('heading', { name: 'Renamed here' })).toBeVisible();
+		await expect(priceIn(page, 'model-a')).toHaveValue('9');
+		await save(page);
+		await expect(detail.getByText(/changed somewhere else/)).toBeVisible();
+		await expect(priceIn(page, 'model-a')).toHaveValue('9');
+		await save(page);
+		await expect(detail.getByText('Saved.')).toHaveCount(1);
 
 		// A slow save: its form waits, and a name typed meanwhile stays.
 		let release = () => {};

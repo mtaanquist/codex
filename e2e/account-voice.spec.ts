@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { withDb } from './database';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { seedStory, seedUniverse } from './library';
 
 // Runs as an account of its own: connecting a voice service on the shared
@@ -70,6 +70,9 @@ test('account voice: pick a connection, save its voice, and switch back to find 
 		)
 	);
 	await page.reload();
+	// A pick before hydration, or under the first load's own refresh, is lost.
+	await waitForHydration(page);
+	await page.waitForLoadState('networkidle');
 	await connection.selectOption({ label: 'E2E speech server' });
 	const voiceBox = voice.getByLabel('Default voice');
 	await expect(voiceBox).toHaveValue('');
