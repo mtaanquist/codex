@@ -227,7 +227,7 @@
 
 	const moveBody: Record<ProfileType, string> = {
 		assistant:
-			'If the new address is on another server, the saved key is cleared, and so are the prices, context windows and Can read images marks, typed or found, so set them again for the new server.',
+			'If the new address is on another server, the saved key is cleared, and so are the prices and context windows that server reported. If it is also on another host, the prices and context windows you typed and the Can read images marks are cleared too, so set them again for the new server.',
 		embeddings:
 			'If the new address is on another server, the saved key is cleared, and so are the prices and vector sizes, typed or found, so set them again for the new server.',
 		narration:

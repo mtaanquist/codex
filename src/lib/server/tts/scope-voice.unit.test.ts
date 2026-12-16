@@ -230,6 +230,27 @@ describe('scopeVoiceFromForm', () => {
 		});
 	});
 
+	it('refuses a post for a base URL the connection has moved from', () => {
+		const shown = (endpoint: string) =>
+			scopeVoiceFromForm(
+				form({ voice: 'service:v-1', voiceShownProfile: 'p1', voiceShownEndpoint: endpoint }),
+				service
+			);
+		expect(shown('https://old.example.com')).toMatchObject({ ok: false, stale: true });
+		expect(shown('https://SPEECH.example.com/')).toMatchObject({ ok: true });
+		// A Device voice is no server's.
+		expect(
+			scopeVoiceFromForm(
+				form({
+					voice: 'device',
+					voiceShownProfile: 'p1',
+					voiceShownEndpoint: 'https://old.example.com'
+				}),
+				service
+			)
+		).toEqual({ ok: true, voice: { kind: 'device' } });
+	});
+
 	it('leaves the stored voice alone for a stale voice shown as is, or no id typed yet', () => {
 		expect(scopeVoiceFromForm(form({ voice: 'stale' }), service)).toEqual({
 			ok: true,
