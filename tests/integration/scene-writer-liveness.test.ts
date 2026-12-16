@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq, sql } from 'drizzle-orm';
@@ -29,6 +29,18 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 // undo, saved-draft restore, revision restore) refuse a scene in the trash,
 // and check the story is live under the scene's lock, so a story or universe
 // trashed while they wait on it does not take the write.
+
+// Lets a test stand in for storyLive's next answers, to force a race between
+// statements of one transaction; it passes through otherwise.
+const liveness = vi.hoisted(() => ({ next: [] as (() => Promise<boolean>)[] }));
+vi.mock('../../src/lib/server/universe-scope', async (importOriginal) => {
+	const real = await importOriginal<typeof import('../../src/lib/server/universe-scope')>();
+	return {
+		...real,
+		storyLive: (...args: Parameters<typeof real.storyLive>) =>
+			liveness.next.shift()?.() ?? real.storyLive(...args)
+	};
+});
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'scene-writer-liveness-secret';
 const { createSuggestion, decideSuggestion, reviseAcceptedSuggestion, listSuggestions } =
@@ -74,6 +86,10 @@ beforeEach(async () => {
 		.values({ storyId, globalPosition: 1, bodyMd: BODY })
 		.returning({ id: scenes.id });
 	sceneId = scene.id;
+});
+
+afterEach(() => {
+	liveness.next.length = 0;
 });
 
 afterAll(async () => {
@@ -304,6 +320,29 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 			.from(assistantDrafts)
 			.where(eq(assistantDrafts.id, draft.id));
 		expect(after.status).toBe('ready');
+	});
+
+	it('keeps an autosave when the story is restored and trashed again under it (#2631)', async () => {
+		liveness.next.push(
+			// A trash the lock waited on: the save then finds the story restored...
+			async () => false,
+			// ...and trashed again before it locks the scene live.
+			async () => {
+				await pool.query('update stories set deleted_at = now() where id = $1', [storyId]);
+				return false;
+			}
+		);
+		const result = await saveSceneBody(db, sceneId, {
+			bodyMd: 'Typed between a restore and a trash.',
+			anchors: null,
+			baseHashes: null,
+			overwrite: false
+		});
+		expect(liveness.next).toEqual([]);
+		expect(result).toEqual({ ok: false, missing: true, inTrash: true });
+		expect(await sceneBody()).toBe(BODY);
+		const kept = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
+		expect(kept.map((row) => row.bodyMd)).toEqual(['Typed between a restore and a trash.']);
 	});
 
 	it('takes no accept when the universe goes to the trash', async () => {

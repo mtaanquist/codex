@@ -521,7 +521,10 @@ export async function fillSceneFromDraft(
 			baseHashes: [...new Set([textHash(''), textHash(scene.bodyMd.trim() ? '' : scene.bodyMd)])],
 			overwrite: false
 		});
-		// The save refuses before it writes anything, so nothing is half applied.
+		// A refused save writes no scene text, so nothing is half applied (a conflict's refused
+		// edit cannot happen here: the base hashes were read under the same lock). A story trash
+		// committing between the storyLive check above and the save's own lock still keeps the
+		// draft text as a refused edit, and the fill answers SCENE_GONE.
 		if (!saved.ok) return 'missing' in saved ? SCENE_GONE : SCENE_HAS_TEXT;
 		await tx
 			.update(assistantDrafts)
