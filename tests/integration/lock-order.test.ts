@@ -77,6 +77,7 @@ import {
 import {
 	createProfile,
 	deleteProfile,
+	duplicateProfile,
 	setUseProfile,
 	updateProfile
 } from '../../src/lib/server/connection-profiles';
@@ -200,7 +201,9 @@ const KEYS = {
 	followUpB: 61,
 	followUpA: 63,
 	passNote: 64,
-	profile: 71
+	profile: 71,
+	spareProfile: 72,
+	voiceProfile: 73
 };
 type Key = keyof typeof KEYS;
 const S = {} as Record<Key, string>;
@@ -230,7 +233,9 @@ const NAMES: Record<Key, string> = {
 	followUpA: 'follow-up A',
 	followUpB: 'follow-up B',
 	passNote: 'pattern note',
-	profile: 'Assistant connection'
+	profile: 'Assistant connection',
+	spareProfile: 'spare Assistant connection',
+	voiceProfile: 'Voice connection'
 };
 
 // What a holder takes: a row, or an advisory lock by the text its key hashes.
@@ -257,6 +262,8 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'series', key: 'saga' },
 	{ table: 'series', key: 'sequel' },
 	{ table: 'connection_profiles', key: 'profile' },
+	{ table: 'connection_profiles', key: 'spareProfile' },
+	{ table: 'connection_profiles', key: 'voiceProfile' },
 	// Only there when an operation's prepare made them (seedPassEdits).
 	{ table: 'review_suggestions', key: 'passEdit' },
 	{ table: 'review_suggestions', key: 'followUpA' },
@@ -338,16 +345,38 @@ async function seed() {
 		handle: `locks${scenario}`,
 		publicArchiveEnabled: true
 	});
-	// The Assistant connection in use, which the profile writers lock.
-	await db.insert(connectionProfiles).values({
-		id: S.profile,
-		type: 'assistant',
-		userId: S.user,
-		name: 'Assistant',
-		provider: 'custom',
-		endpoint: 'https://api.example.com/v1'
-	});
-	await db.update(users).set({ assistantProfileId: S.profile }).where(eq(users.id, S.user));
+	// The connections in use and a spare one, which the profile writers lock.
+	// IP literals, so the base URL check looks up no host.
+	await db.insert(connectionProfiles).values([
+		{
+			id: S.profile,
+			type: 'assistant',
+			userId: S.user,
+			name: 'Assistant',
+			provider: 'custom',
+			endpoint: 'https://api.example.com/v1'
+		},
+		{
+			id: S.spareProfile,
+			type: 'assistant',
+			userId: S.user,
+			name: 'Spare',
+			provider: 'custom',
+			endpoint: 'https://1.0.0.1/v1'
+		},
+		{
+			id: S.voiceProfile,
+			type: 'narration',
+			userId: S.user,
+			name: 'Voice',
+			provider: 'openai-compatible',
+			endpoint: 'https://1.0.0.2/v1'
+		}
+	]);
+	await db
+		.update(users)
+		.set({ assistantProfileId: S.profile, narrationProfileId: S.voiceProfile })
+		.where(eq(users.id, S.user));
 	await db.insert(universes).values({ id: S.universe, ownerId: S.user, name: 'Lockland' });
 	// The story is book 1 of Saga, before Book Two; Sequel holds Spinoff, so a
 	// move of the story there lands after a real member and a reorder of Saga
@@ -691,7 +720,13 @@ const OPS: Op[] = [
 	{
 		name: 'save the Assistant settings',
 		run: async (db) =>
-			ok(await saveAccountSettings(db, S.user, { enabled: true, models: { coauthor: 'm' } }))
+			ok(
+				await saveAccountSettings(db, S.user, {
+					enabled: true,
+					models: { coauthor: 'm' },
+					webSearch: true
+				})
+			)
 	},
 	{
 		name: 'add a connection and use it',
@@ -701,7 +736,7 @@ const OPS: Op[] = [
 					type: 'assistant',
 					name: 'Second',
 					provider: 'custom',
-					endpoint: 'https://api.example.com/v2',
+					endpoint: 'https://1.1.1.1/v1',
 					use: true
 				})
 			)
@@ -717,6 +752,25 @@ const OPS: Op[] = [
 	{
 		name: 'delete the connection in use',
 		run: async (db) => ok(await deleteProfile(db, S.user, S.profile, null))
+	},
+	{
+		name: 'delete the connection in use for the spare one',
+		run: async (db) => ok(await deleteProfile(db, S.user, S.profile, S.spareProfile))
+	},
+	{
+		name: 'duplicate the connection on another base URL',
+		run: async (db) =>
+			ok(
+				await duplicateProfile(db, S.user, S.profile, {
+					name: 'Copy',
+					endpoint: 'https://1.1.1.2/v1'
+				})
+			)
+	},
+	{
+		name: 'move the Voice connection to another base URL',
+		run: async (db) =>
+			ok(await updateProfile(db, S.user, S.voiceProfile, { endpoint: 'https://1.1.1.3/v1' }))
 	},
 	{
 		name: 'rename universe',
@@ -1253,9 +1307,9 @@ async function heldMode(probe: pg.PoolClient, table: string, rowId: string): Pro
 		['no key update', 'share'],
 		['update', 'key share']
 	];
-	// NOWAIT does not cover following a row's update chain: a key share probe of
-	// a row the operation updated without a key change waits for it instead.
-	// That row does not conflict with key share, so a timeout moves on.
+	// NOWAIT does not cover following a row's update chain: a key share probe
+	// waits there when the newer version was deleted, key-updated or locked for
+	// update, all of which conflict with key share, so a timeout means update.
 	await probe.query(`set lock_timeout = '500ms'`);
 	try {
 		for (const [lock, held] of tries) {
@@ -1263,7 +1317,7 @@ async function heldMode(probe: pg.PoolClient, table: string, rowId: string): Pro
 				await probe.query(`select 1 from ${table} where id = $1 for ${lock} nowait`, [rowId]);
 			} catch (error) {
 				if ((error as { code?: string }).code !== '55P03') throw error;
-				if (lock === 'key share' && /lock timeout/.test((error as Error).message)) continue;
+				if (/lock timeout/.test((error as Error).message)) return 'update';
 				return held;
 			}
 		}
