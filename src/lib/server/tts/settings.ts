@@ -231,7 +231,7 @@ export async function resolveVoiceIdentity(
 	scope?: VoiceScope
 ): Promise<VoiceIdentity> {
 	const view = await voiceView(db, userId);
-	return identityOf(view, scope ? await scopeVoices(db, userId, scope, view.profileId) : NO_SCOPE);
+	return identityOf(view, scope ? await scopeVoices(db, userId, scope, view) : NO_SCOPE);
 }
 
 // Throws ProfileKeyError when the profile's key cannot be decrypted.
@@ -245,7 +245,7 @@ export async function resolveVoiceSettings(
 		resolveUseProfile(db, userId, 'narration')
 	]);
 	const view = viewOf(config, profile && { ...profile, hasKey: !!profile.apiKey });
-	const chosen = scope ? await scopeVoices(db, userId, scope, view.profileId) : NO_SCOPE;
+	const chosen = scope ? await scopeVoices(db, userId, scope, view) : NO_SCOPE;
 	const { connected, ...identity } = identityOf(view, chosen);
 	return {
 		...identity,
