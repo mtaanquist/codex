@@ -223,9 +223,10 @@ describe('connection profiles', () => {
 		expect(
 			await profiles.updateProfile(db, wren, made.id, { endpoint: 'https://localhost:1235/v1' })
 		).toEqual({ ok: true, keyDropped: true });
-		expect((await profiles.listProfiles(db, wren))[0]).toMatchObject({
-			hasKey: false,
-			models: { m: { priceManual: { prompt: 1, completion: 2 }, vision: true } }
+		const [moved] = await profiles.listProfiles(db, wren);
+		expect(moved.hasKey).toBe(false);
+		expect(moved.models).toEqual({
+			m: { priceManual: { prompt: 1, completion: 2 }, vision: true }
 		});
 		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://other.example/v1' });
 		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({});
@@ -483,7 +484,9 @@ describe('migration 0158 (connection profiles)', () => {
 		).rows;
 
 	it("drops an emptied embeddings base URL's price unless it was typed for the next server", async () => {
-		expect((await profilesOf('emptied'))[0]).toMatchObject({ endpoint: '', models: { e: {} } });
+		const [emptied] = await profilesOf('emptied');
+		expect(emptied.endpoint).toBe('');
+		expect(emptied.models).toEqual({ e: {} });
 		expect((await profilesOf('nextPrice'))[0].models).toEqual({ e: { pricePerToken: 0.2 } });
 	});
 

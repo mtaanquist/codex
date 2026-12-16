@@ -237,7 +237,18 @@ describe('scopeVoiceFromForm', () => {
 				service
 			);
 		expect(shown('https://old.example.com')).toMatchObject({ ok: false, stale: true });
-		expect(shown(service.endpoint)).toMatchObject({ ok: true });
+		expect(shown('https://SPEECH.example.com/')).toMatchObject({ ok: true });
+		// A Device voice is no server's.
+		expect(
+			scopeVoiceFromForm(
+				form({
+					voice: 'device',
+					voiceShownProfile: 'p1',
+					voiceShownEndpoint: 'https://old.example.com'
+				}),
+				service
+			)
+		).toEqual({ ok: true, voice: { kind: 'device' } });
 	});
 
 	it('leaves the stored voice alone for a stale voice shown as is, or no id typed yet', () => {

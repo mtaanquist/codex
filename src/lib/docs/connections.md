@@ -30,7 +30,7 @@ Open a connection and select Test connection. For the Assistant, type a model, o
 
 - **Name**: type a new one and select Rename.
 - **Key**: type the new key and select Save key. Codex never shows a saved key again.
-- **Base URL**: only for a server you entered yourself. Codex asks first: a key is only ever sent to the server it was saved for, so moving to another server clears the key. It also clears what was set for the old server's models, whether it reported it or you typed it: prices, context windows, Can read images, vector sizes, and for narration the default voice, model and format. Set them again for the new server.
+- **Base URL**: only for a server you entered yourself. Codex asks first: a key is only ever sent to the server it was saved for, so moving to another server clears the key, and what the old server reported about its models. What you typed for it also goes: prices, vector sizes, and for narration the default voice, model and format. For the Assistant, the prices and context windows you typed and Can read images are kept when only the port or http/https changes, and cleared when the host changes. Set them again for the new server.
 - **Provider**: fixed once the connection exists. Add a new connection for another provider.
 
 To try a variant, select Duplicate. The copy keeps the key, as it is for the same server.

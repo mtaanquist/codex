@@ -264,8 +264,8 @@ export const SCOPE_VOICE_STALE =
 // the id in `typedVoiceId`. 'stale' (a voice from a service the account
 // left, shown as it is) and 'typed' with no id yet leave the stored voice
 // alone: unchanged. `voiceShownProfile` and `voiceShownEndpoint` are the
-// profile and base URL the form was shown for; a post for others than are in
-// use now is refused as stale.
+// profile and base URL the form was shown for; a post for another profile, or
+// a service voice for another server, than is in use now is refused as stale.
 export function scopeVoiceFromForm(
 	data: FormData,
 	account: AccountService
@@ -277,15 +277,8 @@ export function scopeVoiceFromForm(
 		const value = data.get(name);
 		return typeof value === 'string' ? value.trim() : '';
 	};
-	if (
-		(data.has('voiceShownProfile') && field('voiceShownProfile') !== (account.profileId ?? '')) ||
-		(data.has('voiceShownEndpoint') && field('voiceShownEndpoint') !== account.endpoint)
-	) {
-		return {
-			ok: false,
-			stale: true,
-			reason: SCOPE_VOICE_STALE
-		};
+	if (data.has('voiceShownProfile') && field('voiceShownProfile') !== (account.profileId ?? '')) {
+		return { ok: false, stale: true, reason: SCOPE_VOICE_STALE };
 	}
 	const choice = field('voice');
 	if (choice === '') return { ok: true, voice: null };
@@ -301,6 +294,13 @@ export function scopeVoiceFromForm(
 	if (!listed && choice !== 'typed') return { ok: false, reason: 'Pick a voice from the list.' };
 	if (!account.provider || !account.profileId) {
 		return { ok: false, reason: 'Pick a voice connection in your Voice settings first.' };
+	}
+	// A service voice is one of the server shown; a Device or inherited pick is not.
+	if (
+		data.has('voiceShownEndpoint') &&
+		!sameSpeechServer(field('voiceShownEndpoint'), account.endpoint)
+	) {
+		return { ok: false, stale: true, reason: SCOPE_VOICE_STALE };
 	}
 	const id = listed ? choice.slice('service:'.length).trim() : field('typedVoiceId');
 	const name = (listed && field('voiceName')) || id;
