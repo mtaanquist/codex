@@ -127,15 +127,42 @@
 	}
 
 	// Marks a form edited; the model id box (no name) saves nothing itself.
+	// The base URL changed under the page (another tab's move, shown by a
+	// reload): a key typed for the old one goes, and so does the Base URL box's
+	// edit, which now shows the stored one.
+	let shownAt = untrack(() => ({ id: selectedId, endpoint: selected?.endpoint }));
+	$effect(() => {
+		const now = { id: selectedId, endpoint: selected?.endpoint };
+		untrack(() => {
+			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint) {
+				emptyKeys(document.getElementById('connection-detail'));
+				dirty.delete('key');
+				dirty.delete('url');
+			}
+			shownAt = now;
+		});
+	});
+	// Empties the key boxes under `root`, with an input event so a reload that
+	// keeps typed text does not put a key back. Returns how many there were.
+	function emptyKeys(root: Element | null): number {
+		const keys = root?.querySelectorAll<HTMLInputElement>('input[type="password"]') ?? [];
+		for (const key of keys) {
+			key.value = '';
+			key.dispatchEvent(new Event('input', { bubbles: true }));
+		}
+		return keys.length;
+	}
 	const edited = (name: string) => (event: Event) => {
 		if ((event.target as HTMLInputElement).name) dirty.add(name);
 	};
 
 	// One press at a time per form. A landed press clears the form's edits; a
-	// 409 (the base URL moved elsewhere) reloads and keeps what was typed, but
-	// a key box is emptied (after a landed press too), so a key is never posted
-	// again for the old server. No form.reset(): Svelte's value= sets no
-	// defaultValue, so a reset would empty the boxes of stored settings (#2628).
+	// 409 (the base URL moved elsewhere) reloads and keeps what was typed. A
+	// key box is emptied after a landed or refused press, and whenever the
+	// stored base URL changes under it (above), so a key is never posted for
+	// another server than the one it was typed for. No form.reset(): Svelte's
+	// value= sets no defaultValue, so a reset would empty the boxes of stored
+	// settings (#2628).
 	// The press that came back with no answer, and what its form says.
 	let unanswered = $state<{ scope: string; message: string } | null>(null);
 	function press(
@@ -174,14 +201,8 @@
 					await update({ reset: false });
 					const stale = result.type === 'failure' && result.status === 409;
 					if (stale) await invalidateAll();
-					if (stale || result.type === 'success') {
-						const keys = formElement.querySelectorAll<HTMLInputElement>('input[type="password"]');
-						for (const key of keys) {
-							key.value = '';
-							// So a reload that keeps typed text does not put the key back.
-							key.dispatchEvent(new Event('input', { bubbles: true }));
-						}
-						if (keys.length > 0) dirty.delete(name);
+					if ((stale || result.type === 'success') && emptyKeys(formElement) > 0) {
+						dirty.delete(name);
 					}
 					if (result.type === 'success') {
 						dirty.delete(name);

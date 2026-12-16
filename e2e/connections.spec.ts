@@ -121,7 +121,7 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await testForm.getByRole('button', { name: 'Test connection' }).click();
 	await expect(testForm.getByText('No answer came')).toBeVisible();
 	await detail.getByRole('link', { name: 'All connections' }).click();
-	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await expect(page).not.toHaveURL(/connection=/);
 	await assistant.getByRole('link', { name: 'Home server copy', exact: true }).click();
 	await expect(detail.getByRole('heading', { name: 'Home server copy' })).toBeVisible();
 	await expect(testForm.getByText('No answer came')).toHaveCount(0);
@@ -202,6 +202,18 @@ test('connections: a refused save keeps the stored settings on show', async ({ p
 		const keyForm = detail.locator('form[action="?/connectionKey"]');
 		await keyForm.getByRole('button', { name: 'Save key' }).click();
 		await expect(keyForm.getByText('Check it and try again.')).toBeVisible();
+		await expect(key).toHaveValue('');
+
+		// A key typed, not saved, goes when the base URL changes under it.
+		await key.fill('sk-e2e-typed');
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://other.local/v1' where id = $1`,
+			[made.rows[0].id]
+		);
+		await detail.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(detail.getByLabel('Base URL', { exact: true })).toHaveValue(
+			'http://other.local/v1'
+		);
 		await expect(key).toHaveValue('');
 	} finally {
 		await pool.end();
