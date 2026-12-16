@@ -8,6 +8,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 const serialFiles = [
 	'tests/integration/backups.test.ts',
 	'tests/integration/import-story.test.ts',
+	'tests/integration/lock-order.test.ts',
 	'tests/integration/marker-remap.test.ts',
 	'tests/integration/markers.test.ts',
 	'tests/integration/mcp-endpoint.test.ts',
