@@ -126,23 +126,24 @@
 		always: ['id', 'shownEndpoint', 'endpoint'],
 		keepWhenStale: true
 	});
-	// The base URL Models was edited for, kept from its first edit: a reload
-	// that brings another tab's move must not let typed prices post as made
-	// for the new server. (The version stays live, so this tab's own saves of
-	// other forms do not refuse it.)
-	let modelsShownAt = $state<string | null>(null);
+	// The base URL and version Models was edited for, kept from its first
+	// edit: a reload that brings another tab's save must not let typed prices
+	// replace it unseen. This tab's own saves move them forward (see below).
+	let modelsShown = $state<{ endpoint: string; version: string } | null>(null);
+	const shownNow = () =>
+		selected ? { endpoint: selected.endpoint, version: selected.updatedAt.toISOString() } : null;
 	const modelsSave = savedForm({
 		form: () => modelsForm,
 		always: ['id', 'type', 'shownEndpoint', 'shownVersion'],
 		keepWhenStale: true,
 		onCleared: () => {
 			added = [];
-			modelsShownAt = null;
+			modelsShown = null;
 		},
 		// The writer now sees what is stored; a row another tab emptied stays
 		// for the edits kept on it.
 		onStale: (kept) => {
-			modelsShownAt = selected?.endpoint ?? null;
+			modelsShown = shownNow();
 			// The field prefixes of the type, as the server reads them.
 			const prefix =
 				selected?.type === 'assistant' ? /^(price-in-|price-out-|context-|vision-)/ : /^price-/;
@@ -151,7 +152,7 @@
 		}
 	});
 	function modelsEdit(event: Event) {
-		if (!modelsSave.dirty) modelsShownAt = selected?.endpoint ?? null;
+		if (!modelsSave.dirty) modelsShown = shownNow();
 		modelsSave.onedit(event);
 	}
 	const forms = [nameSave, keySave, urlSave, modelsSave];
@@ -195,6 +196,25 @@
 			shownAt = now;
 		});
 	});
+	// This tab's own save landed. Made over the version Models was edited
+	// for, its bump is no news: Models moves to it (and to a base URL it
+	// moved to). Made over another tab's save, Models still answers to that.
+	function ownLanded(result: ActionResult) {
+		const versions = result.type === 'success' ? result.data?.versions : undefined;
+		if (modelsShown && selected && versions?.before === modelsShown.version) {
+			modelsShown = { endpoint: selected.endpoint, version: String(versions.after) };
+		}
+	}
+	const ownSave =
+		(saved: SavedForm): SubmitFunction =>
+		async (input) => {
+			const after = await saved.submit(input);
+			if (!after) return;
+			return async (answer) => {
+				await after(answer);
+				ownLanded(answer.result);
+			};
+		};
 
 	// One press at a time each. The press that came back with no answer, and
 	// what its form says.
@@ -236,7 +256,10 @@
 					// write stored values over it (see reloadKeepingTyped).
 					const landed = result.type === 'success' ? formElement : undefined;
 					await reloadKeepingTyped(() => update({ reset: false }), landed);
-					if (result.type === 'success') await opts.done?.(result);
+					if (result.type === 'success') {
+						ownLanded(result);
+						await opts.done?.(result);
+					}
 				} finally {
 					busy.delete(name);
 					if (change) markSwitching(change.type, false);
@@ -313,8 +336,7 @@
 			movedHere = answer.result.type === 'success';
 			try {
 				await after(answer);
-				// Models' typed prices are now for the server this tab moved to.
-				if (movedHere && modelsShownAt !== null) modelsShownAt = selected?.endpoint ?? null;
+				ownLanded(answer.result);
 				// It may have landed: the page shows what is stored, and says so.
 				if (answer.result.type === 'error') {
 					urlSave.say({ error: noAnswerMessage(answer.result) });
@@ -438,7 +460,7 @@
 					method="POST"
 					action="?/renameConnection"
 					bind:this={nameForm}
-					use:enhance={nameSave.submit}
+					use:enhance={ownSave(nameSave)}
 					oninput={nameSave.onedit}
 				>
 					<input type="hidden" name="id" value={connection.id} />
@@ -468,7 +490,7 @@
 					action="?/connectionKey"
 					autocomplete="off"
 					bind:this={keyForm}
-					use:enhance={keySave.submit}
+					use:enhance={ownSave(keySave)}
 					oninput={keySave.onedit}
 				>
 					<input type="hidden" name="id" value={connection.id} />
@@ -642,8 +664,16 @@
 				>
 					<input type="hidden" name="id" value={connection.id} />
 					<input type="hidden" name="type" value={connection.type} />
-					<input type="hidden" name="shownEndpoint" value={modelsShownAt ?? connection.endpoint} />
-					<input type="hidden" name="shownVersion" value={connection.updatedAt.toISOString()} />
+					<input
+						type="hidden"
+						name="shownEndpoint"
+						value={modelsShown?.endpoint ?? connection.endpoint}
+					/>
+					<input
+						type="hidden"
+						name="shownVersion"
+						value={modelsShown?.version ?? connection.updatedAt.toISOString()}
+					/>
 					<div class="settings-wait" inert={modelsSave.saving} aria-busy={modelsSave.saving}>
 						{#key modelsSave.rebuilt}
 							{#if rows.length > 0}

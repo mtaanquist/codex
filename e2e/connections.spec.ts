@@ -329,6 +329,26 @@ test('connections: two tabs saving prices keep both, and typing during a save st
 		expect(stored['model-a']?.priceManual?.prompt).toBeCloseTo(0.000005);
 		expect(stored['model-b']?.priceManual?.prompt).toBeCloseTo(0.000007);
 
+		// #2646: this tab's own Rename reloads the page with another tab's save
+		// in it; the Models edit made before still answers to that save.
+		await priceIn(page, 'model-a').fill('9');
+		const third = await page.context().newPage();
+		await gotoReady(third, url);
+		await third.waitForLoadState('networkidle');
+		await priceIn(third, 'model-a').fill('4');
+		await save(third);
+		await expect(third.locator('#connection-detail').getByText('Saved.')).toBeVisible();
+		await third.close();
+		await name.fill('Renamed here');
+		await detail.getByRole('button', { name: 'Rename' }).click();
+		await expect(detail.getByRole('heading', { name: 'Renamed here' })).toBeVisible();
+		await expect(priceIn(page, 'model-a')).toHaveValue('9');
+		await save(page);
+		await expect(detail.getByText(/changed somewhere else/)).toBeVisible();
+		await expect(priceIn(page, 'model-a')).toHaveValue('9');
+		await save(page);
+		await expect(detail.getByText('Saved.')).toHaveCount(1);
+
 		// A slow save: its form waits, and a name typed meanwhile stays.
 		let release = () => {};
 		const held = new Promise<void>((resolve) => (release = resolve));

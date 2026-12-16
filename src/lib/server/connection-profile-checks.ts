@@ -94,7 +94,9 @@ export async function testProfile(
 	};
 }
 
-export type ProfileDiscovery = { ok: true; models: ModelInfo[] } | { ok: false; reason: string };
+export type ProfileDiscovery =
+	| { ok: true; models: ModelInfo[]; versions?: { before: string; after: string } }
+	| { ok: false; reason: string };
 
 // Lists an Assistant profile's models and keeps what the server reported
 // (prices, context windows) on the profile, replacing the last discovery.
@@ -150,5 +152,5 @@ export async function discoverProfileModels(
 			reason: 'The base URL changed while models were being looked up. Discover models again.'
 		};
 	}
-	return result;
+	return { ...result, versions: saved.versions };
 }

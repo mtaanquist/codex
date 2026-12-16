@@ -139,7 +139,7 @@ describe('Connections page actions', () => {
 			reply: 'big replied: Loud and clear.'
 		});
 		expect(seenAuth).toContain(`Bearer ${KEY}`);
-		expect(await call('discoverConnectionModels', { id })).toEqual({
+		expect(await call('discoverConnectionModels', { id })).toMatchObject({
 			scope: 'connection-discover',
 			listed: ['big', 'plain']
 		});
@@ -340,9 +340,12 @@ describe('Connections page actions', () => {
 
 	it('renames, moves (dropping the key), duplicates, and deletes with a replacement', async () => {
 		const id = await add('assistant', { use: '1' });
+		const before = (await listProfiles(db, userId))[0].updatedAt.toISOString();
+		// The versions it went from and to, so the page knows its own save.
 		expect(await call('renameConnection', { id, name: 'Renamed' })).toEqual({
 			scope: 'connection-name',
-			saved: true
+			saved: true,
+			versions: { before, after: (await listProfiles(db, userId))[0].updatedAt.toISOString() }
 		});
 		expect(
 			await call('moveConnection', {
@@ -360,7 +363,7 @@ describe('Connections page actions', () => {
 				apiKey: 'new-key',
 				shownEndpoint: 'http://other.example/v1'
 			})
-		).toEqual({
+		).toMatchObject({
 			scope: 'connection-key',
 			saved: true
 		});
