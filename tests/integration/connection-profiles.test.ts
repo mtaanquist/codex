@@ -204,7 +204,7 @@ describe('connection profiles', () => {
 				apiKey: 'for-b',
 				shownEndpoint: 'http://b.example/v1'
 			})
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, versions: expect.anything() });
 	});
 
 	it('drops the key and the models typed or reported for the old server when it changes', async () => {
@@ -213,7 +213,7 @@ describe('connection profiles', () => {
 		// Another path on the same origin is the same server.
 		expect(
 			await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://localhost:1234/v2' })
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, versions: expect.anything() });
 		expect((await profiles.listProfiles(db, wren))[0]).toMatchObject({
 			hasKey: true,
 			models: { m: { priceManual: { prompt: 1, completion: 2 }, context: 8000, vision: true } }
@@ -222,7 +222,7 @@ describe('connection profiles', () => {
 		// what was typed (#2625).
 		expect(
 			await profiles.updateProfile(db, wren, made.id, { endpoint: 'https://localhost:1235/v1' })
-		).toEqual({ ok: true, keyDropped: true });
+		).toEqual({ ok: true, keyDropped: true, versions: expect.anything() });
 		const [moved] = await profiles.listProfiles(db, wren);
 		expect(moved.hasKey).toBe(false);
 		expect(moved.models).toEqual({
@@ -304,7 +304,7 @@ describe('connection profiles', () => {
 		if (!made.ok) throw new Error(made.reason);
 		expect(
 			await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://other.example/v1' })
-		).toEqual({ ok: true });
+		).toEqual({ ok: true, versions: expect.anything() });
 		await profiles.setUseProfile(db, wren, 'assistant', made.id);
 		expect((await profiles.resolveUseProfile(db, wren, 'assistant'))?.apiKey).toBe(KEY);
 		expect((await profiles.listProfiles(db, wren))[0].hasKey).toBe(true);

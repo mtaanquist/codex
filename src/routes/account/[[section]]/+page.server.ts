@@ -672,7 +672,7 @@ export const actions: Actions = {
 			name: formText(data, 'name')
 		});
 		if (!result.ok) return fail(400, { scope: 'connection-name', message: result.reason });
-		return { scope: 'connection-name', saved: true };
+		return { scope: 'connection-name', saved: true, versions: result.versions };
 	},
 	connectionKey: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -686,7 +686,7 @@ export const actions: Actions = {
 		if (!result.ok) {
 			return fail(result.stale ? 409 : 400, { scope: 'connection-key', message: result.reason });
 		}
-		return { scope: 'connection-key', saved: true };
+		return { scope: 'connection-key', saved: true, versions: result.versions };
 	},
 	// Asked first on the page: the key goes when the server changes.
 	moveConnection: async ({ request, locals }) => {
@@ -711,7 +711,12 @@ export const actions: Actions = {
 		]
 			.filter(Boolean)
 			.join(' ');
-		return { scope: 'connection-url', saved: true, ...(message ? { message } : {}) };
+		return {
+			scope: 'connection-url',
+			saved: true,
+			versions: result.versions,
+			...(message ? { message } : {})
+		};
 	},
 	duplicateConnection: async ({ request, locals }) => {
 		const data = await request.formData();
@@ -753,7 +758,11 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const result = await discoverProfileModels(db, locals.user!.id, formText(data, 'id'));
 		if (!result.ok) return fail(400, { scope: 'connection-discover', message: result.reason });
-		return { scope: 'connection-discover', listed: result.models.map((model) => model.id) };
+		return {
+			scope: 'connection-discover',
+			listed: result.models.map((model) => model.id),
+			versions: result.versions
+		};
 	},
 	saveConnectionModels: async ({ request, locals }) => {
 		const data = await request.formData();
