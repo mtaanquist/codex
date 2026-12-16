@@ -572,11 +572,11 @@ export async function addDraftAsScene(
 	if (draft.status !== 'ready') return notReady(draft.status);
 	const sceneId = draft.sceneId;
 	const owned = await ownedScene(db, userId, sceneId);
-	if (!owned) return SCENE_GONE;
+	if (!owned) return await sceneUnavailable(db, userId, sceneId);
 
 	return await db.transaction(async (tx) => {
 		const scene = await lockStoryScene(tx, owned.storyId, sceneId);
-		if (!scene) return SCENE_GONE;
+		if (!scene) return await sceneUnavailable(tx, userId, sceneId);
 		const ready = await lockReadyDraft(tx, userId, draftId);
 		if (!ready) return notReady((await ownedDraft(tx, userId, draftId))?.status);
 		if (changedElsewhere(ready.textMd, edited, baseHashes)) return CHANGED;

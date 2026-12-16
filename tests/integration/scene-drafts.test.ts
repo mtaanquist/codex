@@ -1872,6 +1872,10 @@ describe('Fill this scene', () => {
 			code: 'conflict',
 			reason: expect.stringMatching(/scene is in the trash/)
 		});
+		expect(await addDraftAsScene(db, ownerId, draftId)).toMatchObject({
+			ok: false,
+			reason: expect.stringMatching(/scene is in the trash/)
+		});
 		expect((await sceneRow(target)).bodyMd).toBe('');
 	});
 
