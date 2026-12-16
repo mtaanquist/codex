@@ -362,6 +362,36 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		expect(await sceneBody()).toBe('Typed while the story came and went.');
 	});
 
+	it('names the trash when the story goes there just before the fill saves (#2648)', async () => {
+		await db.update(scenes).set({ bodyMd: '' }).where(eq(scenes.id, sceneId));
+		const [draft] = await db
+			.insert(assistantDrafts)
+			.values({
+				userId: ownerId,
+				storyId,
+				sceneId,
+				brief: 'Brief.',
+				targetWords: 500,
+				status: 'ready',
+				textMd: 'Drafted text.'
+			})
+			.returning({ id: assistantDrafts.id });
+		liveness.next.push(
+			// The fill's own check finds the story live...
+			async () => true,
+			// ...and it is trashed before the save locks the scene.
+			async () => {
+				await pool.query('update stories set deleted_at = now() where id = $1', [storyId]);
+				return false;
+			}
+		);
+		expect(await fillSceneFromDraft(db, ownerId, draft.id)).toEqual(STORY_IN_TRASH);
+		expect(liveness.next).toEqual([]);
+		expect(await sceneBody()).toBe('');
+		const kept = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
+		expect(kept.map((row) => row.bodyMd)).toEqual(['Drafted text.']);
+	});
+
 	it('takes no accept when the universe goes to the trash', async () => {
 		const id = await suggestion();
 		const result = await trashStoryWhileLocked(

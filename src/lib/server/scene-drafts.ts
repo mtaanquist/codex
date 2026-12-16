@@ -6,7 +6,7 @@ import { isUniqueViolation } from './db-errors.ts';
 import { chapterInSentence } from '../chapter-role.ts';
 import { chapterOrdinal, ordinalOf } from './chapter-sql.ts';
 import { assistantDrafts, chapters, scenes, stories } from './db/schema.ts';
-import { recordRevision } from './revisions.ts';
+import { recordRevision, STORY_IN_TRASH } from './revisions.ts';
 import { BY_ASSISTANT, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { clientDisplayName } from '../mcp-access.ts';
 import { ownedScene } from './scene-access.ts';
@@ -524,8 +524,11 @@ export async function fillSceneFromDraft(
 		// A refused save writes no scene text, so nothing is half applied (a conflict's refused
 		// edit cannot happen here: the base hashes were read under the same lock). A story trash
 		// committing between the storyLive check above and the save's own lock still keeps the
-		// draft text as a refused edit, and the fill answers SCENE_GONE.
-		if (!saved.ok) return 'missing' in saved ? SCENE_GONE : SCENE_HAS_TEXT;
+		// draft text as a refused edit, and the fill says the story is in the trash (#2648).
+		if (!saved.ok) {
+			if ('inTrash' in saved) return STORY_IN_TRASH;
+			return 'missing' in saved ? SCENE_GONE : SCENE_HAS_TEXT;
+		}
 		await tx
 			.update(assistantDrafts)
 			.set({ status: 'accepted', textMd: text })

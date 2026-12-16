@@ -182,7 +182,11 @@
 			try {
 				await saver.save({ keepalive, bodyMd: body });
 			} catch (err) {
-				if (err instanceof SceneInTrashError) inTrash = true;
+				if (err instanceof SceneInTrashError) {
+					inTrash = true;
+					// Kept in the trash after all: an earlier 404's "not saved anywhere" no longer holds.
+					gone = false;
+				}
 				if (err instanceof SceneGoneError) gone = true;
 				throw err;
 			}

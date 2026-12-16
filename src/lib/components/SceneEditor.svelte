@@ -285,6 +285,8 @@
 			} catch (err) {
 				trashKept = err instanceof SceneInTrashError;
 				if (trashKept && !tornDown) inTrash = true;
+				// Kept in the trash after all: an earlier 404's "not saved anywhere" no longer holds.
+				if (trashKept) gone = false;
 				if (err instanceof SceneGoneError && !tornDown) gone = true;
 				throw err;
 			}
