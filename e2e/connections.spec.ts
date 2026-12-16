@@ -216,15 +216,30 @@ test('connections: a refused save keeps the stored settings on show', async ({ p
 		);
 		await expect(key).toHaveValue('');
 
+		// A move of this tab's refused because another tab moved first: the key
+		// typed for the old server goes.
+		const urlForm = detail.locator('form[action="?/moveConnection"]');
+		const baseUrl = detail.getByLabel('Base URL', { exact: true });
+		await page.waitForLoadState('networkidle');
+		await key.fill('sk-e2e-old-server');
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://third.local/v1' where id = $1`,
+			[made.rows[0].id]
+		);
+		await baseUrl.fill('http://mine.local/v1');
+		await urlForm.getByRole('button', { name: 'Change base URL' }).click();
+		await confirmPrompt(page, 'Change base URL');
+		await expect(urlForm.getByText('Check it and try again.')).toBeVisible();
+		await expect(key).toHaveValue('');
+
 		// This tab's own move keeps a key typed for the new server.
 		await page.waitForLoadState('networkidle');
 		await key.fill('sk-e2e-new-server');
-		await detail.getByLabel('Base URL', { exact: true }).fill('http://new.local/v1');
-		const moved = page.waitForResponse(/\?\/moveConnection$/);
-		await detail.getByRole('button', { name: 'Change base URL' }).click();
+		await baseUrl.fill('http://new.local/v1');
+		await urlForm.getByRole('button', { name: 'Change base URL' }).click();
 		await confirmPrompt(page, 'Change base URL');
-		expect((await (await moved).json()).type).toBe('success');
-		await expect(detail.getByLabel('Base URL', { exact: true })).toHaveValue('http://new.local/v1');
+		await expect(urlForm.getByText(/^Saved/)).toBeVisible();
+		await expect(baseUrl).toHaveValue('http://new.local/v1');
 		await expect(key).toHaveValue('sk-e2e-new-server');
 	} finally {
 		await pool.end();

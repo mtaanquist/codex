@@ -131,11 +131,13 @@
 	// The base URL changed under the page (another tab's move, shown by a
 	// reload): a key typed for the old one goes. Not after this tab's own move,
 	// whose new server the writer may be typing a key for.
+	// This tab's own base URL move is landing (a refused one is not).
+	let movedHere = false;
 	let shownAt = untrack(() => ({ id: selectedId, endpoint: selected?.endpoint }));
 	$effect(() => {
 		const now = { id: selectedId, endpoint: selected?.endpoint };
 		untrack(() => {
-			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint && !busy.has('url')) {
+			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint && !movedHere) {
 				emptyKeys(document.getElementById('connection-detail'));
 				dirty.delete('key');
 			}
@@ -193,6 +195,7 @@
 			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
+					movedHere = name === 'url' && result.type === 'success';
 					if (result.type === 'error') {
 						unanswered = { scope: `connection-${name}`, message: noAnswerMessage(result) };
 						await reloadWithin(() => reloadKeepingTyped(invalidateAll));
@@ -212,6 +215,7 @@
 						await opts.done?.(result);
 					}
 				} finally {
+					if (name === 'url') movedHere = false;
 					busy.delete(name);
 					if (change) markSwitching(change.type, false);
 				}

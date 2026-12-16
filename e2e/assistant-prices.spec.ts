@@ -421,7 +421,11 @@ test('a connection pick with no answer does not hold navigation', async ({ page 
 	// The lost pick may ask once before leaving; either way the page goes.
 	await Promise.race([
 		page.waitForURL(/\/account\/display$/),
-		prompt.waitFor().then(() => confirmPrompt(page, 'Leave without saving'))
+		prompt
+			.waitFor()
+			.then(() => confirmPrompt(page, 'Leave without saving'))
+			// The page went without asking: nothing left to wait for.
+			.catch(() => {})
 	]);
 	await expect(page).toHaveURL(/\/account\/display$/);
 });
