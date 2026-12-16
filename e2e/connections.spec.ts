@@ -235,12 +235,20 @@ test('connections: a refused save keeps the stored settings on show', async ({ p
 		// This tab's own move keeps a key typed for the new server.
 		await page.waitForLoadState('networkidle');
 		await key.fill('sk-e2e-new-server');
+		// (Added, so its row stays when the move clears the stored prices.)
+		await detail.getByLabel('Model to add').fill('model-c');
+		await detail.getByRole('button', { name: 'Add model' }).click();
+		await detail.getByLabel('model-c context window in tokens').fill('4000');
 		await baseUrl.fill('http://new.local/v1');
 		await urlForm.getByRole('button', { name: 'Change base URL' }).click();
 		await confirmPrompt(page, 'Change base URL');
 		await expect(urlForm.getByText(/^Saved/)).toBeVisible();
 		await expect(baseUrl).toHaveValue('http://new.local/v1');
 		await expect(key).toHaveValue('sk-e2e-new-server');
+		// A price typed before this tab's own move saves for the new server.
+		const afterMove = page.waitForResponse(/\?\/saveConnectionModels$/);
+		await detail.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await (await afterMove).json()).type).toBe('success');
 	} finally {
 		await pool.end();
 	}

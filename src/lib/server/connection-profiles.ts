@@ -499,6 +499,7 @@ export async function updateProfile(
 			keyDropped = false;
 		}
 		const patched = input.patch?.({ ...toProfile(row), endpoint, models });
+		// Only for patch-only calls: a name, key or base URL passed too is not saved.
 		if (patched === null) return { ok: true };
 		const update = {
 			name: named?.name ?? row.name,

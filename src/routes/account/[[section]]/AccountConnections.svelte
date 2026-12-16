@@ -143,9 +143,10 @@
 		// for the edits kept on it.
 		onStale: (kept) => {
 			modelsShownAt = selected?.endpoint ?? null;
-			const models = kept.map((name) =>
-				name.replace(/^(price-in-|price-out-|context-|vision-|price-)/, '')
-			);
+			// The field prefixes of the type, as the server reads them.
+			const prefix =
+				selected?.type === 'assistant' ? /^(price-in-|price-out-|context-|vision-)/ : /^price-/;
+			const models = kept.map((name) => name.replace(prefix, ''));
 			added = [...new Set([...added, ...models])];
 		}
 	});
@@ -312,6 +313,8 @@
 			movedHere = answer.result.type === 'success';
 			try {
 				await after(answer);
+				// Models' typed prices are now for the server this tab moved to.
+				if (movedHere && modelsShownAt !== null) modelsShownAt = selected?.endpoint ?? null;
 				// It may have landed: the page shows what is stored, and says so.
 				if (answer.result.type === 'error') {
 					urlSave.say({ error: noAnswerMessage(answer.result) });
