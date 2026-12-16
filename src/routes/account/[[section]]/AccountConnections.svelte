@@ -129,16 +129,15 @@
 
 	// Marks a form edited; the model id box (no name) saves nothing itself.
 	// The base URL changed under the page (another tab's move, shown by a
-	// reload): a key typed for the old one goes, and so does the Base URL box's
-	// edit, which now shows the stored one.
+	// reload): a key typed for the old one goes. Not after this tab's own move,
+	// whose new server the writer may be typing a key for.
 	let shownAt = untrack(() => ({ id: selectedId, endpoint: selected?.endpoint }));
 	$effect(() => {
 		const now = { id: selectedId, endpoint: selected?.endpoint };
 		untrack(() => {
-			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint) {
+			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint && !busy.has('url')) {
 				emptyKeys(document.getElementById('connection-detail'));
 				dirty.delete('key');
-				dirty.delete('url');
 			}
 			shownAt = now;
 		});

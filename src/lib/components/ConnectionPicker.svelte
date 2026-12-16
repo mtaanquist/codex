@@ -4,14 +4,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import type { SubmitFunction } from '$app/forms';
 	import { tick } from 'svelte';
-	import {
-		autosaveSubmit,
-		failedSaves,
-		noAnswerMessage,
-		ownAction,
-		reloadKeepingTyped,
-		reloadWithin
-	} from '#lib/autosave-form';
+	import { autosaveSubmit, ownAction, reloadKeepingTyped, reloadWithin } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import { connectionGate } from '#lib/saved-form.svelte';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
@@ -66,19 +59,12 @@
 	// The forms that use this connection wait until the pick has landed.
 	// A pick refused (the profile went in another tab) or with no answer
 	// reloads, and the select goes back to the one in use (#2629).
-	let noAnswer = $state<string | null>(null);
 	const pickSubmit: SubmitFunction = async (input) => {
-		noAnswer = null;
 		const after = await autosaveSubmit(input);
 		if (!after) return after;
 		return async (answer) => {
 			await after(answer);
 			const { result } = answer;
-			if (result.type === 'error') {
-				// It may still land: say so in place of "not saved".
-				failedSaves.delete(input.formElement);
-				noAnswer = noAnswerMessage(result);
-			}
 			// A 409 has reloaded already (autosaveSubmit).
 			const reloaded = result.type === 'failure' && result.status === 409;
 			if (result.type !== 'success' && !reloaded) {
@@ -147,7 +133,7 @@
 						{/each}
 					</select>
 					<FormStatus
-						error={held ?? noAnswer ?? (status?.message && !landed ? String(status.message) : null)}
+						error={held ?? (status?.message && !landed ? String(status.message) : null)}
 						success={landed && (status?.saved || status?.message)
 							? String(status?.message ?? 'Saved.')
 							: null}

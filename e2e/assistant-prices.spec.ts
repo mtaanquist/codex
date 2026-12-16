@@ -396,6 +396,36 @@ test('a refused connection pick shows the connection in use again', async ({ pag
 	await expect(pick.locator('option', { hasText: 'Gone e2e' })).toHaveCount(0);
 });
 
+// A pick that got no answer still lets the writer leave the page.
+test('a connection pick with no answer does not hold navigation', async ({ page }) => {
+	await seed();
+	await withDb((pool) =>
+		pool.query(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint)
+			 select 'assistant', id, 'Lost e2e', 'custom', 'http://lost.local/v1' from users where email = $1`,
+			[EMAIL]
+		)
+	);
+	await gotoReady(page, '/account/assistant');
+	await page.route(/\?\/useConnection$/, (route) => route.abort());
+	const pick = page.locator('#assistant-endpoint').getByLabel('Connection', { exact: true });
+	const lost = page.waitForEvent('requestfailed', (request) =>
+		request.url().endsWith('?/useConnection')
+	);
+	await pick.selectOption({ label: 'Lost e2e' });
+	await lost;
+	await expect(pick.locator('option:checked')).toHaveText('Assistant - e2e');
+	await page.unroute(/\?\/useConnection$/);
+	await page.locator('.admin-nav').getByRole('link', { name: 'Display', exact: true }).click();
+	const prompt = page.getByRole('alertdialog');
+	// The lost pick may ask once before leaving; either way the page goes.
+	await Promise.race([
+		page.waitForURL(/\/account\/display$/),
+		prompt.waitFor().then(() => confirmPrompt(page, 'Leave without saving'))
+	]);
+	await expect(page).toHaveURL(/\/account\/display$/);
+});
+
 // #2607: picking another connection on the page waits while a form holds
 // changes kept for the connection in use, so they are not dropped.
 test('a connection pick waits for unsaved connection settings on the page', async ({ page }) => {
