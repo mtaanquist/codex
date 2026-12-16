@@ -222,7 +222,7 @@ export async function scopePicks(
 
 // Sets the voice for a universe or a story under one Narration profile, or
 // with null clears it so the level above applies again for that profile:
-// its own pick, or with none the device voice under 'none' it was showing
+// its own pick, or with none the pick under 'none' it was showing
 // (see pickFor). The picks for other profiles stay. The caller checks
 // ownership. False when the owner no longer uses that profile, checked in
 // the same statement, so a switch since the form was read stores nothing.
@@ -240,7 +240,7 @@ export async function saveScopeVoice(
 	const next = clean
 		? sql`${picks} || jsonb_build_object(${key}::text, ${JSON.stringify({ voice: clean })}::jsonb)`
 		: sql`case when ${picks} ? ${key}::text then ${picks} - ${key}::text
-			when ${picks} #>> '{none,voice,kind}' = 'device' then ${picks} - 'none'
+			when ${picks} #>> '{none,voice,kind}' in ('device', 'provider') then ${picks} - 'none'
 			else ${picks} end`;
 	const saved = await db
 		.update(table)

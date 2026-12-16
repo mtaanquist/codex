@@ -317,6 +317,9 @@ describe('saving the voice for a universe and a story', () => {
 				)
 			).story
 		).toBeNull();
+		// "Use the voice above" clears it.
+		expect(await saveScopeVoice(db, { storyId }, profileId, null)).toBe(true);
+		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toBeNull();
 	});
 
 	it('stores nothing when the connection was switched after the form was read', async () => {
