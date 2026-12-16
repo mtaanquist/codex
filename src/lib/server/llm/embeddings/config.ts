@@ -347,6 +347,6 @@ export async function saveEmbeddingsDimensions(
 							[tested.model]: { ...stored.models[tested.model], dimensions }
 						}
 					}
-				: {}
+				: null
 	});
 }

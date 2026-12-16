@@ -289,6 +289,12 @@ describe('Connections page actions', () => {
 				data: { scope: 'connection-models', message: expect.stringMatching(/another tab/) }
 			});
 			expect(await models()).toEqual({ a: { contextManual: 1000 } });
+			// A refused save writes nothing, so the version shown stays current.
+			const version = (await listProfiles(db, userId))[0].updatedAt.toISOString();
+			expect(await save(id, { 'price-in-a': '1', shownVersion: version })).toMatchObject({
+				status: 400
+			});
+			expect((await listProfiles(db, userId))[0].updatedAt.toISOString()).toBe(version);
 			const now = (await listProfiles(db, userId))[0].updatedAt.toISOString();
 			await save(id, { 'context-b': '2000', shownVersion: now });
 			expect(await models()).toEqual({ a: { contextManual: 1000 }, b: { contextManual: 2000 } });

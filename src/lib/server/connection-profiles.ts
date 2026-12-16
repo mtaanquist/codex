@@ -425,7 +425,8 @@ export type UpdateProfileInput = {
 	endpoint?: string;
 	// Worked out under the lock from the profile as this call leaves it, so a
 	// save of some entries keeps those another save wrote meanwhile.
-	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings };
+	// null: nothing is written, so a refused save leaves the version alone.
+	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings } | null;
 	// The base URL the page showed. When the stored one differs, nothing is
 	// saved: a key typed there was for another server.
 	shownEndpoint?: string;
@@ -498,6 +499,7 @@ export async function updateProfile(
 			keyDropped = false;
 		}
 		const patched = input.patch?.({ ...toProfile(row), endpoint, models });
+		if (patched === null) return { ok: true };
 		const update = {
 			name: named?.name ?? row.name,
 			endpoint,

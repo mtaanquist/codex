@@ -55,6 +55,8 @@ export function savedForm(opts: {
 	// A 409 keeps the edits on show over what is stored, for the writer to
 	// check and save again (the Connections forms: another tab's save).
 	keepWhenStale?: boolean;
+	// After a 409's reload, before the form is built again: the names kept.
+	onStale?: (kept: string[]) => void;
 }) {
 	const edited = new SvelteSet<string>();
 	// Read by the model lists (an unsaved pick stays listed), and when the
@@ -148,8 +150,12 @@ export function savedForm(opts: {
 		if (result.type === 'redirect') return update();
 		if (result.type === 'failure' && result.status === 409) {
 			if (!opts.keepWhenStale) clear();
-			await invalidateAll();
-			await update({ reset: false });
+			// Other forms' unsaved text stays over what the reload brings.
+			await reloadKeepingTyped(async () => {
+				await invalidateAll();
+				await update({ reset: false });
+			});
+			opts.onStale?.([...edited]);
 			await rebuild();
 			return;
 		}

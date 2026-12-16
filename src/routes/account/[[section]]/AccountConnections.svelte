@@ -126,12 +126,33 @@
 		always: ['id', 'shownEndpoint', 'endpoint'],
 		keepWhenStale: true
 	});
+	// The base URL Models was edited for, kept from its first edit: a reload
+	// that brings another tab's move must not let typed prices post as made
+	// for the new server. (The version stays live, so this tab's own saves of
+	// other forms do not refuse it.)
+	let modelsShownAt = $state<string | null>(null);
 	const modelsSave = savedForm({
 		form: () => modelsForm,
 		always: ['id', 'type', 'shownEndpoint', 'shownVersion'],
 		keepWhenStale: true,
-		onCleared: () => (added = [])
+		onCleared: () => {
+			added = [];
+			modelsShownAt = null;
+		},
+		// The writer now sees what is stored; a row another tab emptied stays
+		// for the edits kept on it.
+		onStale: (kept) => {
+			modelsShownAt = selected?.endpoint ?? null;
+			const models = kept.map((name) =>
+				name.replace(/^(price-in-|price-out-|context-|vision-|price-)/, '')
+			);
+			added = [...new Set([...added, ...models])];
+		}
 	});
+	function modelsEdit(event: Event) {
+		if (!modelsSave.dirty) modelsShownAt = selected?.endpoint ?? null;
+		modelsSave.onedit(event);
+	}
 	const forms = [nameSave, keySave, urlSave, modelsSave];
 
 	// Another profile's page starts clean. On the id, not the object: every
@@ -291,6 +312,11 @@
 			movedHere = answer.result.type === 'success';
 			try {
 				await after(answer);
+				// It may have landed: the page shows what is stored, and says so.
+				if (answer.result.type === 'error') {
+					urlSave.say({ error: noAnswerMessage(answer.result) });
+					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
+				}
 			} finally {
 				movedHere = false;
 				if (change) markSwitching(change.type, false);
@@ -608,12 +634,12 @@
 					action="?/saveConnectionModels"
 					bind:this={modelsForm}
 					use:enhance={modelsSave.submit}
-					oninput={modelsSave.onedit}
-					onchange={modelsSave.onedit}
+					oninput={modelsEdit}
+					onchange={modelsEdit}
 				>
 					<input type="hidden" name="id" value={connection.id} />
 					<input type="hidden" name="type" value={connection.type} />
-					<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
+					<input type="hidden" name="shownEndpoint" value={modelsShownAt ?? connection.endpoint} />
 					<input type="hidden" name="shownVersion" value={connection.updatedAt.toISOString()} />
 					<div class="settings-wait" inert={modelsSave.saving} aria-busy={modelsSave.saving}>
 						{#key modelsSave.rebuilt}

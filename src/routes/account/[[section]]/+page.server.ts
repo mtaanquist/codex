@@ -768,12 +768,12 @@ export const actions: Actions = {
 			patch: (stored) => {
 				if (stored.type !== type) {
 					refused = 'The page was out of date. Try again.';
-					return {};
+					return null;
 				}
 				const models = postedModels(type, data, stored.models);
 				if (typeof models === 'string') {
 					refused = models;
-					return {};
+					return null;
 				}
 				return { models };
 			}

@@ -285,17 +285,31 @@ test('connections: two tabs saving prices keep both, and typing during a save st
 		const save = (tab: typeof page) =>
 			tab.locator('#connection-detail').getByRole('button', { name: 'Save', exact: true }).click();
 
+		// The other tab renames, sets model-a and empties model-b, whose row goes.
+		const otherDetail = other.locator('#connection-detail');
+		await otherDetail.getByLabel('Name', { exact: true }).fill('Theirs');
+		await otherDetail.getByRole('button', { name: 'Rename' }).click();
+		await expect(otherDetail.getByRole('heading', { name: 'Theirs' })).toBeVisible();
 		await priceIn(other, 'model-a').fill('5');
+		await priceIn(other, 'model-b').fill('');
+		await otherDetail.getByLabel('model-b price per million tokens received, in dollars').fill('');
 		await save(other);
-		await expect(other.locator('#connection-detail').getByText('Saved.')).toBeVisible();
+		await expect(otherDetail.getByText('Saved.')).toBeVisible();
 		await other.close();
 
+		// This tab's unsaved name stays through the 409's reload, and so does
+		// the model-b row it typed into.
 		const detail = page.locator('#connection-detail');
+		const name = detail.getByLabel('Name', { exact: true });
+		await name.fill('Mine');
 		await priceIn(page, 'model-b').fill('7');
 		await save(page);
 		await expect(detail.getByText(/changed somewhere else/)).toBeVisible();
+		await expect(detail.getByRole('heading', { name: 'Theirs' })).toBeVisible();
+		await expect(name).toHaveValue('Mine');
 		await expect(priceIn(page, 'model-b')).toHaveValue('7');
 		await expect(priceIn(page, 'model-a')).toHaveValue('5');
+		await detail.getByLabel('model-b price per million tokens received, in dollars').fill('8');
 		await save(page);
 		await expect(detail.getByText('Saved.')).toBeVisible();
 		const stored = (
@@ -318,7 +332,6 @@ test('connections: two tabs saving prices keep both, and typing during a save st
 		await priceIn(page, 'model-a').fill('6');
 		await save(page);
 		await expect(modelsWait).toHaveAttribute('inert');
-		const name = detail.getByLabel('Name', { exact: true });
 		await name.fill('Typed meanwhile');
 		release();
 		await expect(modelsWait).not.toHaveAttribute('inert');
