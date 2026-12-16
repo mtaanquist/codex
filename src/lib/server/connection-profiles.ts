@@ -12,6 +12,7 @@ import {
 	normaliseExtraParams,
 	normalisePricing,
 	normaliseVision,
+	hostOf,
 	originOf,
 	type CacheTtl,
 	type ExtraParams
@@ -228,7 +229,11 @@ function toProfile(row: Row): Profile {
 // base URL to the first one; what a server reported always goes.
 function modelsOn(row: Row, endpoint: string, models: ProfileModels): ProfileModels {
 	if (profileServer({ ...row, endpoint }) === profileServer(row)) return models;
-	return !row.endpoint && endpoint ? withoutDiscovered(models) : {};
+	if (!row.endpoint && endpoint) return withoutDiscovered(models);
+	// As in 4.3.2, the Assistant's typed values stay through a port or scheme change.
+	return row.type === 'assistant' && hostOf(row.endpoint) === hostOf(endpoint)
+		? withoutDiscovered(models)
+		: {};
 }
 
 // What the server said about its models goes with the server.
@@ -465,13 +470,6 @@ export async function updateProfile(
 			endpoint = checked.endpoint;
 			const server = profileServer({ ...row, endpoint });
 			models = modelsOn(row, endpoint, models);
-			// The default voice, model and format were picked on the old server.
-			if (row.type === 'narration' && server !== profileServer(row) && row.endpoint) {
-				await tx
-					.update(users)
-					.set({ voiceConfig: sql`${users.voiceConfig} #- array['byProfile', ${row.id}]` })
-					.where(eq(users.id, userId));
-			}
 			// A key saved before any base URL was entered is for the first one.
 			const forNoServer = keyFor(row) === profileServer({ ...row, endpoint: '' });
 			if (apiKeyEnc && keyFor(row) !== server && !(forNoServer && endpoint)) {
@@ -508,6 +506,17 @@ export async function updateProfile(
 				return { ok: false, reason: 'You already have a connection of this kind with that name.' };
 			}
 			throw err;
+		}
+		// The default voice, model and format were picked on the old server.
+		if (
+			row.type === 'narration' &&
+			row.endpoint &&
+			profileServer({ ...row, endpoint }) !== profileServer(row)
+		) {
+			await tx
+				.update(users)
+				.set({ voiceConfig: sql`${users.voiceConfig} #- array['byProfile', ${row.id}]` })
+				.where(eq(users.id, userId));
 		}
 		return keyDropped ? { ok: true, keyDropped: true } : { ok: true };
 	});

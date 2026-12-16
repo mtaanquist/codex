@@ -218,12 +218,17 @@ describe('connection profiles', () => {
 			hasKey: true,
 			models: { m: { priceManual: { prompt: 1, completion: 2 }, context: 8000, vision: true } }
 		});
+		// Another port on the same host drops the key and what was reported, not
+		// what was typed (#2625).
 		expect(
-			await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://other.example/v1' })
+			await profiles.updateProfile(db, wren, made.id, { endpoint: 'https://localhost:1235/v1' })
 		).toEqual({ ok: true, keyDropped: true });
-		const [view] = await profiles.listProfiles(db, wren);
-		expect(view.hasKey).toBe(false);
-		expect(view.models).toEqual({});
+		expect((await profiles.listProfiles(db, wren))[0]).toMatchObject({
+			hasKey: false,
+			models: { m: { priceManual: { prompt: 1, completion: 2 }, vision: true } }
+		});
+		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://other.example/v1' });
+		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({});
 	});
 
 	it("keeps a Narration connection's voice picks for its first server, not another", async () => {
@@ -248,6 +253,19 @@ describe('connection profiles', () => {
 		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({
 			kokoro: { pricePer1kCharsUsd: 0 }
 		});
+		// A move refused for a taken name leaves the picks alone.
+		await profiles.createProfile(db, wren, {
+			type: 'narration',
+			name: 'Taken',
+			provider: 'openai-compatible'
+		});
+		expect(
+			await profiles.updateProfile(db, wren, made.id, {
+				name: 'Taken',
+				endpoint: 'http://localhost:8880/v2'
+			})
+		).toMatchObject({ ok: false });
+		expect((await stored()).byProfile[made.id]).toEqual(picks);
 		await profiles.updateProfile(db, wren, made.id, { endpoint: 'http://localhost:8880/v2' });
 		expect(await stored()).toEqual({ spendCapUsd: 3, byProfile: { other: picks } });
 		expect((await profiles.listProfiles(db, wren))[0].models).toEqual({});
@@ -429,6 +447,15 @@ describe('migration 0158 (connection profiles)', () => {
 			{ provider: 'custom', endpoint: '', apiKeyEnc: enc() },
 			{ provider: 'openai-compatible', endpoint: '', model: '  ' }
 		);
+		// Base URLs emptied in 4.3.2: one price for the last server set, one
+		// typed for the next.
+		const emptied = { provider: 'custom', endpoint: '', lastServer: 'custom http://a.example' };
+		await user('emptied', {
+			embeddings: { ...emptied, model: 'e', pricePerToken: 0.1 }
+		});
+		await user('nextPrice', {
+			embeddings: { ...emptied, model: 'e', pricePerToken: 0.2, priceForNextServer: true }
+		});
 		const { rows } = await migPool.query(
 			`insert into universes (owner_id, name, llm_config) values ($1, 'U', '{"models":{"chat":"claude-z"}}') returning id`,
 			[ids.assistant]
@@ -454,6 +481,11 @@ describe('migration 0158 (connection profiles)', () => {
 				[ids[key]]
 			)
 		).rows;
+
+	it("drops an emptied embeddings base URL's price unless it was typed for the next server", async () => {
+		expect((await profilesOf('emptied'))[0]).toMatchObject({ endpoint: '', models: { e: {} } });
+		expect((await profilesOf('nextPrice'))[0].models).toEqual({ e: { pricePerToken: 0.2 } });
+	});
 
 	it('makes nothing for an account with no connection', async () => {
 		expect(await profilesOf('none')).toEqual([]);

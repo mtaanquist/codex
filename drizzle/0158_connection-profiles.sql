@@ -99,7 +99,11 @@ WITH "made" AS (
 		nullif(e->>'keyServer', ''),
 		CASE WHEN coalesce(btrim(e->>'model'), '') = '' THEN '{}'
 			ELSE jsonb_build_object(btrim(e->>'model'), jsonb_strip_nulls(jsonb_build_object(
-				'pricePerToken', e->'pricePerToken',
+				-- With the base URL emptied, a price is kept only if it was typed for
+				-- the next server; one for the last server set may not fit the next.
+				'pricePerToken', CASE WHEN coalesce(e->>'lastServer', '') <> ''
+					AND e->'priceForNextServer' IS DISTINCT FROM 'true'::jsonb THEN NULL
+					ELSE e->'pricePerToken' END,
 				'dimensions', e->'dimensions'))) END
 	FROM "users" u
 	CROSS JOIN LATERAL (SELECT u."llm_config"->'embeddings' AS e) cfg

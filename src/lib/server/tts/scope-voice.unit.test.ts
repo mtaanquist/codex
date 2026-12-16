@@ -230,6 +230,16 @@ describe('scopeVoiceFromForm', () => {
 		});
 	});
 
+	it('refuses a post for a base URL the connection has moved from', () => {
+		const shown = (endpoint: string) =>
+			scopeVoiceFromForm(
+				form({ voice: 'service:v-1', voiceShownProfile: 'p1', voiceShownEndpoint: endpoint }),
+				service
+			);
+		expect(shown('https://old.example.com')).toMatchObject({ ok: false, stale: true });
+		expect(shown(service.endpoint)).toMatchObject({ ok: true });
+	});
+
 	it('leaves the stored voice alone for a stale voice shown as is, or no id typed yet', () => {
 		expect(scopeVoiceFromForm(form({ voice: 'stale' }), service)).toEqual({
 			ok: true,

@@ -263,8 +263,9 @@ export const SCOPE_VOICE_STALE =
 // listed from the account's service (with its `voiceName`), or 'typed' with
 // the id in `typedVoiceId`. 'stale' (a voice from a service the account
 // left, shown as it is) and 'typed' with no id yet leave the stored voice
-// alone: unchanged. `voiceShownProfile` is the profile the form was shown
-// for; a post for another one than is in use now is refused as stale.
+// alone: unchanged. `voiceShownProfile` and `voiceShownEndpoint` are the
+// profile and base URL the form was shown for; a post for others than are in
+// use now is refused as stale.
 export function scopeVoiceFromForm(
 	data: FormData,
 	account: AccountService
@@ -276,7 +277,10 @@ export function scopeVoiceFromForm(
 		const value = data.get(name);
 		return typeof value === 'string' ? value.trim() : '';
 	};
-	if (data.has('voiceShownProfile') && field('voiceShownProfile') !== (account.profileId ?? '')) {
+	if (
+		(data.has('voiceShownProfile') && field('voiceShownProfile') !== (account.profileId ?? '')) ||
+		(data.has('voiceShownEndpoint') && field('voiceShownEndpoint') !== account.endpoint)
+	) {
 		return {
 			ok: false,
 			stale: true,
