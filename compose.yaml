@@ -127,7 +127,7 @@ services:
 
   db:
     logging: *logging
-    image: pgvector/pgvector:0.8.7-pg18-trixie
+    image: pgvector/pgvector:1.0.0-pg18-trixie
     restart: unless-stopped
     # Large reads (the nightly unused-image sweep) use shared memory for
     # parallel workers; Docker's 64 MB default can fail them with
