@@ -199,10 +199,11 @@
 	// This tab's own save landed. Made over the version Models was edited
 	// for, its bump is no news: Models moves to it (and to a base URL it
 	// moved to). Made over another tab's save, Models still answers to that.
-	function ownLanded(result: ActionResult) {
+	function ownLanded(result: ActionResult, moved = false) {
 		const versions = result.type === 'success' ? result.data?.versions : undefined;
 		if (modelsShown && selected && versions?.before === modelsShown.version) {
-			modelsShown = { endpoint: selected.endpoint, version: String(versions.after) };
+			const endpoint = moved ? selected.endpoint : modelsShown.endpoint;
+			modelsShown = { endpoint, version: String(versions.after) };
 		}
 	}
 	const ownSave =
@@ -336,7 +337,7 @@
 			movedHere = answer.result.type === 'success';
 			try {
 				await after(answer);
-				ownLanded(answer.result);
+				ownLanded(answer.result, true);
 				// It may have landed: the page shows what is stored, and says so.
 				if (answer.result.type === 'error') {
 					urlSave.say({ error: noAnswerMessage(answer.result) });
