@@ -55,7 +55,7 @@ export async function playerVoiceFor(
 	scope: VoiceScope
 ): Promise<PlayerVoice> {
 	const view = await voiceView(db, userId);
-	const chosen = await scopeVoices(db, userId, scope, view.profileId);
+	const chosen = await scopeVoices(db, userId, scope, view);
 	const layered = layerVoice(accountVoice(view), chosen.universe, chosen.story);
 	const usable = !!view.provider && !!view.endpoint;
 	const notice =

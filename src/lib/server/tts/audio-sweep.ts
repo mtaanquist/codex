@@ -33,7 +33,7 @@ async function storyVoices(
 		if (known.has(storyId)) return known.get(storyId)!;
 		const found: SceneVoice[] = [];
 		for (const view of views) {
-			const chosen = await scopeVoices(db, userId, { storyId }, view.profileId);
+			const chosen = await scopeVoices(db, userId, { storyId }, view);
 			const { voice } = layerVoice(accountVoice(view), chosen.universe, chosen.story);
 			if (view.provider && voice.kind === 'provider') {
 				found.push({
