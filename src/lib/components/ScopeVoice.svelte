@@ -188,6 +188,7 @@
 		onchange={autosubmitForm}
 	>
 		<input type="hidden" name="voiceShownProfile" value={settings.profileId} />
+		<input type="hidden" name="voiceShownEndpoint" value={settings.endpoint} />
 		<div class="field">
 			<label for="scope-voice">Voice</label>
 			<select id="scope-voice" name="voice" class="select" bind:value={choice}>

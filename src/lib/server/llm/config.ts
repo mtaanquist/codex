@@ -751,6 +751,14 @@ export type SaveAccountInput = {
 	patch?: (stored: StoredAccountConfig) => Pick<SaveAccountInput, 'models' | 'tuning'>;
 };
 
+export function hostOf(endpoint: string): string {
+	try {
+		return new URL(endpoint).hostname;
+	} catch {
+		return endpoint;
+	}
+}
+
 export function originOf(endpoint: string): string {
 	try {
 		return new URL(endpoint).origin;
