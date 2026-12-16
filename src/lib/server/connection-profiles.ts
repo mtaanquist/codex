@@ -425,10 +425,14 @@ export type UpdateProfileInput = {
 	endpoint?: string;
 	// Worked out under the lock from the profile as this call leaves it, so a
 	// save of some entries keeps those another save wrote meanwhile.
-	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings };
+	// null: nothing is written, so a refused save leaves the version alone.
+	patch?: (stored: Profile) => { models?: ProfileModels; settings?: ProfileSettings } | null;
 	// The base URL the page showed. When the stored one differs, nothing is
 	// saved: a key typed there was for another server.
 	shownEndpoint?: string;
+	// The profile's updatedAt the page showed (ISO). When it has changed since
+	// (another tab saved), nothing is saved and the page shows what is stored.
+	shownUpdatedAt?: string;
 };
 
 export type UpdateProfileResult =
@@ -458,6 +462,17 @@ export async function updateProfile(
 					'Not saved, because the base URL was changed somewhere else, such as in another tab. Check it and try again.'
 			};
 		}
+		if (
+			input.shownUpdatedAt !== undefined &&
+			new Date(input.shownUpdatedAt).getTime() !== row.updatedAt.getTime()
+		) {
+			return {
+				ok: false,
+				stale: true,
+				reason:
+					'Not saved, because this connection was changed somewhere else, such as in another tab. Your changes are still here: check them and save again.'
+			};
+		}
 		let { endpoint, apiKeyEnc, keyServer } = row;
 		let models = normaliseProfileModels(row.type, row.models);
 		let keyDropped = false;
@@ -484,6 +499,7 @@ export async function updateProfile(
 			keyDropped = false;
 		}
 		const patched = input.patch?.({ ...toProfile(row), endpoint, models });
+		if (patched === null) return { ok: true };
 		const update = {
 			name: named?.name ?? row.name,
 			endpoint,

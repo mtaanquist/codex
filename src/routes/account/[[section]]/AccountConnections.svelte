@@ -20,7 +20,14 @@
 	import { confirmEmbeddingsSwitch, INDEX_NOTE } from '#lib/embeddings-switch';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ProfileModel, ProfileType } from '#lib/server/connection-profiles';
-	import { connectionGate, markSwitching, type LeaveState } from '#lib/saved-form.svelte';
+	import {
+		connectionGate,
+		markSwitching,
+		savedForm,
+		statusOf,
+		type LeaveState,
+		type SavedForm
+	} from '#lib/saved-form.svelte';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -91,81 +98,105 @@
 
 	let added = $state<string[]>([]);
 	let newModel = $state('');
-	// The forms with unsaved edits, and the ones on their way.
-	const dirty = new SvelteSet<string>();
+	// The presses (Test, Discover, Duplicate, Delete) on their way.
 	const busy = new SvelteSet<string>();
 	// The ids the last Discover found, offered until another profile opens.
 	let listed = $state<string[]>([]);
+
+	// The profile's own settings save with their Save button and post only
+	// what the writer edited (see savedForm). Each names the base URL it was
+	// shown for, and Models the profile's version too: a save made over
+	// another tab's is refused (409) and the edits stay on show over it.
+	let nameForm = $state<HTMLFormElement>();
+	let keyForm = $state<HTMLFormElement>();
+	let urlForm = $state<HTMLFormElement>();
+	let modelsForm = $state<HTMLFormElement>();
+	const nameSave = savedForm({ form: () => nameForm, always: ['id', 'name'] });
+	// A key is only for the server it was typed for: a refused one goes too.
+	const keySave = savedForm({
+		form: () => keyForm,
+		always: ['id', 'shownEndpoint', 'apiKey'],
+		onCleared: () => {
+			const key = keyForm?.elements.namedItem('apiKey');
+			if (key instanceof HTMLInputElement) key.value = '';
+		}
+	});
+	const urlSave = savedForm({
+		form: () => urlForm,
+		always: ['id', 'shownEndpoint', 'endpoint'],
+		keepWhenStale: true
+	});
+	// The base URL Models was edited for, kept from its first edit: a reload
+	// that brings another tab's move must not let typed prices post as made
+	// for the new server. (The version stays live, so this tab's own saves of
+	// other forms do not refuse it.)
+	let modelsShownAt = $state<string | null>(null);
+	const modelsSave = savedForm({
+		form: () => modelsForm,
+		always: ['id', 'type', 'shownEndpoint', 'shownVersion'],
+		keepWhenStale: true,
+		onCleared: () => {
+			added = [];
+			modelsShownAt = null;
+		},
+		// The writer now sees what is stored; a row another tab emptied stays
+		// for the edits kept on it.
+		onStale: (kept) => {
+			modelsShownAt = selected?.endpoint ?? null;
+			const models = kept.map((name) =>
+				name.replace(/^(price-in-|price-out-|context-|vision-|price-)/, '')
+			);
+			added = [...new Set([...added, ...models])];
+		}
+	});
+	function modelsEdit(event: Event) {
+		if (!modelsSave.dirty) modelsShownAt = selected?.endpoint ?? null;
+		modelsSave.onedit(event);
+	}
+	const forms = [nameSave, keySave, urlSave, modelsSave];
+
 	// Another profile's page starts clean. On the id, not the object: every
 	// reload of the page data makes a new one.
 	const selectedId = $derived(selected?.id);
 	$effect(() => {
 		void selectedId;
 		untrack(() => {
-			added = [];
-			newModel = '';
+			discard();
 			listed = [];
-			dirty.clear();
-			unanswered = null;
 		});
 	});
 
 	// "Leave without saving": the edits go, and the forms show what is saved.
-	let cleared = $state(0);
 	export function discard() {
 		unanswered = null;
-		added = [];
 		newModel = '';
-		dirty.clear();
-		cleared += 1;
+		for (const saved of forms) void saved.discard();
 	}
 
 	export function leaveState(): LeaveState {
 		return {
-			unsaved: dirty.size > 0,
-			saving: ['name', 'key', 'url', 'models'].some((n) => busy.has(n))
+			unsaved: forms.some((saved) => saved.dirty),
+			saving: forms.some((saved) => saved.saving)
 		};
 	}
 
-	// Marks a form edited; the model id box (no name) saves nothing itself.
 	// The base URL changed under the page (another tab's move, shown by a
 	// reload): a key typed for the old one goes. Not after this tab's own move,
 	// whose new server the writer may be typing a key for.
-	// This tab's own base URL move is landing (a refused one is not).
 	let movedHere = false;
 	let shownAt = untrack(() => ({ id: selectedId, endpoint: selected?.endpoint }));
 	$effect(() => {
 		const now = { id: selectedId, endpoint: selected?.endpoint };
 		untrack(() => {
 			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint && !movedHere) {
-				emptyKeys(document.getElementById('connection-detail'));
-				dirty.delete('key');
+				void keySave.discard();
 			}
 			shownAt = now;
 		});
 	});
-	// Empties the key boxes under `root`, with an input event so a reload that
-	// keeps typed text does not put a key back. Returns how many there were.
-	function emptyKeys(root: Element | null): number {
-		const keys = root?.querySelectorAll<HTMLInputElement>('input[type="password"]') ?? [];
-		for (const key of keys) {
-			key.value = '';
-			key.dispatchEvent(new Event('input', { bubbles: true }));
-		}
-		return keys.length;
-	}
-	const edited = (name: string) => (event: Event) => {
-		if ((event.target as HTMLInputElement).name) dirty.add(name);
-	};
 
-	// One press at a time per form. A landed press clears the form's edits; a
-	// 409 (the base URL moved elsewhere) reloads and keeps what was typed. A
-	// key box is emptied after a landed or refused press, and whenever the
-	// stored base URL changes under it (above), so a key is never posted for
-	// another server than the one it was typed for. No form.reset(): Svelte's
-	// value= sets no defaultValue, so a reset would empty the boxes of stored
-	// settings (#2628).
-	// The press that came back with no answer, and what its form says.
+	// One press at a time each. The press that came back with no answer, and
+	// what its form says.
 	let unanswered = $state<{ scope: string; message: string } | null>(null);
 	function press(
 		name: string,
@@ -195,7 +226,6 @@
 			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
-					movedHere = name === 'url' && result.type === 'success';
 					if (result.type === 'error') {
 						unanswered = { scope: `connection-${name}`, message: noAnswerMessage(result) };
 						await reloadWithin(() => reloadKeepingTyped(invalidateAll));
@@ -205,17 +235,8 @@
 					// write stored values over it (see reloadKeepingTyped).
 					const landed = result.type === 'success' ? formElement : undefined;
 					await reloadKeepingTyped(() => update({ reset: false }), landed);
-					const stale = result.type === 'failure' && result.status === 409;
-					if (stale) await reloadKeepingTyped(invalidateAll);
-					if ((stale || result.type === 'success') && emptyKeys(formElement) > 0) {
-						dirty.delete(name);
-					}
-					if (result.type === 'success') {
-						dirty.delete(name);
-						await opts.done?.(result);
-					}
+					if (result.type === 'success') await opts.done?.(result);
 				} finally {
-					if (name === 'url') movedHere = false;
 					busy.delete(name);
 					if (change) markSwitching(change.type, false);
 				}
@@ -250,8 +271,11 @@
 			: form?.scope === scope && 'message' in form && form.message
 				? String(form.message)
 				: null;
-	const saved = (scope: string) =>
-		unanswered?.scope !== scope && form?.scope === scope && 'saved' in form && !!form.saved;
+	// A saved form's status line: a move says what it cleared.
+	const status = (saved: SavedForm, scope: string) =>
+		form?.scope === scope && 'saved' in form && form.saved
+			? statusOf(saved, null, message(scope) ?? 'Saved.')
+			: statusOf(saved, message(scope), null);
 
 	const moveBody: Record<ProfileType, string> = {
 		assistant:
@@ -269,17 +293,36 @@
 	const inUseChange = (toNone = false) =>
 		selected?.inUse ? { type: selected.type, toNone } : null;
 
-	const confirmMove = press('url', {
-		change: () => inUseChange(),
-		ask: (posted) =>
-			askConfirm({
-				title: 'Change the base URL?',
-				body:
-					moveBody[selected!.type] +
-					(String(posted.get('endpoint') ?? '').trim() === selected!.endpoint ? '' : indexNote()),
-				confirmLabel: 'Change base URL'
-			})
-	});
+	// Moving the one in use changes the use's connection: it goes through the
+	// gate, and the use's forms wait until it lands.
+	const confirmMove: SubmitFunction = async (input) => {
+		if (urlSave.held) return input.cancel();
+		const change = inUseChange();
+		if (change && !gate.open(change.type, change.toNone, 'url')) return input.cancel();
+		const moved = String(input.formData.get('endpoint') ?? '').trim() !== selected!.endpoint;
+		const go = await askConfirm({
+			title: 'Change the base URL?',
+			body: moveBody[selected!.type] + (moved ? indexNote() : ''),
+			confirmLabel: 'Change base URL'
+		});
+		const after = go ? urlSave.submit(input) : input.cancel();
+		if (!after) return;
+		if (change) markSwitching(change.type, true);
+		return async (answer) => {
+			movedHere = answer.result.type === 'success';
+			try {
+				await after(answer);
+				// It may have landed: the page shows what is stored, and says so.
+				if (answer.result.type === 'error') {
+					urlSave.say({ error: noAnswerMessage(answer.result) });
+					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
+				}
+			} finally {
+				movedHere = false;
+				if (change) markSwitching(change.type, false);
+			}
+		};
+	};
 
 	const afterDuplicate = press('duplicate', {
 		done: (result) =>
@@ -299,7 +342,7 @@
 			}),
 		done: async (result) => {
 			// The profile is gone, and its unsaved edits with it.
-			dirty.clear();
+			discard();
 			await goto(listHref);
 			// Shown as the Embeddings picker shows a switch's notice.
 			if (result.type === 'success' && result.data?.notice) {
@@ -308,9 +351,17 @@
 			}
 		}
 	});
-
-	const afterModels = press('models', { done: () => (added = []) });
 </script>
+
+<!-- The profile's own settings save with their Save button; see savedForm. -->
+{#snippet saveButtons(saved: SavedForm, label: string)}
+	{#if saved.dirty && !saved.held}
+		<button type="button" class="btn btn-ghost" onclick={saved.discard}>Discard changes</button>
+	{/if}
+	<button type="submit" class="btn btn-primary" aria-disabled={saved.held}>
+		{saved.saving ? 'Saving...' : label}
+	</button>
+{/snippet}
 
 <div class="admin-head">
 	<p class="admin-eyebrow">Account</p>
@@ -365,7 +416,7 @@
 {:else}
 	{@const connection = selected}
 	{@const provider = providerOf(connection.type, connection.provider)}
-	{#key `${connection.id}:${cleared}`}
+	{#key connection.id}
 		<div id="connection-detail">
 			<div class="admin-block">
 				<p><a href={listHref}>All connections</a></p>
@@ -383,29 +434,29 @@
 				<form
 					method="POST"
 					action="?/renameConnection"
-					use:enhance={press('name')}
-					oninput={edited('name')}
+					bind:this={nameForm}
+					use:enhance={nameSave.submit}
+					oninput={nameSave.onedit}
 				>
 					<input type="hidden" name="id" value={connection.id} />
-					<div class="field">
-						<label for="connection-name">Name</label>
-						<input
-							id="connection-name"
-							name="name"
-							class="input"
-							required
-							maxlength="200"
-							value={connection.name}
-						/>
+					<div class="settings-wait" inert={nameSave.saving} aria-busy={nameSave.saving}>
+						{#key nameSave.rebuilt}
+							<div class="field">
+								<label for="connection-name">Name</label>
+								<input
+									id="connection-name"
+									name="name"
+									class="input"
+									required
+									maxlength="200"
+									value={connection.name}
+								/>
+							</div>
+						{/key}
 					</div>
 					<div class="settings-actions">
-						<FormStatus
-							error={message('connection-name')}
-							success={saved('connection-name') ? 'Saved.' : null}
-						/>
-						<button type="submit" class="btn btn-primary" aria-disabled={busy.has('name')}>
-							Rename
-						</button>
+						<FormStatus {...status(nameSave, 'connection-name')} />
+						{@render saveButtons(nameSave, 'Rename')}
 					</div>
 				</form>
 
@@ -413,32 +464,32 @@
 					method="POST"
 					action="?/connectionKey"
 					autocomplete="off"
-					use:enhance={press('key')}
-					oninput={edited('key')}
+					bind:this={keyForm}
+					use:enhance={keySave.submit}
+					oninput={keySave.onedit}
 				>
 					<input type="hidden" name="id" value={connection.id} />
 					<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
-					<div class="field">
-						<label for="connection-key">API key</label>
-						<input
-							id="connection-key"
-							name="apiKey"
-							class="input"
-							type="password"
-							disabled={!data.secretsAvailable}
-							placeholder={connection.hasKey
-								? 'Saved. Type a new one to replace it.'
-								: (provider?.keyHint ?? '')}
-						/>
+					<div class="settings-wait" inert={keySave.saving} aria-busy={keySave.saving}>
+						{#key keySave.rebuilt}
+							<div class="field">
+								<label for="connection-key">API key</label>
+								<input
+									id="connection-key"
+									name="apiKey"
+									class="input"
+									type="password"
+									disabled={!data.secretsAvailable}
+									placeholder={connection.hasKey
+										? 'Saved. Type a new one to replace it.'
+										: (provider?.keyHint ?? '')}
+								/>
+							</div>
+						{/key}
 					</div>
 					<div class="settings-actions">
-						<FormStatus
-							error={message('connection-key')}
-							success={saved('connection-key') ? 'Saved.' : null}
-						/>
-						<button type="submit" class="btn btn-primary" aria-disabled={busy.has('key')}>
-							Save key
-						</button>
+						<FormStatus {...status(keySave, 'connection-key')} />
+						{@render saveButtons(keySave, 'Save key')}
 					</div>
 				</form>
 
@@ -446,37 +497,40 @@
 					<form
 						method="POST"
 						action="?/moveConnection"
+						bind:this={urlForm}
 						use:enhance={confirmMove}
-						oninput={edited('url')}
+						oninput={urlSave.onedit}
 					>
 						<input type="hidden" name="id" value={connection.id} />
 						<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
-						<div class="field">
-							<label for="connection-url">Base URL</label>
-							<div>
-								<input
-									id="connection-url"
-									name="endpoint"
-									class="input"
-									type="url"
-									value={connection.endpoint}
-									placeholder="http://localhost:11434/v1"
-								/>
-								<p class="field-hint">
-									A key is only ever sent to the server it was saved for, so moving to another
-									server clears it.
-								</p>
-							</div>
+						<div class="settings-wait" inert={urlSave.saving} aria-busy={urlSave.saving}>
+							{#key urlSave.rebuilt}
+								<div class="field">
+									<label for="connection-url">Base URL</label>
+									<div>
+										<input
+											id="connection-url"
+											name="endpoint"
+											class="input"
+											type="url"
+											value={connection.endpoint}
+											placeholder="http://localhost:11434/v1"
+										/>
+										<p class="field-hint">
+											A key is only ever sent to the server it was saved for, so moving to another
+											server clears it.
+										</p>
+									</div>
+								</div>
+							{/key}
 						</div>
 						<div class="settings-actions">
-							<FormStatus
-								error={gate.heldAt('url') ??
-									(saved('connection-url') ? null : message('connection-url'))}
-								success={saved('connection-url') ? (message('connection-url') ?? 'Saved.') : null}
-							/>
-							<button type="submit" class="btn btn-primary" aria-disabled={busy.has('url')}>
-								Change base URL
-							</button>
+							{#if gate.heldAt('url')}
+								<FormStatus error={gate.heldAt('url')} />
+							{:else}
+								<FormStatus {...status(urlSave, 'connection-url')} />
+							{/if}
+							{@render saveButtons(urlSave, 'Change base URL')}
 						</div>
 					</form>
 				{/if}
@@ -578,121 +632,128 @@
 				<form
 					method="POST"
 					action="?/saveConnectionModels"
-					use:enhance={afterModels}
-					oninput={edited('models')}
-					onchange={edited('models')}
+					bind:this={modelsForm}
+					use:enhance={modelsSave.submit}
+					oninput={modelsEdit}
+					onchange={modelsEdit}
 				>
 					<input type="hidden" name="id" value={connection.id} />
 					<input type="hidden" name="type" value={connection.type} />
-					<input type="hidden" name="shownEndpoint" value={connection.endpoint} />
-					{#if rows.length > 0}
-						<div class="role-table">
-							{#each rows as model (model)}
-								{@const entry = connection.models[model] ?? {}}
-								<input type="hidden" name="model" value={model} />
-								<div class="role-row">
-									<div class="role-row-label">
-										<div class="role-row-name">{model}</div>
-										<div class="role-row-hint">
-											{#if connection.type === 'assistant'}
-												{entry.context
-													? `The server reports ${entry.context} tokens.`
-													: 'The server reports no context window.'}
-											{:else if connection.type === 'embeddings' && entry.dimensions}
-												Vectors of {entry.dimensions} numbers.
-											{/if}
-										</div>
-									</div>
-									<div class="role-row-controls">
-										{#if connection.type === 'assistant'}
-											<input
-												class="input"
-												type="number"
-												min="1"
-												step="1"
-												name="context-{model}"
-												aria-label="{model} context window in tokens"
-												value={entry.contextManual ?? ''}
-												placeholder={entry.context ? String(entry.context) : 'Context window'}
-											/>
-											<div class="price-pair">
-												<input
-													class="input"
-													type="number"
-													min="0"
-													step="any"
-													name="price-in-{model}"
-													aria-label="{model} price per million tokens sent, in dollars"
-													value={perMillion(entry.priceManual?.prompt)}
-													placeholder={entry.price ? perMillion(entry.price.prompt) : 'Price in'}
-												/>
-												<input
-													class="input"
-													type="number"
-													min="0"
-													step="any"
-													name="price-out-{model}"
-													aria-label="{model} price per million tokens received, in dollars"
-													value={perMillion(entry.priceManual?.completion)}
-													placeholder={entry.price
-														? perMillion(entry.price.completion)
-														: 'Price out'}
-												/>
+					<input type="hidden" name="shownEndpoint" value={modelsShownAt ?? connection.endpoint} />
+					<input type="hidden" name="shownVersion" value={connection.updatedAt.toISOString()} />
+					<div class="settings-wait" inert={modelsSave.saving} aria-busy={modelsSave.saving}>
+						{#key modelsSave.rebuilt}
+							{#if rows.length > 0}
+								<div class="role-table">
+									{#each rows as model (model)}
+										{@const entry = connection.models[model] ?? {}}
+										{@const pair = JSON.stringify([`price-in-${model}`, `price-out-${model}`])}
+										<div class="role-row">
+											<div class="role-row-label">
+												<div class="role-row-name">{model}</div>
+												<div class="role-row-hint">
+													{#if connection.type === 'assistant'}
+														{entry.context
+															? `The server reports ${entry.context} tokens.`
+															: 'The server reports no context window.'}
+													{:else if connection.type === 'embeddings' && entry.dimensions}
+														Vectors of {entry.dimensions} numbers.
+													{/if}
+												</div>
 											</div>
-											<label class="check-row">
-												<input
-													type="checkbox"
-													name="vision-{model}"
-													aria-label="{model} can read images"
-													checked={entry.vision === true}
-												/>
-												Can read images
-											</label>
-										{:else}
-											<input
-												class="input"
-												type="number"
-												min="0"
-												step="any"
-												name="price-{model}"
-												aria-label={connection.type === 'embeddings'
-													? `${model} price per million tokens, in dollars`
-													: `${model} price per 1,000 characters, in dollars`}
-												value={connection.type === 'embeddings'
-													? perMillion(entry.pricePerToken)
-													: (entry.pricePer1kCharsUsd ?? '')}
-											/>
-										{/if}
-									</div>
+											<div class="role-row-controls">
+												{#if connection.type === 'assistant'}
+													<input
+														class="input"
+														type="number"
+														min="1"
+														step="1"
+														name="context-{model}"
+														aria-label="{model} context window in tokens"
+														value={entry.contextManual ?? ''}
+														placeholder={entry.context ? String(entry.context) : 'Context window'}
+													/>
+													<div class="price-pair">
+														<input
+															class="input"
+															type="number"
+															min="0"
+															step="any"
+															name="price-in-{model}"
+															data-edits={pair}
+															aria-label="{model} price per million tokens sent, in dollars"
+															value={perMillion(entry.priceManual?.prompt)}
+															placeholder={entry.price
+																? perMillion(entry.price.prompt)
+																: 'Price in'}
+														/>
+														<input
+															class="input"
+															type="number"
+															min="0"
+															step="any"
+															name="price-out-{model}"
+															data-edits={pair}
+															aria-label="{model} price per million tokens received, in dollars"
+															value={perMillion(entry.priceManual?.completion)}
+															placeholder={entry.price
+																? perMillion(entry.price.completion)
+																: 'Price out'}
+														/>
+													</div>
+													<label class="check-row">
+														<input
+															type="checkbox"
+															name="vision-{model}"
+															aria-label="{model} can read images"
+															checked={entry.vision === true}
+														/>
+														Can read images
+													</label>
+												{:else}
+													<input
+														class="input"
+														type="number"
+														min="0"
+														step="any"
+														name="price-{model}"
+														aria-label={connection.type === 'embeddings'
+															? `${model} price per million tokens, in dollars`
+															: `${model} price per 1,000 characters, in dollars`}
+														value={connection.type === 'embeddings'
+															? perMillion(entry.pricePerToken)
+															: (entry.pricePer1kCharsUsd ?? '')}
+													/>
+												{/if}
+											</div>
+										</div>
+									{/each}
 								</div>
-							{/each}
-						</div>
-					{/if}
-					<div class="settings-actions start">
-						<input
-							class="input short"
-							list="connection-models"
-							aria-label="Model to add"
-							placeholder="Model id"
-							bind:value={newModel}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									event.preventDefault();
-									addModel();
-								}
-							}}
-						/>
-						<button type="button" class="btn btn-ghost btn-sm" onclick={addModel}>Add model</button>
+							{/if}
+							<div class="settings-actions start">
+								<input
+									class="input short"
+									list="connection-models"
+									aria-label="Model to add"
+									placeholder="Model id"
+									bind:value={newModel}
+									onkeydown={(event) => {
+										if (event.key === 'Enter') {
+											event.preventDefault();
+											addModel();
+										}
+									}}
+								/>
+								<button type="button" class="btn btn-ghost btn-sm" onclick={addModel}>
+									Add model
+								</button>
+							</div>
+						{/key}
 					</div>
 					{#if rows.length > 0}
 						<div class="settings-actions">
-							<FormStatus
-								error={message('connection-models')}
-								success={saved('connection-models') ? 'Saved.' : null}
-							/>
-							<button type="submit" class="btn btn-primary" aria-disabled={busy.has('models')}>
-								Save
-							</button>
+							<FormStatus {...status(modelsSave, 'connection-models')} />
+							{@render saveButtons(modelsSave, 'Save')}
 						</div>
 					{/if}
 				</form>

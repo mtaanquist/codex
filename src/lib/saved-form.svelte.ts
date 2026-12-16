@@ -34,7 +34,8 @@ const FIELDS_GONE =
 // load or save, plus `always` (the connection it was shown with), one save at a time with
 // nothing queued.
 // - Saved: the edits are done with and the page data reloads.
-// - 409 (the stored connection changed): the form is rebuilt from what is stored.
+// - 409 (the stored connection changed): the form is rebuilt from what is stored
+//   (with keepWhenStale, the edits put back over it).
 // - Refused otherwise: the edits stay, with the server's message.
 // - No answer: the edits stay; it may have landed, so Discard reloads first.
 // `left` holds what the writer left in each edited control, put back on a rebuild.
@@ -51,6 +52,11 @@ export function savedForm(opts: {
 	onCleared?: () => void;
 	// Names of edits a landed save left unsaved (a price left half typed).
 	unfinished?: (data: Record<string, unknown> | undefined) => string[];
+	// A 409 keeps the edits on show over what is stored, for the writer to
+	// check and save again (the Connections forms: another tab's save).
+	keepWhenStale?: boolean;
+	// After a 409's reload, before the form is built again: the names kept.
+	onStale?: (kept: string[]) => void;
 }) {
 	const edited = new SvelteSet<string>();
 	// Read by the model lists (an unsaved pick stays listed), and when the
@@ -143,9 +149,13 @@ export function savedForm(opts: {
 		}
 		if (result.type === 'redirect') return update();
 		if (result.type === 'failure' && result.status === 409) {
-			clear();
-			await invalidateAll();
-			await update({ reset: false });
+			if (!opts.keepWhenStale) clear();
+			// Other forms' unsaved text stays over what the reload brings.
+			await reloadKeepingTyped(async () => {
+				await invalidateAll();
+				await update({ reset: false });
+			});
+			opts.onStale?.([...edited]);
 			await rebuild();
 			return;
 		}

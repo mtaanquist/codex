@@ -2,7 +2,13 @@
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
 	import { invalidateAll } from '$app/navigation';
-	import { noAnswerMessage, ownAction, reloadWithin, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import {
+		noAnswerMessage,
+		ownAction,
+		reloadKeepingTyped,
+		reloadWithin,
+		SAVE_TIME_LIMIT_MS
+	} from '#lib/autosave-form';
 	import { limitTime } from '#lib/submit-time-limit';
 	import { markSwitching, markTyped } from '#lib/saved-form.svelte';
 	import { tick } from 'svelte';
@@ -96,14 +102,14 @@
 				if (result.type === 'error') {
 					// It may still be added later: the page shows what is stored.
 					error = noAnswerMessage(result);
-					await reloadWithin(invalidateAll);
+					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 					return;
 				}
 				if (result.type === 'failure') {
 					error = String(result.data?.message ?? 'Not added. Try again.');
 					return;
 				}
-				await update({ reset: false });
+				await reloadKeepingTyped(() => update({ reset: false }));
 				if (result.type === 'success' && result.data?.created) {
 					typed = false;
 					oncreated?.(String(result.data.created));
@@ -162,15 +168,18 @@
 	<div class="field">
 		<label for="{uid}-key">API key</label>
 		<div>
-			<input
-				id="{uid}-key"
-				name="apiKey"
-				class="input"
-				type="password"
-				placeholder={chosen?.keyHint ?? ''}
-				required={secretsAvailable && !!chosen?.keyRequired}
-				disabled={!secretsAvailable}
-			/>
+			<!-- A key typed for one provider is not posted with another. -->
+			{#key provider}
+				<input
+					id="{uid}-key"
+					name="apiKey"
+					class="input"
+					type="password"
+					placeholder={chosen?.keyHint ?? ''}
+					required={secretsAvailable && !!chosen?.keyRequired}
+					disabled={!secretsAvailable}
+				/>
+			{/key}
 			{#if !secretsAvailable}
 				<p class="field-hint">
 					This Codex cannot store keys until the site admin sets APP_SECRET on the server.

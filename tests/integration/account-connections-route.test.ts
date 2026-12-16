@@ -232,7 +232,12 @@ describe('Connections page actions', () => {
 				'vision-big': 'on'
 			});
 			expect(
-				await save(id, { model: 'big', 'price-in-big': '', 'price-out-big': '', 'context-big': '' })
+				await save(id, {
+					'price-in-big': '',
+					'price-out-big': '',
+					'context-big': '',
+					'vision-big': ''
+				})
 			).toEqual({ scope: 'connection-models', saved: true });
 			expect((await models()).big).toEqual({
 				price: { prompt: 0.000002, completion: 0.00001 },
@@ -256,6 +261,43 @@ describe('Connections page actions', () => {
 			const after = await models();
 			expect(after.a?.priceManual).toBeUndefined();
 			expect(after.b).toEqual(before);
+		});
+
+		it('keeps what was not posted: another tab saved it (#2636)', async () => {
+			const id = await add('assistant');
+			await save(id, {
+				'price-in-big': '3',
+				'price-out-big': '15',
+				'context-big': '8000',
+				'vision-big': 'on'
+			});
+			await save(id, { 'price-in-big': '4', 'price-out-big': '16' });
+			expect((await models()).big).toMatchObject({ contextManual: 8000, vision: true });
+			await save(id, { 'vision-big': '' });
+			const big = (await models()).big;
+			expect(big.vision).toBeUndefined();
+			expect(big.priceManual?.prompt).toBeCloseTo(4e-6, 15);
+		});
+
+		it('refuses a save over a version of the profile it was not shown (#2636)', async () => {
+			const id = await add('assistant');
+			const shown = (await listProfiles(db, userId))[0].updatedAt.toISOString();
+			await save(id, { 'context-a': '1000', shownVersion: shown });
+			// This tab still shows the profile before that save.
+			expect(await save(id, { 'context-b': '2000', shownVersion: shown })).toMatchObject({
+				status: 409,
+				data: { scope: 'connection-models', message: expect.stringMatching(/another tab/) }
+			});
+			expect(await models()).toEqual({ a: { contextManual: 1000 } });
+			// A refused save writes nothing, so the version shown stays current.
+			const version = (await listProfiles(db, userId))[0].updatedAt.toISOString();
+			expect(await save(id, { 'price-in-a': '1', shownVersion: version })).toMatchObject({
+				status: 400
+			});
+			expect((await listProfiles(db, userId))[0].updatedAt.toISOString()).toBe(version);
+			const now = (await listProfiles(db, userId))[0].updatedAt.toISOString();
+			await save(id, { 'context-b': '2000', shownVersion: now });
+			expect(await models()).toEqual({ a: { contextManual: 1000 }, b: { contextManual: 2000 } });
 		});
 
 		it('refuses half a price, either half, a negative or a non-number, and writes nothing', async () => {

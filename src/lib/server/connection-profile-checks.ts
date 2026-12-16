@@ -123,7 +123,7 @@ export async function discoverProfileModels(
 		patch: (stored) => {
 			if (stored.endpoint !== profile.endpoint) {
 				moved = true;
-				return {};
+				return null;
 			}
 			const models: ProfileModels = Object.create(null);
 			for (const [model, entry] of Object.entries(stored.models)) {
