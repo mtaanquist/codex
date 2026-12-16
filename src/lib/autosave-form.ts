@@ -201,12 +201,11 @@ export async function reloadWithin(reload: () => Promise<unknown>) {
 }
 
 // What a one-shot press that came back as an error says, before the page
-// reloads what is stored (where a late landing shows up). A server's own
-// error (a status other than the time limit's 408) is no missing answer.
+// reloads what is stored (where a late landing shows up). Only a server's own
+// error sets a status; a time limit (its 408 sits in result.error) or a lost
+// connection sets none, so no answer came.
 export function noAnswerMessage(result: ActionResult & { type: 'error' }): string {
-	return result.status && result.status !== 408
-		? 'Something went wrong. The page now shows what is stored.'
-		: NO_ANSWER;
+	return result.status ? 'Something went wrong. The page now shows what is stored.' : NO_ANSWER;
 }
 export const PRESS_TIME_LIMIT_MS = 300_000;
 

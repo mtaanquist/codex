@@ -143,6 +143,7 @@
 			required
 			maxlength="200"
 			value={typedName ?? suggested}
+			defaultValue={suggested}
 			oninput={(event) => (typedName = event.currentTarget.value)}
 		/>
 	</div>

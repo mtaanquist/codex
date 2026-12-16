@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, ownAction } from '#lib/autosave-form';
+	import { invalidateAll } from '$app/navigation';
+	import type { SubmitFunction } from '$app/forms';
+	import { tick } from 'svelte';
+	import { autosaveSubmit, ownAction, reloadKeepingTyped, reloadWithin } from '#lib/autosave-form';
 	import type { ProfileProvider, ProfileType } from '#lib/server/connection-profiles';
 	import { connectionGate } from '#lib/saved-form.svelte';
 	import ConnectionCreateForm from './ConnectionCreateForm.svelte';
@@ -54,7 +57,25 @@
 	const gate = connectionGate();
 	const held = $derived(gate.heldAt());
 	// The forms that use this connection wait until the pick has landed.
-	const submitPick = gate.landing(() => type, autosaveSubmit);
+	// A pick refused (the profile went in another tab) or with no answer
+	// reloads, and the select goes back to the one in use (#2629).
+	const pickSubmit: SubmitFunction = async (input) => {
+		const after = await autosaveSubmit(input);
+		if (!after) return after;
+		return async (answer) => {
+			await after(answer);
+			const { result } = answer;
+			// A 409 has reloaded already (autosaveSubmit).
+			const reloaded = result.type === 'failure' && result.status === 409;
+			if (result.type !== 'success' && !reloaded) {
+				await reloadWithin(() => reloadKeepingTyped(invalidateAll));
+			}
+			await tick();
+			const select = input.formElement.querySelector('select');
+			if (select) select.value = current;
+		};
+	};
+	const submitPick = gate.landing(() => type, pickSubmit);
 	const confirmUse = async () => gate.open(type) && (!confirmPick || (await confirmPick(!current)));
 	let asking = false;
 	async function pick(event: Event & { currentTarget: HTMLFormElement }) {

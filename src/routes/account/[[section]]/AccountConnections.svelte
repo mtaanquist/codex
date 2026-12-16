@@ -9,6 +9,7 @@
 	import {
 		noAnswerMessage,
 		PRESS_TIME_LIMIT_MS,
+		reloadKeepingTyped,
 		reloadWithin,
 		SAVE_TIME_LIMIT_MS
 	} from '#lib/autosave-form';
@@ -127,13 +128,43 @@
 	}
 
 	// Marks a form edited; the model id box (no name) saves nothing itself.
+	// The base URL changed under the page (another tab's move, shown by a
+	// reload): a key typed for the old one goes. Not after this tab's own move,
+	// whose new server the writer may be typing a key for.
+	// This tab's own base URL move is landing (a refused one is not).
+	let movedHere = false;
+	let shownAt = untrack(() => ({ id: selectedId, endpoint: selected?.endpoint }));
+	$effect(() => {
+		const now = { id: selectedId, endpoint: selected?.endpoint };
+		untrack(() => {
+			if (now.id === shownAt.id && now.endpoint !== shownAt.endpoint && !movedHere) {
+				emptyKeys(document.getElementById('connection-detail'));
+				dirty.delete('key');
+			}
+			shownAt = now;
+		});
+	});
+	// Empties the key boxes under `root`, with an input event so a reload that
+	// keeps typed text does not put a key back. Returns how many there were.
+	function emptyKeys(root: Element | null): number {
+		const keys = root?.querySelectorAll<HTMLInputElement>('input[type="password"]') ?? [];
+		for (const key of keys) {
+			key.value = '';
+			key.dispatchEvent(new Event('input', { bubbles: true }));
+		}
+		return keys.length;
+	}
 	const edited = (name: string) => (event: Event) => {
 		if ((event.target as HTMLInputElement).name) dirty.add(name);
 	};
 
-	// One press at a time per form. A landed press clears the form's edits;
-	// a 409 (the base URL moved elsewhere) reloads and empties the form, so a
-	// key is never posted again for the old server.
+	// One press at a time per form. A landed press clears the form's edits; a
+	// 409 (the base URL moved elsewhere) reloads and keeps what was typed. A
+	// key box is emptied after a landed or refused press, and whenever the
+	// stored base URL changes under it (above), so a key is never posted for
+	// another server than the one it was typed for. No form.reset(): Svelte's
+	// value= sets no defaultValue, so a reset would empty the boxes of stored
+	// settings (#2628).
 	// The press that came back with no answer, and what its form says.
 	let unanswered = $state<{ scope: string; message: string } | null>(null);
 	function press(
@@ -141,7 +172,6 @@
 		opts: {
 			ask?: (posted: FormData) => Promise<boolean>;
 			done?: (result: ActionResult) => unknown;
-			reset?: boolean;
 			// The change of a use's connection this press makes, if any: it goes
 			// through the page's gate (see connectionGate).
 			change?: (posted: FormData) => { type: ProfileType; toNone: boolean } | null;
@@ -165,15 +195,19 @@
 			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
+					movedHere = name === 'url' && result.type === 'success';
 					if (result.type === 'error') {
 						unanswered = { scope: `connection-${name}`, message: noAnswerMessage(result) };
-						await reloadWithin(invalidateAll);
+						await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 						return;
 					}
-					await update({ reset: opts.reset ?? true });
-					if (result.type === 'failure' && result.status === 409) {
-						await invalidateAll();
-						formElement.reset();
+					// Keeping typed text: the first reload after the page loads would
+					// write stored values over it (see reloadKeepingTyped).
+					const landed = result.type === 'success' ? formElement : undefined;
+					await reloadKeepingTyped(() => update({ reset: false }), landed);
+					const stale = result.type === 'failure' && result.status === 409;
+					if (stale) await reloadKeepingTyped(invalidateAll);
+					if ((stale || result.type === 'success') && emptyKeys(formElement) > 0) {
 						dirty.delete(name);
 					}
 					if (result.type === 'success') {
@@ -181,6 +215,7 @@
 						await opts.done?.(result);
 					}
 				} finally {
+					if (name === 'url') movedHere = false;
 					busy.delete(name);
 					if (change) markSwitching(change.type, false);
 				}
@@ -274,7 +309,7 @@
 		}
 	});
 
-	const afterModels = press('models', { reset: false, done: () => (added = []) });
+	const afterModels = press('models', { done: () => (added = []) });
 </script>
 
 <div class="admin-head">

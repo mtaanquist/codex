@@ -114,17 +114,136 @@ test('connections: add, test, rename, duplicate, and delete only with a replacem
 	await expect(uses).toHaveValue('');
 
 	// A press with no answer says it may or may not have gone through, on its
-	// own form, until another connection opens.
+	// own form, until another connection opens (no edit, so nothing asks).
 	await assistant.getByRole('link', { name: 'Later server', exact: true }).click();
-	await page.route(/\?\/renameConnection$/, (route) => route.abort());
-	await detail.getByLabel('Name', { exact: true }).fill('Renamed server');
-	await detail.getByRole('button', { name: 'Rename' }).click();
-	await expect(detail.getByText('No answer came')).toBeVisible();
+	await page.route(/\?\/testConnection$/, (route) => route.abort());
+	const testForm = detail.locator('form[action="?/testConnection"]');
+	await testForm.getByRole('button', { name: 'Test connection' }).click();
+	await expect(testForm.getByText('No answer came')).toBeVisible();
 	await detail.getByRole('link', { name: 'All connections' }).click();
-	await confirmPrompt(page, 'Leave without saving');
+	await expect(page).not.toHaveURL(/connection=/);
 	await assistant.getByRole('link', { name: 'Home server copy', exact: true }).click();
 	await expect(detail.getByRole('heading', { name: 'Home server copy' })).toBeVisible();
-	await expect(page.getByText('No answer came')).toHaveCount(0);
+	await expect(testForm.getByText('No answer came')).toHaveCount(0);
+});
+
+// #2628: a save refused because the base URL moved elsewhere keeps the stored
+// prices on show, so the next Save does not erase them; the key box empties.
+// The server's side of the refusal is covered in the integration tests.
+test('connections: a refused save keeps the stored settings on show', async ({ page }) => {
+	const EMAIL = 'connections-e2e@example.com';
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	const models = () =>
+		pool
+			.query<{ models: Record<string, { priceManual?: { prompt: number } }> }>(
+				`select models from connection_profiles where name = 'Priced server'
+				   and user_id = (select id from users where email = $1)`,
+				[EMAIL]
+			)
+			.then((result) => result.rows[0].models);
+	try {
+		await pool.query(
+			`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		const made = await pool.query<{ id: string }>(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint, models)
+			 select 'assistant', id, 'Priced server', 'custom', 'http://priced.local/v1', $2
+			 from users where email = $1 returning id`,
+			[
+				EMAIL,
+				JSON.stringify({
+					'model-a': { priceManual: { prompt: 0.000001, completion: 0.000002 } },
+					'model-b': { priceManual: { prompt: 0.000003, completion: 0.000004 } }
+				})
+			]
+		);
+		await gotoReady(page, `/account/connections?connection=${made.rows[0].id}`);
+		const detail = page.locator('#connection-detail');
+		const priceA = detail.getByLabel('model-a price per million tokens sent, in dollars');
+		const priceB = detail.getByLabel('model-b price per million tokens sent, in dollars');
+		await expect(priceB).toHaveValue('3');
+
+		// The refusal another tab's base URL move brings, made here so it does
+		// not race the page's own reloads: once, as the server answers it.
+		const refuse = (action: string, scope: string) =>
+			page.route(
+				new RegExp(`\\?/${action}$`),
+				(route) =>
+					route.fulfill({
+						status: 409,
+						contentType: 'application/json',
+						body: JSON.stringify({
+							type: 'failure',
+							status: 409,
+							data: JSON.stringify([{ scope: 1, message: 2 }, scope, 'Check it and try again.'])
+						})
+					}),
+				{ times: 1 }
+			);
+		await refuse('saveConnectionModels', 'connection-models');
+		await priceA.fill('5');
+		await detail.getByRole('button', { name: 'Save', exact: true }).click();
+		const modelsForm = detail.locator('form[action="?/saveConnectionModels"]');
+		await expect(modelsForm.getByText('Check it and try again.')).toBeVisible();
+		await expect(priceB).toHaveValue('3');
+		await expect(priceA).toHaveValue('5');
+		const saved = page.waitForResponse(/\?\/saveConnectionModels$/);
+		await detail.getByRole('button', { name: 'Save', exact: true }).click();
+		expect((await (await saved).json()).type).toBe('success');
+		const stored = await models();
+		expect(stored['model-a']?.priceManual?.prompt).toBeCloseTo(0.000005);
+		expect(stored['model-b']?.priceManual?.prompt).toBeCloseTo(0.000003);
+
+		// A key typed for the old base URL is not kept for the new one.
+		await refuse('connectionKey', 'connection-key');
+		const key = detail.getByLabel('API key', { exact: true });
+		await key.fill('sk-e2e-stale');
+		const keyForm = detail.locator('form[action="?/connectionKey"]');
+		await keyForm.getByRole('button', { name: 'Save key' }).click();
+		await expect(keyForm.getByText('Check it and try again.')).toBeVisible();
+		await expect(key).toHaveValue('');
+
+		// A key typed, not saved, goes when the base URL changes under it.
+		await key.fill('sk-e2e-typed');
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://other.local/v1' where id = $1`,
+			[made.rows[0].id]
+		);
+		await detail.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(detail.getByLabel('Base URL', { exact: true })).toHaveValue(
+			'http://other.local/v1'
+		);
+		await expect(key).toHaveValue('');
+
+		// A move of this tab's refused because another tab moved first: the key
+		// typed for the old server goes.
+		const urlForm = detail.locator('form[action="?/moveConnection"]');
+		const baseUrl = detail.getByLabel('Base URL', { exact: true });
+		await page.waitForLoadState('networkidle');
+		await key.fill('sk-e2e-old-server');
+		await pool.query(
+			`update connection_profiles set endpoint = 'http://third.local/v1' where id = $1`,
+			[made.rows[0].id]
+		);
+		await baseUrl.fill('http://mine.local/v1');
+		await urlForm.getByRole('button', { name: 'Change base URL' }).click();
+		await confirmPrompt(page, 'Change base URL');
+		await expect(urlForm.getByText('Check it and try again.')).toBeVisible();
+		await expect(key).toHaveValue('');
+
+		// This tab's own move keeps a key typed for the new server.
+		await page.waitForLoadState('networkidle');
+		await key.fill('sk-e2e-new-server');
+		await baseUrl.fill('http://new.local/v1');
+		await urlForm.getByRole('button', { name: 'Change base URL' }).click();
+		await confirmPrompt(page, 'Change base URL');
+		await expect(urlForm.getByText(/^Saved/)).toBeVisible();
+		await expect(baseUrl).toHaveValue('http://new.local/v1');
+		await expect(key).toHaveValue('sk-e2e-new-server');
+	} finally {
+		await pool.end();
+	}
 });
 
 // #2416: every change of the Embeddings connection asks first, as it stops
