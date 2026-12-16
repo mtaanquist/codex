@@ -1866,9 +1866,11 @@ describe('Fill this scene', () => {
 	it('is refused for a scene in the trash', async () => {
 		const draftId = await readyDraft();
 		await trashScene(db, ownerId, target);
+		// Named as in the trash, so the writer knows a restore brings it back (#2650).
 		expect(await fillSceneFromDraft(db, ownerId, draftId)).toMatchObject({
 			ok: false,
-			code: 'not_found'
+			code: 'conflict',
+			reason: expect.stringMatching(/scene is in the trash/)
 		});
 		expect((await sceneRow(target)).bodyMd).toBe('');
 	});

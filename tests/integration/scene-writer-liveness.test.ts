@@ -104,6 +104,32 @@ async function sceneBody(): Promise<string> {
 	return row.bodyMd;
 }
 
+// A ready Assistant draft for the scene, emptied so the draft may fill it.
+async function readyDraft(): Promise<{ id: string }> {
+	await db.update(scenes).set({ bodyMd: '' }).where(eq(scenes.id, sceneId));
+	const [draft] = await db
+		.insert(assistantDrafts)
+		.values({
+			userId: ownerId,
+			storyId,
+			sceneId,
+			brief: 'Brief.',
+			targetWords: 500,
+			status: 'ready',
+			textMd: 'Drafted text.'
+		})
+		.returning({ id: assistantDrafts.id });
+	return draft;
+}
+
+async function draftStatus(id: string): Promise<string> {
+	const [row] = await db
+		.select({ status: assistantDrafts.status })
+		.from(assistantDrafts)
+		.where(eq(assistantDrafts.id, id));
+	return row.status;
+}
+
 async function suggestion(): Promise<string> {
 	const start = (await sceneBody()).indexOf('quick');
 	const made = await createSuggestion(db, {
@@ -298,28 +324,29 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 	});
 
 	it('takes no Assistant draft fill, and keeps no refused edit (#2615)', async () => {
-		await db.update(scenes).set({ bodyMd: '' }).where(eq(scenes.id, sceneId));
-		const [draft] = await db
-			.insert(assistantDrafts)
-			.values({
-				userId: ownerId,
-				storyId,
-				sceneId,
-				brief: 'Brief.',
-				targetWords: 500,
-				status: 'ready',
-				textMd: 'Drafted text.'
-			})
-			.returning({ id: assistantDrafts.id });
+		const draft = await readyDraft();
 		const result = await trashStoryWhileLocked(() => fillSceneFromDraft(db, ownerId, draft.id));
-		expect(result).toMatchObject({ ok: false });
+		expect(result).toEqual(STORY_IN_TRASH);
 		expect(await sceneBody()).toBe('');
 		expect(await db.select().from(refusedEdits)).toEqual([]);
-		const [after] = await db
-			.select({ status: assistantDrafts.status })
-			.from(assistantDrafts)
-			.where(eq(assistantDrafts.id, draft.id));
-		expect(after.status).toBe('ready');
+		expect(await draftStatus(draft.id)).toBe('ready');
+	});
+
+	it('names the trash a draft fill finds before it locks anything (#2650)', async () => {
+		const draft = await readyDraft();
+		await db
+			.update(stories)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(stories.id, storyId));
+		expect(await fillSceneFromDraft(db, ownerId, draft.id)).toEqual(STORY_IN_TRASH);
+		await db.update(stories).set({ deletedAt: null }).where(eq(stories.id, storyId));
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		expect(await fillSceneFromDraft(db, ownerId, draft.id)).toEqual(SCENE_IN_TRASH);
+		expect(await db.select().from(refusedEdits)).toEqual([]);
+		expect(await draftStatus(draft.id)).toBe('ready');
 	});
 
 	it('keeps an autosave when the story is restored and trashed again under it (#2631)', async () => {
@@ -363,19 +390,7 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 	});
 
 	it('names the trash when the story goes there just before the fill saves (#2648)', async () => {
-		await db.update(scenes).set({ bodyMd: '' }).where(eq(scenes.id, sceneId));
-		const [draft] = await db
-			.insert(assistantDrafts)
-			.values({
-				userId: ownerId,
-				storyId,
-				sceneId,
-				brief: 'Brief.',
-				targetWords: 500,
-				status: 'ready',
-				textMd: 'Drafted text.'
-			})
-			.returning({ id: assistantDrafts.id });
+		const draft = await readyDraft();
 		liveness.next.push(
 			// The fill's own check finds the story live...
 			async () => true,
@@ -390,6 +405,7 @@ describe('a story trashed while the writer waits on the scene (#2572)', () => {
 		expect(await sceneBody()).toBe('');
 		const kept = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
 		expect(kept.map((row) => row.bodyMd)).toEqual(['Drafted text.']);
+		expect(await draftStatus(draft.id)).toBe('ready');
 	});
 
 	it('takes no accept when the universe goes to the trash', async () => {
