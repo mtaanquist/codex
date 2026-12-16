@@ -6,6 +6,7 @@ import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	assets,
+	connectionProfiles,
 	assistantDrafts,
 	chapters,
 	characterBookArcs,
@@ -69,7 +70,16 @@ import { UNIVERSE_TRASH_DAYS } from '../../src/lib/server/universe-lifecycle';
 import { purgeAccount } from '../../src/lib/server/account-deletion';
 import { runImport } from '../../src/lib/server/import-story';
 import { saveEntity } from '../../src/lib/server/entity-save';
-import { saveStoryLlmOverride } from '../../src/lib/server/llm/config';
+import {
+	saveAccountLlmConfig as saveAccountSettings,
+	saveStoryLlmOverride
+} from '../../src/lib/server/llm/config';
+import {
+	createProfile,
+	deleteProfile,
+	setUseProfile,
+	updateProfile
+} from '../../src/lib/server/connection-profiles';
 import {
 	addDraftAsScene,
 	fillSceneFromDraft,
@@ -189,7 +199,8 @@ const KEYS = {
 	passEdit: 62,
 	followUpB: 61,
 	followUpA: 63,
-	passNote: 64
+	passNote: 64,
+	profile: 71
 };
 type Key = keyof typeof KEYS;
 const S = {} as Record<Key, string>;
@@ -218,7 +229,8 @@ const NAMES: Record<Key, string> = {
 	passEdit: 'accepted pass edit',
 	followUpA: 'follow-up A',
 	followUpB: 'follow-up B',
-	passNote: 'pattern note'
+	passNote: 'pattern note',
+	profile: 'Assistant connection'
 };
 
 // What a holder takes: a row, or an advisory lock by the text its key hashes.
@@ -244,6 +256,7 @@ const ROWS: { table: string; key: Key }[] = [
 	{ table: 'assets', key: 'image' },
 	{ table: 'series', key: 'saga' },
 	{ table: 'series', key: 'sequel' },
+	{ table: 'connection_profiles', key: 'profile' },
 	// Only there when an operation's prepare made them (seedPassEdits).
 	{ table: 'review_suggestions', key: 'passEdit' },
 	{ table: 'review_suggestions', key: 'followUpA' },
@@ -325,6 +338,16 @@ async function seed() {
 		handle: `locks${scenario}`,
 		publicArchiveEnabled: true
 	});
+	// The Assistant connection in use, which the profile writers lock.
+	await db.insert(connectionProfiles).values({
+		id: S.profile,
+		type: 'assistant',
+		userId: S.user,
+		name: 'Assistant',
+		provider: 'custom',
+		endpoint: 'https://api.example.com/v1'
+	});
+	await db.update(users).set({ assistantProfileId: S.profile }).where(eq(users.id, S.user));
 	await db.insert(universes).values({ id: S.universe, ownerId: S.user, name: 'Lockland' });
 	// The story is book 1 of Saga, before Book Two; Sequel holds Spinoff, so a
 	// move of the story there lands after a real member and a reorder of Saga
@@ -664,6 +687,36 @@ const OPS: Op[] = [
 	{
 		name: 'mute story for the Assistant',
 		run: async (db) => await saveStoryLlmOverride(db, S.story, { enabled: false })
+	},
+	{
+		name: 'save the Assistant settings',
+		run: async (db) =>
+			ok(await saveAccountSettings(db, S.user, { enabled: true, models: { coauthor: 'm' } }))
+	},
+	{
+		name: 'add a connection and use it',
+		run: async (db) =>
+			ok(
+				await createProfile(db, S.user, {
+					type: 'assistant',
+					name: 'Second',
+					provider: 'custom',
+					endpoint: 'https://api.example.com/v2',
+					use: true
+				})
+			)
+	},
+	{
+		name: 'rename the connection',
+		run: async (db) => ok(await updateProfile(db, S.user, S.profile, { name: 'Renamed' }))
+	},
+	{
+		name: 'stop using the connection',
+		run: async (db) => ok(await setUseProfile(db, S.user, 'assistant', null))
+	},
+	{
+		name: 'delete the connection in use',
+		run: async (db) => ok(await deleteProfile(db, S.user, S.profile, null))
 	},
 	{
 		name: 'rename universe',
@@ -1200,15 +1253,24 @@ async function heldMode(probe: pg.PoolClient, table: string, rowId: string): Pro
 		['no key update', 'share'],
 		['update', 'key share']
 	];
-	for (const [lock, held] of tries) {
-		try {
-			await probe.query(`select 1 from ${table} where id = $1 for ${lock} nowait`, [rowId]);
-		} catch (error) {
-			if ((error as { code?: string }).code === '55P03') return held;
-			throw error;
+	// NOWAIT does not cover following a row's update chain: a key share probe of
+	// a row the operation updated without a key change waits for it instead.
+	// That row does not conflict with key share, so a timeout moves on.
+	await probe.query(`set lock_timeout = '500ms'`);
+	try {
+		for (const [lock, held] of tries) {
+			try {
+				await probe.query(`select 1 from ${table} where id = $1 for ${lock} nowait`, [rowId]);
+			} catch (error) {
+				if ((error as { code?: string }).code !== '55P03') throw error;
+				if (lock === 'key share' && /lock timeout/.test((error as Error).message)) continue;
+				return held;
+			}
 		}
+		return null;
+	} finally {
+		await probe.query('reset lock_timeout');
 	}
-	return null;
 }
 
 // The advisory locks a backend holds, by name. One it holds that is not in
