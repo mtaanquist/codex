@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
-	import { NO_ANSWER, ownAction, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
 	import { invalidateAll } from '$app/navigation';
+	import { noAnswerMessage, ownAction, reloadWithin, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
 	import { limitTime } from '#lib/submit-time-limit';
 	import { markSwitching, markTyped } from '#lib/saved-form.svelte';
 	import { tick } from 'svelte';
@@ -95,8 +95,8 @@
 				busy = false;
 				if (result.type === 'error') {
 					// It may still be added later: the page shows what is stored.
-					error = NO_ANSWER;
-					await invalidateAll();
+					error = noAnswerMessage(result);
+					await reloadWithin(invalidateAll);
 					return;
 				}
 				if (result.type === 'failure') {

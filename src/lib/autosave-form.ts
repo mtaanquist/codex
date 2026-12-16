@@ -191,8 +191,23 @@ type Update = (opts?: { reset?: boolean; refreshAll?: boolean }) => Promise<void
 // slow model (Test connection, Discover models), so it gets longer.
 export const SAVE_TIME_LIMIT_MS = 30_000;
 // A one-shot press that got no answer (timed out or lost): it may still land.
-export const NO_ANSWER =
+const NO_ANSWER =
 	'No answer came, so this may or may not have gone through. The page now shows what is stored.';
+
+// A reload of the page data, given up on after the save time limit so a
+// form never stays held.
+export async function reloadWithin(reload: () => Promise<unknown>) {
+	await Promise.race([reload(), new Promise((resolve) => setTimeout(resolve, SAVE_TIME_LIMIT_MS))]);
+}
+
+// What a one-shot press that came back as an error says, before the page
+// reloads what is stored (where a late landing shows up). A server's own
+// error (a status other than the time limit's 408) is no missing answer.
+export function noAnswerMessage(result: ActionResult & { type: 'error' }): string {
+	return result.status && result.status !== 408
+		? 'Something went wrong. The page now shows what is stored.'
+		: NO_ANSWER;
+}
 export const PRESS_TIME_LIMIT_MS = 300_000;
 
 // A save as the writer made it: the form's fields then, the button pressed

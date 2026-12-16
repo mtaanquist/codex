@@ -6,7 +6,12 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
-	import { NO_ANSWER, PRESS_TIME_LIMIT_MS, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import {
+		noAnswerMessage,
+		PRESS_TIME_LIMIT_MS,
+		reloadWithin,
+		SAVE_TIME_LIMIT_MS
+	} from '#lib/autosave-form';
 	import { limitTime } from '#lib/submit-time-limit';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { withQuery } from '#lib/href';
@@ -100,12 +105,14 @@
 			newModel = '';
 			listed = [];
 			dirty.clear();
+			unanswered = null;
 		});
 	});
 
 	// "Leave without saving": the edits go, and the forms show what is saved.
 	let cleared = $state(0);
 	export function discard() {
+		unanswered = null;
 		added = [];
 		newModel = '';
 		dirty.clear();
@@ -127,8 +134,8 @@
 	// One press at a time per form. A landed press clears the form's edits;
 	// a 409 (the base URL moved elsewhere) reloads and empties the form, so a
 	// key is never posted again for the old server.
-	// The press that got no answer (see NO_ANSWER).
-	let unanswered = $state<string | null>(null);
+	// The press that came back with no answer, and what its form says.
+	let unanswered = $state<{ scope: string; message: string } | null>(null);
 	function press(
 		name: string,
 		opts: {
@@ -142,7 +149,6 @@
 	): SubmitFunction {
 		return async ({ cancel, controller, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
-			unanswered = null;
 			// One that never settles would hold the press (and a use's forms).
 			limitTime(
 				controller,
@@ -155,13 +161,13 @@
 				busy.delete(name);
 				return cancel();
 			}
+			unanswered = null;
 			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
 					if (result.type === 'error') {
-						// It may still land later: show what is stored, and say so.
-						await invalidateAll();
-						unanswered = `connection-${name}`;
+						unanswered = { scope: `connection-${name}`, message: noAnswerMessage(result) };
+						await reloadWithin(invalidateAll);
 						return;
 					}
 					await update({ reset: opts.reset ?? true });
@@ -204,13 +210,13 @@
 	}
 
 	const message = (scope: string) =>
-		unanswered === scope
-			? NO_ANSWER
+		unanswered?.scope === scope
+			? unanswered.message
 			: form?.scope === scope && 'message' in form && form.message
 				? String(form.message)
 				: null;
 	const saved = (scope: string) =>
-		unanswered !== scope && form?.scope === scope && 'saved' in form && !!form.saved;
+		unanswered?.scope !== scope && form?.scope === scope && 'saved' in form && !!form.saved;
 
 	const moveBody: Record<ProfileType, string> = {
 		assistant:
@@ -470,10 +476,11 @@
 					<div class="settings-actions">
 						<FormStatus
 							live
-							error={form?.scope === 'connection-test' && 'message' in form && form.message
-								? String(form.message)
-								: null}
-							success={form?.scope === 'connection-test' && 'reply' in form && form.reply
+							error={message('connection-test')}
+							success={unanswered?.scope !== 'connection-test' &&
+							form?.scope === 'connection-test' &&
+							'reply' in form &&
+							form.reply
 								? String(form.reply)
 								: null}
 						/>

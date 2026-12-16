@@ -5,7 +5,12 @@ import { goto, invalidateAll, type BeforeNavigate } from '$app/navigation';
 import { askConfirm } from '#lib/confirm.svelte';
 import { onDestroy, tick, untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { PRESS_TIME_LIMIT_MS, reloadKeepingTyped, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+import {
+	PRESS_TIME_LIMIT_MS,
+	reloadKeepingTyped,
+	reloadWithin,
+	SAVE_TIME_LIMIT_MS
+} from '#lib/autosave-form';
 import { editedNames, keepEdited } from '#lib/edited-fields';
 import { limitTime } from '#lib/submit-time-limit';
 
@@ -18,12 +23,6 @@ const isControl = (el: unknown): el is Control =>
 	el instanceof HTMLInputElement ||
 	el instanceof HTMLSelectElement ||
 	el instanceof HTMLTextAreaElement;
-
-// A reload of the page data, given up on after the save time limit so a
-// form never stays held.
-async function reloadWithin(reload: () => Promise<unknown>) {
-	await Promise.race([reload(), new Promise((resolve) => setTimeout(resolve, SAVE_TIME_LIMIT_MS))]);
-}
 
 // A save with no answer may have landed all the same.
 const SAVE_LOST = 'May not have been saved. Check your connection and press Save again.';
