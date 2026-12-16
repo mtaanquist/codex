@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { SubmitFunction } from '$app/forms';
 	import { enhance } from '#lib/enhance';
-	import { ownAction, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import { NO_ANSWER, ownAction, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import { invalidateAll } from '$app/navigation';
 	import { limitTime } from '#lib/submit-time-limit';
 	import { markSwitching, markTyped } from '#lib/saved-form.svelte';
 	import { tick } from 'svelte';
@@ -92,6 +93,12 @@
 		return async ({ result, update }) => {
 			try {
 				busy = false;
+				if (result.type === 'error') {
+					// It may still be added later: the page shows what is stored.
+					error = NO_ANSWER;
+					await invalidateAll();
+					return;
+				}
 				if (result.type === 'failure') {
 					error = String(result.data?.message ?? 'Not added. Try again.');
 					return;

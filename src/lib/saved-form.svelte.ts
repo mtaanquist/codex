@@ -238,11 +238,11 @@ export function savedForm(opts: {
 					await reloadWithin(() => reloadKeepingTyped(invalidateAll));
 				} finally {
 					saving = false;
-				}
-				// Asked again meanwhile: lost is false now, so no second reload.
-				if (discardAfterSave) {
-					discardAfterSave = false;
-					clear();
+					// Asked again meanwhile: lost is false now, so no second reload.
+					if (discardAfterSave) {
+						discardAfterSave = false;
+						clear();
+					}
 				}
 			}
 			void rebuild();

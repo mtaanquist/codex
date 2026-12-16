@@ -190,6 +190,9 @@ type Update = (opts?: { reset?: boolean; refreshAll?: boolean }) => Promise<void
 // How long a save may take before it is given up on. A press can wait on a
 // slow model (Test connection, Discover models), so it gets longer.
 export const SAVE_TIME_LIMIT_MS = 30_000;
+// A one-shot press that got no answer (timed out or lost): it may still land.
+export const NO_ANSWER =
+	'No answer came, so this may or may not have gone through. The page now shows what is stored.';
 export const PRESS_TIME_LIMIT_MS = 300_000;
 
 // A save as the writer made it: the form's fields then, the button pressed

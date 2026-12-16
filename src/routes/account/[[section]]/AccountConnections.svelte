@@ -6,7 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
-	import { PRESS_TIME_LIMIT_MS, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
+	import { NO_ANSWER, PRESS_TIME_LIMIT_MS, SAVE_TIME_LIMIT_MS } from '#lib/autosave-form';
 	import { limitTime } from '#lib/submit-time-limit';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { withQuery } from '#lib/href';
@@ -127,6 +127,8 @@
 	// One press at a time per form. A landed press clears the form's edits;
 	// a 409 (the base URL moved elsewhere) reloads and empties the form, so a
 	// key is never posted again for the old server.
+	// The press that got no answer (see NO_ANSWER).
+	let unanswered = $state<string | null>(null);
 	function press(
 		name: string,
 		opts: {
@@ -140,6 +142,7 @@
 	): SubmitFunction {
 		return async ({ cancel, controller, formElement, formData }) => {
 			if (busy.has(name)) return cancel();
+			unanswered = null;
 			// One that never settles would hold the press (and a use's forms).
 			limitTime(
 				controller,
@@ -155,6 +158,12 @@
 			if (change) markSwitching(change.type, true);
 			return async ({ result, update }) => {
 				try {
+					if (result.type === 'error') {
+						// It may still land later: show what is stored, and say so.
+						await invalidateAll();
+						unanswered = `connection-${name}`;
+						return;
+					}
 					await update({ reset: opts.reset ?? true });
 					if (result.type === 'failure' && result.status === 409) {
 						await invalidateAll();
@@ -195,8 +204,13 @@
 	}
 
 	const message = (scope: string) =>
-		form?.scope === scope && 'message' in form && form.message ? String(form.message) : null;
-	const saved = (scope: string) => form?.scope === scope && 'saved' in form && !!form.saved;
+		unanswered === scope
+			? NO_ANSWER
+			: form?.scope === scope && 'message' in form && form.message
+				? String(form.message)
+				: null;
+	const saved = (scope: string) =>
+		unanswered !== scope && form?.scope === scope && 'saved' in form && !!form.saved;
 
 	const moveBody: Record<ProfileType, string> = {
 		assistant:
