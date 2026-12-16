@@ -567,9 +567,11 @@ function amountField(data: FormData, name: string): number | undefined | 'invali
 	return Number.isFinite(value) && value >= 0 ? value : 'invalid';
 }
 
-// The per-model settings a Connections page Models form posts, for the
-// models it lists (`model`, repeated), laid over what is stored. A model's
-// entry from discovery stays; what the writer typed is replaced as posted.
+// The per-model settings a Connections page Models form posts, laid over
+// what is stored. The form posts only the boxes the writer edited (a price
+// pair whole, an unticked box as empty); a field not posted keeps what is
+// stored, so another tab's save of other models or boxes stays. A model's
+// entry from discovery stays.
 function postedModels(
 	type: ProfileType,
 	data: FormData,
@@ -577,29 +579,44 @@ function postedModels(
 ): ProfileModels | string {
 	// No prototype, so a model id such as __proto__ is just a key.
 	const models: ProfileModels = Object.assign(Object.create(null), stored);
-	for (const model of data.getAll('model').map(String)) {
+	const prefixes =
+		type === 'assistant' ? ['price-in-', 'price-out-', 'context-', 'vision-'] : ['price-'];
+	const posted = new Set<string>();
+	for (const name of data.keys()) {
+		const prefix = prefixes.find((p) => name.startsWith(p));
+		if (prefix) posted.add(name.slice(prefix.length));
+	}
+	// A half not posted keeps what is stored; a posted one is per million.
+	const half = (name: string, kept: number | undefined) => {
+		if (!data.has(name)) return kept;
+		const value = amountField(data, name);
+		return value === 'invalid' || value === undefined ? value : value / TOKENS_PER_MILLION;
+	};
+	for (const model of posted) {
 		if (!model.trim()) continue;
 		const entry = { ...models[model] };
 		if (type === 'assistant') {
-			const prompt = amountField(data, `price-in-${model}`);
-			const completion = amountField(data, `price-out-${model}`);
+			const prompt = half(`price-in-${model}`, entry.priceManual?.prompt);
+			const completion = half(`price-out-${model}`, entry.priceManual?.completion);
 			const context = amountField(data, `context-${model}`);
 			if (prompt === 'invalid' || completion === 'invalid' || context === 'invalid') {
 				return `Enter amounts for ${model} as numbers, or leave them empty.`;
 			}
-			if ((prompt === undefined) !== (completion === undefined)) {
-				return `Enter both prices for ${model}, or leave both empty.`;
+			if (data.has(`price-in-${model}`) || data.has(`price-out-${model}`)) {
+				if ((prompt === undefined) !== (completion === undefined)) {
+					return `Enter both prices for ${model}, or leave both empty.`;
+				}
+				if (prompt === undefined || completion === undefined) delete entry.priceManual;
+				else entry.priceManual = { prompt, completion };
 			}
-			if (prompt === undefined || completion === undefined) delete entry.priceManual;
-			else
-				entry.priceManual = {
-					prompt: prompt / TOKENS_PER_MILLION,
-					completion: completion / TOKENS_PER_MILLION
-				};
-			if (context === undefined) delete entry.contextManual;
-			else entry.contextManual = context;
-			if (data.get(`vision-${model}`) === 'on') entry.vision = true;
-			else delete entry.vision;
+			if (data.has(`context-${model}`)) {
+				if (context === undefined) delete entry.contextManual;
+				else entry.contextManual = context;
+			}
+			if (data.has(`vision-${model}`)) {
+				if (data.get(`vision-${model}`) === 'on') entry.vision = true;
+				else delete entry.vision;
+			}
 		} else {
 			const price = amountField(data, `price-${model}`);
 			if (price === 'invalid')
@@ -746,6 +763,8 @@ export const actions: Actions = {
 		const result = await updateProfile(db, locals.user!.id, formText(data, 'id'), {
 			// Strict, as for the key: prices and marks typed for one server.
 			shownEndpoint: formText(data, 'shownEndpoint'),
+			// Another tab's save since the page loaded: the writer checks first.
+			shownUpdatedAt: data.has('shownVersion') ? formText(data, 'shownVersion') : undefined,
 			patch: (stored) => {
 				if (stored.type !== type) {
 					refused = 'The page was out of date. Try again.';

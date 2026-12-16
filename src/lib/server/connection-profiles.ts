@@ -429,6 +429,9 @@ export type UpdateProfileInput = {
 	// The base URL the page showed. When the stored one differs, nothing is
 	// saved: a key typed there was for another server.
 	shownEndpoint?: string;
+	// The profile's updatedAt the page showed (ISO). When it has changed since
+	// (another tab saved), nothing is saved and the page shows what is stored.
+	shownUpdatedAt?: string;
 };
 
 export type UpdateProfileResult =
@@ -456,6 +459,17 @@ export async function updateProfile(
 				stale: true,
 				reason:
 					'Not saved, because the base URL was changed somewhere else, such as in another tab. Check it and try again.'
+			};
+		}
+		if (
+			input.shownUpdatedAt !== undefined &&
+			new Date(input.shownUpdatedAt).getTime() !== row.updatedAt.getTime()
+		) {
+			return {
+				ok: false,
+				stale: true,
+				reason:
+					'Not saved, because this connection was changed somewhere else, such as in another tab. Your changes are still here: check them and save again.'
 			};
 		}
 		let { endpoint, apiKeyEnc, keyServer } = row;

@@ -246,6 +246,91 @@ test('connections: a refused save keeps the stored settings on show', async ({ p
 	}
 });
 
+// #2636: two tabs save prices of different models; the second is refused,
+// keeps its edits on show over the first's, and its next Save stores both.
+// #2637: a form is inert while it saves, and what is typed in another
+// meanwhile stays, with the leave guard still asking for it.
+test('connections: two tabs saving prices keep both, and typing during a save stays', async ({
+	page
+}) => {
+	const EMAIL = 'connections-e2e@example.com';
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl(), max: 1 });
+	try {
+		await pool.query(
+			`delete from connection_profiles where user_id = (select id from users where email = $1)`,
+			[EMAIL]
+		);
+		const made = await pool.query<{ id: string }>(
+			`insert into connection_profiles (type, user_id, name, provider, endpoint, models)
+			 select 'assistant', id, 'Two tabs', 'custom', 'http://tabs.local/v1', $2
+			 from users where email = $1 returning id`,
+			[
+				EMAIL,
+				JSON.stringify({
+					'model-a': { priceManual: { prompt: 0.000001, completion: 0.000002 } },
+					'model-b': { priceManual: { prompt: 0.000003, completion: 0.000004 } }
+				})
+			]
+		);
+		const url = `/account/connections?connection=${made.rows[0].id}`;
+		const other = await page.context().newPage();
+		for (const tab of [page, other]) {
+			await gotoReady(tab, url);
+			await tab.waitForLoadState('networkidle');
+		}
+		const priceIn = (tab: typeof page, model: string) =>
+			tab
+				.locator('#connection-detail')
+				.getByLabel(`${model} price per million tokens sent, in dollars`);
+		const save = (tab: typeof page) =>
+			tab.locator('#connection-detail').getByRole('button', { name: 'Save', exact: true }).click();
+
+		await priceIn(other, 'model-a').fill('5');
+		await save(other);
+		await expect(other.locator('#connection-detail').getByText('Saved.')).toBeVisible();
+		await other.close();
+
+		const detail = page.locator('#connection-detail');
+		await priceIn(page, 'model-b').fill('7');
+		await save(page);
+		await expect(detail.getByText(/changed somewhere else/)).toBeVisible();
+		await expect(priceIn(page, 'model-b')).toHaveValue('7');
+		await expect(priceIn(page, 'model-a')).toHaveValue('5');
+		await save(page);
+		await expect(detail.getByText('Saved.')).toBeVisible();
+		const stored = (
+			await pool.query<{ models: Record<string, { priceManual?: { prompt: number } }> }>(
+				`select models from connection_profiles where id = $1`,
+				[made.rows[0].id]
+			)
+		).rows[0].models;
+		expect(stored['model-a']?.priceManual?.prompt).toBeCloseTo(0.000005);
+		expect(stored['model-b']?.priceManual?.prompt).toBeCloseTo(0.000007);
+
+		// A slow save: its form waits, and a name typed meanwhile stays.
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		await page.route(/\?\/saveConnectionModels$/, async (route) => {
+			await held;
+			await route.continue();
+		});
+		const modelsWait = detail.locator('form[action="?/saveConnectionModels"] .settings-wait');
+		await priceIn(page, 'model-a').fill('6');
+		await save(page);
+		await expect(modelsWait).toHaveAttribute('inert');
+		const name = detail.getByLabel('Name', { exact: true });
+		await name.fill('Typed meanwhile');
+		release();
+		await expect(modelsWait).not.toHaveAttribute('inert');
+		await expect(detail.getByText('Saved.')).toBeVisible();
+		await expect(name).toHaveValue('Typed meanwhile');
+		await detail.getByRole('link', { name: 'All connections' }).click();
+		await expect(page.getByRole('alertdialog')).toContainText('Leave without saving?');
+	} finally {
+		await pool.end();
+	}
+});
+
 // #2416: every change of the Embeddings connection asks first, as it stops
 // indexing that is running, and the note after it says how the index stands.
 test('connections: embeddings changes ask first and say how the index stands', async ({ page }) => {
