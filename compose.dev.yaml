@@ -5,7 +5,7 @@ name: codex-dev
 
 services:
   db:
-    image: pgvector/pgvector:0.8.7-pg18-trixie
+    image: pgvector/pgvector:1.0.0-pg18-trixie
     # See compose.yaml: large reads need more shared memory than 64 MB.
     shm_size: 1g
     environment:
