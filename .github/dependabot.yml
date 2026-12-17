@@ -17,9 +17,10 @@ updates:
         patterns: ['@sveltejs/kit', '@sveltejs/adapter-node', '@sveltejs/vite-plugin-svelte']
         update-types: ['major']
     ignore:
-      # svelte-check, SvelteKit 3 and typescript-eslint all still peer on
-      # typescript below 7, so a bump fails npm ci and takes the whole grouped
-      # PR down with it. Drop this entry once all three accept typescript 7.
+      # typescript-eslint still peers on typescript below 6.1, so `typescript`
+      # stays on 6 for it; svelte-check runs TypeScript 7 from the
+      # @typescript/native alias (--tsgo). Drop this entry, the alias and
+      # --tsgo once typescript-eslint accepts typescript 7.
       - dependency-name: typescript
         versions: ['7.x']
   - package-ecosystem: github-actions

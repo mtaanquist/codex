@@ -10,5 +10,7 @@
 	"playwright": {
 		"entry": ["e2e/**/*.ts"]
 	},
-	"ignoreBinaries": ["pg_restore", "psql"]
+	"ignoreBinaries": ["pg_restore", "psql"],
+	// Loaded by svelte-check --tsgo by package name, not imported.
+	"ignoreDependencies": ["@typescript/native"]
 }
