@@ -35,7 +35,7 @@ jobs:
       TEST_S3_SECRET_ACCESS_KEY: codex-rustfs-secret
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg18-trixie
+        image: pgvector/pgvector:1.0.0-pg18-trixie
         env:
           POSTGRES_USER: codex
           POSTGRES_PASSWORD: codex
@@ -97,7 +97,7 @@ jobs:
       ASSET_S3_SECRET_ACCESS_KEY: codex-rustfs-secret
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg18-trixie
+        image: pgvector/pgvector:1.0.0-pg18-trixie
         env:
           POSTGRES_USER: codex
           POSTGRES_PASSWORD: codex

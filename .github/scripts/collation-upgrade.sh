@@ -10,7 +10,7 @@ set -eu
 
 OLD_IMAGE=postgres:18.6-alpine3.24
 # Must match compose.yaml and the services in ci.yml.
-NEW_IMAGE=pgvector/pgvector:0.8.7-pg18-trixie
+NEW_IMAGE=pgvector/pgvector:1.0.0-pg18-trixie
 # The last migration of the previous release, so the migrations between it
 # and the reindex run under the new image on out-of-order indexes, as they do
 # for a real upgrade from 3.x. Never past the one before 0131: the old image

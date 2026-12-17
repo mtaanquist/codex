@@ -78,7 +78,7 @@ services:
         condition: service_healthy
 
   db:
-    image: pgvector/pgvector:0.8.7-pg18-trixie
+    image: pgvector/pgvector:1.0.0-pg18-trixie
     restart: unless-stopped
     environment:
       POSTGRES_USER: codex

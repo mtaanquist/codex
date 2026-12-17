@@ -126,7 +126,7 @@ export async function holdOffLongReads(client: pg.ClientBase): Promise<number> {
 
 export const PGVECTOR_MISSING_MESSAGE =
 	'The database has no pgvector extension, which Codex needs from version 4.0.0. ' +
-	'Switch the database image to pgvector/pgvector:0.8.7-pg18-trixie (or install pgvector ' +
+	'Switch the database image to pgvector/pgvector:1.0.0-pg18-trixie (or install pgvector ' +
 	'on your own PostgreSQL 18 server) and start Codex again. See "Updating" in docs/SELF-HOSTING.md.';
 
 /** Whether pgvector is installed in this database or can be installed. */

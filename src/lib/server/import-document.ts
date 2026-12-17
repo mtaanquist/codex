@@ -707,8 +707,7 @@ function unzipGuarded(
 	}
 	// Entry names are untrusted, so they are copied onto an object with no
 	// prototype: a lookup by name then finds only real entries, never an
-	// inherited "constructor" or "__proto__". fflate has already dropped an
-	// entry named "__proto__" by assigning it as the prototype of its result.
+	// inherited "constructor" or "__proto__".
 	return Object.assign(Object.create(null), files);
 }
 

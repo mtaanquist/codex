@@ -920,6 +920,11 @@ cannot clean out rows deleted since it began, so tables can grow a little
 until the next vacuum. An update that changes the database cancels the job if
 it is running, and the job runs again the next night.
 
+The bundled `db` service now uses `pgvector/pgvector:1.0.0-pg18-trixie` (was
+`0.8.7`). Change the tag in your compose file when you update; the data carries
+over and nothing else is needed. Codex keeps working whether or not you then run
+`ALTER EXTENSION vector UPDATE;`.
+
 If you used the bundled `minio` profile: it is now `rustfs`, with
 `RUSTFS_ACCESS_KEY` and `RUSTFS_SECRET_KEY` in place of `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD`. RustFS starts with empty buckets in a new volume, so copy
@@ -995,7 +1000,7 @@ OIDC_PROVIDER_LOGOUT: ${OIDC_PROVIDER_LOGOUT:-}
 ### Updating to 4.0.0: change the database image first
 
 From 4.0.0, Codex needs the pgvector extension in its database. The bundled
-`db` service now uses `pgvector/pgvector:0.8.7-pg18-trixie` instead of
+`db` service now uses `pgvector/pgvector:1.0.0-pg18-trixie` instead of
 `postgres:18.6-alpine3.24`. Change the database image before you start the new
 version of the app, or the app and worker stop with a message saying pgvector
 is missing (nothing is changed when that happens).
@@ -1009,7 +1014,7 @@ docker compose exec db psql -U codex -d codex -tAc "SELECT datcollate, datctype 
 The new image has only the `en_US.utf8`, `C` and `C.UTF-8` locales
 (`en_US.utf8` and `en_US.UTF-8` are the same one). If either value is
 anything else, the new image cannot open the database: build your
-own image from `pgvector/pgvector:0.8.7-pg18-trixie` that adds that locale
+own image from `pgvector/pgvector:1.0.0-pg18-trixie` that adds that locale
 (the image's documentation shows how, under "Locale Customization") and use
 it in step 3 instead.
 
@@ -1023,7 +1028,7 @@ it in step 3 instead.
    ```
 
 3. In your compose file, set the `db` service's image to
-   `pgvector/pgvector:0.8.7-pg18-trixie` and, in the same edit, the Codex
+   `pgvector/pgvector:1.0.0-pg18-trixie` and, in the same edit, the Codex
    image tag to 4.0.0 or later. Keep the same volume; the data carries over.
    Do not run an older Codex against the new database image, even briefly:
    until 4.0.0 has rebuilt the indexes, it can write rows the indexes miss.

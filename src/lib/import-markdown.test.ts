@@ -383,13 +383,12 @@ describe('parseStoryZip', () => {
 		);
 	});
 
-	it('rejects an oversized entry before decompressing it', () => {
-		// Compresses to almost nothing, but the central directory reports the
-		// full size, so the cap trips without expanding it in memory.
+	it('rejects an oversized entry before unpacking it', () => {
+		// Stored, not deflated: fflate rejects a deflated entry this
+		// compressible before our filter sees it, so the cap would go untested.
 		const big = new Uint8Array(51 * 1024 * 1024);
-		expect(() => parseStoryZip(zip({ 'story.md': 'x', 'unfiled/01-s.md': big }))).toThrow(
-			/too large/
-		);
+		const archive = zipSync({ 'story.md': strToU8('x'), 'unfiled/01-s.md': big }, { level: 0 });
+		expect(() => parseStoryZip(archive)).toThrow(/too large/);
 	});
 });
 

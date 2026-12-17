@@ -1106,6 +1106,12 @@ function setDeclaredSize(archive: Uint8Array, name: string, size: number): Uint8
 	throw new Error(`no entry named ${name}`);
 }
 
+// fflate rejects a deflated entry that declares more than its maximum ratio
+// before our guards run, so the size-guard tests use stored entries.
+function storedDocx(bodyXml: string): Uint8Array {
+	return zipSync(unzipSync(buildDocx(bodyXml)), { level: 0 });
+}
+
 describe('parseDocument (errors)', () => {
 	it('rejects an unsupported extension', async () => {
 		await expect(parseDocument(new Uint8Array([1, 2, 3]), 'file.txt')).rejects.toBeInstanceOf(
@@ -1115,7 +1121,7 @@ describe('parseDocument (errors)', () => {
 
 	it('rejects a Word document with an entry declared too large to unpack', async () => {
 		const docx = setDeclaredSize(
-			buildDocx(paragraph('Hello.')),
+			storedDocx(paragraph('Hello.')),
 			'word/document.xml',
 			60 * 1024 * 1024
 		);
@@ -1123,7 +1129,7 @@ describe('parseDocument (errors)', () => {
 	});
 
 	it('rejects a Word document whose entries add up to too much once unpacked', async () => {
-		let docx = buildDocx(paragraph('Hello.'));
+		let docx = storedDocx(paragraph('Hello.'));
 		for (const name of [
 			'[Content_Types].xml',
 			'_rels/.rels',
