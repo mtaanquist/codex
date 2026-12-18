@@ -11,6 +11,7 @@ import { accentFill } from '../contrast.ts';
 import { escapeHtml } from '../page-setup.ts';
 import type { Database } from './auth.ts';
 import { users } from './db/schema.ts';
+import { errorFields, logEvent } from './log.ts';
 import { effectiveSmtp, type SmtpConfig } from './settings.ts';
 
 export type EmailBlock =
@@ -36,18 +37,21 @@ function compose(to: string, subject: string, content: EmailContent): EmailMessa
 
 // The plain-text part: what every message said before it had an HTML part.
 export function emailText(content: EmailContent): string {
-	const parts = content.blocks.map((block) => {
-		if ('p' in block) return block.p;
-		if ('note' in block) return block.note;
-		if ('button' in block) return `${block.button}:\n${block.href}`;
-		return block.items
-			.map((item) =>
-				[`- ${item.title}`, item.quote && `  "${item.quote}"`, item.href && `  ${item.href}`]
-					.filter(Boolean)
-					.join('\n')
-			)
-			.join('\n');
-	});
+	const parts = [
+		content.heading,
+		...content.blocks.map((block) => {
+			if ('p' in block) return block.p;
+			if ('note' in block) return block.note;
+			if ('button' in block) return `${block.button}:\n${block.href}`;
+			return block.items
+				.map((item) =>
+					[`- ${item.title}`, item.quote && `  "${item.quote}"`, item.href && `  ${item.href}`]
+						.filter(Boolean)
+						.join('\n')
+				)
+				.join('\n');
+		})
+	];
 	if (content.footer) {
 		const { text, link } = content.footer;
 		parts.push(link ? `${text} ${link.label}: ${link.href}` : text);
@@ -90,7 +94,9 @@ function tint(hex: string, share: number): string {
 
 // Every value the content carries (story titles, names, comment teasers,
 // links) is escaped here, once.
-export function emailHtml(content: EmailContent, accent: string = DEFAULT_ACCENT): string {
+export function emailHtml(content: EmailContent, accentInput: string = DEFAULT_ACCENT): string {
+	// Normalised here too: the accent lands raw in the <style> block.
+	const accent = normaliseAccent(accentInput);
 	const e = escapeHtml;
 	const fill = accentFill(accent);
 	const danger = content.tone === 'danger';
@@ -150,13 +156,20 @@ ${blocks.join('\n')}
 }
 
 // The recipient's accent, when the address belongs to an account; the default
-// otherwise (a guest reviewer, or a new address not yet confirmed).
+// otherwise (a guest reviewer, or a new address not yet confirmed). A failed
+// lookup also falls back: digests are claimed before they send, so a throw
+// here would lose the mail over a colour.
 async function accentFor(db: Database, to: string): Promise<string> {
-	const [row] = await db
-		.select({ preferences: users.preferences })
-		.from(users)
-		.where(eq(users.email, to));
-	return normaliseAccent((row?.preferences as { accent?: unknown } | undefined)?.accent);
+	try {
+		const [row] = await db
+			.select({ preferences: users.preferences })
+			.from(users)
+			.where(eq(users.email, to));
+		return normaliseAccent((row?.preferences as { accent?: unknown } | undefined)?.accent);
+	} catch (err) {
+		logEvent('warn', 'email.accent_lookup_failed', errorFields(err));
+		return DEFAULT_ACCENT;
+	}
 }
 
 // nodemailer is loaded lazily so the app bundle does not pull it in just to

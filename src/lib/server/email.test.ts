@@ -71,3 +71,18 @@ describe('email content', () => {
 		}
 	});
 });
+
+describe('email accent', () => {
+	it('falls back to the default for an accent that is not a hex colour', () => {
+		const { content } = passwordResetEmail('a@example.com', 'https://codex.test/r');
+		const html = emailHtml(content!, 'red}body{x:y');
+		expect(html).not.toContain('body{x:y');
+		expect(html).toContain(accentFill('#5b8cff'));
+	});
+
+	it('leads the text part with the heading', () => {
+		expect(passwordResetEmail('a@example.com', 'https://codex.test/r').text).toMatch(
+			/^Reset your password\n\n/
+		);
+	});
+});

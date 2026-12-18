@@ -546,13 +546,10 @@ export const actions: Actions = {
 			input.password ? null : await storedOrNull(() => effectiveSmtp(db))
 		);
 		if (!tried.ok) return fail(400, { scope: 'smtp', message: tried.reason });
+		const { accent } = await userPreferences(db, locals.user!.id);
 		// Sent inline (not queued) so the result is reported back to the admin.
 		try {
-			await sendEmailWith(
-				tried.config,
-				testEmail(to),
-				(await userPreferences(db, locals.user!.id)).accent
-			);
+			await sendEmailWith(tried.config, testEmail(to), accent);
 		} catch (err) {
 			const detail = err instanceof Error ? err.message : 'unknown error';
 			// A missing greeting or a TLS handshake error almost always means
