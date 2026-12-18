@@ -50,7 +50,8 @@ import { secretsAvailable } from '#lib/server/crypto';
 import { egressPolicy, saveEgressPolicy, type EgressPolicyName } from '#lib/server/llm/egress';
 import { mcpInstanceEnabled, saveMcpInstanceEnabled } from '#lib/server/mcp/settings';
 import { logEvent } from '#lib/server/log';
-import { sendEmailWith } from '#lib/server/email';
+import { sendEmailWith, testEmail } from '#lib/server/email';
+import { userPreferences } from '#lib/server/preferences';
 import { s3TestConnection, smtpTestConfig } from '#lib/server/connection-test';
 import { adminCancelDeletion, purgeAccount } from '#lib/server/account-deletion';
 import { disableTotp } from '#lib/server/two-factor';
@@ -547,11 +548,11 @@ export const actions: Actions = {
 		if (!tried.ok) return fail(400, { scope: 'smtp', message: tried.reason });
 		// Sent inline (not queued) so the result is reported back to the admin.
 		try {
-			await sendEmailWith(tried.config, {
-				to,
-				subject: 'Codex test email',
-				text: 'This is a test email from your Codex site. Email is working.'
-			});
+			await sendEmailWith(
+				tried.config,
+				testEmail(to),
+				(await userPreferences(db, locals.user!.id)).accent
+			);
 		} catch (err) {
 			const detail = err instanceof Error ? err.message : 'unknown error';
 			// A missing greeting or a TLS handshake error almost always means

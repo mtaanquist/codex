@@ -12,7 +12,7 @@ import {
 	users
 } from './db/schema.ts';
 import { signToken, verifyToken } from './crypto.ts';
-import type { EmailMessage } from './email.ts';
+import { reviewerDigestEmail, userDigestEmail, type EmailMessage } from './email.ts';
 import { teaser } from '../notifications.ts';
 
 // The email half of notifications, run from the worker: a scheduled digest
@@ -59,26 +59,15 @@ export async function buildUserDigest(
 		.orderBy(asc(notifications.createdAt));
 	if (rows.length === 0) return null;
 
-	const lines: string[] = [];
-	for (const row of rows) {
-		lines.push(`- ${row.payload.title}`);
-		if (row.payload.detail) lines.push(`  "${row.payload.detail}"`);
-		if (row.payload.href) lines.push(`  ${origin}${row.payload.href}`);
-	}
-	const subject =
-		rows.length === 1 ? rows[0].payload.title : `${rows.length} updates on your Codex work`;
-	const text = [
-		`Hi ${user.displayName},`,
-		'',
-		rows.length === 1
-			? 'While you were away:'
-			: `${rows.length} things happened while you were away:`,
-		'',
-		...lines,
-		'',
-		'You can choose which updates reach you by email on your account page.'
-	].join('\n');
-	return { email: { to: user.email, subject, text }, ids: rows.map((row) => row.id) };
+	const items = rows.map((row) => ({
+		title: row.payload.title,
+		quote: row.payload.detail || undefined,
+		href: row.payload.href ? `${origin}${row.payload.href}` : undefined
+	}));
+	return {
+		email: userDigestEmail(user.email, user.displayName, items, `${origin}/account/notifications`),
+		ids: rows.map((row) => row.id)
+	};
 }
 
 export async function markEmailed(db: Database, ids: string[]): Promise<void> {
@@ -181,24 +170,15 @@ export async function buildReviewerDigest(
 		.orderBy(asc(reviewComments.createdAt));
 	if (replies.length === 0) return null;
 
-	const lines = replies.map((reply) => `- ${reply.authorName}: "${teaser(reply.body)}"`);
-	const subject =
-		replies.length === 1
-			? `${replies[0].authorName} replied on "${invitation.title}"`
-			: `${replies.length} replies on "${invitation.title}"`;
-	const text = [
-		`Hi ${reviewer.displayName},`,
-		'',
-		`The author replied to your comments on "${invitation.title}":`,
-		'',
-		...lines,
-		'',
-		'Open your review link to read and answer them.',
-		'',
-		`No more emails about this review: ${origin}/review-email-opt-out?token=${reviewerOptOutToken(reviewerId)}`
-	].join('\n');
+	const email = reviewerDigestEmail(
+		reviewer.email,
+		reviewer.displayName,
+		invitation.title,
+		replies.map((reply) => ({ title: reply.authorName, quote: teaser(reply.body) })),
+		`${origin}/review-email-opt-out?token=${reviewerOptOutToken(reviewerId)}`
+	);
 	return {
-		email: { to: reviewer.email, subject, text },
+		email,
 		reviewerId,
 		upTo: replies[replies.length - 1].createdAt
 	};
