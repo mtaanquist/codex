@@ -157,7 +157,9 @@ describe('testEmail', () => {
 		expect(await run('testEmail', SMTP_FORM)).toMatchObject({ scope: 'smtp', tested: true });
 		expect(sendEmailWith).toHaveBeenCalledWith(
 			expect.objectContaining({ host: 'smtp.example.com', user: 'mailer', password: 'typed-pass' }),
-			expect.objectContaining({ to: 'me@example.com' })
+			expect.objectContaining({ to: 'me@example.com' }),
+			// The admin's own accent colours the test mail.
+			'#5b8cff'
 		);
 	});
 
@@ -173,6 +175,7 @@ describe('testEmail', () => {
 		await run('testEmail', { ...SMTP_FORM, password: '' });
 		expect(sendEmailWith).toHaveBeenLastCalledWith(
 			expect.objectContaining({ password: 'saved-pass' }),
+			expect.anything(),
 			expect.anything()
 		);
 		sendEmailWith.mockClear();
