@@ -14,7 +14,7 @@ import { users } from './db/schema.ts';
 import { errorFields, logEvent } from './log.ts';
 import { effectiveSmtp, type SmtpConfig } from './settings.ts';
 
-export type EmailBlock =
+type EmailBlock =
 	| { p: string; muted?: boolean }
 	| { button: string; href: string }
 	| { note: string }
@@ -36,7 +36,7 @@ function compose(to: string, subject: string, content: EmailContent): EmailMessa
 }
 
 // The plain-text part: what every message said before it had an HTML part.
-export function emailText(content: EmailContent): string {
+function emailText(content: EmailContent): string {
 	const parts = [
 		content.heading,
 		...content.blocks.map((block) => {
