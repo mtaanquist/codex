@@ -1039,10 +1039,19 @@ describe('enrichUniverse', () => {
 
 		// Releases up to 3.21.4 stored no fingerprint; v5.0.0 no longer adopts
 		// those reads (#2538).
-		it('is read again when it has no fingerprint, even with nothing changed since', async () => {
+		it.each([
+			['no fingerprint', null],
+			[
+				'an old-form fingerprint',
+				'd23cd1eaa1e9dc92f834b585d5466342ab5cd42858a91216aa94fdd73be27606'
+			]
+		])('is read again when it has %s, even with nothing changed since', async (_, input) => {
 			const bram = await makeCharacter({ name: 'Bram' });
 			await sceneWithProse('Bram at the harbour.');
-			await pool.query(`update characters set assistant_enriched_at = now() where id = $1`, [bram]);
+			await pool.query(
+				`update characters set assistant_enriched_at = now(), assistant_enriched_input = $2 where id = $1`,
+				[bram, input]
+			);
 			expect((await pass()).entities).toBe(1);
 			expect(calls).toBe(1);
 		});
