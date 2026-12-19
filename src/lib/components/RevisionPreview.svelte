@@ -76,7 +76,7 @@
 	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
 	<div class="revision-banner-main">
 		<div class="revision-banner-title">
-			{revision.refused ? 'Not saved: changed in another window' : 'Viewing a past revision'}
+			{revision.refused ? 'Conflict copy: changed elsewhere' : 'Viewing a past revision'}
 		</div>
 		<div class="revision-banner-sub">
 			{formatDateTime(revision.createdAt, page.data.timeZone)}{revision.label
