@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { chapters, scenes, stories, syncOps } from './db/schema.ts';
+import { chapters, reviewSuggestions, scenes, stories, syncOps } from './db/schema.ts';
 import {
 	createChapter,
 	createScene,
@@ -76,6 +76,10 @@ export type OpResult = {
 	bodyHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
+	// suggestion.accept skipped: the scene whose offline text holds the
+	// accept. Send that text with baseHashes [textHash(that text)]: the save
+	// keeps it as a conflict copy unless the server already holds it.
+	sceneId?: string;
 };
 
 type Field = 'id' | 'id?' | 'text' | 'text?';
@@ -369,9 +373,23 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				accept ? op.stamp : undefined
 			);
 			if (!decided.ok) {
+				if (!accept) {
+					return outcome('skipped', `A suggestion you rejected was not changed: ${decided.reason}`);
+				}
+				// The device's text already holds the accept. Saved with its own
+				// fingerprint as the base, it lands only where the server already
+				// has exactly it; anything else is kept as a conflict copy (#2051)
+				// for the writer to compare, rather than landing unasked.
+				const [row] = await tx
+					.select({ sceneId: reviewSuggestions.sceneId })
+					.from(reviewSuggestions)
+					.where(
+						and(eq(reviewSuggestions.id, op.suggestionId), eq(reviewSuggestions.storyId, storyId))
+					);
 				return outcome(
 					'skipped',
-					`A suggestion you ${accept ? 'accepted' : 'rejected'} was not changed: ${decided.reason}`
+					`A suggestion you accepted was not applied: ${decided.reason} Your offline text of the scene is kept to compare.`,
+					row ? { sceneId: row.sceneId } : {}
 				);
 			}
 			if (!decided.sceneId || decided.bodyMd === null) return applied;

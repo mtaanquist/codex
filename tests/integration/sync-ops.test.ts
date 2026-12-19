@@ -19,6 +19,7 @@ import {
 	suggestionStamp
 } from '../../src/lib/server/review';
 import { textHash } from '../../src/lib/text-hash';
+import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { APP_BUILD_HEADER, appBuildHeaders } from '../../src/lib/app-build';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -281,7 +282,16 @@ describe('sync ops: when the server moved on', () => {
 			op('suggestion.accept', { suggestionId: decided, stamp: suggestionStamp('slow') }),
 			op('suggestion.accept', { suggestionId: waiting, stamp: suggestionStamp('hare') })
 		]);
-		expect(results[0].status).toBe('skipped');
+		expect(results[0]).toMatchObject({ status: 'skipped', sceneId: s1 });
+		// The device's text holding the skipped accept is kept as a conflict copy.
+		const offline = 'The slow fox.';
+		const saved = await saveSceneBody(db, s1, {
+			bodyMd: offline,
+			anchors: null,
+			baseHashes: [textHash(offline)],
+			overwrite: false
+		});
+		expect(saved).toMatchObject({ ok: false, keptId: expect.any(String) });
 		expect(results[1]).toMatchObject({
 			status: 'applied',
 			bodyHash: textHash('The quick hare.')
