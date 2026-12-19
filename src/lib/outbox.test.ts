@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+	inWords,
 	replayOutbox,
 	waiting,
 	type Notice,
@@ -314,11 +315,55 @@ describe('replayOutbox', () => {
 });
 
 describe('waiting', () => {
-	it('counts scenes once, and other changes apart', () => {
+	it('counts scenes once, other changes apart, and notes and entries', () => {
 		const ops = [
 			queued({ type: 'scene.trash', sceneId: S1 }),
 			queued({ type: 'thread.resolve', threadId: S2 })
 		];
-		expect(waiting(ops, [copy(S1, 'x'), copy(S2, 'y')])).toEqual({ scenes: 2, other: 1 });
+		const review = { ...copy(S2, 'z'), target: `review:${S2}` };
+		const opened = ['note:n1', 'note:n1', 'places:p1:s1', 'places:p1:', 'lore:l1:'];
+		expect(waiting(ops, [copy(S1, 'x'), copy(S2, 'y'), review], opened)).toEqual({
+			scenes: 2,
+			other: 1,
+			notes: 1,
+			entries: 2
+		});
+	});
+
+	it('names the scene of a review edit from the offline copy', async () => {
+		const review = {
+			...copy(S1, 'reviewed'),
+			target: `review:${S1}`,
+			data: { bodyMd: 'reviewed' }
+		};
+		const { kept, store } = memoryOutbox([], [review]);
+		store.scene = async () => ({ storyId: STORY, chapterId: null, title: 'The Harbour' });
+		const { fetcher } = server(applied, () => Response.json({ conflict: true }, { status: 409 }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(kept.notices[0].message).toMatch(/^“The Harbour” was also changed elsewhere/);
+	});
+
+	it('sends a review edit left on the device through the scene save', async () => {
+		const review = { ...copy(S1, 'reviewed'), target: `review:${S1}` };
+		const { kept, store } = memoryOutbox([], [review]);
+		const { calls, fetcher } = server(applied);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls.at(-1)).toMatchObject({ url: `/api/scenes/${S1}`, body: { bodyMd: 'reviewed' } });
+		expect(kept.copies).toEqual([]);
+	});
+});
+
+describe('inWords', () => {
+	it('names what there is, in a list', () => {
+		expect(inWords([[0, 'scene', 'scenes']])).toBe('');
+		expect(inWords([[1, 'note', 'notes']])).toBe('1 note');
+		expect(
+			inWords([
+				[2, 'scene', 'scenes'],
+				[0, 'x', 'xs'],
+				[1, 'note', 'notes'],
+				[3, 'entry', 'entries']
+			])
+		).toBe('2 scenes, 1 note and 3 entries');
 	});
 });

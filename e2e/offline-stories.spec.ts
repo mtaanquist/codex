@@ -172,6 +172,12 @@ test('a reply half written keeps the page open on reconnect, then lands', async 
 	await page.getByRole('link', { name: title }).click();
 	await page.getByRole('button', { name: /^New scene in / }).click();
 	await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeVisible();
+	// The chapter is renamed in place, and focus goes back to its button.
+	await page.getByRole('button', { name: 'Rename Chapter 1' }).click();
+	await page.getByLabel('Name of Chapter 1').fill('Arrival');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('heading', { level: 2, name: 'Arrival' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Rename Arrival' })).toBeFocused();
 	await page.getByRole('link', { name: 'Opening' }).click();
 	await page.getByRole('link', { name: 'Review' }).click();
 	await expect(page.getByText('Look here.')).toBeVisible();
@@ -195,4 +201,13 @@ test('a reply half written keeps the page open on reconnect, then lands', async 
 			return rows.map((row) => row.body_md);
 		});
 	await expect.poll(replies).toContain('Half a thought');
+	const chapters = () =>
+		withDb(async (pool) => {
+			const { rows } = await pool.query<{ title: string | null }>(
+				`select c.title from chapters c join scenes s on s.chapter_id = c.id where s.id = $1`,
+				[story.sceneId]
+			);
+			return rows.map((row) => row.title);
+		});
+	await expect.poll(chapters).toEqual(['Arrival']);
 });

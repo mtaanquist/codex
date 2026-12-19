@@ -180,7 +180,7 @@ export function createSceneSaver(
 					}
 					if (keptId && !keptIds.includes(keptId)) keptIds.push(keptId);
 					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
-					throw new ConflictSaveError('the scene changed somewhere else');
+					throw new ConflictSaveError('the scene changed somewhere else', keptId !== null);
 				}
 				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
 				if (response.status === 404) throw new SceneGoneError('the scene is gone');

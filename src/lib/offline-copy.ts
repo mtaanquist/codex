@@ -153,6 +153,40 @@ function done(tx: IDBTransaction): Promise<void> {
 	});
 }
 
+type CopyOfEntry = {
+	target: string;
+	source: string;
+	savedAt: number;
+	data: Record<string, unknown>;
+};
+
+// The kinds whose editor keeps an unsaved copy as "<kind>:<id>:<story>".
+const ENTRY_KINDS = new Set<SyncKind>(['characters', 'places', 'lore']);
+
+/** For "Changed elsewhere": an entry deleted for good while this device held
+ * unsaved changes to it, with their words. */
+export function goneEntryNotice(copy: {
+	target: string;
+	savedAt: number;
+	data: Record<string, unknown>;
+}): { id: string; at: number; message: string; text: string } {
+	const { name, summaryMd, bodyMd, storyNotesMd, details } = copy.data;
+	const lines = Array.isArray(details)
+		? details.map((detail: { label?: unknown; value?: unknown }) =>
+				[detail.label, detail.value].filter((part) => typeof part === 'string').join(': ')
+			)
+		: [];
+	const text = [name, summaryMd, ...lines, bodyMd, storyNotesMd]
+		.filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+		.join('\n\n');
+	return {
+		id: `gone:${copy.target}:${copy.savedAt}`,
+		at: Date.now(),
+		message: `“${typeof name === 'string' && name.trim() ? name.trim() : 'An entry'}” was deleted elsewhere, so your changes to it on this device could not be saved. They are kept here: copy them if you need them.`,
+		text
+	};
+}
+
 export const idbCopyStore: CopyStore = {
 	async cursor(account) {
 		const db = await openLocalDb();
@@ -163,19 +197,35 @@ export const idbCopyStore: CopyStore = {
 	},
 	async apply(account, write) {
 		const db = await openLocalDb();
-		const tx = db.transaction([ROWS_STORE, META_STORE], 'readwrite');
+		const tx = db.transaction([ROWS_STORE, META_STORE, UNSAVED_STORE], 'readwrite');
 		const rows = tx.objectStore(ROWS_STORE);
+		const meta = tx.objectStore(META_STORE);
 		if (write.clear) rows.delete(accountRange(account));
 		// Drops after puts: the server leaves out a deletion whose id is back in use.
 		for (const row of write.put) rows.put(row);
-		for (const { kind, id } of write.drop) rows.delete([account, kind, id]);
+		for (const { kind, id } of write.drop) {
+			rows.delete([account, kind, id]);
+			if (!ENTRY_KINDS.has(kind)) continue;
+			// Its unsaved copies (one per story it was opened in) can never be
+			// saved now: their words become a notice.
+			const prefix = `${kind}:${id}:`;
+			const unsaved = tx.objectStore(UNSAVED_STORE);
+			const range = IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
+			unsaved.getAll(range).onsuccess = (event) => {
+				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
+					const notice = goneEntryNotice(copy);
+					meta.put({ account, key: `notice:${notice.id}`, value: notice });
+					unsaved.delete([account, copy.target, copy.source]);
+				}
+			};
+		}
 		for (const storyId of write.dropStories) {
 			const index = rows.index('story');
 			index.getAllKeys(IDBKeyRange.only([account, storyId])).onsuccess = (event) => {
 				for (const key of (event.target as IDBRequest<IDBValidKey[]>).result) rows.delete(key);
 			};
 		}
-		tx.objectStore(META_STORE).put({ account, key: 'cursor', value: write.cursor });
+		meta.put({ account, key: 'cursor', value: write.cursor });
 		await done(tx);
 	},
 	async list(account, kind) {
