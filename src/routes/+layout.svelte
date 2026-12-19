@@ -39,6 +39,7 @@
 	import { watchRunningJobs } from '#lib/assistant-actions';
 	import { dropCopy, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
+	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -136,13 +137,25 @@
 		if (signedIn) return watchRunningJobs();
 	});
 
-	// Keep the offline copy of the writer's stories current, unless they
-	// signed in on a shared computer, which keeps none.
+	// Send what waits on this device, then keep the offline copy of the
+	// writer's stories current, unless they signed in on a shared computer,
+	// which keeps none. Both at start, on reconnect and every few minutes.
 	const account = $derived(data.user?.id);
 	$effect(() => {
 		if (!account) return;
-		if (!isSharedComputer()) return keepCopyCurrent(account);
-		void dropCopy(account).catch(() => {});
+		const shared = isSharedComputer();
+		if (shared) void dropCopy(account).catch(() => {});
+		const status = () => refreshSyncStatus(account);
+		void status();
+		window.addEventListener('offline', status);
+		const stop = keepCopyCurrent(account, {
+			copy: !shared,
+			before: async () => void (await replayAndRefresh(account))
+		});
+		return () => {
+			stop();
+			window.removeEventListener('offline', status);
+		};
 	});
 
 	// Apply the signed-in user's saved theme and accent, syncing the pre-paint

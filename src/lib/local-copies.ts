@@ -160,9 +160,9 @@ export type LocalKeeper<T> = {
 // Each editor that wrote a copy holds a Web Lock named for it while it lives,
 // so another tab does not take (and resend) the copy of an editor still open.
 // Where the browser has no Web Locks, every other copy counts as left behind.
-const lockName = (source: string) => `codex-local:${source}`;
+export const lockName = (source: string) => `codex-local:${source}`;
 
-async function heldLocks(): Promise<Set<string>> {
+export async function heldLocks(): Promise<Set<string>> {
 	const locks = globalThis.navigator?.locks;
 	if (!locks) return new Set();
 	const { held = [] } = await locks.query().catch(() => ({ held: [] }));
@@ -170,6 +170,13 @@ async function heldLocks(): Promise<Set<string>> {
 }
 
 const WRITE_AFTER_MS = 300;
+
+// Set when the writer signs out and agreed to drop what is only on this
+// device: editors flushing as the page goes must not write it back.
+let keeping = true;
+export function stopKeeping(): void {
+	keeping = false;
+}
 
 /**
  * Keeps one editor's unsaved text on the device. snapshot returns the fields
@@ -204,7 +211,7 @@ export function localCopyKeeper<T>(opts: {
 	function writeNow() {
 		clearTimeout(timer);
 		const mine = ++generation;
-		const now = account ? opts.snapshot() : null;
+		const now = account && keeping ? opts.snapshot() : null;
 		if (!account || !now) return mine;
 		hold(lockName(now.order.source));
 		const copy = { ...now, account, target, source: now.order.source, savedAt: Date.now() };

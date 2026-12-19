@@ -220,11 +220,18 @@ export async function wipeAccount(account: string): Promise<void> {
 const SYNC_EVERY_MS = 5 * 60_000;
 
 /** Keeps the copy current while the page is open: now, when the connection
- * comes back, and every few minutes. One tab syncs at a time (a Web Lock);
+ * comes back, and every few minutes; before is called first each time. One tab syncs at a time (a Web Lock);
  * the others find the copy already current. Returns stop. */
 export function keepCopyCurrent(
 	account: string,
-	opts: { before?: () => Promise<void>; onSignedOut?: () => void } = {}
+	opts: {
+		// Runs first in the same lock: the outbox (outbox.ts) goes out before
+		// the copy is refreshed.
+		before?: () => Promise<void>;
+		// false on a shared computer: only before runs.
+		copy?: boolean;
+		onSignedOut?: () => void;
+	} = {}
 ): () => void {
 	let stopped = false;
 	const run = async () => {
@@ -232,6 +239,7 @@ export function keepCopyCurrent(
 		const work = async () => {
 			try {
 				await opts.before?.();
+				if (opts.copy === false) return;
 				await syncDown(account, idbCopyStore);
 				void navigator.storage?.persist?.().catch(() => {});
 			} catch (err) {

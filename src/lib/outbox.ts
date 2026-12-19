@@ -1,0 +1,351 @@
+import type { OpResult, SyncOp } from './server/sync-ops';
+import {
+	heldLocks,
+	lockName,
+	META_STORE,
+	openLocalDb,
+	OPS_STORE,
+	parseLocalCopy,
+	ROWS_STORE,
+	UNSAVED_STORE,
+	type LocalCopy
+} from './local-copies';
+import { signedOut } from './offline-copy';
+import { newSaveSource } from './save-order';
+import { outdatedApp, saveProtocolHeaders } from './save-protocol';
+import { textHash } from './text-hash';
+
+// What this device sends once it can reach the server again (#2054): the
+// structure and review changes queued offline (POST /api/sync/ops, see
+// src/lib/server/sync-ops.ts for each answer), then the text of every scene
+// edited here whose editor is closed, through the normal scene save with the
+// fingerprints it was built on. Everything is kept per account and only ever
+// sent for that account. Nothing leaves the device until the server answers
+// for it: an answer other than "applied" becomes a notice for "Changed
+// elsewhere", with any words the change carried.
+
+export type QueuedOp = { seq: number; op: SyncOp };
+type SceneFields = { bodyMd: string; title?: string };
+export type SceneCopy = LocalCopy<SceneFields>;
+
+// Something the writer should know about a change made offline.
+export type Notice = {
+	id: string;
+	at: number;
+	message: string;
+	// Words that did not land anywhere (a reply, a title, a scene's text).
+	text?: string;
+};
+
+export type OutboxStore = {
+	ops: (account: string) => Promise<QueuedOp[]>;
+	dropOp: (account: string, seq: number) => Promise<void>;
+	// The scene text left on this device, every page's copy.
+	copies: (account: string) => Promise<SceneCopy[]>;
+	// Deletes the copy unless it was written again since it was read.
+	dropCopy: (copy: SceneCopy) => Promise<void>;
+	// Where the offline copy has the scene, for scene.keep.
+	scene: (
+		account: string,
+		sceneId: string
+	) => Promise<{ storyId: string; chapterId: string | null } | null>;
+	notice: (account: string, notice: Notice) => Promise<void>;
+};
+
+export type ReplayResult = 'done' | 'offline' | 'signed-out' | 'outdated' | 'wrong-account';
+
+const MAX_OPS = 100;
+
+// crypto.randomUUID needs a secure origin; the unsaved copies also work on
+// plain http, so a scene.keep can be made there too.
+export function newId(): string {
+	if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+	const b = crypto.getRandomValues(new Uint8Array(16));
+	b[6] = (b[6] & 0x0f) | 0x40;
+	b[8] = (b[8] & 0x3f) | 0x80;
+	const hex = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+const sceneOf = (copy: SceneCopy) => copy.target.slice('scene:'.length);
+const notice = (message: string, text?: string): Notice => ({
+	id: newId(),
+	at: Date.now(),
+	message,
+	...(text ? { text } : {})
+});
+const words = (copy: SceneCopy) =>
+	[copy.data.title?.trim(), copy.data.bodyMd].filter(Boolean).join('\n\n');
+
+/**
+ * Sends what waits on this device for account: the queued ops in order (with
+ * a scene.keep for each scene whose text waits, so a scene trashed or deleted
+ * elsewhere is there to take it), then the text. Stops, keeping the rest, at a
+ * lost connection, an ended session, an outdated page or another account.
+ */
+export async function replayOutbox(
+	account: string,
+	store: OutboxStore,
+	fetcher: typeof fetch = fetch,
+	// The copies whose editor is open: it sends them itself.
+	live: Set<string> = new Set()
+): Promise<ReplayResult> {
+	const queued = await store.ops(account);
+	const copies = (await store.copies(account))
+		.filter((copy) => !live.has(lockName(copy.source)))
+		.sort((a, b) => a.savedAt - b.savedAt);
+	if (queued.length === 0 && copies.length === 0) return 'done';
+
+	const made = new Set(
+		queued.flatMap(({ op }) => (op.type === 'scene.create' ? [op.sceneId] : []))
+	);
+	const keeps: SyncOp[] = [];
+	for (const sceneId of new Set(copies.map(sceneOf))) {
+		if (made.has(sceneId)) continue;
+		const where = await store.scene(account, sceneId);
+		if (where) keeps.push({ id: newId(), type: 'scene.keep', sceneId, ...where });
+	}
+
+	const ops = [...queued.map((q) => q.op), ...keeps];
+	const results = new Map<string, OpResult>();
+	// Sent even when empty, to check the account before any text goes.
+	for (let at = 0; at === 0 || at < ops.length; at += MAX_OPS) {
+		const chunk = ops.slice(at, at + MAX_OPS);
+		let response: Response;
+		try {
+			response = await fetcher('/api/sync/ops', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
+				body: JSON.stringify({ account, ops: chunk })
+			});
+		} catch {
+			return 'offline';
+		}
+		if (signedOut(response)) return 'signed-out';
+		if (outdatedApp(response)) return 'outdated';
+		if (response.status === 409) return 'wrong-account';
+		if (!response.ok) return 'offline';
+		const answer = (await response.json()) as { results: OpResult[] };
+		for (const result of answer.results) results.set(result.id, result);
+		// The server stopped early (a passing error): the rest go next time.
+		if (answer.results.length < chunk.length) break;
+	}
+
+	// Scenes whose text must wait: the op that makes them is not through yet.
+	const held = new Set<string>();
+	// Scenes whose text cannot land: their words go into a notice.
+	const lost = new Map<string, string>();
+	const recreated = new Set<string>();
+	let kept = false;
+	for (const { seq, op } of queued) {
+		const result = results.get(op.id);
+		if (!result || result.status === 'failed') {
+			if (op.type === 'scene.create') held.add(op.sceneId);
+			kept = true;
+			continue;
+		}
+		if (result.status !== 'applied') {
+			const words = result.body ?? result.title;
+			await store.notice(account, notice(result.message ?? 'A change was not applied.', words));
+			if (op.type === 'scene.create' && result.status !== 'changed') lost.set(op.sceneId, '');
+		}
+		await store.dropOp(account, seq);
+	}
+	for (const op of keeps) {
+		if (op.type !== 'scene.keep') continue;
+		const result = results.get(op.id);
+		if (!result || result.status === 'failed') held.add(op.sceneId);
+		else if (result.status === 'refused' || result.status === 'skipped') {
+			lost.set(op.sceneId, result.message ?? '');
+		} else if (result.status === 'changed') {
+			if (result.recreated) recreated.add(op.sceneId);
+			await store.notice(account, notice(result.message ?? 'A scene changed elsewhere.'));
+		}
+	}
+
+	for (const copy of copies) {
+		const sceneId = sceneOf(copy);
+		if (held.has(sceneId)) continue;
+		const why = lost.get(sceneId);
+		if (why !== undefined) {
+			await store.notice(
+				account,
+				notice(
+					why ||
+						'A scene you wrote offline could not be added to its story. Your text is kept here: copy it into a scene.',
+					words(copy)
+				)
+			);
+			await store.dropCopy(copy);
+			continue;
+		}
+		const outcome = await sendText(copy, recreated.has(sceneId), fetcher);
+		if (outcome === 'offline' || outcome === 'signed-out' || outcome === 'outdated') return outcome;
+		if (outcome !== 'saved') {
+			const kept = outcome === 'gone' ? words(copy) : undefined;
+			await store.notice(account, notice(TEXT_NOTICE[outcome](copy), kept));
+		}
+		await store.dropCopy(copy);
+	}
+	return kept || held.size > 0 ? 'offline' : 'done';
+}
+
+const titled = (copy: SceneCopy) => `“${copy.data.title?.trim() || 'Untitled scene'}”`;
+const TEXT_NOTICE = {
+	conflict: (copy: SceneCopy) =>
+		`${titled(copy)} was also changed elsewhere while you were offline. Both versions are kept: open the story to compare them and choose.`,
+	trash: (copy: SceneCopy) =>
+		`${titled(copy)} is in the trash, or its story is. Your offline text is kept in the scene’s History.`,
+	gone: (copy: SceneCopy) =>
+		`${titled(copy)} was deleted for good, so your offline text could not be saved to it. It is kept here: copy it into a scene.`
+};
+
+// One scene's text through the scene save, built on what it was built on
+// (on an empty scene when scene.keep made it again).
+async function sendText(
+	copy: SceneCopy,
+	recreated: boolean,
+	fetcher: typeof fetch
+): Promise<'saved' | 'conflict' | 'trash' | 'gone' | 'offline' | 'signed-out' | 'outdated'> {
+	const empty = [textHash('')];
+	const title = copy.data.title?.trim();
+	const titleBases = recreated ? empty : copy.titleHashes;
+	// The title goes only where this page changed it, so a rename made
+	// elsewhere is not undone by an unchanged one.
+	const sendTitle =
+		title !== undefined && titleBases !== undefined && !titleBases.includes(textHash(title));
+	let response: Response;
+	try {
+		response = await fetcher(`/api/scenes/${sceneOf(copy)}`, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
+			body: JSON.stringify({
+				bodyMd: copy.data.bodyMd,
+				title: sendTitle ? title : undefined,
+				titleHashes: sendTitle ? titleBases : undefined,
+				baseHashes: recreated ? empty : copy.baseHashes,
+				order: { source: newSaveSource(), seq: 1 }
+			})
+		});
+	} catch {
+		return 'offline';
+	}
+	if (signedOut(response)) return 'signed-out';
+	if (outdatedApp(response)) return 'outdated';
+	if (response.status === 409) return 'conflict';
+	if (response.status === 410) return 'trash';
+	if (response.status === 404) return 'gone';
+	return response.ok ? 'saved' : 'offline';
+}
+
+/** How much waits on this device: scenes with unsent text or queued changes,
+ * and other changes. */
+export function waiting(
+	queued: QueuedOp[],
+	copies: SceneCopy[]
+): { scenes: number; other: number } {
+	const scenes = new Set(copies.map(sceneOf));
+	let other = 0;
+	for (const { op } of queued) {
+		if ('sceneId' in op) scenes.add(op.sceneId);
+		else other++;
+	}
+	return { scenes: scenes.size, other };
+}
+
+// Every key of one account (see offline-copy.ts).
+const range = (account: string) => IDBKeyRange.bound([account], [account, []]);
+
+async function run<T>(
+	stores: string[],
+	mode: IDBTransactionMode,
+	fn: (tx: IDBTransaction) => IDBRequest<T> | void
+): Promise<T> {
+	const db = await openLocalDb();
+	return new Promise<T>((resolve, reject) => {
+		const tx = db.transaction(stores, mode);
+		const request = fn(tx);
+		tx.oncomplete = () => resolve(request ? request.result : (undefined as T));
+		tx.onerror = tx.onabort = () => reject(tx.error);
+	});
+}
+
+let lastSeq = 0;
+
+/** Queues a change made offline, after every change queued before it. */
+export function queueOp(account: string, op: SyncOp): Promise<void> {
+	// Time-ordered across tabs, and strictly increasing within this one.
+	lastSeq = Math.max(lastSeq + 1, Date.now() * 1000);
+	return run([OPS_STORE], 'readwrite', (tx) => {
+		tx.objectStore(OPS_STORE).put({ account, seq: lastSeq, op });
+	});
+}
+
+export const idbOutbox: OutboxStore = {
+	ops: async (account) =>
+		(
+			await run<{ seq: number; op: SyncOp }[]>([OPS_STORE], 'readonly', (tx) =>
+				tx.objectStore(OPS_STORE).getAll(range(account))
+			)
+		).map(({ seq, op }) => ({ seq, op })),
+	dropOp: (account, seq) =>
+		run([OPS_STORE], 'readwrite', (tx) => void tx.objectStore(OPS_STORE).delete([account, seq])),
+	copies: async (account) =>
+		(
+			await run<unknown[]>([UNSAVED_STORE], 'readonly', (tx) =>
+				// Every target starting "scene:" (';' follows ':').
+				tx
+					.objectStore(UNSAVED_STORE)
+					.getAll(IDBKeyRange.bound([account, 'scene:'], [account, 'scene;']))
+			)
+		).flatMap((value) => {
+			const target = (value as { target?: unknown }).target;
+			if (typeof target !== 'string' || !target.startsWith('scene:')) return [];
+			const copy = parseLocalCopy<SceneFields>(value, account, target);
+			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
+		}),
+	dropCopy: (copy) =>
+		run([UNSAVED_STORE], 'readwrite', (tx) => {
+			const store = tx.objectStore(UNSAVED_STORE);
+			const key = [copy.account, copy.target, copy.source];
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<SceneCopy | undefined>).result;
+				if (now?.savedAt === copy.savedAt) store.delete(key);
+			};
+		}),
+	scene: async (account, sceneId) => {
+		const row = await run<{ value: Record<string, unknown> } | undefined>(
+			[ROWS_STORE],
+			'readonly',
+			(tx) => tx.objectStore(ROWS_STORE).get([account, 'scenes', sceneId])
+		);
+		if (!row || typeof row.value.storyId !== 'string') return null;
+		const chapterId = row.value.chapterId;
+		return {
+			storyId: row.value.storyId,
+			chapterId: typeof chapterId === 'string' ? chapterId : null
+		};
+	},
+	notice: (account, item) =>
+		run([META_STORE], 'readwrite', (tx) => {
+			tx.objectStore(META_STORE).put({ account, key: `notice:${item.id}`, value: item });
+		})
+};
+
+export async function notices(account: string): Promise<Notice[]> {
+	const rows = await run<{ value: Notice }[]>([META_STORE], 'readonly', (tx) =>
+		tx.objectStore(META_STORE).getAll(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']))
+	);
+	return rows.map((row) => row.value).sort((a, b) => a.at - b.at);
+}
+
+export function dismissNotice(account: string, id: string): Promise<void> {
+	return run([META_STORE], 'readwrite', (tx) => {
+		tx.objectStore(META_STORE).delete([account, `notice:${id}`]);
+	});
+}
+
+/** Sends what waits, leaving alone the copies of editors open in any tab. */
+export async function replayNow(account: string): Promise<ReplayResult> {
+	return replayOutbox(account, idbOutbox, fetch, await heldLocks());
+}

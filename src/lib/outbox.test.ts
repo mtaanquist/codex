@@ -1,0 +1,203 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+	replayOutbox,
+	waiting,
+	type Notice,
+	type OutboxStore,
+	type QueuedOp,
+	type SceneCopy
+} from './outbox';
+import type { OpResult, SyncOp } from './server/sync-ops';
+import { APP_OUTDATED_HEADER } from './save-protocol';
+import { textHash } from './text-hash';
+
+vi.mock('$app/state', () => ({ updated: { check: vi.fn(async () => false) } }));
+
+const STORY = '00000000-0000-4000-8000-000000000001';
+const S1 = '00000000-0000-4000-8000-0000000000a1';
+const S2 = '00000000-0000-4000-8000-0000000000a2';
+
+function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] = []) {
+	const kept = { ops: [...queued], copies: [...copies], notices: [] as Notice[] };
+	const store: OutboxStore = {
+		ops: async () => [...kept.ops],
+		dropOp: async (_, seq) => void (kept.ops = kept.ops.filter((q) => q.seq !== seq)),
+		copies: async () => [...kept.copies],
+		dropCopy: async (copy) => void (kept.copies = kept.copies.filter((c) => c !== copy)),
+		scene: async (_, sceneId) =>
+			scenes.includes(sceneId) ? { storyId: STORY, chapterId: null } : null,
+		notice: async (_, notice) => void kept.notices.push(notice)
+	};
+	return { kept, store };
+}
+
+const copy = (sceneId: string, bodyMd: string, savedAt = 1): SceneCopy => ({
+	account: 'a',
+	target: `scene:${sceneId}`,
+	source: `src${sceneId.slice(-4)}xxxx`,
+	data: { bodyMd, title: 'Old' },
+	baseHashes: [textHash('before')],
+	titleHashes: [textHash('Old')],
+	order: { source: `src${sceneId.slice(-4)}xxxx`, seq: 3 },
+	savedAt
+});
+
+let seq = 0;
+const queued = (op: Record<string, unknown>): QueuedOp => ({
+	seq: ++seq,
+	op: { id: crypto.randomUUID(), storyId: STORY, ...op } as SyncOp
+});
+
+// A server that answers ops with answer(op) (null: stops there) and scene
+// saves with put.
+function server(
+	answer: (op: SyncOp) => Omit<OpResult, 'id'> | null,
+	put: () => Response = () => Response.json({})
+) {
+	const calls: { url: string; body: Record<string, unknown> }[] = [];
+	const fetcher = (async (url: string, init: RequestInit) => {
+		const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+		calls.push({ url, body });
+		if (url !== '/api/sync/ops') return put();
+		const results = [];
+		for (const op of body.ops as SyncOp[]) {
+			const result = answer(op);
+			if (!result) break;
+			results.push({ id: op.id, ...result });
+		}
+		return Response.json({ results });
+	}) as unknown as typeof fetch;
+	return { calls, fetcher };
+}
+const applied = () => ({ status: 'applied' as const });
+
+describe('replayOutbox', () => {
+	it('sends the ops in order, keeps scenes for their text, then the text', async () => {
+		const create = queued({ type: 'scene.create', sceneId: S2, chapterId: null });
+		const rename = queued({ type: 'chapter.rename', chapterId: S1, title: 'Two' });
+		const { kept, store } = memoryOutbox(
+			[create, rename],
+			[copy(S1, 'mine'), copy(S2, 'new')],
+			[S1]
+		);
+		const { calls, fetcher } = server(applied);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		const ops = calls[0].body.ops as SyncOp[];
+		expect(ops.map((op) => op.type)).toEqual(['scene.create', 'chapter.rename', 'scene.keep']);
+		expect(calls[0].body.account).toBe('a');
+		expect(calls.slice(1).map((call) => [call.url, call.body.bodyMd])).toEqual([
+			[`/api/scenes/${S1}`, 'mine'],
+			[`/api/scenes/${S2}`, 'new']
+		]);
+		// Built on what the copy was built on; the unchanged title stays out.
+		expect(calls[1].body.baseHashes).toEqual([textHash('before')]);
+		expect(calls[1].body.title).toBeUndefined();
+		expect(kept).toEqual({ ops: [], copies: [], notices: [] });
+	});
+
+	it('holds a scene’s text while the op that makes it failed, and keeps both', async () => {
+		const create = queued({ type: 'scene.create', sceneId: S2, chapterId: null });
+		const { kept, store } = memoryOutbox([create], [copy(S2, 'new')]);
+		const { calls, fetcher } = server(() => ({ status: 'failed', message: 'later' }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(calls).toHaveLength(1);
+		expect(kept.ops).toHaveLength(1);
+		expect(kept.copies).toHaveLength(1);
+	});
+
+	it('keeps the ops the server did not get to', async () => {
+		const ops = [
+			queued({ type: 'scene.trash', sceneId: S1 }),
+			queued({ type: 'scene.restore', sceneId: S1 })
+		];
+		const { kept, store } = memoryOutbox(ops, []);
+		let answered = 0;
+		const { fetcher } = server(() => (answered++ === 0 ? applied() : null));
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.ops.map((q) => q.op.type)).toEqual(['scene.restore']);
+	});
+
+	it('sends a scene made again on an empty base, and says so', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const { calls, fetcher } = server(() => ({
+			status: 'changed',
+			message: 'made again',
+			recreated: true
+		}));
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body.baseHashes).toEqual([textHash('')]);
+		expect(calls[1].body.title).toBe('Old');
+		expect(kept.notices.map((n) => n.message)).toEqual(['made again']);
+	});
+
+	it('keeps the words of what could not land', async () => {
+		const reply = queued({ type: 'thread.reply', threadId: S2, body: 'My reply' });
+		const { kept, store } = memoryOutbox([reply], [copy(S1, 'mine')], [S1]);
+		const { calls, fetcher } = server((op) =>
+			op.type === 'scene.keep'
+				? { status: 'refused', message: 'story deleted' }
+				: { status: 'skipped', message: 'thread gone', body: 'My reply' }
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		// No save for a scene that cannot take it.
+		expect(calls).toHaveLength(1);
+		expect(kept.notices.map((n) => [n.message, n.text])).toEqual([
+			['thread gone', 'My reply'],
+			['story deleted', 'Old\n\nmine']
+		]);
+		expect(kept.copies).toEqual([]);
+	});
+
+	it('lets the conflict copy keep a text changed elsewhere', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const { fetcher } = server(applied, () => Response.json({ conflict: true }, { status: 409 }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(kept.copies).toEqual([]);
+		expect(kept.notices[0].message).toContain('Both versions are kept');
+	});
+
+	it('keeps everything when signed out, outdated, offline or for another account', async () => {
+		const login = new Response('<html>');
+		Object.defineProperty(login, 'redirected', { value: true });
+		Object.defineProperty(login, 'url', { value: 'http://x/login' });
+		const answers: [Response | Error, string][] = [
+			[login, 'signed-out'],
+			[new Response('', { status: 412, headers: { [APP_OUTDATED_HEADER]: '1' } }), 'outdated'],
+			[new TypeError('failed to fetch'), 'offline'],
+			[Response.json({ wrongAccount: true }, { status: 409 }), 'wrong-account']
+		];
+		for (const [answer, result] of answers) {
+			const { kept, store } = memoryOutbox(
+				[queued({ type: 'scene.trash', sceneId: S1 })],
+				[copy(S1, 'mine')]
+			);
+			const fetcher = (async () => {
+				if (answer instanceof Error) throw answer;
+				return answer;
+			}) as unknown as typeof fetch;
+			expect(await replayOutbox('a', store, fetcher)).toBe(result);
+			expect(kept.ops).toHaveLength(1);
+			expect(kept.copies).toHaveLength(1);
+		}
+	});
+
+	it('leaves the copy of an editor still open to that editor', async () => {
+		const open = copy(S1, 'typing');
+		const { kept, store } = memoryOutbox([], [open]);
+		const { calls, fetcher } = server(applied);
+		const live = new Set([`codex-local:${open.source}`]);
+		expect(await replayOutbox('a', store, fetcher, live)).toBe('done');
+		expect(calls).toHaveLength(0);
+		expect(kept.copies).toHaveLength(1);
+	});
+});
+
+describe('waiting', () => {
+	it('counts scenes once, and other changes apart', () => {
+		const ops = [
+			queued({ type: 'scene.trash', sceneId: S1 }),
+			queued({ type: 'thread.resolve', threadId: S2 })
+		];
+		expect(waiting(ops, [copy(S1, 'x'), copy(S2, 'y')])).toEqual({ scenes: 2, other: 1 });
+	});
+});
