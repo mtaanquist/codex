@@ -1,2 +1,0 @@
-ALTER TABLE "user_totp" ADD COLUMN "failed_window_started_at" timestamp with time zone;--> statement-breakpoint
-ALTER TABLE "user_totp" ADD COLUMN "failed_window_warned" boolean DEFAULT false NOT NULL;
