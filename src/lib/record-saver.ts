@@ -9,6 +9,7 @@ import {
 import { createSaveBases } from './save-bases';
 import { newSaveSource } from './save-order';
 import type { LocalKeeper, SavePosition } from './local-copies';
+import { keptFields } from './record-fields';
 import { textHash } from './text-hash';
 
 // The save request for a note or an entity editor, with the conflict check
@@ -178,7 +179,7 @@ export function createRecordSaver<F>(options: {
 // what they were built on: a change made elsewhere since meets the conflict
 // check. Skipped once the writer has typed here: the copy stays for the next
 // time the editor opens.
-export async function restoreLocalCopy<F>(editor: {
+export async function restoreLocalCopy<F extends object>(editor: {
 	local: LocalKeeper<F>;
 	saver: RecordSaver<F>;
 	autosave: Autosave;
@@ -187,14 +188,20 @@ export async function restoreLocalCopy<F>(editor: {
 	shown: () => F | null;
 	show: (fields: F) => void;
 }): Promise<void> {
-	const { local, saver, autosave } = editor;
+	const { local, saver, autosave, text } = editor;
 	const copy = await local.read(() => void restoreLocalCopy(editor));
 	const shown = editor.shown();
 	if (!copy || !shown || autosave.hasUnsaved()) return;
+	// Only the fields the writer changed in the copy (against what its editor
+	// had saved); the rest as shown now, so a change made elsewhere to them is
+	// not undone. Unless the server holds one of the copy's unanswered saves:
+	// the writer may have typed back over it, so the copy goes back whole.
+	const unanswered = copy.baseHashes.slice(1).includes(textHash(text(shown)));
+	const fields = copy.base && !unanswered ? keptFields(copy.data, copy.base, shown) : copy.data;
 	// Unless the server already holds them (a page-hide save that landed).
-	if (editor.text(copy.data) !== editor.text(shown)) {
+	if (text(fields) !== text(shown)) {
 		saver.resume(copy);
-		editor.show(copy.data);
+		editor.show(fields);
 		autosave.schedule();
 		local.writeNow();
 	}

@@ -808,7 +808,7 @@ Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts
 
 ### Offline sync
 
-A device keeps an offline copy of the writer's stories (#2053, #2054). Each table the copy holds (universes, stories, chapters, scenes, review threads, comments and suggestions, entity categories, characters, places, lore entries, their per-story notes, relationships, notes) has `sync_xid xid8`: the transaction that last changed a column the copy holds, set by the `sync_stamp` trigger (migrations 0162, 0163 for notes). `GET /api/sync/changes` sends the rows stamped at or past the cursor's xid, the cursor being a snapshot's xmin taken before the read, so a change committed late is never missed. Rows deleted for good are recorded by the `sync_deleted` trigger:
+A device keeps an offline copy of the writer's stories (#2053, #2054). Each table the copy holds (universes, stories, chapters, scenes, review threads, comments and suggestions, entity categories, characters, places, lore entries, their per-story notes, relationships, notes) has `sync_xid xid8`: the transaction that last changed a column the copy holds, set by the `sync_stamp` trigger (migrations 0162, 0163 for notes; since 0164 an update of a scene or chapter stamps only when such a column's value changed, so a renumber that leaves rows in place sends nothing). `GET /api/sync/changes` sends the rows stamped at or past the cursor's xid, the cursor being a snapshot's xmin taken before the read, so a change committed late is never missed. Rows deleted for good are recorded by the `sync_deleted` trigger:
 
 ```sql
 sync_deletions (
@@ -824,13 +824,14 @@ sync_deletions (
 sync_ops (
   owner_id    uuid not null,
   op_id       uuid not null,       -- the device's id for a queued change
+  story_id    uuid,                -- the story the op named; indexed
   result      jsonb,               -- the answer it got, sent again on a retry
   created_at  timestamptz not null default now(),
   primary key (owner_id, op_id)
 )
 ```
 
-`POST /api/sync/ops` (`src/lib/server/sync-ops.ts`) applies a device's queued changes, each in a transaction with its `sync_ops` row, so each applies at most once. Account deletion clears both tables. In the daily `purgeReviewRuns` sweep, `sync_deletions` rows older than 8 weeks (`SYNC_KEEP_DAYS`) go and `sync_ops` rows that old lose a `result` that says `applied` (other answers carry the writer's words back, so they stay); the key rows stay for good, so an op sent again is answered as applied and never applies twice. A changes cursor taken before then (a day early, for a transaction still running) is answered `reset: true`, starting a first fill.
+`POST /api/sync/ops` (`src/lib/server/sync-ops.ts`) applies a device's queued changes, each in a transaction with its `sync_ops` row, so each applies at most once. Account deletion clears both tables. In the daily `purgeReviewRuns` sweep, `sync_deletions` rows older than 8 weeks (`SYNC_KEEP_DAYS`) go and `sync_ops` rows that old lose a `result` that says `applied` (other answers carry the writer's words back, so they stay); the key rows stay (a device that never got its answer may send an op again after any time offline), so an op sent again is answered as applied and never applies twice; a story deleted for good takes its rows, answers and all, since no op on it can apply again. A changes cursor taken before then (a day early, for a transaction still running) is answered `reset: true`, starting a first fill. The cursor also names the database cluster and a random sync epoch (`app_settings` key `sync_epoch`) that a restore from a backup writes in its own transaction, so a cursor from before a restore is answered `reset: true` too.
 
 ---
 

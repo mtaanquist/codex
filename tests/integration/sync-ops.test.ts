@@ -21,6 +21,7 @@ import {
 	decideSuggestion,
 	suggestionStamp
 } from '../../src/lib/server/review';
+import { purgeStory } from '../../src/lib/server/story-delete';
 import { textHash } from '../../src/lib/text-hash';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '../../src/lib/save-protocol';
@@ -248,6 +249,9 @@ describe('sync ops: order and retries', () => {
 			.set({ createdAt: sql`now() - make_interval(days => ${SYNC_KEEP_DAYS + 1})` });
 		expect(await purgeSyncRecords(db)).toBe(0);
 		expect((await send([reply])).results).toEqual(first.results);
+		// Deleted for good, the story takes the answers (and their words) with it.
+		expect(await purgeStory(db, storyId)).toBe(true);
+		expect(await db.select().from(syncOps)).toEqual([]);
 	});
 });
 

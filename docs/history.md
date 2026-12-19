@@ -37,7 +37,12 @@ the session still standing left tabs signed in that kept nothing. Review edits
 left on the device are sent on reconnect like scene text; note and entry
 copies still wait for their editor, and the status counts them. A pending Web
 Lock now counts as held, and a note or entry copy stays on the device after a
-conflict. Left open (#2672): plain HTTP has no Web Locks, so two tabs can send
+conflict. Staging review (#2689): a changes cursor now also names a random sync
+epoch that a restore from a backup writes, so a device that synced before a
+restore fills again; the new cursor form makes every device fill once after
+the deploy. A scene trashed offline
+whose text had not gone yet came back on a later replay (its scene.keep); the
+applied trash now stays queued until that text is through. Left open (#2672): plain HTTP has no Web Locks, so two tabs can send
 one copy twice. Known limits: no entity mentions in the offline editor; a scene made
 offline does not open on reconnect until the outbox has sent it; an accepted
 suggestion changes the device text only after reconnect.

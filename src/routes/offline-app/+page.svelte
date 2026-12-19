@@ -8,7 +8,13 @@
 	import SceneEditor, { type SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import { withQuery } from '#lib/href';
 	import { idbCopyStore, type CopyRow } from '#lib/offline-copy';
-	import { offlineStory, readingOrder, stepMove, type OfflineStory } from '#lib/offline-view';
+	import {
+		offlineStory,
+		pageFrom,
+		readingOrder,
+		stepMove,
+		type OfflineStory
+	} from '#lib/offline-view';
 	import { idbOutbox, newId, queueOp } from '#lib/outbox';
 	import { refreshSyncStatus } from '#lib/sync-status.svelte';
 	import type { SyncOp } from '#lib/server/sync-ops';
@@ -32,14 +38,7 @@
 		if (from === null) {
 			return { story: query.get('story'), scene: query.get('scene'), pane: query.get('pane') };
 		}
-		const url = new URL(from, page.url.origin);
-		const scene = url.searchParams.get('scene');
-		const story = url.pathname.match(/\/stories\/([^/]+)(?:\/(plan|review))?\/?$/);
-		if (story) return { story: story[1], scene, pane: story[2] ?? null };
-		if (url.pathname === new URL(resolve('/'), page.url.origin).pathname) {
-			return { story: null, scene: null, pane: null };
-		}
-		return { story: null, scene: null, pane: null, from: url.pathname + url.search };
+		return pageFrom(from, page.url.origin, resolve('/'));
 	});
 	const pane = $derived(at.pane === 'review' || at.pane === 'plan' ? at.pane : 'write');
 

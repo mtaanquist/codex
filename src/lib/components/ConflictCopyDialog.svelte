@@ -31,7 +31,7 @@
 			sceneId: string;
 			current: { title: string | null; bodyMd: string };
 		}) => Promise<Refusal | null>;
-		onKeepScene: (id: string) => Promise<Refusal | null>;
+		onKeepScene: (copy: { id: string; sceneId: string }) => Promise<Refusal | null>;
 		onClose: () => void;
 		beforeLoad: () => Promise<unknown>;
 	} = $props();
@@ -135,7 +135,7 @@
 								class="btn btn-sm btn-secondary"
 								type="button"
 								disabled={busy}
-								onclick={() => choose(() => onKeepScene(copy!.id))}
+								onclick={() => choose(() => onKeepScene(copy!))}
 							>
 								Keep the scene's version
 							</button>

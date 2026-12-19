@@ -15,6 +15,7 @@ import type { ReviewCategory } from '../../src/lib/review-shape';
 import { textHash } from '../../src/lib/text-hash';
 import { chapterLabels } from '../../src/lib/chapter-role';
 import type { EditionContent } from '../../src/lib/server/publish';
+import { runMigrations } from '../../src/lib/server/db/migrate';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { saveAccountLlmConfig } from './llm-seed';
 
@@ -132,7 +133,8 @@ beforeAll(async () => {
 
 	await pool.query(readFileSync(join(import.meta.dirname, 'upgrade', 'seed.sql'), 'utf8'));
 	before = await writing();
-	await migrate(db, { migrationsFolder: 'drizzle' });
+	// The way the app upgrades, with the migrator's own checks.
+	await runMigrations(DATABASE_URL);
 	migrated = (
 		await pool.query(
 			`select u.llm_config->'byProfile'->(u.assistant_profile_id::text) as assistant,

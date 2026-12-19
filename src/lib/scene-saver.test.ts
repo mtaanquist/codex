@@ -162,6 +162,27 @@ describe('createSceneSaver', () => {
 		]);
 	});
 
+	it('lists its conflict copies, the one holding the latest refused text last', async () => {
+		const ids = ['k1', 'k2', 'k1'];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response(
+						JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: ids.shift() }),
+						{ status: 409 }
+					)
+			)
+		);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		expect(saver.copies()).toEqual(['k1', 'k2']);
+		// Typed back to the first text: its copy is the latest again.
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(saver.copies()).toEqual(['k2', 'k1']);
+	});
+
 	it('sends no title for an editor that does not edit it', async () => {
 		const sent = mockFetch([ok]);
 		await createSceneSaver('s', 'a', () => {}).save({ keepalive: false, bodyMd: 'ab' });

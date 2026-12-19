@@ -15,6 +15,7 @@ import {
 	type BackupConfig,
 	type BackupStore
 } from '../../src/lib/server/backups';
+import { readChanges } from '../../src/lib/server/sync-changes';
 import type { Database } from '../../src/lib/server/auth';
 import {
 	createDatabase,
@@ -263,7 +264,13 @@ describe('pg_dump round trip', () => {
 				// it behind, so the next migrate does not trip over a table the
 				// restored ledger does not know about.
 				await restoredPool.query('create table added_later (id int)');
+				// A device's cursor from before a restore into the same cluster
+				// starts a first fill after it: the restore writes a new sync epoch.
+				const owner = crypto.randomUUID();
+				const { cursor } = await readChanges(restored, owner, null);
+				expect((await readChanges(restored, owner, cursor)).reset).toBe(false);
 				await restoreDumpFile(restoreUrl.toString(), dumpFile);
+				expect((await readChanges(restored, owner, cursor)).reset).toBe(true);
 				const [{ later }] = (
 					await restoredPool.query("select to_regclass('public.added_later') as later")
 				).rows;

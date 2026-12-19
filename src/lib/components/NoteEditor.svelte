@@ -46,7 +46,13 @@
 		account: page.data.user?.id,
 		target: `note:${note.id}`,
 		snapshot: () =>
-			view ? { data: noteFields(title, view.state.doc.toString()), ...saver.position() } : null
+			view
+				? {
+						data: noteFields(title, view.state.doc.toString()),
+						base: saver.saved(),
+						...saver.position()
+					}
+				: null
 	});
 	const autosave = createAutosave({
 		local,

@@ -182,7 +182,7 @@ export async function applyOps(
 				const key = and(eq(syncOps.ownerId, writer.id), eq(syncOps.opId, op.id));
 				const [claimed] = await tx
 					.insert(syncOps)
-					.values({ ownerId: writer.id, opId: op.id })
+					.values({ ownerId: writer.id, opId: op.id, storyId: op.storyId })
 					.onConflictDoNothing()
 					.returning({ opId: syncOps.opId });
 				if (!claimed) {

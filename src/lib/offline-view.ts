@@ -243,3 +243,27 @@ export function stepMove(
 	const target = view.order.get(next) ?? [];
 	return { chapterId: next, afterId: direction === 1 ? null : (target.at(-1) ?? null) };
 }
+
+/** Where a page load that found no connection was going (from=, as the service
+ * worker sends it): a story's pane and scene, the library (home), or another
+ * page of this site, by path. */
+export function pageFrom(
+	from: string,
+	origin: string,
+	home: string
+): { story: string | null; scene: string | null; pane: string | null; from?: string } {
+	const library = { story: null, scene: null, pane: null };
+	let url: URL;
+	try {
+		url = new URL(from, origin);
+	} catch {
+		return library;
+	}
+	// Only a path on this site: "//host" (or "/.//host") would leave it.
+	if (url.origin !== origin || url.pathname.startsWith('//')) return library;
+	const scene = url.searchParams.get('scene');
+	const story = url.pathname.match(/\/stories\/([^/]+)(?:\/(plan|review))?\/?$/);
+	if (story) return { story: story[1], scene, pane: story[2] ?? null };
+	if (url.pathname === new URL(home, origin).pathname) return library;
+	return { ...library, from: url.pathname + url.search };
+}

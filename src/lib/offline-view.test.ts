@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { offlineStory, readingOrder, stepMove } from './offline-view';
+import { offlineStory, pageFrom, readingOrder, stepMove } from './offline-view';
 import type { SyncOp } from './server/sync-ops';
 
 const rows = [
@@ -81,5 +81,25 @@ describe('stepMove', () => {
 		expect(stepMove(view, 'a', -1)).toBe(null);
 		// The last chapter's last scene moves out of any chapter.
 		expect(stepMove(view, 'c', 1)).toEqual({ chapterId: null, afterId: null });
+	});
+});
+
+describe('pageFrom', () => {
+	const at = (from: string) => pageFrom(from, 'https://codex.test', '/');
+	it('reads a story pane and scene, the library, and another page', () => {
+		expect(at('/stories/s1/review?scene=x')).toEqual({ story: 's1', scene: 'x', pane: 'review' });
+		expect(at('/')).toEqual({ story: null, scene: null, pane: null });
+		expect(at('/settings?tab=a')).toMatchObject({ from: '/settings?tab=a' });
+	});
+	it('never leads off the site', () => {
+		for (const from of [
+			'/.//evil.test',
+			'//evil.test/x',
+			'https://evil.test/x',
+			'/\\evil.test',
+			'http://['
+		]) {
+			expect(at(from)).toEqual({ story: null, scene: null, pane: null });
+		}
 	});
 });

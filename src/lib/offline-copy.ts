@@ -125,8 +125,11 @@ export async function syncDown(
 ): Promise<void> {
 	let cursor = await store.cursor(account);
 	for (;;) {
-		const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
-		const response = await fetcher(`/api/sync/changes${query}`);
+		// The account names whose copy this fills: a tab of another account's
+		// session gets a 409 (thrown below) and writes nothing.
+		const query = new URLSearchParams({ account });
+		if (cursor !== null) query.set('cursor', cursor);
+		const response = await fetcher(`/api/sync/changes?${query}`);
 		if (signedOut(response)) throw new SignedOutError('signed out');
 		if (!response.ok) throw new Error(`sync failed: ${response.status}`);
 		const page = (await response.json()) as ChangesPage;
@@ -323,6 +326,9 @@ export async function wipeAccount(account: string): Promise<void> {
 
 const SYNC_EVERY_MS = 5 * 60_000;
 
+// The Web Lock one tab holds while it sends the outbox and syncs the copy.
+export const syncLock = (account: string) => `codex-sync:${account}`;
+
 /** Keeps the copy current while the page is open: now, when the connection
  * comes back, and every few minutes; before is called first each time. One tab syncs at a time (a Web Lock);
  * the others find the copy already current. Returns stop. */
@@ -356,7 +362,7 @@ export function keepCopyCurrent(
 		};
 		const locks = globalThis.navigator?.locks;
 		if (!locks) return work();
-		await locks.request(`codex-sync:${account}`, { ifAvailable: true }, (lock) =>
+		await locks.request(syncLock(account), { ifAvailable: true }, (lock) =>
 			lock ? work() : undefined
 		);
 	};

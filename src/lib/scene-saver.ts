@@ -68,6 +68,9 @@ export type SceneSaver = {
 	titleEdited: (title: string | null) => boolean;
 	// The same test for the text.
 	bodyEdited: (bodyMd: string) => boolean;
+	// The conflict copies this editor's refused saves made or met while the
+	// conflict shows, the one holding the latest refused text last.
+	copies: () => string[];
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
 	knows: (hash: string) => boolean;
@@ -178,7 +181,8 @@ export function createSceneSaver(
 						if (keptId) settleCopy(keptId);
 						throw new RetryConflictError('save refused before the base moved');
 					}
-					if (keptId && !keptIds.includes(keptId)) keptIds.push(keptId);
+					// Last: the copy that holds the latest refused text.
+					if (keptId) keptIds = [...keptIds.filter((id) => id !== keptId), keptId];
 					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else', keptId !== null);
 				}
@@ -252,6 +256,7 @@ export function createSceneSaver(
 		// Line breaks compared as the editor shows them: a stored \r\n is one.
 		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
 		knows: bases.knows,
+		copies: () => [...keptIds],
 		position: () => ({
 			baseHashes: bases.current(),
 			titleHashes: titleBases?.current(),

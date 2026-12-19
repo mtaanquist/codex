@@ -391,3 +391,41 @@ test('keeping a kept copy while another scene holds a conflict asks nothing more
 	await expect(editor).toContainText('The ferry left at dawn. It was late.');
 	await expect(editor).not.toContainText('Rain.');
 });
+
+test('the comparison shows words typed after the refusal', async ({ page }) => {
+	test.slow();
+	await refusedScene(page, `Quay ${Date.now()}`);
+	// The copy is listed as soon as the save is refused.
+	const list = page.locator('.ce-list li');
+	await expect(list).toHaveCount(1);
+	await page.keyboard.type(' The gulls followed.');
+	await list
+		.first()
+		.getByRole('button', { name: /Compare and choose/ })
+		.click();
+	await expect(page.getByRole('dialog')).toContainText('It was late. The gulls followed.');
+});
+
+test('keeping the scene’s version over a held editor settles the copy for good', async ({
+	page
+}) => {
+	test.slow();
+	await refusedScene(page, `Slip ${Date.now()}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await page
+		.locator('.ce-list li')
+		.getByRole('button', { name: /Compare and choose/ })
+		.click();
+	const compare = page.getByRole('dialog');
+	await expect(compare).toContainText('It was late.');
+	await compare.getByRole('button', { name: "Keep the scene's version" }).click();
+	await expect(compare).toHaveCount(0);
+	// The editor shows the scene's text and holds nothing more.
+	await expect(editor).toContainText('Rain. The ferry left at dawn.');
+	await expect(editor).not.toContainText('It was late.');
+	await expect(page.getByRole('button', { name: 'Load newer version' })).toHaveCount(0);
+	// Coming back does not bring the copy back to wait.
+	await page.reload();
+	await expect(editor).toContainText('Rain. The ferry left at dawn.');
+	await expect(page.locator('.ce-list li')).toHaveCount(0);
+});

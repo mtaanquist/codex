@@ -567,16 +567,50 @@
 			return null;
 		});
 	}
-	async function keepSceneVersion(id: string): Promise<Refusal | null> {
-		const result = await post(
-			`/api/refused-edits/${id}/settle`,
-			{},
-			'Could not keep this version.'
+	// The open editors of one scene.
+	const editorsOf = (sceneId: string) =>
+		[data.selectedScene?.id === sceneId ? sceneEditor : undefined, docEditors[sceneId]].filter(
+			(editor) => editor != null
 		);
-		if (!result.ok) return { message: result.message };
-		await refreshStoryLive();
-		await closeComparing();
-		return null;
+	// An editor of the scene held on this copy would send its edits again as it
+	// closes, and the copy would wait again: once they are on the server (a
+	// copy of their own if typed since), it takes the scene's text, settling
+	// its copies, and remounts.
+	async function keepSceneVersion(copy: { id: string; sceneId: string }): Promise<Refusal | null> {
+		if (typingPaused) return { message: BUSY };
+		if (uploading()) return { message: WAIT_UPLOADING };
+		return await pauseTypingWhile(async () => {
+			const held = await sendHeldEdits(editorsOf(copy.sceneId));
+			if (!held) return { message: SAVE_FAILED };
+			const result = await post(
+				`/api/refused-edits/${copy.id}/settle`,
+				{},
+				'Could not keep this version.'
+			);
+			if (!result.ok) return { message: result.message };
+			// Only an editor whose edits this copy holds: another's wait for their own choice.
+			const settled = held.filter((editor) => editor.heldCopies().includes(copy.id));
+			if (settled.length > 0) {
+				for (const editor of settled) editor.dropHeld();
+				await refreshAll();
+				editorNonce++;
+			} else await refreshStoryLive();
+			await closeComparing();
+			return null;
+		});
+	}
+	// Before the dialog loads: this tab's typing lands, and edits held on a
+	// conflict (words typed after the refusal too) go to the server, where they
+	// may make a newer copy: comparing a copy of an editor here opens the
+	// editor's newest one.
+	async function beforeCompare() {
+		await flushEditors();
+		await sendHeldEdits(openEditors());
+		for (const editor of openEditors()) {
+			const copies = editor.heldCopies();
+			const newest = copies.at(-1);
+			if (comparing !== null && newest && copies.includes(comparing)) comparing = newest;
+		}
 	}
 
 	// Find and replace across the chapter or the story reads and writes the
@@ -1000,6 +1034,8 @@
 				keptInTrash: () => boolean;
 				isUploading: () => boolean;
 				sendHeld: () => Promise<boolean>;
+				heldCopies: () => string[];
+				dropHeld: () => void;
 		  }
 		| undefined
 	> = $state({});
@@ -1171,6 +1207,7 @@
 									saveStatus = status;
 									if (status === 'saved') void refreshStoryLive();
 								}}
+								onConflict={() => void refreshStoryLive()}
 							/>
 						{:else}
 							<div
@@ -1300,6 +1337,7 @@
 								void refreshStoryLive();
 							}
 						}}
+						onConflict={() => void refreshStoryLive()}
 					/>
 				{/key}
 			{:else if data.scenes.length === 0}
@@ -1540,7 +1578,7 @@
 			onKeepCopy={keepConflictCopy}
 			onKeepScene={keepSceneVersion}
 			onClose={() => (comparing = null)}
-			beforeLoad={flushEditors}
+			beforeLoad={beforeCompare}
 		/>
 	{/key}
 {/if}

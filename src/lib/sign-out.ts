@@ -3,7 +3,7 @@ import { page } from '$app/state';
 import { askConfirm } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, stopKeeping } from './local-copies';
-import { dropAppShell, wipeAccount } from './offline-copy';
+import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
@@ -60,7 +60,15 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		return true; // No device database (a private window): nothing is kept here.
 	}
 	try {
-		if (navigator.onLine) await replayNow(account).catch(() => {});
+		let sent: string | undefined;
+		if (navigator.onLine) {
+			// In the lock the tabs' syncs take, so no other tab sends the same ops at once.
+			const replay = () => replayNow(account);
+			const locks = navigator.locks;
+			sent = await (locks ? locks.request(syncLock(account), replay) : replay()).catch(
+				() => undefined
+			);
+		}
 		const [queued, copies, kept, opened] = await Promise.all([
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
@@ -78,7 +86,11 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		if (what) {
 			const ok = await askConfirm({
 				title: 'Sign out and remove changes from this device?',
-				body: `${what}: changes only on this device. Signing out removes them. To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.`,
+				body: `${what}: changes only on this device. Signing out removes them. ${
+					sent === 'signed-out'
+						? 'Your session has already ended, so they could not be sent. To keep them, cancel, sign in again in another tab and come back here, or copy your text first.'
+						: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
+				}`,
 				confirmLabel: 'Sign out and remove them',
 				danger: true
 			});

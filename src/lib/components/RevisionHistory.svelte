@@ -111,11 +111,17 @@
 									type="button"
 									onclick={() => onCompare(row.id)}
 								>
-									Compare
+									Compare<span class="visually-hidden">
+										the conflict copy from {relativeShort(row.createdAt, page.data.timeZone, now())}
+									</span>
 								</button>
 							{/if}
 							{#if row.id !== previewId}
-								<a class="btn btn-sm btn-secondary" href={previewHref(row.id)}>Preview</a>
+								<a class="btn btn-sm btn-secondary" href={previewHref(row.id)}>
+									Preview<span class="visually-hidden">
+										the conflict copy from {relativeShort(row.createdAt, page.data.timeZone, now())}
+									</span>
+								</a>
 							{/if}
 						</div>
 					</div>

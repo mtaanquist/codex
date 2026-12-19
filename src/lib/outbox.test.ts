@@ -115,6 +115,73 @@ describe('replayOutbox', () => {
 		]);
 	});
 
+	it('still sends no scene.keep on the next replay when the text did not go the first time', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S1 });
+		const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')], [S1]);
+		let status = 503;
+		const { calls, fetcher } = server(applied, () => new Response('down', { status }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		// The trash applied, but stays queued while the scene's text waits.
+		expect(kept.ops).toHaveLength(1);
+		expect(kept.copies).toHaveLength(1);
+		status = 200;
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		const types = calls
+			.filter((call) => call.url === '/api/sync/ops')
+			.flatMap((call) => (call.body.ops as SyncOp[]).map((op) => op.type));
+		expect(types).not.toContain('scene.keep');
+		expect(kept).toMatchObject({ ops: [], copies: [] });
+	});
+
+	it('keeps a trash queued while an open editor holds the scene’s text', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S1 });
+		const mine = copy(S1, 'mine');
+		const { kept, store } = memoryOutbox([trash], [mine], [S1]);
+		const { calls, fetcher } = server(applied);
+		const live = new Set([`codex-local:${mine.source}`]);
+		expect(await replayOutbox('a', store, fetcher, live)).toBe('offline');
+		expect(kept.ops).toHaveLength(1);
+		// The editor closed with its text still here: no scene.keep.
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		const types = calls
+			.filter((call) => call.url === '/api/sync/ops')
+			.flatMap((call) => (call.body.ops as SyncOp[]).map((op) => op.type));
+		expect(types).not.toContain('scene.keep');
+		expect(kept.ops).toEqual([]);
+	});
+
+	it('drops a refused trash at once, so its notice is not added again', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S1 });
+		const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')], [S1]);
+		const { fetcher } = server(
+			(op) =>
+				op.type === 'scene.trash' ? { status: 'refused', message: 'Not yours.' } : applied(),
+			() => new Response('down', { status: 503 })
+		);
+		await replayOutbox('a', store, fetcher);
+		await replayOutbox('a', store, fetcher);
+		expect(kept.ops).toEqual([]);
+		expect(kept.notices.filter((n) => n.message === 'Not yours.')).toHaveLength(1);
+	});
+
+	it('sends no scene.keep for a scene trashed on this device, so it stays trashed', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S1 });
+		const restore = queued({ type: 'scene.restore', sceneId: S2 });
+		const trashAgain = queued({ type: 'scene.trash', sceneId: S2 });
+		const back = queued({ type: 'scene.restore', sceneId: S2 });
+		const { store } = memoryOutbox(
+			[trash, restore, trashAgain, back],
+			[copy(S1, 'mine'), copy(S2, 'theirs')],
+			[S1, S2]
+		);
+		const { calls, fetcher } = server(applied);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		const ops = calls[0].body.ops as SyncOp[];
+		expect(ops.filter((op) => op.type === 'scene.keep').map((op) => op.sceneId)).toEqual([S2]);
+		// The trashed scene's text still goes, to its History.
+		expect(calls.slice(1).map((call) => call.url)).toContain(`/api/scenes/${S1}`);
+	});
+
 	it('holds a scene’s text while the op that makes it failed, and keeps both', async () => {
 		const create = queued({ type: 'scene.create', sceneId: S2, chapterId: null });
 		const { kept, store } = memoryOutbox([create], [copy(S2, 'new')]);

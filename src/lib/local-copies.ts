@@ -28,6 +28,9 @@ export type LocalCopy<T = unknown> = SavePosition & {
 	source: string;
 	// The editor's own fields (text, title...), as it puts them back.
 	data: T;
+	// A note's or entry's fields as its editor last saved them, so a restore
+	// tells the fields the writer changed from the rest (record-saver).
+	base?: T;
 	savedAt: number;
 };
 
@@ -133,6 +136,7 @@ export function parseLocalCopy<T>(
 	if (!isBaseHashList(copy.baseHashes)) return null;
 	if (copy.titleHashes !== undefined && !isBaseHashList(copy.titleHashes)) return null;
 	if (!copy.data || typeof copy.data !== 'object') return null;
+	if (copy.base !== undefined && (!copy.base || typeof copy.base !== 'object')) return null;
 	if (typeof copy.savedAt !== 'number') return null;
 	return copy;
 }
@@ -179,6 +183,8 @@ const closing = new Map<string, Promise<unknown>>();
 const WAIT_FOR_RELEASE_MS = 3000;
 
 const WRITE_AFTER_MS = 300;
+// Typing without a pause still writes this often, so a crash loses little.
+const WRITE_AT_LEAST_EVERY_MS = 2000;
 
 // Set when the writer signs out and agreed to drop what is only on this
 // device: editors flushing as the page goes must not write it back. Other tabs
@@ -231,12 +237,14 @@ export function signOutLanded(signedIn: boolean): string | null {
 export function localCopyKeeper<T>(opts: {
 	account: string | null | undefined;
 	target: string;
-	snapshot: () => (SavePosition & { data: T }) | null;
+	snapshot: () => (SavePosition & { data: T; base?: T }) | null;
 	store?: LocalStore;
 }): LocalKeeper<T> {
 	const { account, target } = opts;
 	const store = opts.store ?? idbStore;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	// When the first edit not yet written came in.
+	let dirtySince: number | null = null;
 	// Counts writes and clears; the latest decides what kept answers.
 	let generation = 0;
 	let latest: Promise<boolean> = Promise.resolve(false);
@@ -258,6 +266,7 @@ export function localCopyKeeper<T>(opts: {
 
 	function writeNow() {
 		clearTimeout(timer);
+		dirtySince = null;
 		const mine = ++generation;
 		const now = account && keeping ? opts.snapshot() : null;
 		if (!account || !now) return mine;
@@ -276,12 +285,15 @@ export function localCopyKeeper<T>(opts: {
 	return {
 		write() {
 			clearTimeout(timer);
-			timer = setTimeout(writeNow, WRITE_AFTER_MS);
+			dirtySince ??= Date.now();
+			const due = dirtySince + WRITE_AT_LEAST_EVERY_MS - Date.now();
+			timer = setTimeout(writeNow, Math.max(0, Math.min(WRITE_AFTER_MS, due)));
 		},
 		writeNow,
 		clear(token) {
 			if (token !== undefined && token !== generation) return;
 			clearTimeout(timer);
+			dirtySince = null;
 			generation++;
 			latest = Promise.resolve(false);
 			const mine = source();
@@ -349,13 +361,16 @@ export function editedFields(
 	copy: LocalCopy<{ bodyMd: string; title: string }>,
 	now: { bodyMd: string; title: string }
 ): { bodyMd: string; title: string } {
-	// Unedited: the copy holds its base, and the server's text is not one of
-	// the copy's unsettled saves (the writer may have typed back over it).
-	const unedited = (hashes: string[] | undefined, mine: string, current: string) =>
-		hashes?.[0] === textHash(mine) && !hashes.slice(1).includes(textHash(current));
 	const { bodyMd, title } = copy.data;
 	return {
 		bodyMd: unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
 		title: unedited(copy.titleHashes, title.trim(), now.title.trim()) ? now.title : title
 	};
+}
+
+/** Whether a copy left one text (mine) as it was built on: it holds its base
+ * (hashes[0]), and the server's text (now) is not one of the copy's unsettled
+ * saves (the writer may have typed back over it). */
+export function unedited(hashes: string[] | undefined, mine: string, now: string): boolean {
+	return hashes?.[0] === textHash(mine) && !hashes.slice(1).includes(textHash(now));
 }

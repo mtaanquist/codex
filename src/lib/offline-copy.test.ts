@@ -107,7 +107,10 @@ describe('syncDown', () => {
 			page({ cursor: 'done1', scenes: [{ id: 'x1', storyId: 's1', bodyMd: 'A' }] })
 		]);
 		await syncDown('a', store, first.fetcher);
-		expect(first.urls).toEqual(['/api/sync/changes', '/api/sync/changes?cursor=p1']);
+		expect(first.urls).toEqual([
+			'/api/sync/changes?account=a',
+			'/api/sync/changes?account=a&cursor=p1'
+		]);
 		expect(cursors.get('a')).toBe('done1');
 		expect(rows.size).toBe(2);
 
@@ -119,7 +122,7 @@ describe('syncDown', () => {
 			})
 		]);
 		await syncDown('a', store, next.fetcher);
-		expect(next.urls).toEqual(['/api/sync/changes?cursor=done1']);
+		expect(next.urls).toEqual(['/api/sync/changes?account=a&cursor=done1']);
 		// The story went, and its scene with it.
 		expect(rows.size).toBe(0);
 	});
@@ -143,6 +146,14 @@ describe('syncDown', () => {
 				: Response.json(page({ cursor: 'p1', more: true }))) as unknown as typeof fetch;
 		await expect(syncDown('a', store, fetcher)).rejects.toThrow('503');
 		expect(cursors.get('a')).toBe('p1');
+	});
+
+	it('writes nothing when the session is another account’s', async () => {
+		const { store, rows } = memoryStore();
+		const fetcher = (async () =>
+			Response.json({ wrongAccount: true }, { status: 409 })) as unknown as typeof fetch;
+		await expect(syncDown('a', store, fetcher)).rejects.toThrow('409');
+		expect(rows.size).toBe(0);
 	});
 
 	it('stops at the sign-in page', async () => {

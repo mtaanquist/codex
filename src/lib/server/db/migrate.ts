@@ -53,6 +53,12 @@ export const NO_LEDGER_MESSAGE =
 	'database this release can set up. Point DATABASE_URL at an empty database, or restore a ' +
 	'Codex backup into it. See docs/SELF-HOSTING.md.';
 
+export const UNKNOWN_MIGRATION_MESSAGE =
+	'This database has a migration this release does not know (from a later release, or a ' +
+	'4.4.x patch release made after this one). Applying this release over it could skip ' +
+	'changes the database needs, so it stops. Run a Codex release that includes every ' +
+	'migration this database has. See "Updating" in docs/SELF-HOSTING.md.';
+
 export const TOO_OLD_MESSAGE =
 	'This database was last updated by a Codex release older than 4.4.0, and this release ' +
 	'cannot update it directly. Run Codex 4.4.0 once so its migrations apply, then start ' +
@@ -199,6 +205,18 @@ export async function runMigrations(
 		// stopped earlier, and apply the later ones to a schema they do not fit.
 		if (applied !== null && entries.length > 0 && applied < entries[0].when) {
 			throw new Error(TOO_OLD_MESSAGE);
+		}
+		// A migration past the baseline that the journal lacks (a later 4.4.x
+		// patch) would make drizzle skip every entry older than it.
+		if (applied !== null && entries.length > 0) {
+			const known = new Set(entries.map((entry) => entry.when));
+			const { rows } = await client.query<{ when: string }>(
+				`select created_at::text as when from drizzle.__drizzle_migrations where created_at > $1`,
+				[entries[0].when]
+			);
+			if (rows.some((row) => !known.has(Number(row.when)))) {
+				throw new Error(UNKNOWN_MIGRATION_MESSAGE);
+			}
 		}
 		// Without a ledger the baseline would clash with the tables already there.
 		if (applied === null) {
