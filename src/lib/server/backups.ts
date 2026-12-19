@@ -468,6 +468,14 @@ export async function listRecentBackupRuns(db: Database, limit = 10) {
 	return await db.select().from(backupRuns).orderBy(desc(backupRuns.startedAt)).limit(limit);
 }
 
+// app_settings key of the random epoch each restore writes (see restoreWithList).
+export const SYNC_EPOCH_KEY = 'sync_epoch';
+// The dump's script empties search_path; triggers on the table need public.
+const NEW_SYNC_EPOCH = `SET LOCAL search_path TO public;
+INSERT INTO app_settings (key, value) VALUES ('${SYNC_EPOCH_KEY}', to_jsonb(gen_random_uuid()::text))
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+`;
+
 // Empties the public schema except for extensions; objects owned by another
 // object (an identity column's sequence) go with it. pgvector can only be
 // created by a superuser, so dropping the schema (which drops the extension
@@ -565,7 +573,9 @@ async function restoreWithList(
 	// The COMMIT is only sent once the whole script was produced. Ending the
 	// input without it closes the session, which rolls everything back.
 	const scriptCode = await scriptExited.catch(() => 1);
-	if (scriptCode === 0) psql.stdin!.write('COMMIT;\n');
+	// A new sync epoch in the same transaction: cursors devices took before the
+	// restore no longer match, so they fill again (sync-changes.ts boundTo).
+	if (scriptCode === 0) psql.stdin!.write(`${NEW_SYNC_EPOCH}COMMIT;\n`);
 	psql.stdin!.end();
 	const psqlCode = await psqlExited.catch(() => 1);
 	// psql's error comes first: when it stopped early, pg_restore's failure is

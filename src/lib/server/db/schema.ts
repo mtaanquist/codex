@@ -2905,14 +2905,20 @@ export const syncDeletions = pgTable(
 // A device's queued changes applied while it was offline, by the id the device
 // gave each, so one sent again returns the answer it got the first time and is
 // not applied twice (see sync-ops.ts). result is cleared after SYNC_KEEP_DAYS;
-// the row stays. No foreign key to the owner, as above.
+// the row stays, unless its story is deleted for good: no op on that story can
+// apply again. No foreign key to the owner or the story, as above.
 export const syncOps = pgTable(
 	'sync_ops',
 	{
 		ownerId: uuid('owner_id').notNull(),
 		opId: uuid('op_id').notNull(),
+		// The story the op named, as the device sent it.
+		storyId: uuid('story_id'),
 		result: jsonb('result'),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
-	(table) => [primaryKey({ columns: [table.ownerId, table.opId] })]
+	(table) => [
+		primaryKey({ columns: [table.ownerId, table.opId] }),
+		index('sync_ops_story_idx').on(table.storyId)
+	]
 );

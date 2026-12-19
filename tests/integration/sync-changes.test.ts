@@ -18,6 +18,7 @@ import {
 	renameChapter,
 	trashScene
 } from '../../src/lib/server/scene-lifecycle';
+import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { addComment, createThread, deleteComment } from '../../src/lib/server/review';
 import {
 	purgeSyncRecords,
@@ -116,6 +117,16 @@ describe('changes endpoint', () => {
 		// The mention watermark is not something the copy holds.
 		await db.update(scenes).set({ mentionsIndexedAt: new Date() }).where(eq(scenes.id, sceneId));
 		expect(await stamp()).toBe(before);
+		// Nor does a renumber that leaves a scene or chapter where it was.
+		const chapterStamp = async () =>
+			(await db.select({ x: chapters.syncXid }).from(chapters).where(eq(chapters.id, chapterId)))[0]
+				.x;
+		const chapterBefore = await chapterStamp();
+		const order = { chapters: [{ id: chapterId, sceneIds: [sceneId] }], orphanSceneIds: [] };
+		expect(await applySceneOrder(db, storyId, order)).toEqual({ ok: true });
+		await db.update(chapters).set({ position: 1 }).where(eq(chapters.id, chapterId));
+		expect(await stamp()).toBe(before);
+		expect(await chapterStamp()).toBe(chapterBefore);
 
 		await renameChapter(db, ownerId, chapterId, 'Renamed');
 		const next = await syncAll(ownerId, cursor);
@@ -129,6 +140,27 @@ describe('changes endpoint', () => {
 		expect(trashed.all[0].scenes.map((row) => [row.id, row.deletedAt !== null])).toEqual([
 			[sceneId, true]
 		]);
+	});
+
+	it('sends a change whose transaction was still open when the last sync read', async () => {
+		const { cursor } = await syncAll(ownerId, null);
+		const writer = await pool.connect();
+		try {
+			await writer.query('begin');
+			await writer.query(`update scenes set body_md = 'The fox hid.' where id = $1`, [sceneId]);
+			// This sync cannot see the change and must not step past it.
+			const during = await syncAll(ownerId, cursor);
+			expect(during.all.flatMap((page) => page.scenes.map((row) => row.bodyMd))).not.toContain(
+				'The fox hid.'
+			);
+			await writer.query('commit');
+			const after = await syncAll(ownerId, during.cursor);
+			expect(after.all.flatMap((page) => page.scenes)).toContainEqual(
+				expect.objectContaining({ id: sceneId, bodyMd: 'The fox hid.' })
+			);
+		} finally {
+			writer.release();
+		}
 	});
 
 	it('lists rows deleted for good, and not a scene whose id is in use again', async () => {

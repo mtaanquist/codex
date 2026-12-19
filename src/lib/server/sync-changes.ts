@@ -21,6 +21,7 @@ import {
 import { listSuggestions, listThreads } from './review.ts';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../review-anchor.ts';
 import { isUuid } from '../slug.ts';
+import { SYNC_EPOCH_KEY } from './backups.ts';
 
 // The changes endpoint: what a device needs to keep its offline copy of the
 // account current (#2053, #2054). Every row the copy holds carries sync_xid, the
@@ -68,10 +69,11 @@ const XID = /^\d{1,20}$/;
 const isXid = (value: unknown): value is string =>
 	typeof value === 'string' && XID.test(value) && BigInt(value) < 2n ** 64n;
 
-// The cursor names the account and the database cluster (its transaction ids
-// start again in another, as after a restore from a dump), so one from another
-// account or cluster is no use here: it starts a first fill instead. bound is
-// both, as boundTo gives them.
+// The cursor names the account, the database cluster (its transaction ids
+// start again in another) and the sync epoch restoreDumpFile writes (a restore
+// into the same cluster brings back older rows and stamps), so one from another
+// account, cluster or restore is no use here: it starts a first fill instead.
+// bound is all three, as boundTo gives them.
 type Since = { since: string; sinceAt: number };
 
 function encodeCursor(owner: string, cursor: Cursor | Since): string {
@@ -507,9 +509,12 @@ export type SyncChanges = {
 
 async function boundTo(db: Database, owner: string): Promise<string> {
 	const result = await db.execute(
-		sql`select system_identifier::text as id from pg_control_system()`
+		sql`select system_identifier::text as id,
+			(select value #>> '{}' from app_settings where key = ${SYNC_EPOCH_KEY}) as epoch
+			from pg_control_system()`
 	);
-	return `${owner}@${(result.rows[0] as { id: string }).id}`;
+	const { id, epoch } = result.rows[0] as { id: string; epoch: string | null };
+	return `${owner}@${id}@${epoch ?? ''}`;
 }
 
 async function snapshotXmin(db: Database): Promise<string> {
@@ -589,8 +594,9 @@ export async function readChanges(
 
 /** Drops deletions older than SYNC_KEEP_DAYS (a device that has not synced
  * since starts a first fill, see decodeCursor) and clears the stored answers of
- * ops applied that long ago. An op's key row stays for good, so an op sent again never
- * applies twice (sync-ops.ts). */
+ * ops applied that long ago. An op's key row stays until its story is deleted for
+ * good, so an op sent again never applies twice (sync-ops.ts): a device that never
+ * got an answer may send its op again after any time offline. */
 export async function purgeSyncRecords(db: Database): Promise<number> {
 	const cutoff = sql`now() - make_interval(days => ${SYNC_KEEP_DAYS})`;
 	const deletions = await db
