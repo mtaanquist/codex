@@ -192,12 +192,13 @@ const tabs =
 tabs?.addEventListener('message', (event) => {
 	if (event.data === 'stop') keeping = false;
 });
-// This tab is signing out: kept across the page loads that follow.
+// The account this tab is signing out of: kept across the page loads that follow.
 const SIGNING_OUT = 'codex-signing-out';
-export function stopKeeping(stop = true): void {
-	keeping = !stop;
+/** account: stop keeping copies for this sign-out; false: it was cancelled. */
+export function stopKeeping(account: string | false): void {
+	keeping = account === false;
 	try {
-		if (stop) sessionStorage.setItem(SIGNING_OUT, '1');
+		if (account) sessionStorage.setItem(SIGNING_OUT, account);
 		else sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
 		// No storage: the other tabs keep on, as after a failed sign-out.
@@ -205,16 +206,20 @@ export function stopKeeping(stop = true): void {
 }
 
 /** Each page load: after this tab signed out, a page with no one signed in
- * means the sign-out landed, and every other tab (same cookies, so signed out
- * too) stops keeping. */
-export function signOutLanded(signedIn: boolean): void {
+ * means the sign-out landed, so every other tab (same cookies, so signed out
+ * too) stops keeping. Returns the account signed out of, whose data the caller
+ * wipes again: another tab may have kept a copy after the first wipe. */
+export function signOutLanded(signedIn: boolean): string | null {
+	let account: string | null;
 	try {
-		if (sessionStorage.getItem(SIGNING_OUT) === null) return;
+		account = sessionStorage.getItem(SIGNING_OUT);
 		sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
-		return;
+		return null;
 	}
-	if (!signedIn) tabs?.postMessage('stop');
+	if (account === null || signedIn) return null;
+	tabs?.postMessage('stop');
+	return account;
 }
 
 /**

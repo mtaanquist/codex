@@ -39,7 +39,13 @@
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
-	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
+	import {
+		dropAppShell,
+		dropCopy,
+		keepAppShell,
+		keepCopyCurrent,
+		wipeAccount
+	} from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
 	import { signOutLanded } from '#lib/local-copies';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
@@ -164,7 +170,8 @@
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
-		signOutLanded(Boolean(account));
+		const signedOutOf = signOutLanded(Boolean(account));
+		if (signedOutOf) void wipeAccount(signedOutOf).catch(() => {});
 		if (!account) return dropOffline();
 		const shared = isSharedComputer();
 		if (shared) dropOffline(account);

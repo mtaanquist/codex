@@ -330,20 +330,20 @@ describe('stopKeeping', () => {
 			return rows.size === 1;
 		};
 		// The logout request failed: the next page is still signed in.
-		signingOut.stopKeeping();
-		signingOut.signOutLanded(true);
+		signingOut.stopKeeping('user-1');
+		expect(signingOut.signOutLanded(true)).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
 		expect(session.size).toBe(0);
 		// Cancelled after a failed wipe: nothing to tell.
-		signingOut.stopKeeping();
+		signingOut.stopKeeping('user-1');
 		signingOut.stopKeeping(false);
-		signingOut.signOutLanded(false);
+		expect(signingOut.signOutLanded(false)).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
-		// Signed out: the next page has no one signed in.
-		signingOut.stopKeeping();
-		signingOut.signOutLanded(false);
+		// Signed out: the next page has no one signed in, and wipes the account again.
+		signingOut.stopKeeping('user-1');
+		expect(signingOut.signOutLanded(false)).toBe('user-1');
 		await told();
 		expect(await keeps()).toBe(false);
 	});
