@@ -227,6 +227,23 @@ test('a reply half written keeps the page open on reconnect, then lands', async 
 	await page.getByRole('link', { name: 'Review' }).click();
 	await expect(page.getByText('Look here.')).toBeVisible();
 	await page.getByLabel('Reply').fill('Half a thought');
+	// A device whose storage is full keeps the reply in the box and says so.
+	await page.evaluate(() => {
+		const proto = IDBObjectStore.prototype as unknown as Record<string, unknown>;
+		proto.realPut = proto.put;
+		proto.realAdd = proto.add;
+		proto.put = proto.add = () => {
+			throw new DOMException('Full', 'QuotaExceededError');
+		};
+	});
+	await page.getByRole('button', { name: 'Reply', exact: true }).click();
+	await expect(page.getByText(/Your reply could not be kept on this device/)).toBeVisible();
+	expect(await page.getByLabel('Reply').inputValue()).toBe('Half a thought');
+	await page.evaluate(() => {
+		const proto = IDBObjectStore.prototype as unknown as Record<string, unknown>;
+		proto.put = proto.realPut;
+		proto.add = proto.realAdd;
+	});
 
 	await context.setOffline(false);
 	await expect(page.getByText('Post or clear your reply, then open the story.')).toBeVisible();

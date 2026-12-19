@@ -60,8 +60,9 @@ export class RecordConflict<F extends object> {
 			saver.adopt(stored);
 			adopting?.(stored, 'load');
 			show(stored);
-			// What is shown now is what the server holds: nothing to save.
-			autosave.discard();
+			// What is shown now is what the server holds: nothing to save. The
+			// device copy keeps the writer's version until put back or closed.
+			autosave.discard(true);
 		} finally {
 			this.#settling = false;
 		}
@@ -82,6 +83,14 @@ export class RecordConflict<F extends object> {
 		saver.keepMine(this.conflict);
 		autosave.schedule();
 		void autosave.flush();
+	};
+
+	// The writer is done with the held version: its device copy goes too,
+	// unless edits typed since wait in it.
+	dismiss = () => {
+		const { autosave } = this.#editor();
+		this.kept = null;
+		if (!autosave.hasUnsaved()) autosave.discard();
 	};
 
 	// The held version replaces the newer one, which stays in History. Only

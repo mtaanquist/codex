@@ -691,7 +691,7 @@
 			notSent={flow.notSent}
 		/>
 	{:else if flow.kept}
-		<ConflictBanner {noun} onPutBack={flow.putBack} onDismiss={() => (flow.kept = null)} />
+		<ConflictBanner {noun} onPutBack={flow.putBack} onDismiss={flow.dismiss} />
 	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker

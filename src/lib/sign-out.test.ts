@@ -36,6 +36,7 @@ describe('signOutSubmit', () => {
 		confirmPrompt.pending = null;
 		vi.stubGlobal('navigator', { onLine: false });
 		vi.stubGlobal('fetch', async () => new Response('ok'));
+		vi.stubGlobal('indexedDB', {});
 	});
 
 	it('does not sign out, nor touch the device, while the server cannot be reached', async () => {
@@ -76,11 +77,22 @@ describe('signOutSubmit', () => {
 	});
 
 	it('signs out when the browser has no device database', async () => {
-		vi.mocked(openLocalDb).mockRejectedValueOnce(new Error('private window'));
+		vi.stubGlobal('indexedDB', undefined);
 		const sent = submit();
 		await settle();
 		expect(sent).toHaveBeenCalled();
 		expect(confirmPrompt.pending).toBeNull();
+	});
+
+	it('asks before signing out when the device database does not open', async () => {
+		vi.mocked(openLocalDb).mockRejectedValueOnce(new Error('local database blocked'));
+		const sent = submit();
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(confirmPrompt.pending?.title).toBe('Could not remove your data from this device');
+		confirmPrompt.pending?.answer(false);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
 	});
 
 	it('asks before removing a note or entry kept only on this device, naming it', async () => {

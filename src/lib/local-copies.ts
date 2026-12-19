@@ -177,6 +177,11 @@ export async function heldLocks(): Promise<Set<string>> {
 	return new Set([...held, ...pending].map((lock) => lock.name ?? ''));
 }
 
+// The targets of this tab's editors, once for each, until let go: the copies
+// left for them (a page handed over from the offline page) are theirs to put
+// back, so the outbox does not send them too (replayNow).
+export const openTargets: string[] = [];
+
 // This tab's editors' locks, until let go: an editor reopened in the same tab
 // waits for the one it replaces (its save may still be out) before reading.
 const closing = new Map<string, Promise<unknown>>();
@@ -200,9 +205,23 @@ tabs?.addEventListener('message', (event) => {
 });
 // The account this tab is signing out of: kept across the page loads that follow.
 const SIGNING_OUT = 'codex-signing-out';
+// This tab stops as the page goes, before the editors' page-hide flush (a
+// capture listener on window runs first): until then the writer may still stay
+// at the leave prompt, and the editors keep on. A copy written meanwhile is
+// wiped again by the next page (signOutLanded).
+const stopOnHide = () => (keeping = false);
+// Typing or clicking again: the writer stayed.
+const stayed = () => window.removeEventListener('pagehide', stopOnHide, { capture: true });
 /** account: stop keeping copies for this sign-out; false: it was cancelled. */
 export function stopKeeping(account: string | false): void {
-	keeping = account === false;
+	keeping = true;
+	stayed();
+	if (account) {
+		window.addEventListener('pagehide', stopOnHide, { capture: true });
+		for (const type of ['keydown', 'pointerdown']) {
+			window.addEventListener(type, stayed, { capture: true, once: true });
+		}
+	}
 	try {
 		if (account) sessionStorage.setItem(SIGNING_OUT, account);
 		else sessionStorage.removeItem(SIGNING_OUT);
@@ -242,6 +261,8 @@ export function localCopyKeeper<T>(opts: {
 }): LocalKeeper<T> {
 	const { account, target } = opts;
 	const store = opts.store ?? idbStore;
+	openTargets.push(target);
+	let open = true;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	// When the first edit not yet written came in.
 	let dirtySince: number | null = null;
@@ -349,6 +370,8 @@ export function localCopyKeeper<T>(opts: {
 		release() {
 			unlock?.();
 			unlock = null;
+			if (open) openTargets.splice(openTargets.indexOf(target), 1);
+			open = false;
 		}
 	};
 }
@@ -356,16 +379,43 @@ export function localCopyKeeper<T>(opts: {
 /** A scene copy's text and title where they differ from its base (the last
  * text a save was answered for, first of its fingerprints), else the editor's
  * own (now): a copy left behind once its save landed (its page closed first)
- * must not put older text back. */
+ * must not put older text back. stored: the server took the copy's text
+ * (storedScene), so it is not put back either. */
 export function editedFields(
 	copy: LocalCopy<{ bodyMd: string; title: string }>,
-	now: { bodyMd: string; title: string }
+	now: { bodyMd: string; title: string },
+	stored = false
 ): { bodyMd: string; title: string } {
 	const { bodyMd, title } = copy.data;
 	return {
-		bodyMd: unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
+		bodyMd: stored || unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
 		title: unedited(copy.titleHashes, title.trim(), now.title.trim()) ? now.title : title
 	};
+}
+
+/** A save of the copy's text went out and was never answered (its page
+ * closed first): it may have landed, and text saved elsewhere since may be
+ * built on it. */
+export const sentUnanswered = (copy: LocalCopy<{ bodyMd: string }>): boolean =>
+	copy.baseHashes.slice(1).includes(textHash(copy.data.bodyMd));
+
+/** The scene as the server holds it, and whether its History holds the text
+ * with fingerprint sent (a save that landed after all, see sentUnanswered).
+ * Null when it cannot be read: the copy then goes out as it is, and the
+ * conflict check keeps its text if the scene moved on. */
+export async function storedScene(
+	sceneId: string,
+	sent: string,
+	fetcher: typeof fetch = fetch
+): Promise<{ bodyMd: string; title: string | null; sent: boolean } | null> {
+	try {
+		const response = await fetcher(`/api/scenes/${sceneId}?sent=${sent}`, { cache: 'no-store' });
+		if (!response.ok) return null;
+		const scene = await response.json();
+		return typeof scene?.bodyMd === 'string' && typeof scene.sent === 'boolean' ? scene : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Whether a copy left one text (mine) as it was built on: it holds its base

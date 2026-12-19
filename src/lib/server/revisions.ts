@@ -13,6 +13,7 @@ import {
 	stories
 } from './db/schema.ts';
 import { wordCount } from '#lib/word-count';
+import { textHash } from '#lib/text-hash';
 import {
 	snapshotsEqual,
 	type EntitySnapshot,
@@ -76,7 +77,9 @@ export async function recordRevision(
 	entityId: string,
 	bodyMd: string,
 	reason: RevisionReason = 'autosave',
-	options: { label?: string; snapshot?: EntitySnapshot | null } = {}
+	// split: an autosave from another editor copy than the latest one's starts
+	// its own entry, so the text that copy left stays in History (sentTextHeld).
+	options: { label?: string; snapshot?: EntitySnapshot | null; split?: boolean } = {}
 ): Promise<{ recorded: boolean; id?: string }> {
 	const snapshot = options.snapshot ?? null;
 	const words = wordCount(bodyMd);
@@ -120,6 +123,7 @@ export async function recordRevision(
 		}
 		if (
 			latest &&
+			!options.split &&
 			latest.reason === 'autosave' &&
 			Date.now() - latest.createdAt.getTime() < AUTOSAVE_COALESCE_MS &&
 			!(entityType === 'scene' && (await isPinnedBaseRevision(tx, latest.id)))
@@ -142,6 +146,20 @@ export async function recordRevision(
 		});
 		return { recorded: true };
 	});
+}
+
+/** Whether one of the scene's newest revisions holds a text with this
+ * fingerprint: a save its page never heard back from (the page closed first)
+ * landed. shortcut: the newest 20 only, so an older one reads as not held and
+ * meets the conflict check, which keeps it; search further if that shows up. */
+export async function sentTextHeld(db: Database, sceneId: string, hash: string): Promise<boolean> {
+	const rows = await db
+		.select({ bodyMd: revisions.bodyMd })
+		.from(revisions)
+		.where(and(eq(revisions.entityType, 'scene'), eq(revisions.entityId, sceneId)))
+		.orderBy(desc(revisions.createdAt))
+		.limit(20);
+	return rows.some((row) => textHash(row.bodyMd) === hash);
 }
 
 // A scene text change made outside the editor (a review accept, a restore),

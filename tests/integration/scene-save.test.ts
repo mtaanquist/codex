@@ -20,6 +20,7 @@ import {
 	settleRefusedEdit
 } from '../../src/lib/server/refused-edits';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
+import { sentTextHeld } from '../../src/lib/server/revisions';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -378,6 +379,37 @@ describe('saveSceneBody', () => {
 	// #1334: the save sent as the page is left puts the text back as it was,
 	// and lands before an older save still on its way. The fingerprints cannot
 	// tell the two apart; the save numbers can.
+	it('keeps the text another editor copy left in History, to tell a save that landed', async () => {
+		const sent = 'Sent as the page closed.';
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Typed first.', order: { source: 'copy-a', seq: 1 } })
+		);
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({
+				bodyMd: sent,
+				baseHashes: [textHash('Typed first.')],
+				order: { source: 'copy-a', seq: 2 }
+			})
+		);
+		// Built on it elsewhere at once: a new entry, not rolled into the last.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({
+				bodyMd: 'Newer elsewhere.',
+				baseHashes: [textHash(sent)],
+				order: { source: 'copy-b', seq: 1 }
+			})
+		);
+		expect((await history()).map((row) => row.bodyMd)).toEqual([sent, 'Newer elsewhere.']);
+		expect(await sentTextHeld(db, sceneId, textHash(sent))).toBe(true);
+		expect(await sentTextHeld(db, sceneId, textHash('Never sent.'))).toBe(false);
+	});
+
 	it('drops an older save from the same editor that lands after a later one', async () => {
 		const editor = 'editor-copy-a';
 		const before = await stored();
@@ -471,7 +503,8 @@ describe('conflict copies (#2051)', () => {
 	// offline replay with no editor open would send it.
 	async function refused(bodyMd: string) {
 		const result = await saveSceneBody(db, sceneId, save({ bodyMd }));
-		if (result.ok || !('keptId' in result)) throw new Error('expected a conflict');
+		if (result.ok || !('keptId' in result) || !result.keptId)
+			throw new Error('expected a conflict');
 		return result.keptId;
 	}
 	const waiting = async () => (await listChangedElsewhere(db, ownerId, storyId)).map((r) => r.id);

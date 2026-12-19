@@ -323,7 +323,7 @@ describe('unedited', () => {
 describe('stopKeeping', () => {
 	it('stops other tabs keeping only once the sign-out landed', async () => {
 		vi.useRealTimers();
-		vi.stubGlobal('window', {});
+		vi.stubGlobal('window', new EventTarget());
 		const session = new Map<string, string>();
 		vi.stubGlobal('sessionStorage', {
 			getItem: (key: string) => session.get(key) ?? null,
@@ -365,6 +365,31 @@ describe('stopKeeping', () => {
 		expect(signingOut.signOutLanded(false)).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
+		// This tab keeps on until the page goes: the writer may stay at the leave prompt.
+		const mine = signingOut.localCopyKeeper<{ bodyMd: string }>({
+			account: 'user-1',
+			target: 'scene:1',
+			store,
+			snapshot: () => ({
+				data: { bodyMd: 'x' },
+				baseHashes: ['abc'],
+				order: { source: 's', seq: 1 }
+			})
+		});
+		const iKeep = async () => {
+			rows.clear();
+			mine.writeNow();
+			await mine.kept();
+			return rows.size === 1;
+		};
+		signingOut.stopKeeping('user-1');
+		expect(await iKeep()).toBe(true);
+		window.dispatchEvent(new Event('keydown'));
+		window.dispatchEvent(new Event('pagehide'));
+		expect(await iKeep()).toBe(true);
+		signingOut.stopKeeping('user-1');
+		window.dispatchEvent(new Event('pagehide'));
+		expect(await iKeep()).toBe(false);
 		// Signed out: the next page has no one signed in, and wipes the account again.
 		signingOut.stopKeeping('user-1');
 		expect(signingOut.signOutLanded(false)).toBe('user-1');

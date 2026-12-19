@@ -54,12 +54,11 @@ export function signOutSubmit(event: SubmitEvent): void {
 }
 
 async function mayDropDeviceCopy(account: string): Promise<boolean> {
+	// No device database (some private windows): nothing is kept here. One that
+	// fails to open (another tab blocks it) may hold text, so it is asked about below.
+	if (typeof indexedDB === 'undefined') return true;
 	try {
 		await openLocalDb();
-	} catch {
-		return true; // No device database (a private window): nothing is kept here.
-	}
-	try {
 		let sent: string | undefined;
 		if (navigator.onLine) {
 			// In the lock the tabs' syncs take, so no other tab sends the same ops at once.

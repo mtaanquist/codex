@@ -11,17 +11,24 @@ import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
 import { parseSaveOrder } from '#lib/save-order';
 import { storedFingerprint } from '#lib/scene-saver';
+import { sentTextHeld } from '#lib/server/revisions';
 
 // The stored text and title, for an editor coming back into view to check
 // whether the scene changed elsewhere meanwhile. known: the fingerprint of the
 // title and text the editor holds (see watchStoredScene); when they match,
-// the answer leaves the text out.
+// the answer leaves the text out. sent: the fingerprint of a text a device
+// copy sent without hearing back; the answer says whether History holds it.
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
 		if (await sceneInTrash(db, locals.user!.id, params.id))
 			error(410, 'This scene, or its story or universe, is in the trash.');
 		error(404, 'Scene not found');
+	}
+	const sent = url.searchParams.get('sent');
+	if (sent !== null) {
+		const held = await sentTextHeld(db, row.id, sent);
+		return Response.json({ bodyMd: row.bodyMd, title: row.title, sent: held });
 	}
 	if (url.searchParams.get('known') === storedFingerprint(row.title, row.bodyMd)) {
 		return Response.json({ unchanged: true });

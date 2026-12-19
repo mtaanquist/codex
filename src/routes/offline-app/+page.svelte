@@ -544,16 +544,23 @@
 {#snippet replyForm(id: string, kind: 'thread' | 'suggestion')}
 	<form
 		class="offline-reply"
-		onsubmit={(event) => {
+		onsubmit={async (event) => {
 			event.preventDefault();
 			const body = reply[id]?.trim();
 			if (!body) return;
-			reply[id] = '';
-			void queue(
-				kind === 'thread'
-					? { type: 'thread.reply', threadId: id, body }
-					: { type: 'suggestion.reply', suggestionId: id, body }
-			);
+			// The box empties only once the reply is kept on the device.
+			try {
+				await queue(
+					kind === 'thread'
+						? { type: 'thread.reply', threadId: id, body }
+						: { type: 'suggestion.reply', suggestionId: id, body }
+				);
+			} catch {
+				news =
+					'Your reply could not be kept on this device (its storage may be full). It is still in the box: copy it before you leave.';
+				return;
+			}
+			if (reply[id]?.trim() === body) reply[id] = '';
 		}}
 	>
 		<label class="visually-hidden" for="reply-{id}">Reply</label>
