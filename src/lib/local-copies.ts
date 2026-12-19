@@ -181,17 +181,45 @@ const WAIT_FOR_RELEASE_MS = 3000;
 const WRITE_AFTER_MS = 300;
 
 // Set when the writer signs out and agreed to drop what is only on this
-// device: editors flushing as the page goes must not write it back, in this
-// tab or any other open on the app (told through the channel).
+// device: editors flushing as the page goes must not write it back. Other tabs
+// are told only once the sign-out has landed (signOutLanded), so one that
+// failed leaves them signed in and keeping.
 let keeping = true;
 const tabs =
 	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
 		? new BroadcastChannel('codex-local-keeping')
 		: null;
-tabs?.addEventListener('message', (event) => (keeping = event.data !== 'stop'));
-export function stopKeeping(stop = true): void {
-	keeping = !stop;
-	tabs?.postMessage(stop ? 'stop' : 'keep');
+tabs?.addEventListener('message', (event) => {
+	if (event.data === 'stop') keeping = false;
+});
+// The account this tab is signing out of: kept across the page loads that follow.
+const SIGNING_OUT = 'codex-signing-out';
+/** account: stop keeping copies for this sign-out; false: it was cancelled. */
+export function stopKeeping(account: string | false): void {
+	keeping = account === false;
+	try {
+		if (account) sessionStorage.setItem(SIGNING_OUT, account);
+		else sessionStorage.removeItem(SIGNING_OUT);
+	} catch {
+		// No storage: the other tabs keep on, as after a failed sign-out.
+	}
+}
+
+/** Each page load: after this tab signed out, a page with no one signed in
+ * means the sign-out landed, so every other tab (same cookies, so signed out
+ * too) stops keeping. Returns the account signed out of, whose data the caller
+ * wipes again: another tab may have kept a copy after the first wipe. */
+export function signOutLanded(signedIn: boolean): string | null {
+	let account: string | null;
+	try {
+		account = sessionStorage.getItem(SIGNING_OUT);
+		sessionStorage.removeItem(SIGNING_OUT);
+	} catch {
+		return null;
+	}
+	if (account === null || signedIn) return null;
+	tabs?.postMessage('stop');
+	return account;
 }
 
 /**

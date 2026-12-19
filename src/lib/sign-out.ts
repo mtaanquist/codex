@@ -84,7 +84,7 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 			});
 			if (!ok) return false;
 		}
-		stopKeeping();
+		stopKeeping(account);
 		await dropAppShell().catch(() => {});
 		await wipeAccount(account);
 	} catch {

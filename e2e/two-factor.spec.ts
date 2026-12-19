@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
+import { withDb } from './database';
 import { totpCode } from '../src/lib/server/totp';
 
 // These journeys start signed out; skip the shared session.
@@ -11,11 +12,22 @@ test.use({ storageState: { cookies: [], origins: [] } });
 // it started. The limits and recovery-code paths of the code step are covered
 // by the login-route integration tests.
 test('two-factor: enrol, sign in with a code, and turn it back off', async ({ page }) => {
+	// Start from "off" on every attempt: a retry after a failure part way would
+	// otherwise meet the code prompt left on by the attempt before it.
+	await withDb(async (pool) => {
+		for (const table of ['totp_recovery_codes', 'user_totp']) {
+			await pool.query(
+				`delete from ${table} where user_id = (select id from users where email = $1)`,
+				['tfa-e2e@example.com']
+			);
+		}
+	});
 	await gotoReady(page, '/login');
 	await page.getByLabel('Email').fill('tfa-e2e@example.com');
 	await page.getByLabel('Password').fill('e2e-password');
 	await page.getByRole('button', { name: 'Sign in' }).click();
 	await expect(page).toHaveURL('/');
+	await waitForHydration(page);
 
 	await page.getByLabel('Account menu').click();
 	await page.getByRole('menuitem', { name: 'Account settings' }).click();
@@ -33,6 +45,9 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 
 	// Begin setup and read the secret the page shows for manual entry.
 	await setUp.click();
+	// A full page load: digits typed before it hydrates never reach the code field.
+	await expect(page.locator('#totp-secret')).toBeVisible();
+	await waitForHydration(page);
 	const secret = await page.locator('#totp-secret').inputValue();
 	expect(secret.length).toBeGreaterThan(0);
 
@@ -56,6 +71,7 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 	// (still inside the one-step drift window).
 	await page.getByRole('button', { name: 'Sign out', exact: true }).click();
 	await expect(page).toHaveURL('/login');
+	await waitForHydration(page);
 	await page.getByLabel('Email').fill('tfa-e2e@example.com');
 	await page.getByLabel('Password').fill('e2e-password');
 	await page.getByRole('button', { name: 'Sign in' }).click();
@@ -63,6 +79,7 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 	await page.getByLabel('Authentication code').fill(totpCode(secret, Date.now() + 30_000));
 	await page.getByRole('button', { name: 'Verify' }).click();
 	await expect(page).toHaveURL('/');
+	await waitForHydration(page);
 
 	await page.getByLabel('Account menu').click();
 	await page.getByRole('menuitem', { name: 'Account settings' }).click();

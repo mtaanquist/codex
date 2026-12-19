@@ -91,7 +91,7 @@ describe('signOutSubmit', () => {
 		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
 		const sent = submit();
 		await settle();
-		expect(stopKeeping).toHaveBeenLastCalledWith();
+		expect(stopKeeping).toHaveBeenLastCalledWith(expect.any(String));
 		confirmPrompt.pending?.answer(false);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();

@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import {
 	chapters,
 	characters,
+	notes,
 	scenes,
 	syncDeletions,
 	syncOps
@@ -147,6 +148,28 @@ describe('changes endpoint', () => {
 		const again = await syncAll(ownerId, cursor);
 		expect(again.all.flatMap((page) => page.deleted)).toEqual([{ kind: 'chapter', id: chapterId }]);
 		expect(ids(again.all, 'scenes')).toEqual([sceneId]);
+	});
+
+	it('sends notes, their changes and their deletion', async () => {
+		const [note] = await db
+			.insert(notes)
+			.values({ ownerId, storyId, title: 'Idea', bodyMd: 'A fox.' })
+			.returning();
+		await db.insert(notes).values({ ownerId: otherId, bodyMd: 'Not yours.' });
+		const { all, cursor } = await syncAll(ownerId, null);
+		expect(all.flatMap((page) => page.notes)).toEqual([
+			expect.objectContaining({ id: note.id, storyId, title: 'Idea', bodyMd: 'A fox.' })
+		]);
+
+		await db.update(notes).set({ bodyMd: 'Two foxes.' }).where(eq(notes.id, note.id));
+		const next = await syncAll(ownerId, cursor);
+		expect(next.all.flatMap((page) => page.notes)).toEqual([
+			expect.objectContaining({ id: note.id, bodyMd: 'Two foxes.' })
+		]);
+
+		await db.delete(notes).where(eq(notes.id, note.id));
+		const gone = await syncAll(ownerId, next.cursor);
+		expect(gone.all.flatMap((page) => page.deleted)).toEqual([{ kind: 'note', id: note.id }]);
 	});
 
 	it('does not take another account’s cursor', async () => {

@@ -8,7 +8,7 @@ When you sign in, Codex fills a copy of every story you own in this browser, and
 
 Your browser may ask whether Codex can store data on your device. Say yes, so the browser does not clear the copy when it runs short of space.
 
-Separately, the editors for scenes, review edits, notes, characters, places and lore keep your latest unsaved words on the device as you type, until the server has them. If the page reloads, the tab is closed, or the browser crashes while you are offline, your words come back the next time you open that scene or entry. Scene text and review edits are also sent on their own once the connection is back. Notes, characters, places and lore are sent when you open them again; until then the status at the top says so, for example "1 note kept on this device, sent when you open it". If a character, place or lore entry was deleted elsewhere meanwhile, your words for it are shown under "Changed elsewhere" so you can copy them.
+Separately, the editors for scenes, review edits, notes, characters, places and lore keep your latest unsaved words on the device as you type, until the server has them. If the page reloads, the tab is closed, or the browser crashes while you are offline, your words come back the next time you open that scene or entry. Scene text and review edits are also sent on their own once the connection is back. Notes, characters, places and lore are sent when you open them again; until then the status at the top says so, for example "1 note kept on this device, sent when you open it". If a note, character, place or lore entry was deleted elsewhere meanwhile, your words for it are shown under "Changed elsewhere" so you can copy them.
 
 ## Writing with no connection
 

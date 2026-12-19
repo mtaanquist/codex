@@ -1319,6 +1319,7 @@ export const notes = pgTable(
 		// as on scenes.
 		saveSource: text('save_source'),
 		saveSeq: integer('save_seq'),
+		syncXid: syncXid(),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()

@@ -808,7 +808,7 @@ Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts
 
 ### Offline sync
 
-A device keeps an offline copy of the writer's stories (#2053, #2054). Each table the copy holds (universes, stories, chapters, scenes, review threads, comments and suggestions, entity categories, characters, places, lore entries, their per-story notes, relationships) has `sync_xid xid8`: the transaction that last changed a column the copy holds, set by the `sync_stamp` trigger (migration 0162). `GET /api/sync/changes` sends the rows stamped at or past the cursor's xid, the cursor being a snapshot's xmin taken before the read, so a change committed late is never missed. Rows deleted for good are recorded by the `sync_deleted` trigger:
+A device keeps an offline copy of the writer's stories (#2053, #2054). Each table the copy holds (universes, stories, chapters, scenes, review threads, comments and suggestions, entity categories, characters, places, lore entries, their per-story notes, relationships, notes) has `sync_xid xid8`: the transaction that last changed a column the copy holds, set by the `sync_stamp` trigger (migrations 0162, 0163 for notes). `GET /api/sync/changes` sends the rows stamped at or past the cursor's xid, the cursor being a snapshot's xmin taken before the read, so a change committed late is never missed. Rows deleted for good are recorded by the `sync_deleted` trigger:
 
 ```sql
 sync_deletions (

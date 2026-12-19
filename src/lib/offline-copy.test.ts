@@ -174,4 +174,14 @@ describe('goneEntryNotice', () => {
 		expect(notice.text).toBe('Ada\n\nAge: 40\n\nRows the ferry.');
 		expect(notice.id).toBe('gone:characters:c1:s1:5');
 	});
+
+	it('keeps the words of a note deleted elsewhere', () => {
+		const notice = goneEntryNotice({
+			target: 'note:n1',
+			savedAt: 7,
+			data: { title: null, bodyMd: 'Ask about the ferry.' }
+		});
+		expect(notice.message).toMatch(/^A note was deleted elsewhere/);
+		expect(notice.text).toBe('Ask about the ferry.');
+	});
 });

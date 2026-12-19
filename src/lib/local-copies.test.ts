@@ -297,9 +297,15 @@ describe('editedFields', () => {
 });
 
 describe('stopKeeping', () => {
-	it('stops every tab keeping copies, and lets them keep again', async () => {
+	it('stops other tabs keeping only once the sign-out landed', async () => {
 		vi.useRealTimers();
 		vi.stubGlobal('window', {});
+		const session = new Map<string, string>();
+		vi.stubGlobal('sessionStorage', {
+			getItem: (key: string) => session.get(key) ?? null,
+			setItem: (key: string, value: string) => session.set(key, value),
+			removeItem: (key: string) => session.delete(key)
+		});
 		// Two tabs: the module loaded twice.
 		vi.resetModules();
 		const signingOut = await import('./local-copies');
@@ -317,15 +323,28 @@ describe('stopKeeping', () => {
 			})
 		});
 		const told = () => new Promise((resolve) => setTimeout(resolve, 20));
-		signingOut.stopKeeping();
+		const keeps = async () => {
+			rows.clear();
+			keeper.writeNow();
+			await keeper.kept();
+			return rows.size === 1;
+		};
+		// The logout request failed: the next page is still signed in.
+		signingOut.stopKeeping('user-1');
+		expect(signingOut.signOutLanded(true)).toBeNull();
 		await told();
-		keeper.writeNow();
-		await keeper.kept();
-		expect(rows.size).toBe(0);
+		expect(await keeps()).toBe(true);
+		expect(session.size).toBe(0);
+		// Cancelled after a failed wipe: nothing to tell.
+		signingOut.stopKeeping('user-1');
 		signingOut.stopKeeping(false);
+		expect(signingOut.signOutLanded(false)).toBeNull();
 		await told();
-		keeper.writeNow();
-		expect(await keeper.kept()).toBe(true);
-		expect(rows.size).toBe(1);
+		expect(await keeps()).toBe(true);
+		// Signed out: the next page has no one signed in, and wipes the account again.
+		signingOut.stopKeeping('user-1');
+		expect(signingOut.signOutLanded(false)).toBe('user-1');
+		await told();
+		expect(await keeps()).toBe(false);
 	});
 });

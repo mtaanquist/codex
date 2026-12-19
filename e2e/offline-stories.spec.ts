@@ -145,6 +145,51 @@ test('a scene changed elsewhere while offline keeps both versions', async ({ pag
 	expect(kept).toContain('Base. Mine.');
 });
 
+test('changes to a note deleted elsewhere are kept as a notice', async ({ page }) => {
+	const title = `Noted ${crypto.randomUUID().slice(0, 8)}`;
+	const story = await seed(title, 'Base.');
+	const { account, noteId } = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ account: string; note_id: string }>(
+			`insert into notes (owner_id, story_id, title, body_md)
+				select owner_id, story_id, 'Ferry', 'Ask.' from scenes join stories on stories.id = scenes.story_id where scenes.id = $1
+				returning owner_id as account, id as note_id`,
+			[story.sceneId]
+		);
+		return { account: rows[0].account, noteId: rows[0].note_id };
+	});
+	await keptOnDevice(page, title);
+	// Words typed into the note on this device, not yet saved.
+	await page.evaluate(
+		({ account, noteId }) =>
+			new Promise<void>((resolve, reject) => {
+				const open = indexedDB.open('codex-local');
+				open.onsuccess = () => {
+					const tx = open.result.transaction('unsaved', 'readwrite');
+					tx.objectStore('unsaved').put({
+						account,
+						target: `note:${noteId}`,
+						source: 'e2e',
+						savedAt: Date.now(),
+						data: { title: 'Ferry', bodyMd: 'Ask about the ferry.' },
+						baseHashes: [],
+						order: { source: 'e2e', seq: 1 }
+					});
+					tx.oncomplete = () => (open.result.close(), resolve());
+					tx.onerror = () => reject(tx.error);
+				};
+			}),
+		{ account, noteId }
+	);
+	await withDb((pool) => pool.query(`delete from notes where id = $1`, [noteId]));
+
+	await gotoReady(page, '/');
+	await page.getByRole('button', { name: /Changed elsewhere \(1\)/ }).click();
+	await expect(page.getByText('“Ferry” was deleted elsewhere')).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Your words, kept on this device' })).toHaveValue(
+		'Ferry\n\nAsk about the ferry.'
+	);
+});
+
 test('a reply half written keeps the page open on reconnect, then lands', async ({
 	page,
 	context

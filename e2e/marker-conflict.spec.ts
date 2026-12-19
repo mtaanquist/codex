@@ -183,7 +183,15 @@ test('undo after the newer text loads keeps the other window words', async ({ pa
 	await page.keyboard.type(' Rain.');
 	await page.keyboard.press('ControlOrMeta+z');
 	await expect(editor).toHaveText('The dog sat on the mat yesterday.');
-	landed = saved(page);
+	// The save carrying the redone words: a save of the undone text may still
+	// land first, and a reload then would race the one that matters.
+	landed = page.waitForResponse(
+		(r) =>
+			r.url().includes('/api/scenes/') &&
+			r.request().method() === 'PUT' &&
+			r.ok() &&
+			(r.request().postData() ?? '').includes('yesterday. Rain.')
+	);
 	await page.keyboard.press('ControlOrMeta+Shift+z');
 	await expect(editor).toHaveText('The dog sat on the mat yesterday. Rain.');
 	await landed;
