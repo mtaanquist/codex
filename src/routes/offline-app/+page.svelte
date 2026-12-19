@@ -7,7 +7,7 @@
 	import AppBar from '#lib/components/AppBar.svelte';
 	import SceneEditor, { type SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import { withQuery } from '#lib/href';
-	import { idbCopyStore, withSyncLock, type CopyRow } from '#lib/offline-copy';
+	import { idbCopyStore, syncDown, withSyncLock, type CopyRow } from '#lib/offline-copy';
 	import { offlineStory, readingOrder, stepMove, type OfflineStory } from '#lib/offline-view';
 	import { idbOutbox, newId, queueOp } from '#lib/outbox';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
@@ -127,7 +127,7 @@
 		changed++;
 		void refreshSyncStatus(account);
 		// A reply posted after the connection came back: on to the story now.
-		if (navigator.onLine) void back();
+		if (navigator.onLine) void back({ retry: true });
 	}
 
 	// shortcut: prompt() for a chapter's name, until the page has a dialog of its own.
@@ -183,28 +183,42 @@
 	// Back online: send what waits, then open the page this one stands for.
 	// Stays while a reply is half written, so it is not lost.
 	let trying = false;
-	async function back(asked = false) {
-		if (!account || trying || closing) return;
+	// The last try needs the writer first (sign in, another account, a reply
+	// half written): only they, or Try again, start the next.
+	let waitForWriter = false;
+	async function back({ retry = false, say = false } = {}) {
+		if (!account || trying || closing || (waitForWriter && !retry)) return;
 		trying = true;
 		try {
 			if (!(await reachable())) {
-				if (asked) news = 'Codex still cannot reach its server. Your changes stay on this device.';
+				if (say) news = 'Codex still cannot reach its server. Your changes stay on this device.';
 				return;
 			}
 			// Close the editor first, so its text is the outbox's to send.
 			closing = true;
 			news = 'Back online. Sending your changes...';
 			await new Promise((resolve) => setTimeout(resolve, 50));
-			const result = await withSyncLock(account, () => replayAndRefresh(account));
-			const drafting = Object.values(reply).some((text) => text?.trim());
-			if (result !== 'done' || drafting) {
-				// What was sent is in the copy now (keepSavedScene): open on that.
-				await load();
+			const result = await withSyncLock(account, async () => {
+				const result = await replayAndRefresh(account);
+				// What was applied left the outbox: show it from a fresh copy, or,
+				// if that cannot be had, keep what is on screen.
+				if (result === 'offline' || (result === 'done' && drafting())) {
+					await syncDown(account, idbCopyStore).then(load, () => {});
+				}
+				return result;
+			});
+			const held = drafting();
+			waitForWriter = held || result === 'signed-out' || result === 'wrong-account';
+			if (result !== 'done' || held) {
 				closing = false;
 				news =
-					result === 'done'
-						? 'Back online, and your changes were sent. Post or clear your reply, then open the story.'
-						: '';
+					result === 'signed-out'
+						? 'Back online, but you are signed out. Sign in to send your changes.'
+						: result === 'wrong-account'
+							? 'Back online, but signed in to another account. Your changes stay on this device.'
+							: held
+								? 'Back online. Post or clear your reply, then open the story.'
+								: '';
 				return;
 			}
 			if (at.from) return location.assign(at.from);
@@ -221,8 +235,14 @@
 	onMount(() => {
 		const online = () => void back();
 		window.addEventListener('online', online);
-		// No online event when the network stayed up and the server came back.
-		const timer = setInterval(() => navigator.onLine && void back(), 30_000);
+		// No online event when the network stayed up and the server came back:
+		// look every 30 s, and try once each time it comes back.
+		let up = false;
+		const timer = setInterval(async () => {
+			const now = navigator.onLine && (await reachable());
+			if (now && !up) void back();
+			up = now;
+		}, 30_000);
 		return () => {
 			window.removeEventListener('online', online);
 			clearInterval(timer);
@@ -230,6 +250,7 @@
 	});
 
 	let reply = $state<Record<string, string>>({});
+	const drafting = () => Object.values(reply).some((text) => text?.trim());
 	const review = $derived(scene && story ? story.reviews.get(scene.id) : undefined);
 	const crumbs = $derived([
 		{ kind: 'link' as const, label: 'Library', href: here({}) },
@@ -251,7 +272,11 @@
 				connection is back. Offline you can write, add, move and trash scenes and chapters, and
 				answer review notes; the plan is read only. The Assistant, Insights, publishing, images,
 				search, settings and deleting for good need a connection.
-				<button type="button" class="btn btn-sm btn-secondary" onclick={() => back(true)}>
+				<button
+					type="button"
+					class="btn btn-sm btn-secondary"
+					onclick={() => back({ retry: true, say: true })}
+				>
 					Try again
 				</button>
 			</p>

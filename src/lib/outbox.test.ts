@@ -166,11 +166,11 @@ describe('replayOutbox', () => {
 		const sent: string[][] = [];
 		const fetcher = (async (url: string, init: RequestInit) => {
 			const body = JSON.parse(String(init.body)) as { ops?: SyncOp[] };
-			if (url !== '/api/sync/ops') return new Response('too long', { status: 413 });
+			if (url !== '/api/sync/ops') return Response.json({ message: 'too long' }, { status: 413 });
 			const ops = body.ops!;
 			sent.push(ops.map((op) => op.type));
 			if (ops.some((op) => op.type === 'chapter.rename')) {
-				return new Response('bad', { status: 400 });
+				return Response.json({ message: 'bad' }, { status: 400 });
 			}
 			return Response.json({ results: ops.map((op) => ({ id: op.id, status: 'applied' })) });
 		}) as unknown as typeof fetch;
@@ -181,11 +181,30 @@ describe('replayOutbox', () => {
 		expect(kept.notices.map((n) => n.text)).toEqual(['x'.repeat(600), 'Old\n\nmine']);
 	});
 
-	it('waits out a rate limit rather than dropping anything', async () => {
-		const { kept, store } = memoryOutbox([queued({ type: 'scene.trash', sceneId: S1 })], []);
-		const fetcher = (async () => new Response('', { status: 429 })) as unknown as typeof fetch;
+	it('keeps everything on a 4xx that is not the app refusing what was sent', async () => {
+		for (const answer of [
+			() => new Response('', { status: 429 }),
+			() => Response.json({ message: 'challenge' }, { status: 403 }),
+			() => new Response('<html>Bad request</html>', { status: 400 }),
+			() => new Response('<html>Not found</html>', { status: 404 })
+		]) {
+			const trash = queued({ type: 'scene.trash', sceneId: S2 });
+			const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')]);
+			const fetcher = (async () => answer()) as unknown as typeof fetch;
+			expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+			expect(kept.ops).toHaveLength(1);
+			expect(kept.copies).toHaveLength(1);
+			expect(kept.notices).toEqual([]);
+		}
+	});
+
+	it('keeps a scene text when only its save gets a 4xx that is not the app refusing it', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const fetcher = (async () =>
+			new Response('<html>Forbidden</html>', { status: 403 })) as unknown as typeof fetch;
 		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
-		expect(kept.ops).toHaveLength(1);
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.notices).toEqual([]);
 	});
 
 	it('lets the conflict copy keep a text changed elsewhere', async () => {

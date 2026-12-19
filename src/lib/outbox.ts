@@ -245,7 +245,7 @@ async function sendText(
 	if (response.status === 409) return 'conflict';
 	if (response.status === 410) return 'trash';
 	if (response.status === 404) return 'gone';
-	if (refusedAsSent(response)) return 'refused';
+	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok) return 'offline';
 	const fields: SavedScene = { bodyMd: copy.data.bodyMd };
 	if (sendTitle) fields.title = title || null;
@@ -254,11 +254,17 @@ async function sendText(
 	return 'saved';
 }
 
-// A 4xx the same request will always get (too long, malformed); not one that
-// passes (a rate limit, a timeout) or that the callers handle themselves.
-function refusedAsSent(response: Response): boolean {
-	const { status } = response;
-	return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);
+// The app's own answer that the same request will always be refused (too
+// long, malformed): its JSON error. A proxy's, a CDN's or a gateway's 4xx (an
+// HTML page, a 403 challenge) is not, and keeps everything for the next try.
+async function refusedAsSent(response: Response): Promise<boolean> {
+	if (![400, 413, 422].includes(response.status)) return false;
+	if (!response.headers.get('content-type')?.includes('application/json')) return false;
+	const body = await response
+		.clone()
+		.json()
+		.catch(() => null);
+	return typeof body?.message === 'string';
 }
 
 // Sends ops: the answers, 'invalid' when the server refused them as sent, or
@@ -281,7 +287,7 @@ async function postOps(
 	if (signedOut(response)) return 'signed-out';
 	if (outdatedApp(response)) return 'outdated';
 	if (response.status === 409) return 'wrong-account';
-	if (refusedAsSent(response)) return 'invalid';
+	if (await refusedAsSent(response)) return 'invalid';
 	if (!response.ok) return 'offline';
 	return ((await response.json()) as { results: OpResult[] }).results;
 }

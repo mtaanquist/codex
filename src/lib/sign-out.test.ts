@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
-import { openLocalDb } from './local-copies';
+import { openLocalDb, stopKeeping } from './local-copies';
+import { wipeAccount } from './offline-copy';
 import { idbOutbox } from './outbox';
 import { signOutSubmit } from './sign-out';
 
@@ -45,5 +46,17 @@ describe('signOutSubmit', () => {
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		expect(sent).toHaveBeenCalled();
+	});
+
+	it('keeps unsaved text again when the writer stays after the device data could not be removed', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
+		const sent = submit();
+		await settle();
+		expect(stopKeeping).toHaveBeenLastCalledWith();
+		confirmPrompt.pending?.answer(false);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(stopKeeping).toHaveBeenLastCalledWith(false);
 	});
 });

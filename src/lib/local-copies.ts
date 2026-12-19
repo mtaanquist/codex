@@ -174,8 +174,8 @@ const WRITE_AFTER_MS = 300;
 // Set when the writer signs out and agreed to drop what is only on this
 // device: editors flushing as the page goes must not write it back.
 let keeping = true;
-export function stopKeeping(): void {
-	keeping = false;
+export function stopKeeping(stop = true): void {
+	keeping = !stop;
 }
 
 /**

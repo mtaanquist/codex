@@ -61,12 +61,15 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		await dropAppShell().catch(() => {});
 		await wipeAccount(account);
 	} catch {
-		return askConfirm({
+		const anyway = await askConfirm({
 			title: 'Could not remove your data from this device',
 			body: 'Your stories and any changes not yet sent may still be stored in this browser. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
 			confirmLabel: 'Sign out anyway',
 			danger: true
 		});
+		// Staying signed in: the editors keep their unsaved text again.
+		if (!anyway) stopKeeping(false);
+		return anyway;
 	}
 	return true;
 }

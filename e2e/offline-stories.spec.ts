@@ -134,3 +134,55 @@ test('a scene changed elsewhere while offline keeps both versions', async ({ pag
 	});
 	expect(kept).toContain('Base. Mine.');
 });
+
+test('a reply half written keeps the page open on reconnect, showing what was sent', async ({
+	page,
+	context
+}) => {
+	test.slow();
+	const title = `Reply ${Date.now()}`;
+	const story = await seed(title, 'Noted.');
+	await withDb(async (pool) => {
+		const {
+			rows: [thread]
+		} = await pool.query<{ id: string }>(
+			`insert into review_threads (story_id, scene_id)
+			 select story_id, id from scenes where id = $1 returning id`,
+			[story.sceneId]
+		);
+		await pool.query(
+			`insert into review_comments (thread_id, assistant, body_md) values ($1, true, 'Look here.')`,
+			[thread.id]
+		);
+	});
+	await keptOnDevice(page, title);
+
+	await context.setOffline(true);
+	await page.goto('/');
+	await page.getByRole('link', { name: title }).click();
+	await page.getByRole('button', { name: /^New scene in / }).click();
+	await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeVisible();
+	await page.getByRole('link', { name: 'Opening' }).click();
+	await page.getByRole('link', { name: 'Review' }).click();
+	await expect(page.getByText('Look here.')).toBeVisible();
+	await page.getByLabel('Reply').fill('Half a thought');
+
+	await context.setOffline(false);
+	await expect(page.getByText('Post or clear your reply, then open the story.')).toBeVisible();
+	await expect(page).toHaveURL(/\/offline-app/);
+	// The new scene was sent and is still listed, from a fresh copy.
+	await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeVisible();
+	expect(await page.getByLabel('Reply').inputValue()).toBe('Half a thought');
+
+	await page.getByRole('button', { name: 'Reply', exact: true }).click();
+	await expect(page).toHaveURL(/\/stories\//);
+	const replies = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ body_md: string }>(
+			`select c.body_md from review_comments c join review_threads t on t.id = c.thread_id
+			 where t.scene_id = $1`,
+			[story.sceneId]
+		);
+		return rows.map((row) => row.body_md);
+	});
+	expect(replies).toContain('Half a thought');
+});
