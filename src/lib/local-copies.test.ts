@@ -159,6 +159,24 @@ describe('localCopyKeeper', () => {
 	});
 });
 
+describe('localCopyKeeper before the first save', () => {
+	it('keeps a copy that reads back', async () => {
+		const { store } = memoryStore();
+		localCopyKeeper<{ bodyMd: string }>({
+			account: 'user-1',
+			target: 'scene:1',
+			store,
+			snapshot: () => ({
+				data: { bodyMd: 'x' },
+				baseHashes: ['abc'],
+				order: { source: 'sourceCCCC', seq: 0 }
+			})
+		}).writeNow();
+		await flush();
+		expect(await keeperFor(store, 'user-1').keeper.read()).toMatchObject({ data: { bodyMd: 'x' } });
+	});
+});
+
 describe('parseLocalCopy', () => {
 	const copy = {
 		account: 'u',

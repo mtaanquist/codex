@@ -29,6 +29,8 @@
 	import { followSystemTheme } from '#lib/theme';
 	import { TIMEZONE_COOKIE, TIMEZONE_TRIED_KEY, browserTimeZone } from '#lib/timezone';
 	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { withQuery } from '#lib/href';
 	import { page } from '$app/state';
 	import { withRememberedAdult } from '#lib/browse';
 	import { browseAdultRemembered, syncBrowseAdult } from '#lib/browse-adult.svelte';
@@ -37,7 +39,7 @@
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
-	import { dropCopy, keepCopyCurrent } from '#lib/offline-copy';
+	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { Snippet } from 'svelte';
@@ -113,6 +115,20 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the navigation's own address
 		void goto(target);
 	});
+	// No connection: the library and a story open from the copy on this
+	// device instead (the /offline-app page), rather than failing to load.
+	beforeNavigate((navigation) => {
+		const to = navigation.to;
+		if (!to || navigation.willUnload || !account || navigator.onLine || isSharedComputer()) return;
+		const id = to.route.id;
+		const story = id?.startsWith('/stories/[id]') ? to.params?.id : null;
+		if (id !== '/' && !story) return;
+		const pane = id?.endsWith('/plan') ? 'plan' : id?.endsWith('/review') ? 'review' : null;
+		navigation.cancel();
+		void goto(
+			withQuery(resolve('/offline-app'), { story, scene: to.url.searchParams.get('scene'), pane })
+		);
+	});
 	// Going back or forward does not update the address when the load
 	// redirects, so it would still read the older address while the page shows
 	// adult work. Put the loaded address in the current entry.
@@ -144,7 +160,8 @@
 	$effect(() => {
 		if (!account) return;
 		const shared = isSharedComputer();
-		if (shared) void dropCopy(account).catch(() => {});
+		if (shared) void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
+		else void keepAppShell().catch(() => {});
 		const status = () => refreshSyncStatus(account);
 		void status();
 		window.addEventListener('offline', status);

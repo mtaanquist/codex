@@ -2,7 +2,7 @@ import { page } from '$app/state';
 import { askConfirm } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { stopKeeping } from './local-copies';
-import { wipeAccount } from './offline-copy';
+import { dropAppShell, wipeAccount } from './offline-copy';
 import { idbOutbox, notices, replayNow, waiting } from './outbox';
 
 // Forms already through the check, submitted again.
@@ -53,6 +53,7 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 			if (!ok) return false;
 		}
 		stopKeeping();
+		await dropAppShell().catch(() => {});
 		await wipeAccount(account);
 	} catch {
 		// No device database: nothing is kept here.

@@ -1,4 +1,6 @@
+import { resolve } from '$app/paths';
 import { META_STORE, openLocalDb, OPS_STORE, ROWS_STORE, UNSAVED_STORE } from './local-copies';
+import { APP_SHELL_CACHE } from './offline-shell';
 
 // The offline copy of every story the signed-in writer owns (#2053, #2054):
 // what GET /api/sync/changes sends (see src/lib/server/sync-changes.ts), kept
@@ -7,7 +9,7 @@ import { META_STORE, openLocalDb, OPS_STORE, ROWS_STORE, UNSAVED_STORE } from '.
 // lives in the unsaved copies (local-copies.ts) and queued changes in the
 // outbox, so a refresh never overwrites a writer's unsent words.
 
-export const SYNC_KINDS = [
+const SYNC_KINDS = [
 	'universes',
 	'stories',
 	'chapters',
@@ -22,7 +24,7 @@ export const SYNC_KINDS = [
 	'loreNotes',
 	'relationships'
 ] as const;
-export type SyncKind = (typeof SYNC_KINDS)[number];
+type SyncKind = (typeof SYNC_KINDS)[number];
 
 export type ChangesPage = {
 	cursor: string;
@@ -219,6 +221,12 @@ export async function wipeAccount(account: string): Promise<void> {
 
 const SYNC_EVERY_MS = 5 * 60_000;
 
+/** Runs fn once no other tab is syncing this account. */
+export async function withSyncLock<T>(account: string, fn: () => Promise<T>): Promise<T> {
+	const locks = globalThis.navigator?.locks;
+	return locks ? locks.request(`codex-sync:${account}`, fn) : fn();
+}
+
 /** Keeps the copy current while the page is open: now, when the connection
  * comes back, and every few minutes; before is called first each time. One tab syncs at a time (a Web Lock);
  * the others find the copy already current. Returns stop. */
@@ -267,4 +275,20 @@ export function keepCopyCurrent(
 export async function storageUsed(): Promise<number | null> {
 	const estimate = await globalThis.navigator?.storage?.estimate?.().catch(() => null);
 	return estimate?.usage ?? null;
+}
+
+/** Keeps the app shell (the /offline-app page, see offline-shell.ts) for the
+ * service worker to open when a page load finds no connection. Again on every
+ * start, so the shell matches the build the worker caches. */
+export async function keepAppShell(): Promise<void> {
+	if (!globalThis.caches) return;
+	const shell = resolve('/offline-app');
+	const response = await fetch(shell);
+	if (!response.ok || response.redirected) return;
+	await (await caches.open(APP_SHELL_CACHE)).put(shell, response);
+}
+
+/** The shell holds the writer's name: gone on sign-out and on a shared computer. */
+export async function dropAppShell(): Promise<void> {
+	await globalThis.caches?.delete(APP_SHELL_CACHE);
 }

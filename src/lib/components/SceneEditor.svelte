@@ -96,7 +96,8 @@
 		onToggleCommandMarkers,
 		onStatus,
 		widerSearch,
-		leaving = false
+		leaving = false,
+		offline = false
 	}: {
 		sceneId: string;
 		// The owning story; continuation posts it so the server can gate and scope.
@@ -119,6 +120,9 @@
 		// The page is switching to another scene: the text stays on screen but
 		// takes no input, so nothing is typed into a scene about to be replaced.
 		leaving?: boolean;
+		// The offline page: saves are not tried, the text stays on the device
+		// for the outbox, which sends it after the changes it may depend on.
+		offline?: boolean;
 		// The story page's find and replace across the chapter or the story,
 		// offered from the find panel.
 		widerSearch?: WiderSearch;
@@ -280,6 +284,7 @@
 			if (!tornDown) saveSettled++;
 		},
 		save: async ({ keepalive }) => {
+			if (offline) throw new TypeError('offline: kept on this device');
 			if (!view) return;
 			const stored = storedText(view.state);
 			unsaved.sent(textHash(stored.text), stored.cuts);

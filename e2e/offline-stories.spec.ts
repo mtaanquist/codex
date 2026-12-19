@@ -1,0 +1,136 @@
+import { expect, test, type Page } from '@playwright/test';
+import { gotoReady } from './navigate';
+import { seedStory, seedUniverse } from './library';
+import { withDb } from './database';
+
+// Every story is kept on the device (#2053): with no connection the library
+// and a story open from that copy, the writer edits and adds scenes, and on
+// reconnect everything lands (#2054), or is kept as a conflict copy.
+
+test.use({ serviceWorkers: 'allow' });
+
+async function seed(title: string, body: string) {
+	const universe = await seedUniverse(`Offline ${Date.now()}`);
+	const story = await seedStory(universe.id, title, { scene: true });
+	await withDb((pool) =>
+		pool.query(`update scenes set body_md = $2, title = 'Opening' where id = $1`, [
+			story.sceneId,
+			body
+		])
+	);
+	return story;
+}
+
+// Online, until the worker controls the page and the copy holds the story.
+async function keptOnDevice(page: Page, title: string) {
+	await gotoReady(page, '/');
+	await page.evaluate(async () => {
+		await navigator.serviceWorker.ready;
+		if (!navigator.serviceWorker.controller) {
+			await new Promise((resolve) =>
+				navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true })
+			);
+		}
+	});
+	await expect
+		.poll(
+			() =>
+				page.evaluate(async (title) => {
+					const shell = await (await caches.open('codex-app-shell')).match('/offline-app');
+					const titles = await new Promise<string[]>((resolve) => {
+						const open = indexedDB.open('codex-local');
+						open.onsuccess = () => {
+							const db = open.result;
+							if (!db.objectStoreNames.contains('rows')) return (db.close(), resolve([]));
+							const all = db.transaction('rows').objectStore('rows').getAll();
+							all.onsuccess = () => {
+								db.close();
+								resolve(all.result.map((row) => String(row.value.title)));
+							};
+						};
+					});
+					return Boolean(shell) && titles.includes(title);
+				}, title),
+			{ timeout: 20_000 }
+		)
+		.toBe(true);
+}
+
+const sceneText = (sceneId: string) =>
+	withDb(async (pool) => {
+		const { rows } = await pool.query<{ body_md: string }>(
+			`select body_md from scenes where id = $1`,
+			[sceneId]
+		);
+		return rows[0]?.body_md ?? null;
+	});
+
+test('a story never opened opens offline, takes edits and a new scene, and lands', async ({
+	page,
+	context
+}) => {
+	test.slow();
+	const title = `Kept ${Date.now()}`;
+	const story = await seed(title, 'Written online.');
+	await keptOnDevice(page, title);
+
+	await context.setOffline(true);
+	await page.goto('/');
+	await page.getByRole('link', { name: title }).click();
+	await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await expect(editor).toContainText('Written online.');
+	await editor.click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' Written offline.');
+	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
+
+	await page.getByRole('button', { name: /^New scene in / }).click();
+	await expect(page).toHaveURL(/scene=/);
+	const newScene = new URL(page.url()).searchParams.get('scene')!;
+	expect(newScene).not.toBe(story.sceneId);
+	await page.getByRole('textbox', { name: 'Scene text' }).click();
+	await page.keyboard.type('A scene made offline.');
+	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
+
+	await context.setOffline(false);
+	// Sent, then the story page itself opens on the new scene.
+	await expect(page).toHaveURL(new RegExp(`/stories/[^?]+\\?scene=${newScene}`));
+	await expect.poll(() => sceneText(story.sceneId!)).toBe('Written online. Written offline.');
+	await expect.poll(() => sceneText(newScene)).toBe('A scene made offline.');
+});
+
+test('a scene changed elsewhere while offline keeps both versions', async ({ page, context }) => {
+	test.slow();
+	const title = `Both ${Date.now()}`;
+	const story = await seed(title, 'Base.');
+	await keptOnDevice(page, title);
+
+	await context.setOffline(true);
+	await page.goto('/');
+	await page.getByRole('link', { name: title }).click();
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await expect(editor).toContainText('Base.');
+	await editor.click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' Mine.');
+	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
+	// Leave the scene, so the outbox sends its text.
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(page.locator('.saved')).toHaveText(/Offline, 1 scene waiting/);
+
+	await withDb((pool) =>
+		pool.query(`update scenes set body_md = 'Theirs.' where id = $1`, [story.sceneId])
+	);
+	await context.setOffline(false);
+	await expect(page.locator('.saved')).toHaveText(/Changed elsewhere \(1\)/);
+	expect(await sceneText(story.sceneId!)).toBe('Theirs.');
+	const kept = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ body_md: string }>(
+			`select body_md from refused_edits where entity_type = 'scene' and entity_id = $1`,
+			[story.sceneId]
+		);
+		return rows.map((row) => row.body_md);
+	});
+	expect(kept).toContain('Base. Mine.');
+});

@@ -214,7 +214,10 @@ export function localCopyKeeper<T>(opts: {
 		const now = account && keeping ? opts.snapshot() : null;
 		if (!account || !now) return mine;
 		hold(lockName(now.order.source));
-		const copy = { ...now, account, target, source: now.order.source, savedAt: Date.now() };
+		// Before its first save an editor's number is 0, which no save carries:
+		// the copy would not read back.
+		const order = { ...now.order, seq: Math.max(now.order.seq, 1) };
+		const copy = { ...now, order, account, target, source: order.source, savedAt: Date.now() };
 		latest = lastPut = store.put(copy).then(
 			() => true,
 			() => false
