@@ -40,6 +40,9 @@ export type SaveBases = {
 	// The page shows this server text (loaded after a conflict, or changed
 	// there by the page's own hand): the next save builds on it alone.
 	reset: (text: string) => void;
+	// Takes up the list a page sent before it went away (see local-copies):
+	// its base first, then its unsettled saves.
+	resume: (hashes: string[]) => void;
 	// Whether hash is a text this page saved or may have saved.
 	knows: (hash: string) => boolean;
 	// Whether a save's outcome is still unknown.
@@ -67,6 +70,9 @@ export function createSaveBases(initialText: string): SaveBases {
 		reset(text) {
 			base = textHash(text);
 			pending = [];
+		},
+		resume(hashes) {
+			[base, ...pending] = hashes;
 		},
 		knows: (hash) => hash === base || pending.includes(hash),
 		unsettled: () => pending.length > 0

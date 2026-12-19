@@ -8,6 +8,7 @@ import {
 } from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
+import type { SavePosition } from './local-copies';
 import { toLf } from './line-endings';
 import { textHash } from './text-hash';
 
@@ -67,6 +68,13 @@ export type SceneSaver = {
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
 	knows: (hash: string) => boolean;
+	// Where this editor's saves stand, for the copy kept on the device.
+	position: () => SavePosition;
+	// Carries on from a copy a page left on the device (see local-copies): its
+	// next save builds on what that page's saves were built on. The save
+	// number stays this page's own, so a late save from that page is not
+	// dropped as older but meets the conflict check.
+	resume: (position: Omit<SavePosition, 'order'>) => void;
 };
 
 export { MAX_BASE_HASHES };
@@ -232,7 +240,17 @@ export function createSceneSaver(
 		titleEdited: (title) => storedTitle(title) !== (conflictSaved?.title ?? savedTitle),
 		// Line breaks compared as the editor shows them: a stored \r\n is one.
 		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
-		knows: bases.knows
+		knows: bases.knows,
+		position: () => ({
+			baseHashes: bases.current(),
+			titleHashes: titleBases?.current(),
+			order: { source, seq }
+		}),
+		resume(position) {
+			generation++;
+			bases.resume(position.baseHashes);
+			if (position.titleHashes) titleBases?.resume(position.titleHashes);
+		}
 	};
 }
 
