@@ -7,7 +7,6 @@ import {
 	DIGEST_DELAY_SECONDS,
 	EMBEDDINGS_INDEX_QUEUE,
 	embeddingsSendOptions,
-	NARRATION_QUEUE,
 	NOTIFICATION_DIGEST_QUEUE,
 	universeIndexSendOptions
 } from '../lib/server/queues.ts';
@@ -39,14 +38,7 @@ import { listStoriesDueForPurge, STORY_TRASH_DAYS } from '../lib/server/story-li
 import { purgeStory } from '../lib/server/story-delete.ts';
 import { sweepUnusedAssets } from '../lib/server/unused-assets.ts';
 import { sweepUnusedSpeechAudio } from '../lib/server/tts/audio-sweep.ts';
-import {
-	narrate,
-	narrationLabel,
-	saveNarrationProgress,
-	CHAPTER_DELETED_MESSAGE,
-	STORY_DELETED_MESSAGE,
-	type NarrationExpect
-} from '../lib/server/tts/narrate.ts';
+import { narrate, type NarrationExpect } from '../lib/server/tts/narrate.ts';
 import {
 	assetMigrationSource,
 	clearAssetMigrationSource,
@@ -58,12 +50,10 @@ import {
 	sweepDeletedObjects
 } from '../lib/server/assets.ts';
 import {
-	failureMessage,
 	reviewStoryScenes,
 	reviewStoryContinuity,
 	reviewUniverseContinuity
 } from '../lib/server/llm/scene-review.ts';
-import type { ReviewFailure } from '../lib/server/db/schema.ts';
 import type { PatternScope, ReviewCategory } from '../lib/review-shape.ts';
 import { summariseStory } from '../lib/server/llm/summaries.ts';
 import {
@@ -77,7 +67,7 @@ import {
 	ReplyCutOffError,
 	ReplyRefusedError
 } from '../lib/server/llm/gateway.ts';
-import { EndpointReplyError, WriterStopError } from '../lib/server/llm/providers/types.ts';
+import { EndpointReplyError } from '../lib/server/llm/providers/types.ts';
 import { summariseCharacterArc } from '../lib/server/llm/arc-summary.ts';
 import { answerReviewThread } from '../lib/server/llm/review-reply.ts';
 import {
@@ -105,7 +95,7 @@ import {
 	universesToAutoIndex,
 	type IndexResult
 } from '../lib/server/llm/embeddings/scene-index.ts';
-import { purgeReviewRuns, ReviewRunLoadError } from '../lib/server/review-runs.ts';
+import { purgeReviewRuns } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
 import { purgeAuthTokens } from '../lib/server/tokens.ts';
 import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
@@ -117,6 +107,11 @@ import { chapterOrdinal, ordinalOf } from '../lib/server/chapter-sql.ts';
 import { chapterInSentence } from '../lib/chapter-role.ts';
 import { shouldNotifyWriter, withJobRunSignal } from './job-guard.ts';
 import { capContinueAdvice, capStopPhrase } from '../lib/format.ts';
+import { PICK_MODEL, type HandlerContext } from './handler-context.ts';
+import { narrateJobs } from './narrate.ts';
+import { assistantReviewJobs } from './review.ts';
+import { characterArc } from './character-arc.ts';
+import { entityDetails } from './entity-details.ts';
 
 // The job handlers, kept apart from index.ts (which owns the pg-boss
 // connection, queue setup and schedules) so tests can run them directly.
@@ -224,33 +219,6 @@ export type AssistantReplyData = {
 	threadId: string;
 };
 
-// Why a narration that failed in an unexpected way stopped, for the activity
-// card and the notice.
-const NARRATION_FAILED_REASON =
-	'Something went wrong on this site. What was read by then is kept, so narrate again to carry on where it stopped.';
-
-// The notice for a narration the queue ended (an expiry, a shutdown).
-function narrationTimedOut(label: string): string {
-	return `Narrating ${label} stopped before the end because it took too long or the site restarted. Narrate again to carry on where it stopped.`;
-}
-
-// The first distinct thing that went wrong in a run, for the notification
-// title. The whole list rides on the job status the review modal polls.
-function firstFailure(failures: ReviewFailure[] | undefined): string {
-	return [...new Set((failures ?? []).map((failure) => failure.message))][0] ?? '';
-}
-
-// What a run that stopped early still left behind, for the notification that
-// says it stopped.
-function staged(notes: number): string {
-	if (notes === 0) return '';
-	return `, with ${notes} note${notes === 1 ? '' : 's'} left`;
-}
-
-// The arc button reads Write arc or Refresh arc, so the notices name neither.
-const ARC_AGAIN = "try again from the character's entry in Plan";
-const PICK_MODEL = 'Pick one under Account, Assistant, Models per role';
-const DETAILS_AGAIN = 'select "Suggest details with the Assistant" on the entry again';
 const DRAFT_AGAIN = 'type /draft in the Assistant chat to ask again';
 const CHAPTER_DRAFT_AGAIN = 'type /draft-chapter in the Assistant chat to ask again';
 const KEEP_OR_DISCARD = 'Open each scene to keep or discard its draft.';
@@ -296,221 +264,7 @@ export function createHandlers(deps: WorkerDeps) {
 		await queueDigests(await insertNotifications(db, [userId], kind, payload));
 	}
 
-	// A review that could not read its earlier progress fails the attempt, so
-	// pg-boss runs it again rather than the review starting over (#1113). The
-	// last attempt reports it like any other error.
-	function retryLoadFailure(err: unknown, job: JobWithMetadata<AssistantReviewData>): void {
-		if (
-			err instanceof ReviewRunLoadError &&
-			!job.signal?.aborted &&
-			job.retryCount < job.retryLimit
-		) {
-			throw err;
-		}
-	}
-
-	// One character's arc, from an assistant-enrich job that names it.
-	async function characterArc(job: JobWithMetadata<AssistantEnrichData>, characterId: string) {
-		const { userId, universeId } = job.data;
-		const [character] = await db
-			.select({ name: schema.characters.name })
-			.from(schema.characters)
-			.where(and(eq(schema.characters.id, characterId), eq(schema.characters.ownerId, userId)));
-		if (!character) {
-			logEvent('warn', 'assistant.arc_skipped', { characterId, userId, reason: 'gone' });
-			return;
-		}
-		const href = `/universes/${universeId}/plan?entity=${characterId}`;
-		let title: string;
-		try {
-			const result = await withJobRunSignal(boss, job, (signal) =>
-				services.summariseCharacterArc(db, {
-					userId,
-					characterId,
-					jobId: job.id,
-					signal
-				})
-			);
-			if (result.outcome === 'missing') {
-				logEvent('warn', 'assistant.arc_skipped', { characterId, userId, reason: 'not owner' });
-				return;
-			}
-			title =
-				result.outcome === 'capped'
-					? `The Assistant did not write the arc for ${character.name}: it stopped ${capStopPhrase(result.spentUsd ?? 0)}. Raise the cap in settings, then ${ARC_AGAIN}.`
-					: result.outcome === 'empty'
-						? `The Assistant found no scenes that mention ${character.name}, so there is no arc to write yet.`
-						: result.skippedBooks
-							? `The Assistant wrote the arc for ${character.name}, but not the arc for ${result.skippedBooks === 1 ? 'one book' : `${result.skippedBooks} books`} of a series: ${ARC_AGAIN}.`
-							: `The Assistant wrote the arc for ${character.name}.`;
-		} catch (error) {
-			logEvent('error', 'assistant.arc_failed', { characterId, ...errorFields(error) });
-			if (
-				error instanceof ReplyCutOffError ||
-				error instanceof ReplyRefusedError ||
-				error instanceof EndpointReplyError
-			) {
-				// A retry would stop at the same limit, be declined again (and billed
-				// again), or get the same answer back, so say why and end here. The
-				// job is settled as completed with a failed output, which the
-				// activity card reads as failed, and pg-boss does not run it again.
-				await boss.complete(ASSISTANT_ENRICH_QUEUE, job, { failed: true });
-				await queueDigests(
-					await insertNotifications(db, [userId], 'assistant_enrich', {
-						title:
-							error instanceof ReplyCutOffError
-								? `The Assistant could not write the arc for ${character.name}. ${error.message}`
-								: error instanceof ReplyRefusedError
-									? `The model declined to write the arc for ${character.name}, so nothing was saved.`
-									: `The Assistant could not write the arc for ${character.name}: the endpoint did not send a reply. Check the endpoint in your settings, then ${ARC_AGAIN}.`,
-						href
-					})
-				);
-				return;
-			}
-			if (error instanceof AssistantDisabledError) {
-				// A retry would be refused the same way, so end here, settled as
-				// failed like a cut-off.
-				await boss.complete(ASSISTANT_ENRICH_QUEUE, job, { failed: true });
-				await queueDigests(
-					await insertNotifications(db, [userId], 'assistant_enrich', {
-						title:
-							error instanceof NoModelError
-								? `No model is chosen for the Assistant, so it did not write the arc for ${character.name}. ${PICK_MODEL}, then ${ARC_AGAIN}.`
-								: `The Assistant is turned off, so it did not write the arc for ${character.name}. Switch it back on in your settings, then ${ARC_AGAIN}.`,
-						href
-					})
-				);
-				return;
-			}
-			if (!job.signal?.aborted && job.retryCount < job.retryLimit) {
-				// pg-boss runs it again, and a retry usually writes the arc (a
-				// passing endpoint fault has cleared), so say nothing until the last
-				// attempt. notifyWriter would not hold
-				// this back: a thrown job is still active when it runs.
-				throw error;
-			}
-			if (job.signal?.aborted) {
-				title = `Writing the arc for ${character.name} was stopped before it finished.`;
-			} else {
-				title = `The Assistant could not write the arc for ${character.name}. Check the endpoint in your settings.`;
-			}
-			// notifyWriter holds the notice back only when pg-boss has already
-			// queued the retry (an expiry or abort). The job is failed either
-			// way, so the activity card shows it did not work.
-			await notifyWriter(ASSISTANT_ENRICH_QUEUE, job, userId, 'assistant_enrich', { title, href });
-			throw error;
-		}
-		await notifyWriter(ASSISTANT_ENRICH_QUEUE, job, userId, 'assistant_enrich', { title, href });
-		logEvent('info', 'assistant.arc', { characterId });
-	}
-
-	// A full-text read of one entity for details, from an assistant-enrich job
-	// that names it. What each part finds is staged as it is read, so every
-	// notice says what was left behind.
-	async function entityDetails(
-		job: JobWithMetadata<AssistantEnrichData>,
-		read: NonNullable<AssistantEnrichData['read']>
-	) {
-		const { userId, universeId } = job.data;
-		const { entityId, name } = read;
-		const scope = read.storyId ? { storyId: read.storyId } : { universeId };
-		const href = read.storyId
-			? `/stories/${read.storyId}/plan?entity=${entityId}`
-			: `/universes/${universeId}/plan?entity=${entityId}`;
-		const count = (n: number) => `${n} ${n === 1 ? 'suggestion' : 'suggestions'}`;
-		let title: string;
-		try {
-			const result = await withJobRunSignal(boss, job, (signal) =>
-				services.enrichEntityFromText(db, {
-					userId,
-					scope,
-					entityId,
-					mode: read.mode,
-					jobId: job.id,
-					signal
-				})
-			);
-			if (result.missing) {
-				logEvent('warn', 'assistant.details_skipped', { entityId, userId });
-				return;
-			}
-			const staged = result.suggestions.length;
-			const left = staged > 0 ? `, with ${count(staged)} left on the entry` : '';
-			if (result.capped) {
-				title = `The Assistant stopped reading for details about ${name} ${capStopPhrase(result.spentUsd ?? 0)}${left}. Raise the cap in settings, then ${DETAILS_AGAIN}.`;
-			} else if (result.partial) {
-				title = `The Assistant stopped partway through reading for details about ${name}${left}. ${result.partialNote ?? `To read the rest, ${DETAILS_AGAIN}.`}`;
-			} else if (result.skipped === 'all') {
-				// States the current state only: nothing records when a story was muted
-				// or trashed, or whether the mentions in a readable story were removed.
-				// A read scoped to a story reads that story alone.
-				title = read.storyId
-					? `The Assistant read nothing for ${name}, because the story it would read has the Assistant turned off or is in the trash. Turn the Assistant back on for the story, or restore it from the trash, then ${DETAILS_AGAIN}.`
-					: `The Assistant read nothing for ${name}, because the stories it would read have the Assistant turned off or are in the trash. Turn the Assistant back on for one of those stories, or restore it from the trash, then ${DETAILS_AGAIN}.`;
-			} else if (result.scenes === 0) {
-				title = `The Assistant found no scenes that mention ${name}, so there was nothing to read.`;
-			} else if (result.skipped === 'summary') {
-				const found =
-					staged > 0
-						? `left ${count(staged)} for ${name}, but no summary`
-						: `found nothing new to suggest for ${name}, and no summary`;
-				title = `The Assistant ${found}, because a story was muted for the Assistant or moved to the trash while it was reading. To get a summary, ${DETAILS_AGAIN}.`;
-			} else if (staged === 0) {
-				title = `The Assistant read ${result.scenes} ${result.scenes === 1 ? 'scene' : 'scenes'} and found nothing new to suggest for ${name}.`;
-			} else {
-				title = `The Assistant left ${count(staged)} for ${name}. Open the entry to accept or reject them.`;
-			}
-			logEvent('info', 'assistant.details', {
-				entityId,
-				scenes: result.scenes,
-				requests: result.requests,
-				...(result.related ? { related: result.related } : {}),
-				staged,
-				...(result.skipped ? { skipped: result.skipped } : {}),
-				...(result.partial ? { partial: true } : {}),
-				...(result.capped ? { capped: true } : {})
-			});
-		} catch (error) {
-			// Thrown only when nothing was found before the failure.
-			logEvent('error', 'assistant.details_failed', { entityId, ...errorFields(error) });
-			const settled =
-				error instanceof ReplyCutOffError ||
-				error instanceof ReplyRefusedError ||
-				error instanceof EndpointReplyError ||
-				error instanceof AssistantDisabledError;
-			if (settled) {
-				// A retry would end the same way, so say why and end here, settled
-				// as completed with a failed output like an arc.
-				await boss.complete(ASSISTANT_ENRICH_QUEUE, job, { failed: true });
-				await queueDigests(
-					await insertNotifications(db, [userId], 'assistant_enrich', {
-						title:
-							error instanceof ReplyCutOffError
-								? `The Assistant could not read for details about ${name}. ${error.message}`
-								: error instanceof ReplyRefusedError
-									? `The model declined to read for details about ${name}, so nothing was suggested.`
-									: error instanceof EndpointReplyError
-										? `The Assistant could not read for details about ${name}: the endpoint did not send a reply. Check the endpoint in your settings, then ${DETAILS_AGAIN}.`
-										: error instanceof NoModelError
-											? `No model is chosen for the Assistant, so it did not read for details about ${name}. ${PICK_MODEL}, then ${DETAILS_AGAIN}.`
-											: `The Assistant is turned off, so it did not read for details about ${name}. Switch it back on in your settings, then ${DETAILS_AGAIN}.`,
-						href
-					})
-				);
-				return;
-			}
-			// Nothing was found, so a retry repeats no kept work. Say nothing
-			// until the last attempt.
-			if (!job.signal?.aborted && job.retryCount < job.retryLimit) throw error;
-			title = job.signal?.aborted
-				? `Reading for details about ${name} was stopped before anything was found.`
-				: `The Assistant could not read for details about ${name}. Check the endpoint in your settings.`;
-			await notifyWriter(ASSISTANT_ENRICH_QUEUE, job, userId, 'assistant_enrich', { title, href });
-			throw error;
-		}
-		await notifyWriter(ASSISTANT_ENRICH_QUEUE, job, userId, 'assistant_enrich', { title, href });
-	}
+	const ctx: HandlerContext = { db, boss, services, notifyWriter, queueDigests };
 
 	// One scene draft. The job writes only its staged row; the notice sends the
 	// writer to the scene, where the Assistant panel shows the draft to keep or
@@ -960,127 +714,8 @@ export function createHandlers(deps: WorkerDeps) {
 			}
 		},
 
-		// Narrates a chapter or a story scene by scene, saving every chunk (see
-		// tts/narrate.ts). A run that ends early (the spend cap, the saved-audio
-		// limit, a refusal) settles as failed with the reason, which the
-		// activity card shows; one a busy service failed is run again and skips
-		// what it saved.
 		async narrate(jobs: JobWithMetadata<NarrationData>[]) {
-			for (const job of jobs) {
-				const { userId, storyId, chapterId, expect, timeZone } = job.data;
-				const scope = chapterId ? { storyId, chapterId } : { storyId };
-				const label = await narrationLabel(db, userId, scope);
-				if (!label) {
-					// Deleted before the job started: settled as failed so the
-					// activity card says why rather than showing it finished.
-					logEvent('warn', 'speech.narrate_skipped', { userId, storyId, chapterId });
-					const storyLabel = chapterId && (await narrationLabel(db, userId, { storyId }));
-					await boss.complete(NARRATION_QUEUE, job.id, {
-						failed: true,
-						reason: storyLabel ? CHAPTER_DELETED_MESSAGE : STORY_DELETED_MESSAGE
-					});
-					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
-						title: storyLabel
-							? `Narrating a chapter of ${storyLabel} did not start because the chapter was deleted.`
-							: 'Narrating did not start because the story was deleted.',
-						...(storyLabel ? { href: `/stories/${storyId}` } : {})
-					});
-					continue;
-				}
-				const href = `/stories/${storyId}`;
-				let runSignal: AbortSignal | undefined;
-				let result: Awaited<ReturnType<WorkerServices['narrate']>>;
-				try {
-					result = await withJobRunSignal(boss, job, (signal) => {
-						runSignal = signal;
-						return services.narrate(db, {
-							userId,
-							scope,
-							expect,
-							timeZone: timeZone ?? 'UTC',
-							signal,
-							onProgress: (progress) => saveNarrationProgress(db, job, progress)
-						});
-					});
-				} catch (error) {
-					const stopped = job.signal.aborted;
-					logEvent(stopped ? 'warn' : 'error', 'speech.narrate_failed', {
-						userId,
-						storyId,
-						...(chapterId ? { chapterId } : {}),
-						stopped,
-						...errorFields(error)
-					});
-					// Thrown after a Stop or an expiry: treated as that stop, not as a
-					// failure.
-					if (stopped) {
-						if (runSignal?.reason instanceof WriterStopError) continue;
-						if (job.retryCount < job.retryLimit) throw error;
-						await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
-							title: narrationTimedOut(label),
-							href
-						});
-						continue;
-					}
-					// Something unexpected (the database, the account deleted while it
-					// ran). pg-boss runs it again, and the retry skips what was saved;
-					// the last try settles as failed and says so.
-					if (job.retryCount < job.retryLimit) throw error;
-					await boss.complete(NARRATION_QUEUE, job.id, {
-						failed: true,
-						reason: NARRATION_FAILED_REASON
-					});
-					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
-						title: `Narrating ${label} stopped before the end. ${NARRATION_FAILED_REASON}`,
-						href
-					});
-					continue;
-				}
-				const { message, ...counts } = result;
-				logEvent(result.outcome === 'done' ? 'info' : 'warn', 'speech.narrate', {
-					userId,
-					storyId,
-					...(chapterId ? { chapterId } : {}),
-					...counts
-				});
-				if (result.outcome === 'stopped') {
-					// A Stop says nothing: the writer asked for it. The queue also
-					// ends a run that took too long (or the worker shutting down);
-					// pg-boss runs it again, and only the last try tells the
-					// writer (see shouldNotifyWriter).
-					if (!job.signal.aborted || runSignal?.reason instanceof WriterStopError) continue;
-					await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', {
-						title: narrationTimedOut(label),
-						href
-					});
-					continue;
-				}
-				if (result.outcome === 'failed' && result.retryable && job.retryCount < job.retryLimit) {
-					throw new Error(message ?? 'Narration failed.');
-				}
-				let title: string;
-				if (result.outcome === 'done') {
-					title = result.empty
-						? `There was no text to narrate in ${label}, so nothing was read.`
-						: result.scenes === 0
-							? `Narrating ${label} ended because its scenes were deleted.`
-							: result.made === 0
-								? `Everything in ${label} was narrated already, so nothing new was read.`
-								: `Finished narrating ${label}. Press Play in a scene to listen.`;
-				} else {
-					await boss.complete(NARRATION_QUEUE, job.id, {
-						failed: true,
-						reason: message,
-						completed: result.completed,
-						total: result.scenes
-					});
-					title =
-						result.outcome === 'deleted'
-							? `Narrating ${label} stopped because the ${message === CHAPTER_DELETED_MESSAGE ? 'chapter' : 'story'} was deleted.`
-							: `Narrating ${label} stopped before the end. ${message ?? ''}`.trim();
-				}
-				await notifyWriter(NARRATION_QUEUE, job, userId, 'narration', { title, href });
-			}
+			await narrateJobs(ctx, jobs);
 		},
 
 		// Backstop for upkeep that was dropped (a save during a run, a failed
@@ -1193,181 +828,8 @@ export function createHandlers(deps: WorkerDeps) {
 			}
 		},
 
-		// Whole-story or single-chapter Assistant review: fan over the scenes in
-		// scope, stage the Assistant's notes through the review tools, then tell
-		// the owner it is ready (or that the endpoint could not be reached).
-		// Matches the inline single-scene endpoint, just unattended and over many
-		// scenes.
 		async assistantReview(jobs: JobWithMetadata<AssistantReviewData>[]) {
-			for (const job of jobs) {
-				const { userId, storyId, universeId, chapterId, categories, mode, patterns } = job.data;
-
-				// A universe-wide continuity pass: no single story owns it. The notes
-				// land on each owning story's scene; the writer is pointed at the
-				// universe Plan page to follow them.
-				if (mode === 'continuity' && universeId) {
-					const [universe] = await db
-						.select({
-							ownerId: schema.universes.ownerId,
-							name: schema.universes.name
-						})
-						.from(schema.universes)
-						.where(and(eq(schema.universes.id, universeId), isNull(schema.universes.deletedAt)));
-					if (!universe || universe.ownerId !== userId) {
-						logEvent('warn', 'assistant.continuity_skipped', {
-							universeId,
-							userId,
-							reason: universe ? 'not owner' : 'gone'
-						});
-						continue;
-					}
-					// Stored links use the id: a slug can pass to another row on a
-					// rename or once this one is trashed.
-					const href = `/universes/${universeId}/plan`;
-					let title: string;
-					try {
-						const result = await withJobRunSignal(boss, job, (signal) =>
-							services.reviewUniverseContinuity(db, {
-								userId,
-								universeId,
-								jobId: job.id,
-								signal
-							})
-						);
-						if (!result.ran) {
-							title = `There was nothing to compare for continuity in "${universe.name}".`;
-						} else if (result.notes === 0) {
-							title = `The Assistant found no continuity issues across "${universe.name}".`;
-						} else {
-							title = `The Assistant left ${result.notes} continuity note${result.notes === 1 ? '' : 's'} across "${universe.name}".`;
-						}
-						if (result.capped) {
-							title = `The continuity pass on "${universe.name}" stopped ${capStopPhrase(result.spentUsd ?? 0, result.spentEstimated)}${staged(result.notes)}. ${capContinueAdvice(result.spentUsd ?? 0, 'run the review again', result.overCap)}`;
-						}
-						const problem = firstFailure(result.failures);
-						if (problem) title += ` ${problem}`;
-					} catch (err) {
-						retryLoadFailure(err, job);
-						title = `The Assistant could not run the continuity pass on "${universe.name}": ${failureMessage(err)}`;
-					}
-					await notifyWriter(job.name, job, userId, 'assistant_review', {
-						title,
-						href
-					});
-					logEvent('info', 'assistant.continuity', { universeId });
-					continue;
-				}
-
-				if (!storyId) {
-					logEvent('warn', 'assistant.review_skipped', { userId, reason: 'no scope' });
-					continue;
-				}
-				const [story] = await db
-					.select({
-						ownerId: schema.stories.ownerId,
-						title: schema.stories.title
-					})
-					.from(schema.stories)
-					.where(and(eq(schema.stories.id, storyId), storyIsLive()));
-				// Re-check ownership at run time: the story may have been deleted or
-				// trashed since.
-				if (!story || story.ownerId !== userId) {
-					logEvent('warn', 'assistant.review_skipped', {
-						storyId,
-						userId,
-						reason: story ? 'not owner' : 'gone'
-					});
-					continue;
-				}
-				const href = `/stories/${storyId}/review`;
-
-				// A standalone story continuity pass: the consistency run alone, with
-				// no per-scene copyedit passes before it.
-				if (mode === 'continuity') {
-					let title: string;
-					try {
-						const result = await withJobRunSignal(boss, job, (signal) =>
-							services.reviewStoryContinuity(db, {
-								userId,
-								storyId,
-								jobId: job.id,
-								signal
-							})
-						);
-						// The capped wording replaces the outcome line, so it is built
-						// before the suffixes rather than over the top of them.
-						if (result.capped) {
-							title = `The continuity pass on "${story.title}" stopped ${capStopPhrase(result.spentUsd ?? 0, result.spentEstimated)}${staged(result.notes)}. ${capContinueAdvice(result.spentUsd ?? 0, 'run the review again', result.overCap)}`;
-						} else if (!result.ran) {
-							title = `"${story.title}" needs at least two scenes for a continuity pass.`;
-						} else if (result.notes === 0) {
-							title = `The Assistant found no continuity issues in "${story.title}".`;
-						} else {
-							title = `The Assistant left ${result.notes} continuity note${result.notes === 1 ? '' : 's'} on "${story.title}".`;
-						}
-						if (result.summariesRefreshed) title += ' Summaries were refreshed first.';
-						const problem = firstFailure(result.failures);
-						if (problem) title += ` ${problem}`;
-					} catch (err) {
-						retryLoadFailure(err, job);
-						title = `The Assistant could not run the continuity pass on "${story.title}": ${failureMessage(err)}`;
-					}
-					await notifyWriter(job.name, job, userId, 'assistant_review', {
-						title,
-						href
-					});
-					logEvent('info', 'assistant.continuity', { storyId });
-					continue;
-				}
-
-				// Like both continuity branches: an error that escapes the review must
-				// still reach the writer, or the job fails with nothing said.
-				let title: string;
-				let done: Record<string, number | boolean>;
-				try {
-					const result = await withJobRunSignal(boss, job, (signal) =>
-						services.reviewStoryScenes(db, {
-							userId,
-							storyId,
-							chapterId,
-							categories,
-							patterns,
-							// Only a literal true starts over; anything else carries on.
-							startOver: job.data.startOver === true,
-							jobId: job.id,
-							signal
-						})
-					);
-					const problem = firstFailure(result.failures);
-					if (result.capped) {
-						title = `The review of "${story.title}" stopped after ${result.reviewed} of ${result.total} scenes, ${capStopPhrase(result.spentUsd ?? 0, result.spentEstimated)}. ${capContinueAdvice(result.spentUsd ?? 0, 'run the review again', result.overCap)}`;
-					} else if (result.aborted) {
-						title = `The review of "${story.title}" was stopped before it finished.`;
-					} else if (result.reviewed === 0 && result.failed > 0) {
-						title = `The Assistant could not review "${story.title}": ${problem}`;
-					} else if (result.notes === 0) {
-						title = `The Assistant reviewed "${story.title}" and had no notes to add.`;
-					} else {
-						title = `The Assistant left ${result.notes} note${result.notes === 1 ? '' : 's'} on "${story.title}".`;
-					}
-					if (result.summariesRefreshed) title += ' Summaries were refreshed first.';
-					if (result.failed > 0 && result.reviewed > 0) {
-						title += ` ${result.failed} scene${result.failed === 1 ? '' : 's'} failed: ${problem}`;
-					} else if (result.failed === 0 && problem) {
-						title += ` ${problem}`;
-					}
-					done = { reviewed: result.reviewed, failed: result.failed, notes: result.notes };
-				} catch (err) {
-					retryLoadFailure(err, job);
-					title = `The Assistant could not review "${story.title}": ${failureMessage(err)}`;
-					done = { threw: true };
-				}
-				await notifyWriter(job.name, job, userId, 'assistant_review', {
-					title,
-					href
-				});
-				logEvent('info', 'assistant.review', { storyId, ...done });
-			}
+			await assistantReviewJobs(ctx, jobs);
 		},
 
 		// Whole-story summary maintenance: draft and refresh scene and chapter
@@ -1454,11 +916,11 @@ export function createHandlers(deps: WorkerDeps) {
 		async assistantEnrich(jobs: JobWithMetadata<AssistantEnrichData>[]) {
 			for (const job of jobs) {
 				if (job.data.characterId) {
-					await characterArc(job, job.data.characterId);
+					await characterArc(ctx, job, job.data.characterId);
 					continue;
 				}
 				if (job.data.read) {
-					await entityDetails(job, job.data.read);
+					await entityDetails(ctx, job, job.data.read);
 					continue;
 				}
 				const { userId, universeId } = job.data;
