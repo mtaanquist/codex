@@ -181,17 +181,40 @@ const WAIT_FOR_RELEASE_MS = 3000;
 const WRITE_AFTER_MS = 300;
 
 // Set when the writer signs out and agreed to drop what is only on this
-// device: editors flushing as the page goes must not write it back, in this
-// tab or any other open on the app (told through the channel).
+// device: editors flushing as the page goes must not write it back. Other tabs
+// are told only once the sign-out has landed (signOutLanded), so one that
+// failed leaves them signed in and keeping.
 let keeping = true;
 const tabs =
 	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
 		? new BroadcastChannel('codex-local-keeping')
 		: null;
-tabs?.addEventListener('message', (event) => (keeping = event.data !== 'stop'));
+tabs?.addEventListener('message', (event) => {
+	if (event.data === 'stop') keeping = false;
+});
+// This tab is signing out: kept across the page loads that follow.
+const SIGNING_OUT = 'codex-signing-out';
 export function stopKeeping(stop = true): void {
 	keeping = !stop;
-	tabs?.postMessage(stop ? 'stop' : 'keep');
+	try {
+		if (stop) sessionStorage.setItem(SIGNING_OUT, '1');
+		else sessionStorage.removeItem(SIGNING_OUT);
+	} catch {
+		// No storage: the other tabs keep on, as after a failed sign-out.
+	}
+}
+
+/** Each page load: after this tab signed out, a page with no one signed in
+ * means the sign-out landed, and every other tab (same cookies, so signed out
+ * too) stops keeping. */
+export function signOutLanded(signedIn: boolean): void {
+	try {
+		if (sessionStorage.getItem(SIGNING_OUT) === null) return;
+		sessionStorage.removeItem(SIGNING_OUT);
+	} catch {
+		return;
+	}
+	if (!signedIn) tabs?.postMessage('stop');
 }
 
 /**

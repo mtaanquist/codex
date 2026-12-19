@@ -41,6 +41,7 @@
 	import { watchRunningJobs } from '#lib/assistant-actions';
 	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
+	import { signOutLanded } from '#lib/local-copies';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -163,6 +164,7 @@
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
+		signOutLanded(Boolean(account));
 		if (!account) return dropOffline();
 		const shared = isSharedComputer();
 		if (shared) dropOffline(account);
