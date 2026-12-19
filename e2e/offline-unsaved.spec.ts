@@ -22,9 +22,14 @@ test('text typed offline survives the tab and lands on reconnect', async ({ page
 	await context.setOffline(true);
 	await page.keyboard.type(' Written offline.');
 	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
-	// The tab goes away without a word reaching the server (a crash, or a tab
-	// the browser discarded): no page-hide save.
-	await page.close({ runBeforeUnload: false });
+	// The tab goes away without a word reaching the server: it crashes, so no
+	// page-hide save runs. Closing it would run one: a keepalive request the
+	// browser holds past the page, which can still go out once the emulated
+	// connection is back.
+	const crashed = page.waitForEvent('crash');
+	void (await context.newCDPSession(page)).send('Page.crash').catch(() => {});
+	await crashed;
+	await page.close();
 	await context.setOffline(false);
 
 	const next = await context.newPage();

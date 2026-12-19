@@ -5,10 +5,15 @@
 
 const PREFIX = 'codex-shell-';
 
-// The page shown for a page load that fails for want of a connection. A static
-// file, so it holds nothing of anyone's. A later app shell that can show pages
-// from data kept on the device replaces this one address.
+// The page shown for a page load that fails for want of a connection: the
+// app shell (the /offline-app route, which shows the library and stories from the
+// copy kept on the device), else this static file, which holds nothing of
+// anyone's. The shell is the signed-in writer's page, so it is not one of the
+// worker's caches: the page keeps it in APP_SHELL_CACHE while signed in on a
+// computer that is not shared, and signing out deletes it.
 export const OFFLINE_PAGE = 'offline.html';
+export const APP_SHELL = 'offline-app';
+export const APP_SHELL_CACHE = 'codex-app-shell';
 
 // One cache per build, so a new version never mixes with the old one's files.
 export function shellCacheName(version: string): string {
@@ -43,4 +48,10 @@ export function handling(
 	if (request.mode === 'navigate') return 'page';
 	// Built files carry their hash in the name, so the query is never needed.
 	return precached.has(url.pathname) ? 'cached' : 'network';
+}
+
+// Where a page load that found no connection goes: the app shell, with the
+// address asked for, which it opens from the copy on the device if it can.
+export function shellAddress(shell: string, asked: URL): string {
+	return `${shell}?from=${encodeURIComponent(asked.pathname + asked.search)}`;
 }

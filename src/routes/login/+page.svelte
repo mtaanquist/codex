@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import AuthShell from '#lib/components/AuthShell.svelte';
+	import { onMount } from 'svelte';
+	import { isSharedComputer, setSharedComputer } from '#lib/shared-computer';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -8,6 +10,11 @@
 	// Passkey sign-in is a browser ceremony: fetch a challenge, let the
 	// authenticator answer it, post the assertion back, then load the app.
 	let passkeyError = $state<string | null>(null);
+
+	// Read after mount (the browser keeps it), and kept as soon as it changes,
+	// so it holds for every way of signing in below.
+	let shared = $state(false);
+	onMount(() => (shared = isSharedComputer()));
 	let passkeyBusy = $state(false);
 	async function signInWithPasskey() {
 		passkeyBusy = true;
@@ -80,6 +87,20 @@
 			/>
 			<p class="field-hint">
 				<a href={resolve('/forgot-password')}>Forgot your password?</a>
+			</p>
+		</div>
+		<div class="field">
+			<label class="check-row">
+				<input
+					type="checkbox"
+					bind:checked={shared}
+					onchange={() => setSharedComputer(shared)}
+					aria-describedby="login-shared-hint"
+				/>
+				This is a shared computer
+			</label>
+			<p class="field-hint" id="login-shared-hint">
+				Ticked, your stories are not kept on this computer for writing offline.
 			</p>
 		</div>
 		<div class="auth-actions">

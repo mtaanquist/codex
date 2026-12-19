@@ -2,7 +2,10 @@ import { self } from '$app/service-worker';
 import { assets, immutable } from '$app/manifest';
 import { version } from '$app/env';
 import {
+	APP_SHELL,
+	APP_SHELL_CACHE,
 	handling,
+	shellAddress,
 	OFFLINE_PAGE,
 	oldShellCaches,
 	precachePaths,
@@ -15,7 +18,10 @@ import {
 const CACHE = shellCacheName(version);
 const PRECACHED = precachePaths(self.registration.scope, [...immutable, ...assets]);
 const precached = new Set(PRECACHED);
-const [offlinePage] = precachePaths(self.registration.scope, [{ path: OFFLINE_PAGE }]);
+const [offlinePage, appShell] = precachePaths(self.registration.scope, [
+	{ path: OFFLINE_PAGE },
+	{ path: APP_SHELL }
+]);
 
 self.addEventListener('install', (event) => {
 	// A new build takes over at once: open pages learn of it through SvelteKit's
@@ -43,13 +49,23 @@ self.addEventListener('fetch', (event) => {
 	const request = event.request;
 	const how = handling(request, self.location.origin, precached);
 	if (how === 'cached') {
-		event.respondWith(caches.match(request).then((hit) => hit ?? fetch(request)));
+		// The server varies on Origin, which module scripts send and addAll did
+		// not: a built file is the same whoever asks.
+		event.respondWith(
+			caches.match(request, { ignoreVary: true }).then((hit) => hit ?? fetch(request))
+		);
 	} else if (how === 'page') {
 		// Only a failed connection falls back; a server error is shown as sent.
-		event.respondWith(
-			fetch(request).catch(
-				async (error: unknown) => (await caches.match(offlinePage)) ?? Promise.reject(error)
-			)
-		);
+		event.respondWith(fetch(request).catch((error: unknown) => offline(request, error)));
 	}
 });
+
+// The app shell, at its own address (its links and built files are relative
+// to it), told which page was asked for; else the static offline page.
+async function offline(request: Request, error: unknown): Promise<Response> {
+	const shell = await caches.match(appShell, { cacheName: APP_SHELL_CACHE, ignoreVary: true });
+	const url = new URL(request.url);
+	if (shell && url.pathname === appShell) return shell;
+	if (shell) return Response.redirect(shellAddress(appShell, url), 302);
+	return (await caches.match(offlinePage)) ?? Promise.reject(error);
+}

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { handling, oldShellCaches, precachePaths, shellCacheName } from './offline-shell';
+import {
+	APP_SHELL_CACHE,
+	handling,
+	oldShellCaches,
+	precachePaths,
+	shellAddress,
+	shellCacheName
+} from './offline-shell';
 
 describe('shell caches', () => {
 	it('names one cache per build and deletes only earlier builds of its own', () => {
 		const current = shellCacheName('200');
-		expect(oldShellCaches([shellCacheName('100'), current, 'someone-else'], current)).toEqual([
-			shellCacheName('100')
-		]);
+		expect(
+			oldShellCaches([shellCacheName('100'), current, 'someone-else', APP_SHELL_CACHE], current)
+		).toEqual([shellCacheName('100')]);
 	});
 
 	it('puts each file under the base path', () => {
@@ -44,5 +51,14 @@ describe('handling', () => {
 			handling({ method: 'POST', mode: 'navigate', url: `${origin}/login` }, origin, precached)
 		).toBe('network');
 		expect(get('https://elsewhere.example/_app/immutable/a.js')).toBe('network');
+	});
+});
+
+describe('shell address', () => {
+	it('carries the address asked for', () => {
+		const asked = new URL('https://codex.example/stories/tale?scene=a&b=1');
+		expect(shellAddress('/offline-app', asked)).toBe(
+			'/offline-app?from=%2Fstories%2Ftale%3Fscene%3Da%26b%3D1'
+		);
 	});
 });

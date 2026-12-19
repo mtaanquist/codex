@@ -29,6 +29,8 @@
 	import { followSystemTheme } from '#lib/theme';
 	import { TIMEZONE_COOKIE, TIMEZONE_TRIED_KEY, browserTimeZone } from '#lib/timezone';
 	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { withQuery } from '#lib/href';
 	import { page } from '$app/state';
 	import { withRememberedAdult } from '#lib/browse';
 	import { browseAdultRemembered, syncBrowseAdult } from '#lib/browse-adult.svelte';
@@ -37,6 +39,9 @@
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
+	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
+	import { isSharedComputer } from '#lib/shared-computer';
+	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -110,6 +115,21 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the navigation's own address
 		void goto(target);
 	});
+	// No connection: the library and a story open from the copy on this
+	// device instead (the /offline-app page), rather than failing to load.
+	beforeNavigate((navigation) => {
+		const to = navigation.to;
+		if (!to || navigation.willUnload || !account || navigator.onLine || isSharedComputer()) return;
+		const id = to.route.id;
+		const pages = ['/stories/[id]', '/stories/[id]/plan', '/stories/[id]/review'];
+		const story = id && pages.includes(id) ? to.params?.id : null;
+		if (id !== '/' && !story) return;
+		const pane = id?.endsWith('/plan') ? 'plan' : id?.endsWith('/review') ? 'review' : null;
+		navigation.cancel();
+		void goto(
+			withQuery(resolve('/offline-app'), { story, scene: to.url.searchParams.get('scene'), pane })
+		);
+	});
 	// Going back or forward does not update the address when the load
 	// redirects, so it would still read the older address while the page shows
 	// adult work. Put the loaded address in the current entry.
@@ -132,6 +152,38 @@
 	const signedIn = $derived(Boolean(data.user));
 	$effect(() => {
 		if (signedIn) return watchRunningJobs();
+	});
+
+	// Send what waits on this device, then keep the offline copy of the
+	// writer's stories current, unless they signed in on a shared computer,
+	// which keeps none. Both at start, on reconnect and every few minutes.
+	const account = $derived(data.user?.id);
+	// No one signed in, or the session ended without the sign-out form: the
+	// stories leave the device; unsent text and changes wait for the next sign-in.
+	const dropOffline = (account?: string) =>
+		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
+	$effect(() => {
+		if (!account) return dropOffline();
+		const shared = isSharedComputer();
+		if (shared) dropOffline(account);
+		else void keepAppShell().catch(() => {});
+		const status = () => refreshSyncStatus(account);
+		void status();
+		window.addEventListener('offline', status);
+		const stop = keepCopyCurrent(account, {
+			copy: !shared,
+			before: async () => {
+				const { result, sent } = await replayAndRefresh(account);
+				if (result === 'signed-out') dropOffline(account);
+				// Changes made offline are on the server now: show them on this page.
+				else if (sent) void refreshAll();
+			},
+			onSignedOut: () => dropOffline(account)
+		});
+		return () => {
+			stop();
+			window.removeEventListener('offline', status);
+		};
 	});
 
 	// Apply the signed-in user's saved theme and accent, syncing the pre-paint

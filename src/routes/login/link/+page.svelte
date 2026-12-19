@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import AuthShell from '#lib/components/AuthShell.svelte';
-	import { dropAllDraftForms } from '#lib/draft-forms';
+	import { signOutSubmit } from '#lib/sign-out';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -19,7 +19,7 @@
 
 <AuthShell title="Sign in with a link">
 	{#if data.signedInAs}
-		<form method="POST" action={resolve('/logout')} onsubmit={dropAllDraftForms}>
+		<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
 			<p class="auth-lede">
 				You are signed in as <strong>{data.signedInAs}</strong>. To use this link, sign out and then
 				open the link from your email again.

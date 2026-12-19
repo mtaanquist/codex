@@ -1,5 +1,6 @@
 import { isBaseHashList } from './save-bases';
 import { parseSaveOrder, type SaveOrder } from './save-order';
+import { textHash } from './text-hash';
 
 // Unsaved editor text kept on this device (IndexedDB), so a reload, crash or
 // discarded tab while the server cannot be reached does not lose it. One copy
@@ -40,22 +41,33 @@ export type LocalStore = {
 };
 
 const DB_NAME = 'codex-local';
-const DB_VERSION = 1;
-const UNSAVED_STORE = 'unsaved';
+const DB_VERSION = 2;
+export const UNSAVED_STORE = 'unsaved';
+// The offline copy of the account's stories and its queued changes (offline-copy.ts).
+export const ROWS_STORE = 'rows';
+export const META_STORE = 'meta';
+export const OPS_STORE = 'ops';
 
 let opening: Promise<IDBDatabase> | null = null;
 
-// The device database, opened once per page. Later lanes add object stores by
-// raising DB_VERSION and creating them in upgradeneeded.
-function openLocalDb(): Promise<IDBDatabase> {
+// The device database, opened once per page. Every store is keyed by account
+// first, so one range finds (and sign-out wipes) everything of one account.
+export function openLocalDb(): Promise<IDBDatabase> {
 	opening ??= new Promise<IDBDatabase>((resolve, reject) => {
 		if (typeof indexedDB === 'undefined') return reject(new Error('no IndexedDB'));
 		const request = indexedDB.open(DB_NAME, DB_VERSION);
 		request.onupgradeneeded = () => {
-			if (!request.result.objectStoreNames.contains(UNSAVED_STORE))
-				request.result.createObjectStore(UNSAVED_STORE, {
-					keyPath: ['account', 'target', 'source']
-				});
+			const db = request.result;
+			const has = (name: string) => db.objectStoreNames.contains(name);
+			if (!has(UNSAVED_STORE))
+				db.createObjectStore(UNSAVED_STORE, { keyPath: ['account', 'target', 'source'] });
+			if (!has(ROWS_STORE))
+				db.createObjectStore(ROWS_STORE, { keyPath: ['account', 'kind', 'id'] }).createIndex(
+					'story',
+					['account', 'storyId']
+				);
+			if (!has(META_STORE)) db.createObjectStore(META_STORE, { keyPath: ['account', 'key'] });
+			if (!has(OPS_STORE)) db.createObjectStore(OPS_STORE, { keyPath: ['account', 'seq'] });
 		};
 		// An older tab holds the database open: keeping fails, the pill says so.
 		request.onblocked = () => reject(new Error('local database blocked'));
@@ -149,9 +161,9 @@ export type LocalKeeper<T> = {
 // Each editor that wrote a copy holds a Web Lock named for it while it lives,
 // so another tab does not take (and resend) the copy of an editor still open.
 // Where the browser has no Web Locks, every other copy counts as left behind.
-const lockName = (source: string) => `codex-local:${source}`;
+export const lockName = (source: string) => `codex-local:${source}`;
 
-async function heldLocks(): Promise<Set<string>> {
+export async function heldLocks(): Promise<Set<string>> {
 	const locks = globalThis.navigator?.locks;
 	if (!locks) return new Set();
 	const { held = [] } = await locks.query().catch(() => ({ held: [] }));
@@ -159,6 +171,13 @@ async function heldLocks(): Promise<Set<string>> {
 }
 
 const WRITE_AFTER_MS = 300;
+
+// Set when the writer signs out and agreed to drop what is only on this
+// device: editors flushing as the page goes must not write it back.
+let keeping = true;
+export function stopKeeping(stop = true): void {
+	keeping = !stop;
+}
 
 /**
  * Keeps one editor's unsaved text on the device. snapshot returns the fields
@@ -193,10 +212,13 @@ export function localCopyKeeper<T>(opts: {
 	function writeNow() {
 		clearTimeout(timer);
 		const mine = ++generation;
-		const now = account ? opts.snapshot() : null;
+		const now = account && keeping ? opts.snapshot() : null;
 		if (!account || !now) return mine;
 		hold(lockName(now.order.source));
-		const copy = { ...now, account, target, source: now.order.source, savedAt: Date.now() };
+		// Before its first save an editor's number is 0, which no save carries:
+		// the copy would not read back.
+		const order = { ...now.order, seq: Math.max(now.order.seq, 1) };
+		const copy = { ...now, order, account, target, source: order.source, savedAt: Date.now() };
 		latest = lastPut = store.put(copy).then(
 			() => true,
 			() => false
@@ -248,5 +270,24 @@ export function localCopyKeeper<T>(opts: {
 			unlock?.();
 			unlock = null;
 		}
+	};
+}
+
+/** A scene copy's text and title where they differ from its base (the last
+ * text a save was answered for, first of its fingerprints), else the editor's
+ * own (now): a copy left behind once its save landed (its page closed first)
+ * must not put older text back. */
+export function editedFields(
+	copy: LocalCopy<{ bodyMd: string; title: string }>,
+	now: { bodyMd: string; title: string }
+): { bodyMd: string; title: string } {
+	// Unedited: the copy holds its base, and the server's text is not one of
+	// the copy's unsettled saves (the writer may have typed back over it).
+	const unedited = (hashes: string[] | undefined, mine: string, current: string) =>
+		hashes?.[0] === textHash(mine) && !hashes.slice(1).includes(textHash(current));
+	const { bodyMd, title } = copy.data;
+	return {
+		bodyMd: unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
+		title: unedited(copy.titleHashes, title.trim(), now.title.trim()) ? now.title : title
 	};
 }

@@ -11,7 +11,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const outdated = outdatedApp(request);
 	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
-	const payload = await readJson<{ ops?: unknown }>(request);
+	const payload = await readJson<{ ops?: unknown; account?: unknown }>(request);
+	// Queued by another account than the one signed in now: the device keeps them.
+	if (payload.account !== undefined && payload.account !== locals.user!.id) {
+		return Response.json({ wrongAccount: true }, { status: 409 });
+	}
 	if (!Array.isArray(payload.ops) || payload.ops.length > MAX_OPS) {
 		error(400, `ops must be a list of at most ${MAX_OPS} changes`);
 	}

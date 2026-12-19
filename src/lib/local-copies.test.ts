@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { localCopyKeeper, parseLocalCopy, type LocalCopy, type LocalStore } from './local-copies';
+import {
+	editedFields,
+	localCopyKeeper,
+	parseLocalCopy,
+	type LocalCopy,
+	type LocalStore
+} from './local-copies';
+import { textHash } from './text-hash';
 
 // The store as a Map, keyed the way the IndexedDB store is.
 function memoryStore() {
@@ -159,6 +166,24 @@ describe('localCopyKeeper', () => {
 	});
 });
 
+describe('localCopyKeeper before the first save', () => {
+	it('keeps a copy that reads back', async () => {
+		const { store } = memoryStore();
+		localCopyKeeper<{ bodyMd: string }>({
+			account: 'user-1',
+			target: 'scene:1',
+			store,
+			snapshot: () => ({
+				data: { bodyMd: 'x' },
+				baseHashes: ['abc'],
+				order: { source: 'sourceCCCC', seq: 0 }
+			})
+		}).writeNow();
+		await flush();
+		expect(await keeperFor(store, 'user-1').keeper.read()).toMatchObject({ data: { bodyMd: 'x' } });
+	});
+});
+
 describe('parseLocalCopy', () => {
 	const copy = {
 		account: 'u',
@@ -184,5 +209,44 @@ describe('parseLocalCopy', () => {
 		['nothing', undefined]
 	])('refuses %s', (_, value) => {
 		expect(parseLocalCopy(value, 'u', 't')).toBeNull();
+	});
+});
+
+describe('editedFields', () => {
+	const copy = (bodyMd: string, title: string): LocalCopy<{ bodyMd: string; title: string }> => ({
+		account: 'a',
+		target: 'scene:1',
+		source: 'src1xxxxxxxx',
+		data: { bodyMd, title },
+		// The base, then a save whose outcome is unknown.
+		baseHashes: [textHash('Base.'), textHash('Base. Mine.')],
+		titleHashes: [textHash('Old')],
+		order: { source: 'src1xxxxxxxx', seq: 1 },
+		savedAt: 1
+	});
+	const now = { bodyMd: 'Base. Newer.', title: 'Newest' };
+
+	it('keeps what the copy changed', () => {
+		expect(editedFields(copy('Base. Mine.', 'Mine'), now)).toEqual({
+			bodyMd: 'Base. Mine.',
+			title: 'Mine'
+		});
+	});
+
+	it('keeps the newer text where the copy changed nothing', () => {
+		// A rename that landed, its copy left behind: the text stays the newer one.
+		expect(editedFields(copy('Base.', 'Renamed'), now)).toEqual({
+			bodyMd: 'Base. Newer.',
+			title: 'Renamed'
+		});
+		expect(editedFields(copy('Base.', ' Old '), now)).toEqual(now);
+	});
+
+	it('keeps the copy where the server holds a save it typed back over', () => {
+		// "Base. Mine." landed unseen, then the writer deleted back to "Base.".
+		expect(editedFields(copy('Base.', 'Old'), { bodyMd: 'Base. Mine.', title: 'Old' })).toEqual({
+			bodyMd: 'Base.',
+			title: 'Old'
+		});
 	});
 });

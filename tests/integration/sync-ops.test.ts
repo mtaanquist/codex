@@ -103,20 +103,24 @@ afterAll(async () => {
 
 type Result = { id: string; status: string; message?: string; [key: string]: unknown };
 
-async function send(ops: unknown[], headers: Record<string, string> = saveProtocolHeaders) {
+async function send(
+	ops: unknown[],
+	headers: Record<string, string> = saveProtocolHeaders,
+	account?: string
+) {
 	const event = {
 		locals: { user: writer },
 		request: new Request('http://localhost/api/sync/ops', {
 			method: 'POST',
 			headers,
-			body: JSON.stringify({ ops })
+			body: JSON.stringify({ ops, account })
 		})
 	};
 	try {
 		const response = (await POST(event as never)) as Response;
 		return {
 			status: response.status,
-			results: ((await response.json()) as { results: Result[] }).results
+			results: ((await response.json()) as { results?: Result[] }).results ?? []
 		};
 	} catch (err) {
 		if (isHttpError(err)) return { status: err.status, results: [] };
@@ -152,6 +156,13 @@ describe('sync ops: requests', () => {
 		).toBe(400);
 		const suggestionId = crypto.randomUUID();
 		expect((await send([op('suggestion.accept', { suggestionId, stamp: '' })])).status).toBe(400);
+	});
+
+	it('leaves alone the changes another account queued on the device', async () => {
+		const trash = op('scene.trash', { sceneId: s1 });
+		expect((await send([trash], saveProtocolHeaders, otherId)).status).toBe(409);
+		expect(await liveOrder()).toContainEqual([s1, chapterId]);
+		expect((await send([trash], saveProtocolHeaders, writer.id)).status).toBe(200);
 	});
 });
 

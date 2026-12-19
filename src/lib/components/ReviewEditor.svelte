@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { localCopyKeeper } from '#lib/local-copies';
+	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
 	import ReviewSceneHead from './ReviewSceneHead.svelte';
@@ -157,7 +158,14 @@
 	// Set when a save found the scene deleted for good: nothing keeps the text.
 	let gone = $state(false);
 	// svelte-ignore state_referenced_locally
-	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
+	const saver = createSceneSaver(
+		scene.id,
+		scene.bodyMd,
+		(next) => (conflict = next),
+		undefined,
+		// The offline copy follows what landed (offline-copy.ts).
+		(fields) => void keepSavedScene(page.data.user?.id, scene.id, fields).catch(() => {})
+	);
 	// The texts of the latest saves, by fingerprint, so a change the server made
 	// on top of a save still on its way can be found against that text. As
 	// many as the saver may count as the server's.
