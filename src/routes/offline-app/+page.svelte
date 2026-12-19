@@ -119,6 +119,9 @@
 	);
 	const trashed = $derived(story ? [...story.scenes.values()].filter((s) => s.trashed) : []);
 
+	// Replies on their way to the queue, so a second Enter does not queue one twice.
+	const sending: Record<string, boolean> = {};
+
 	async function queue(op: Record<string, unknown>) {
 		if (!account || !story) return;
 		await queueOp(account, { id: newId(), storyId: story.id, ...op } as SyncOp);
@@ -547,8 +550,9 @@
 		onsubmit={async (event) => {
 			event.preventDefault();
 			const body = reply[id]?.trim();
-			if (!body) return;
+			if (!body || sending[id]) return;
 			// The box empties only once the reply is kept on the device.
+			sending[id] = true;
 			try {
 				await queue(
 					kind === 'thread'
@@ -559,6 +563,8 @@
 				news =
 					'Your reply could not be kept on this device (its storage may be full). It is still in the box: copy it before you leave.';
 				return;
+			} finally {
+				sending[id] = false;
 			}
 			if (reply[id]?.trim() === body) reply[id] = '';
 		}}

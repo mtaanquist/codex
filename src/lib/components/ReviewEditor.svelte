@@ -231,7 +231,7 @@
 		const edited =
 			bodyMd !== now &&
 			!unedited(copy.baseHashes, bodyMd, now) &&
-			!(sentUnanswered(copy) && (await storedScene(scene.id, textHash(bodyMd)))?.sent === true);
+			!(sentUnanswered(copy) && (await storedScene(scene.id, copy))?.sent === true);
 		if (!view || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now) return;
 		if (edited) {
 			saver.resume(copy);

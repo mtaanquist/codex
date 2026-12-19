@@ -344,7 +344,7 @@
 		const stored =
 			copy.data.bodyMd !== before &&
 			sentUnanswered(copy) &&
-			(await storedScene(sceneId, textHash(copy.data.bodyMd)))?.sent === true;
+			(await storedScene(sceneId, copy))?.sent === true;
 		if (!view || tornDown || autosave.hasUnsaved() || storedText(view.state).text !== before)
 			return;
 		const { bodyMd, title: keptTitle } = editedFields(

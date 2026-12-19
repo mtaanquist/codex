@@ -406,8 +406,41 @@ describe('saveSceneBody', () => {
 			})
 		);
 		expect((await history()).map((row) => row.bodyMd)).toEqual([sent, 'Newer elsewhere.']);
-		expect(await sentTextHeld(db, sceneId, textHash(sent))).toBe(true);
-		expect(await sentTextHeld(db, sceneId, textHash('Never sent.'))).toBe(false);
+		// The copy's base was rolled forward into the sent text by its own save.
+		const base = textHash('Typed first.');
+		expect(await sentTextHeld(db, sceneId, textHash(sent), base)).toBe(true);
+		expect(await sentTextHeld(db, sceneId, textHash('Never sent.'), base)).toBe(false);
+	});
+
+	it('starts a History entry for another editor copy, and rolls on within one', async () => {
+		const at = (bodyMd: string, before: string, source: string, seq: number) =>
+			saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd, baseHashes: [textHash(before)], order: { source, seq } })
+			);
+		await at('One.', START, 'copy-a', 1);
+		await at('One, two.', 'One.', 'copy-a', 2);
+		await at('Three.', 'One, two.', 'copy-b', 1);
+		await at('Three, four.', 'Three.', 'copy-b', 2);
+		expect((await history()).map((row) => row.bodyMd)).toEqual(['One, two.', 'Three, four.']);
+	});
+
+	it('does not count an undo to an older text as a save that landed', async () => {
+		const at = (bodyMd: string, before: string, source: string, seq: number) =>
+			saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd, baseHashes: [textHash(before)], order: { source, seq } })
+			);
+		await at('Yesterday.', START, 'copy-old', 1);
+		// A new copy saves this; the writer then undoes back to yesterday's text,
+		// and that save never lands.
+		await at('Today.', 'Yesterday.', 'copy-new', 1);
+		expect(await sentTextHeld(db, sceneId, textHash('Yesterday.'), textHash('Today.'))).toBe(false);
+		// Had it landed, it would be the newer of the two.
+		await at('Yesterday.', 'Today.', 'copy-third', 1);
+		expect(await sentTextHeld(db, sceneId, textHash('Yesterday.'), textHash('Today.'))).toBe(true);
 	});
 
 	it('drops an older save from the same editor that lands after a later one', async () => {

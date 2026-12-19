@@ -251,7 +251,8 @@ test('a reply half written keeps the page open on reconnect, then lands', async 
 	await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeVisible();
 	expect(await page.getByLabel('Reply').inputValue()).toBe('Half a thought');
 
-	await page.getByRole('button', { name: 'Reply', exact: true }).click();
+	// Pressed twice in a row, it is still one reply.
+	await page.getByRole('button', { name: 'Reply', exact: true }).dblclick();
 	await expect(page).toHaveURL(/\/stories\//);
 	const replies = () =>
 		withDb(async (pool) => {
@@ -263,6 +264,7 @@ test('a reply half written keeps the page open on reconnect, then lands', async 
 			return rows.map((row) => row.body_md);
 		});
 	await expect.poll(replies).toContain('Half a thought');
+	expect((await replies()).filter((body) => body === 'Half a thought')).toHaveLength(1);
 	const chapters = () =>
 		withDb(async (pool) => {
 			const { rows } = await pool.query<{ title: string | null }>(

@@ -336,7 +336,7 @@ async function sendText(
 	const hash = textHash(bodyMd);
 	const unchanged = copy.baseHashes[0] === hash;
 	if (!recreated && (unchanged || sentUnanswered(copy))) {
-		const stored = await storedScene(sceneOf(copy), hash, fetcher);
+		const stored = await storedScene(sceneOf(copy), copy, fetcher);
 		if (stored && (unchanged ? unedited(copy.baseHashes, bodyMd, stored.bodyMd) : stored.sent)) {
 			if (!sendTitle) return 'saved';
 			bodyMd = stored.bodyMd;

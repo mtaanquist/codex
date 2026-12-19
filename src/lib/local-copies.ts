@@ -210,17 +210,34 @@ const SIGNING_OUT = 'codex-signing-out';
 // at the leave prompt, and the editors keep on. A copy written meanwhile is
 // wiped again by the next page (signOutLanded).
 const stopOnHide = () => (keeping = false);
-// Typing or clicking again: the writer stayed.
-const stayed = () => window.removeEventListener('pagehide', stopOnHide, { capture: true });
+const STAYS = ['keydown', 'pointerdown'];
+let armedAt = 0;
+function disarm() {
+	window.removeEventListener('pagehide', stopOnHide, { capture: true });
+	for (const type of STAYS) window.removeEventListener(type, stayed, { capture: true });
+	window.removeEventListener('pageshow', back);
+}
+// Typing or clicking again: the writer stayed. Not a held key repeating, nor
+// what follows the confirming click or Enter at once.
+function stayed(event: Event) {
+	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
+	disarm();
+}
+// Back from the back-forward cache: the page lives on, and keeps again.
+function back(event: Event) {
+	if (!(event as PageTransitionEvent).persisted) return;
+	keeping = true;
+	disarm();
+}
 /** account: stop keeping copies for this sign-out; false: it was cancelled. */
 export function stopKeeping(account: string | false): void {
 	keeping = true;
-	stayed();
+	disarm();
 	if (account) {
+		armedAt = performance.now();
 		window.addEventListener('pagehide', stopOnHide, { capture: true });
-		for (const type of ['keydown', 'pointerdown']) {
-			window.addEventListener(type, stayed, { capture: true, once: true });
-		}
+		for (const type of STAYS) window.addEventListener(type, stayed, { capture: true });
+		window.addEventListener('pageshow', back);
 	}
 	try {
 		if (account) sessionStorage.setItem(SIGNING_OUT, account);
@@ -261,8 +278,9 @@ export function localCopyKeeper<T>(opts: {
 }): LocalKeeper<T> {
 	const { account, target } = opts;
 	const store = opts.store ?? idbStore;
-	openTargets.push(target);
-	let open = true;
+	// In the browser only: a server render never lets go.
+	let open = typeof window !== 'undefined';
+	if (open) openTargets.push(target);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	// When the first edit not yet written came in.
 	let dirtySince: number | null = null;
@@ -399,17 +417,21 @@ export function editedFields(
 export const sentUnanswered = (copy: LocalCopy<{ bodyMd: string }>): boolean =>
 	copy.baseHashes.slice(1).includes(textHash(copy.data.bodyMd));
 
-/** The scene as the server holds it, and whether its History holds the text
- * with fingerprint sent (a save that landed after all, see sentUnanswered).
- * Null when it cannot be read: the copy then goes out as it is, and the
- * conflict check keeps its text if the scene moved on. */
+/** The scene as the server holds it, and whether its History holds the copy's
+ * text newer than the copy's base (a save that landed after all, see
+ * sentUnanswered; sentTextHeld). Null when it cannot be read: the copy then
+ * goes out as it is, and the conflict check keeps its text if the scene moved on. */
 export async function storedScene(
 	sceneId: string,
-	sent: string,
+	copy: LocalCopy<{ bodyMd: string }>,
 	fetcher: typeof fetch = fetch
 ): Promise<{ bodyMd: string; title: string | null; sent: boolean } | null> {
+	const query = new URLSearchParams({
+		sent: textHash(copy.data.bodyMd),
+		base: copy.baseHashes[0] ?? ''
+	});
 	try {
-		const response = await fetcher(`/api/scenes/${sceneId}?sent=${sent}`, { cache: 'no-store' });
+		const response = await fetcher(`/api/scenes/${sceneId}?${query}`, { cache: 'no-store' });
 		if (!response.ok) return null;
 		const scene = await response.json();
 		return typeof scene?.bodyMd === 'string' && typeof scene.sent === 'boolean' ? scene : null;

@@ -16,8 +16,9 @@ import { sentTextHeld } from '#lib/server/revisions';
 // The stored text and title, for an editor coming back into view to check
 // whether the scene changed elsewhere meanwhile. known: the fingerprint of the
 // title and text the editor holds (see watchStoredScene); when they match,
-// the answer leaves the text out. sent: the fingerprint of a text a device
-// copy sent without hearing back; the answer says whether History holds it.
+// the answer leaves the text out. sent and base: the fingerprints of a text a
+// device copy sent without hearing back and of the text it was built on; the
+// answer says whether that save landed (sentTextHeld).
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
@@ -27,7 +28,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 	}
 	const sent = url.searchParams.get('sent');
 	if (sent !== null) {
-		const held = await sentTextHeld(db, row.id, sent);
+		const held = await sentTextHeld(db, row.id, sent, url.searchParams.get('base') ?? '');
 		return Response.json({ bodyMd: row.bodyMd, title: row.title, sent: held });
 	}
 	if (url.searchParams.get('known') === storedFingerprint(row.title, row.bodyMd)) {

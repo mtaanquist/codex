@@ -148,18 +148,33 @@ export async function recordRevision(
 	});
 }
 
-/** Whether one of the scene's newest revisions holds a text with this
- * fingerprint: a save its page never heard back from (the page closed first)
- * landed. shortcut: the newest 20 only, so an older one reads as not held and
- * meets the conflict check, which keeps it; search further if that shows up. */
-export async function sentTextHeld(db: Database, sceneId: string, hash: string): Promise<boolean> {
+/** Whether a save its page never heard back from (the page closed first)
+ * landed: one of the scene's newest revisions holds its text (sent) and is
+ * newer than any holding the text it was built on (base). The same text from
+ * before the base (an undo to an older version) does not count. A base held
+ * nowhere in the window was rolled forward into the sent text by that same
+ * copy's save, or never kept: either way the sent text is in History.
+ * shortcut: the newest 50 only, so an older one reads as not held and meets
+ * the conflict check, which keeps it; search further if that shows up. */
+export async function sentTextHeld(
+	db: Database,
+	sceneId: string,
+	sent: string,
+	base: string
+): Promise<boolean> {
 	const rows = await db
 		.select({ bodyMd: revisions.bodyMd })
 		.from(revisions)
 		.where(and(eq(revisions.entityType, 'scene'), eq(revisions.entityId, sceneId)))
 		.orderBy(desc(revisions.createdAt))
-		.limit(20);
-	return rows.some((row) => textHash(row.bodyMd) === hash);
+		.limit(50);
+	// Newest first: the first of the two found decides.
+	for (const row of rows) {
+		const hash = textHash(row.bodyMd);
+		if (hash === base) return false;
+		if (hash === sent) return true;
+	}
+	return false;
 }
 
 // A scene text change made outside the editor (a review accept, a restore),
