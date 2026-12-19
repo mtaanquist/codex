@@ -518,6 +518,11 @@
 
 	// The conflict copy open in the compare dialog (see ConflictCopyDialog).
 	let comparing = $state<string | null>(null);
+	// This tab's own typing lands first, so the dialog compares with what is stored.
+	async function compare(id: string) {
+		await flushEditors();
+		comparing = id;
+	}
 	// The dialog's opener may be gone with the choice: focus the list, or the pane.
 	async function closeComparing() {
 		comparing = null;
@@ -537,6 +542,8 @@
 		if (uploading()) return WAIT_UPLOADING;
 		return await pauseTypingWhile(async () => {
 			await flushEditors();
+			// Never remount over held edits that did not reach the server.
+			for (const editor of openEditors()) if (!(await editor.sendHeld())) return SAVE_FAILED;
 			if (unsavedOnLeave(openEditors())) return SAVE_FAILED;
 			const result = await post(
 				`/api/refused-edits/${copy.id}/restore`,
@@ -984,6 +991,7 @@
 				holdsConflict: () => boolean;
 				keptInTrash: () => boolean;
 				isUploading: () => boolean;
+				sendHeld: () => Promise<boolean>;
 		  }
 		| undefined
 	> = $state({});
@@ -1107,7 +1115,7 @@
 		<main id="main" class="pane center" tabindex="-1" bind:this={paneEls.read}>
 			{#if !inWholeStory}<h1 class="visually-hidden">{data.story.title} - Write</h1>{/if}
 			{#if data.changedElsewhere.length > 0 && !viewPreview}
-				<ChangedElsewhere copies={data.changedElsewhere} onCompare={(id) => (comparing = id)} />
+				<ChangedElsewhere copies={data.changedElsewhere} onCompare={compare} />
 			{/if}
 			{#if viewStory}
 				{#snippet docScene(scene: NonNullable<typeof data.storyDoc>[number])}
@@ -1369,7 +1377,7 @@
 								refused={data.sceneRefused}
 								previewId={data.revisionPreview?.id}
 								previewHref={(revisionId) => withQuery(sceneHref, { revision: revisionId })}
-								onCompare={(id) => (comparing = id)}
+								onCompare={compare}
 							/>
 						{:else if id === 'notes'}
 							{@const onScene = new Set(data.sceneNotes.map((note) => note.id))}
