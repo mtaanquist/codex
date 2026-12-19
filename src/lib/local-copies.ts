@@ -1,0 +1,252 @@
+import { isBaseHashList } from './save-bases';
+import { parseSaveOrder, type SaveOrder } from './save-order';
+
+// Unsaved editor text kept on this device (IndexedDB), so a reload, crash or
+// discarded tab while the server cannot be reached does not lose it. One copy
+// per account, editor target and editor page (its save source), written on
+// each edit and deleted once the server confirms the save. When the editor
+// opens again it puts the newest copy back and saves it as an edit of its
+// own, built on the fingerprints the copy was based on, so a change made
+// elsewhere meanwhile meets the conflict check.
+// Native IndexedDB, which also works on plain http (no secure origin needed).
+
+// Where the editor's saves stood: what save-bases and save-order hold.
+export type SavePosition = {
+	baseHashes: string[];
+	// The scene title's own fingerprints, for an editor that saves the title.
+	titleHashes?: string[];
+	order: SaveOrder;
+};
+
+export type LocalCopy<T = unknown> = SavePosition & {
+	// The signed-in user's id: a copy is only ever read back for that account.
+	account: string;
+	// The editor and what it edits, such as "scene:<id>".
+	target: string;
+	// The page that wrote it (order.source), so two tabs keep a copy each.
+	source: string;
+	// The editor's own fields (text, title...), as it puts them back.
+	data: T;
+	savedAt: number;
+};
+
+// The few operations the keeper needs, so tests can swap in a memory store
+// and later lanes can add their own object stores next to this one.
+export type LocalStore = {
+	// Every page's copy for this account and target.
+	getAll: (account: string, target: string) => Promise<unknown[]>;
+	put: (copy: LocalCopy) => Promise<void>;
+	delete: (account: string, target: string, source: string) => Promise<void>;
+};
+
+const DB_NAME = 'codex-local';
+const DB_VERSION = 1;
+const UNSAVED_STORE = 'unsaved';
+
+let opening: Promise<IDBDatabase> | null = null;
+
+// The device database, opened once per page. Later lanes add object stores by
+// raising DB_VERSION and creating them in upgradeneeded.
+function openLocalDb(): Promise<IDBDatabase> {
+	opening ??= new Promise<IDBDatabase>((resolve, reject) => {
+		if (typeof indexedDB === 'undefined') return reject(new Error('no IndexedDB'));
+		const request = indexedDB.open(DB_NAME, DB_VERSION);
+		request.onupgradeneeded = () => {
+			if (!request.result.objectStoreNames.contains(UNSAVED_STORE))
+				request.result.createObjectStore(UNSAVED_STORE, {
+					keyPath: ['account', 'target', 'source']
+				});
+		};
+		// An older tab holds the database open: keeping fails, the pill says so.
+		request.onblocked = () => reject(new Error('local database blocked'));
+		request.onsuccess = () => {
+			const db = request.result;
+			// A newer version opened in another tab: let it upgrade, reopen next time.
+			db.onversionchange = () => {
+				db.close();
+				opening = null;
+			};
+			db.onclose = () => (opening = null);
+			resolve(db);
+		};
+		request.onerror = () => reject(request.error);
+	}).catch((err) => {
+		// A later call tries again (a private window may refuse once).
+		opening = null;
+		throw err;
+	});
+	return opening;
+}
+
+// Runs fn in one transaction on the unsaved store; resolves with the value fn
+// hands to done once the transaction has committed.
+async function inStore<R>(
+	mode: IDBTransactionMode,
+	fn: (store: IDBObjectStore, done: (value: R) => void) => void
+): Promise<R> {
+	const db = await openLocalDb();
+	return new Promise<R>((resolve, reject) => {
+		const tx = db.transaction(UNSAVED_STORE, mode);
+		let result: R;
+		fn(tx.objectStore(UNSAVED_STORE), (value) => (result = value));
+		tx.oncomplete = () => resolve(result);
+		tx.onerror = tx.onabort = () => reject(tx.error);
+	});
+}
+
+const idbStore: LocalStore = {
+	getAll: (account, target) =>
+		inStore<unknown[]>('readonly', (store, done) => {
+			// Arrays sort after strings, so this spans every source.
+			const request = store.getAll(IDBKeyRange.bound([account, target], [account, target, []]));
+			request.onsuccess = () => done(request.result);
+		}),
+	put: (copy) => inStore<void>('readwrite', (store) => void store.put(copy)),
+	delete: (account, target, source) =>
+		inStore<void>('readwrite', (store) => void store.delete([account, target, source]))
+};
+
+// A stored value read back as a copy for this account and target, or null
+// when it is not shaped as one (written by another version).
+export function parseLocalCopy<T>(
+	value: unknown,
+	account: string,
+	target: string
+): LocalCopy<T> | null {
+	if (!value || typeof value !== 'object') return null;
+	const copy = value as LocalCopy<T>;
+	const order = parseSaveOrder(copy.order);
+	if (copy.account !== account || copy.target !== target) return null;
+	if (!order || order === 'invalid' || copy.source !== order.source) return null;
+	if (!isBaseHashList(copy.baseHashes)) return null;
+	if (copy.titleHashes !== undefined && !isBaseHashList(copy.titleHashes)) return null;
+	if (!copy.data || typeof copy.data !== 'object') return null;
+	if (typeof copy.savedAt !== 'number') return null;
+	return copy;
+}
+
+export type LocalKeeper<T> = {
+	// An edit happened: write the copy after a short pause.
+	write: () => void;
+	// Write the copy now (a save is going out, or the page is going away).
+	// Returns a token for clear.
+	writeNow: () => number;
+	// The server confirmed the save, or the editor took the server's text:
+	// delete this page's copy. With a token from writeNow, only when nothing
+	// newer was written since, so a save of older text does not delete it.
+	clear: (token?: number) => void;
+	// The newest copy another page left for this account and target, if any.
+	read: () => Promise<LocalCopy<T> | null>;
+	// That copy is now in this page's hands (put back, or already on the
+	// server): delete it, once this page's own copy is written if it writes one.
+	drop: (copy: LocalCopy<T>) => void;
+	// Whether the latest write of the editor's text has landed in the store.
+	kept: () => Promise<boolean>;
+	// The editor is gone: its copy is no longer held by a live editor.
+	release: () => void;
+};
+
+// Each editor that wrote a copy holds a Web Lock named for it while it lives,
+// so another tab does not take (and resend) the copy of an editor still open.
+// Where the browser has no Web Locks, every other copy counts as left behind.
+const lockName = (source: string) => `codex-local:${source}`;
+
+async function heldLocks(): Promise<Set<string>> {
+	const locks = globalThis.navigator?.locks;
+	if (!locks) return new Set();
+	const { held = [] } = await locks.query().catch(() => ({ held: [] }));
+	return new Set(held.map((lock) => lock.name ?? ''));
+}
+
+const WRITE_AFTER_MS = 300;
+
+/**
+ * Keeps one editor's unsaved text on the device. snapshot returns the fields
+ * and save position as they are now, or null when there is nothing to keep
+ * yet (the editor is not mounted). Without an account (signed out) it keeps
+ * nothing, so no copy can be read back by someone else.
+ */
+export function localCopyKeeper<T>(opts: {
+	account: string | null | undefined;
+	target: string;
+	snapshot: () => (SavePosition & { data: T }) | null;
+	store?: LocalStore;
+}): LocalKeeper<T> {
+	const { account, target } = opts;
+	const store = opts.store ?? idbStore;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	// Counts writes and clears; the latest decides what kept answers.
+	let generation = 0;
+	let latest: Promise<boolean> = Promise.resolve(false);
+	// This page's last put, if it made one.
+	let lastPut: Promise<boolean> | null = null;
+	const source = () => (account ? opts.snapshot()?.order.source : undefined);
+	// Releases this editor's lock; set once it holds one.
+	let unlock: (() => void) | null = null;
+	function hold(name: string) {
+		const locks = globalThis.navigator?.locks;
+		if (!locks || unlock) return;
+		const held = new Promise<void>((resolve) => (unlock = resolve));
+		locks.request(name, () => held).catch(() => {});
+	}
+
+	function writeNow() {
+		clearTimeout(timer);
+		const mine = ++generation;
+		const now = account ? opts.snapshot() : null;
+		if (!account || !now) return mine;
+		hold(lockName(now.order.source));
+		const copy = { ...now, account, target, source: now.order.source, savedAt: Date.now() };
+		latest = lastPut = store.put(copy).then(
+			() => true,
+			() => false
+		);
+		return mine;
+	}
+
+	return {
+		write() {
+			clearTimeout(timer);
+			timer = setTimeout(writeNow, WRITE_AFTER_MS);
+		},
+		writeNow,
+		clear(token) {
+			if (token !== undefined && token !== generation) return;
+			clearTimeout(timer);
+			generation++;
+			latest = Promise.resolve(false);
+			const mine = source();
+			if (account && mine) store.delete(account, target, mine).catch(() => {});
+		},
+		async read() {
+			if (!account) return null;
+			const values = await store.getAll(account, target).catch(() => []);
+			const live = await heldLocks();
+			const mine = source();
+			// shortcut: only the newest copy left behind is restored per open; older
+			// ones wait for later opens. Restore them all, oldest first, if writers
+			// often edit one scene in several tabs offline.
+			return values
+				.map((value) => parseLocalCopy<T>(value, account, target))
+				.filter(
+					(copy): copy is LocalCopy<T> =>
+						!!copy && copy.source !== mine && !live.has(lockName(copy.source))
+				)
+				.reduce<LocalCopy<T> | null>(
+					(newest, copy) => (newest && newest.savedAt >= copy.savedAt ? newest : copy),
+					null
+				);
+		},
+		drop(copy) {
+			// Only once this page's own copy holds the text, if it wrote one.
+			void (lastPut ?? Promise.resolve(true)).then((ok) => {
+				if (ok && account) store.delete(account, target, copy.source).catch(() => {});
+			});
+		},
+		kept: () => latest,
+		release() {
+			unlock?.();
+			unlock = null;
+		}
+	};
+}

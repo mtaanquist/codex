@@ -1,0 +1,188 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { localCopyKeeper, parseLocalCopy, type LocalCopy, type LocalStore } from './local-copies';
+
+// The store as a Map, keyed the way the IndexedDB store is.
+function memoryStore() {
+	const rows = new Map<string, LocalCopy>();
+	const key = (account: string, target: string, source: string) => `${account}|${target}|${source}`;
+	const store: LocalStore = {
+		getAll: async (account, target) =>
+			[...rows.values()].filter((row) => row.account === account && row.target === target),
+		put: async (copy) => void rows.set(key(copy.account, copy.target, copy.source), copy),
+		delete: async (account, target, source) => void rows.delete(key(account, target, source))
+	};
+	return { rows, store };
+}
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+// No Web Locks unless a test brings its own: Node 24+ has a real
+// navigator.locks, whose locks would outlive the keepers that took them.
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.stubGlobal('navigator', {});
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
+
+function keeperFor(store: LocalStore, account: string | null, source = 'sourceAAAA') {
+	let text = 'one';
+	const keeper = localCopyKeeper<{ bodyMd: string }>({
+		account,
+		target: 'scene:1',
+		store,
+		snapshot: () => ({ data: { bodyMd: text }, baseHashes: ['abc'], order: { source, seq: 2 } })
+	});
+	return { keeper, type: (next: string) => (text = next) };
+}
+
+describe('localCopyKeeper', () => {
+	it('writes after a short pause, with the latest text', async () => {
+		const { rows, store } = memoryStore();
+		const { keeper, type } = keeperFor(store, 'user-1');
+		keeper.write();
+		type('two');
+		keeper.write();
+		await vi.advanceTimersByTimeAsync(299);
+		expect(rows.size).toBe(0);
+		await vi.advanceTimersByTimeAsync(1);
+		expect([...rows.values()][0]).toMatchObject({
+			account: 'user-1',
+			target: 'scene:1',
+			source: 'sourceAAAA',
+			data: { bodyMd: 'two' }
+		});
+		expect(await keeper.kept()).toBe(true);
+	});
+
+	it('clears its own copy, and a pending write with it', async () => {
+		const { rows, store } = memoryStore();
+		const { keeper } = keeperFor(store, 'user-1');
+		keeper.writeNow();
+		await flush();
+		keeper.write();
+		keeper.clear();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(rows.size).toBe(0);
+		expect(await keeper.kept()).toBe(false);
+	});
+
+	it('does not clear for a save of older text than it kept since', async () => {
+		const { rows, store } = memoryStore();
+		const { keeper, type } = keeperFor(store, 'user-1');
+		const sentOlder = keeper.writeNow();
+		type('newer');
+		keeper.writeNow();
+		keeper.clear(sentOlder);
+		await flush();
+		expect([...rows.values()][0].data).toEqual({ bodyMd: 'newer' });
+	});
+
+	it('keeps a copy per tab, and reads the newest other copy', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await vi.advanceTimersByTimeAsync(10);
+		const newer = keeperFor(store, 'user-1', 'sourceCCCC');
+		newer.type('newer');
+		newer.keeper.writeNow();
+		await flush();
+		const mine = keeperFor(store, 'user-1');
+		mine.keeper.writeNow();
+		mine.keeper.clear();
+		await flush();
+		expect(rows.size).toBe(2);
+		expect(await mine.keeper.read()).toMatchObject({
+			source: 'sourceCCCC',
+			data: { bodyMd: 'newer' }
+		});
+	});
+
+	it('drops a copy it took once its own copy is written', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await flush();
+		const { keeper } = keeperFor(store, 'user-1');
+		const copy = (await keeper.read())!;
+		keeper.writeNow();
+		keeper.drop(copy);
+		await flush();
+		expect([...rows.values()].map((row) => row.source)).toEqual(['sourceAAAA']);
+	});
+
+	it('keeps the copy it took when its own write fails', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await flush();
+		store.put = () => Promise.reject(new Error('quota'));
+		const { keeper } = keeperFor(store, 'user-1');
+		const copy = (await keeper.read())!;
+		keeper.writeNow();
+		keeper.drop(copy);
+		await flush();
+		expect(rows.size).toBe(1);
+		expect(await keeper.kept()).toBe(false);
+	});
+
+	it('skips the copy of an editor still open in another tab, and frees its own on release', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				},
+				query: async () => ({ held: [...held].map((name) => ({ name })) })
+			}
+		});
+		const { store } = memoryStore();
+		const open = keeperFor(store, 'user-1', 'sourceBBBB');
+		open.keeper.writeNow();
+		await flush();
+		const mine = keeperFor(store, 'user-1');
+		expect(await mine.keeper.read()).toBeNull();
+		open.keeper.release();
+		await flush();
+		expect(await mine.keeper.read()).toMatchObject({ source: 'sourceBBBB' });
+	});
+
+	it('keeps nothing without an account, and reads only its own account', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, null).keeper.writeNow();
+		await flush();
+		expect(rows.size).toBe(0);
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await flush();
+		expect(await keeperFor(store, 'user-2').keeper.read()).toBeNull();
+		expect(await keeperFor(store, 'user-1').keeper.read()).toMatchObject({ account: 'user-1' });
+	});
+});
+
+describe('parseLocalCopy', () => {
+	const copy = {
+		account: 'u',
+		target: 't',
+		source: 'sourceAAAA',
+		data: { bodyMd: 'x' },
+		baseHashes: ['1f'],
+		order: { source: 'sourceAAAA', seq: 1 },
+		savedAt: 0
+	};
+
+	it('takes a copy for this account and target', () => {
+		expect(parseLocalCopy(copy, 'u', 't')).toEqual(copy);
+	});
+
+	it.each([
+		['another account', { ...copy, account: 'v' }],
+		['bad fingerprints', { ...copy, baseHashes: ['not hex'] }],
+		['bad title fingerprints', { ...copy, titleHashes: [] }],
+		['a bad save number', { ...copy, order: { source: 'x', seq: 0 } }],
+		['a source that is not its own', { ...copy, source: 'sourceBBBB' }],
+		['no data', { ...copy, data: null }],
+		['nothing', undefined]
+	])('refuses %s', (_, value) => {
+		expect(parseLocalCopy(value, 'u', 't')).toBeNull();
+	});
+});

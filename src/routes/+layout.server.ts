@@ -25,6 +25,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		},
 		// Drives the avatar menu in the top bars.
 		user: {
+			// Keys the unsaved text kept on this device (see local-copies).
+			id: locals.user.id,
 			displayName: locals.user.displayName,
 			email: locals.user.email,
 			isAdmin: locals.user.role === 'admin',
