@@ -93,21 +93,26 @@ describe('changes endpoint', () => {
 		expect(page.deleted).toEqual([]);
 	});
 
-	it('sends only what changed since the cursor, and not bookkeeping', async () => {
+	// The cursor is the xmin of the whole cluster, so a transaction open
+	// elsewhere (another test file) can bring a row twice: these check what
+	// must come, and the stamp itself for what must not.
+	it('sends what changed since the cursor, and does not stamp bookkeeping', async () => {
+		const stamp = async () =>
+			(await db.select({ x: scenes.syncXid }).from(scenes).where(eq(scenes.id, sceneId)))[0].x;
 		const { cursor } = await syncAll(ownerId, null);
-		const quiet = await syncAll(ownerId, cursor);
-		expect(ids(quiet.all, 'scenes')).toEqual([]);
-		expect(ids(quiet.all, 'stories')).toEqual([]);
-
+		const before = await stamp();
 		// The mention watermark is not something the copy holds.
 		await db.update(scenes).set({ mentionsIndexedAt: new Date() }).where(eq(scenes.id, sceneId));
+		expect(await stamp()).toBe(before);
+
 		await renameChapter(db, ownerId, chapterId, 'Renamed');
-		const next = await syncAll(ownerId, quiet.cursor);
-		expect(ids(next.all, 'chapters')).toEqual([chapterId]);
-		expect(next.all[0].chapters[0].title).toBe('Renamed');
-		expect(ids(next.all, 'scenes')).toEqual([]);
+		const next = await syncAll(ownerId, cursor);
+		expect(next.all.flatMap((page) => page.chapters)).toEqual([
+			expect.objectContaining({ id: chapterId, title: 'Renamed' })
+		]);
 
 		await trashScene(db, ownerId, sceneId);
+		expect(await stamp()).not.toBe(before);
 		const trashed = await syncAll(ownerId, next.cursor);
 		expect(trashed.all[0].scenes.map((row) => [row.id, row.deletedAt !== null])).toEqual([
 			[sceneId, true]
@@ -152,13 +157,12 @@ describe('changes endpoint', () => {
 				}))
 			)
 			.returning({ id: scenes.id });
-		const { all, cursor } = await syncAll(ownerId, null);
+		const { all } = await syncAll(ownerId, null);
 		expect(all.length).toBeGreaterThan(1);
 		expect(all.slice(0, -1).every((page) => page.more)).toBe(true);
 		const seen = ids(all, 'scenes');
 		expect(new Set(seen).size).toBe(seen.length);
 		expect(new Set(seen)).toEqual(new Set([sceneId, ...many.map((row) => row.id)]));
-		expect(ids((await syncAll(ownerId, cursor)).all, 'scenes')).toEqual([]);
 	});
 
 	it('sends a scene’s review notes again when a note or the text changes', async () => {
