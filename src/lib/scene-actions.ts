@@ -17,6 +17,8 @@ export type FlushableEditor = {
 	// The last save was refused because the scene is in the trash; the
 	// server kept its text in the scene's History.
 	keptInTrash?: () => boolean;
+	// Sends edits held on a conflict; false when they could not be sent.
+	sendHeld?: () => Promise<boolean>;
 };
 
 // Lands every pending save before an action that reads the stored text (a
@@ -36,6 +38,15 @@ export async function flushEditors(editors: FlushableEditor[]): Promise<boolean>
 // are sent as it closes, where the server keeps them in History.
 export function unsavedOnLeave(editors: FlushableEditor[]): boolean {
 	return editors.some((editor) => editor.isDirty() && !editor.holdsConflict?.());
+}
+
+// Sends the edits of every editor held on a conflict, so the server keeps
+// them in History before the editors remount. Returns those editors, or null
+// when one could not send: the caller must not remount over its words.
+export async function sendHeldEdits<T extends FlushableEditor>(editors: T[]): Promise<T[] | null> {
+	const held = editors.filter((editor) => editor.holdsConflict?.());
+	for (const editor of held) if (!(await editor.sendHeld?.())) return null;
+	return held;
 }
 
 // Whether the words leaving would lose are all kept in a trashed scene's History.

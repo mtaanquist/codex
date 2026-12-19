@@ -341,3 +341,53 @@ test('edits sent by Load newer version that are taken stay on screen', async ({ 
 	await page.reload();
 	await expect(editor).toContainText('The ferry left at dawn. Mine. Later.');
 });
+
+test('keeping a kept copy while another scene holds a conflict asks nothing more', async ({
+	page
+}) => {
+	test.slow();
+	const { secondUrl } = await refusedScene(page, `Jetty ${Date.now()}`);
+	const firstUrl = page.url();
+	await page.locator('.scene-row').nth(1).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Leave', exact: true }).click();
+	await expect(page).toHaveURL(secondUrl);
+
+	// The second scene is changed in another window too, and held here.
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	let landed = saved(page);
+	await editor.click();
+	await page.keyboard.type('The tide turned.');
+	await landed;
+	const other = await page.context().newPage();
+	await gotoReady(other, secondUrl);
+	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
+	await expect(otherEditor).toContainText('The tide turned.');
+	landed = saved(other);
+	await otherEditor.click();
+	await other.keyboard.press('ControlOrMeta+Home');
+	await other.keyboard.type('Fog. ');
+	await landed;
+	await other.close();
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await editor.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Boats came in.');
+	await refused;
+
+	// The first scene's copy, listed since the move, is the oldest.
+	await page
+		.locator('.ce-list li')
+		.last()
+		.getByRole('button', { name: /Compare and choose/ })
+		.click();
+	const compare = page.getByRole('dialog');
+	await expect(compare).toContainText('It was late.');
+	await compare.getByRole('button', { name: 'Keep the kept copy' }).click();
+	await expect(compare).toHaveCount(0);
+	await expect(page).toHaveURL(firstUrl);
+	await expect(page.getByRole('alertdialog')).toHaveCount(0);
+	await expect(editor).toContainText('The ferry left at dawn. It was late.');
+	await expect(editor).not.toContainText('Rain.');
+});
