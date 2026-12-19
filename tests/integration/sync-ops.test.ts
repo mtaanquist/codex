@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { isHttpError } from '@sveltejs/kit';
 import type pg from 'pg';
 import {
@@ -9,8 +9,10 @@ import {
 	reviewThreads,
 	reviewSuggestions,
 	scenes,
-	stories
+	stories,
+	syncOps
 } from '../../src/lib/server/db/schema';
+import { purgeSyncRecords, SYNC_KEEP_DAYS } from '../../src/lib/server/sync-changes';
 import type { Database } from '../../src/lib/server/auth';
 import { deleteChapter, destroyScene, trashScene } from '../../src/lib/server/scene-lifecycle';
 import {
@@ -199,6 +201,53 @@ describe('sync ops: order and retries', () => {
 			.from(reviewComments)
 			.where(eq(reviewComments.threadId, created.threadId));
 		expect(comments.map((c) => c.bodyMd)).toEqual(['Note', 'Offline answer']);
+	});
+
+	it(`still applies an op only once after its answer is cleared at ${SYNC_KEEP_DAYS} days`, async () => {
+		const created = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { userId: writer.id },
+			body: 'Note'
+		});
+		if (!created.ok) throw new Error(created.reason);
+		const reply = op('thread.reply', { threadId: created.threadId, body: 'Offline answer' });
+		await send([reply]);
+		await db
+			.update(syncOps)
+			.set({ createdAt: sql`now() - make_interval(days => ${SYNC_KEEP_DAYS + 1})` });
+		expect(await purgeSyncRecords(db)).toBe(1);
+		const [kept] = await db.select().from(syncOps).where(eq(syncOps.opId, reply.id));
+		expect(kept.result).toBeNull();
+		const again = await send([reply]);
+		expect(again.results).toEqual([{ id: reply.id, status: 'applied' }]);
+		const comments = await db
+			.select()
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, created.threadId));
+		expect(comments.map((c) => c.bodyMd)).toEqual(['Note', 'Offline answer']);
+	});
+
+	it('keeps an old answer that gives back the writer’s words', async () => {
+		const created = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { userId: writer.id },
+			body: 'Note'
+		});
+		if (!created.ok) throw new Error(created.reason);
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		const body = 'A reply to a story in the trash.';
+		const reply = op('thread.reply', { threadId: created.threadId, body });
+		const first = await send([reply]);
+		expect(first.results[0]).toMatchObject({ status: 'refused', body });
+		await db
+			.update(syncOps)
+			.set({ createdAt: sql`now() - make_interval(days => ${SYNC_KEEP_DAYS + 1})` });
+		expect(await purgeSyncRecords(db)).toBe(0);
+		expect((await send([reply])).results).toEqual(first.results);
 	});
 });
 

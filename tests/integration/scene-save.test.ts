@@ -693,8 +693,9 @@ describe('a save to a scene in the trash', () => {
 				save({ bodyMd: `Conflict ${i}.`, baseHashes: ['x'.repeat(32)] })
 			);
 		}
-		// Chosen on, so they count toward the cap (a waiting copy never goes).
-		await db.update(refusedEdits).set({ settledAt: sql`now()` });
+		// Chosen on as they came, so they count toward the cap (a waiting copy
+		// never goes) in the order they were typed.
+		await db.update(refusedEdits).set({ settledAt: refusedEdits.createdAt });
 		for (let spell = 0; spell < 3; spell++) {
 			await db
 				.update(scenes)

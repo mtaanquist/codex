@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	flushEditors,
 	keptInTrashOnLeave,
+	sendHeldEdits,
 	unsavedOnLeave,
 	type FlushableEditor
 } from './scene-actions';
@@ -64,5 +65,22 @@ describe('keptInTrashOnLeave', () => {
 		const kept = { ...editor(), keptInTrash: () => true };
 		expect(keptInTrashOnLeave([editor(0, false), kept])).toBe(true);
 		expect(keptInTrashOnLeave([kept, editor()])).toBe(false);
+	});
+});
+
+describe('sendHeldEdits', () => {
+	const held = (sent: boolean) => ({
+		...editor(0, false),
+		holdsConflict: () => true,
+		sendHeld: async () => sent
+	});
+
+	it('returns the held editors once their edits are sent', async () => {
+		const a = held(true);
+		expect(await sendHeldEdits([editor(0, false), a])).toEqual([a]);
+	});
+
+	it('is null when a held editor could not send, so keeping a copy is refused', async () => {
+		expect(await sendHeldEdits([held(true), held(false)])).toBeNull();
 	});
 });
