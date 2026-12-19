@@ -142,7 +142,21 @@ export type LocalKeeper<T> = {
 	drop: (copy: LocalCopy<T>) => void;
 	// Whether the latest write of the editor's text has landed in the store.
 	kept: () => Promise<boolean>;
+	// The editor is gone: its copy is no longer held by a live editor.
+	release: () => void;
 };
+
+// Each editor that wrote a copy holds a Web Lock named for it while it lives,
+// so another tab does not take (and resend) the copy of an editor still open.
+// Where the browser has no Web Locks, every other copy counts as left behind.
+const lockName = (source: string) => `codex-local:${source}`;
+
+async function heldLocks(): Promise<Set<string>> {
+	const locks = globalThis.navigator?.locks;
+	if (!locks) return new Set();
+	const { held = [] } = await locks.query().catch(() => ({ held: [] }));
+	return new Set(held.map((lock) => lock.name ?? ''));
+}
 
 const WRITE_AFTER_MS = 300;
 
@@ -167,12 +181,21 @@ export function localCopyKeeper<T>(opts: {
 	// This page's last put, if it made one.
 	let lastPut: Promise<boolean> | null = null;
 	const source = () => (account ? opts.snapshot()?.order.source : undefined);
+	// Releases this editor's lock; set once it holds one.
+	let unlock: (() => void) | null = null;
+	function hold(name: string) {
+		const locks = globalThis.navigator?.locks;
+		if (!locks || unlock) return;
+		const held = new Promise<void>((resolve) => (unlock = resolve));
+		locks.request(name, () => held).catch(() => {});
+	}
 
 	function writeNow() {
 		clearTimeout(timer);
 		const mine = ++generation;
 		const now = account ? opts.snapshot() : null;
 		if (!account || !now) return mine;
+		hold(lockName(now.order.source));
 		const copy = { ...now, account, target, source: now.order.source, savedAt: Date.now() };
 		latest = lastPut = store.put(copy).then(
 			() => true,
@@ -198,10 +221,17 @@ export function localCopyKeeper<T>(opts: {
 		async read() {
 			if (!account) return null;
 			const values = await store.getAll(account, target).catch(() => []);
+			const live = await heldLocks();
 			const mine = source();
+			// shortcut: only the newest copy left behind is restored per open; older
+			// ones wait for later opens. Restore them all, oldest first, if writers
+			// often edit one scene in several tabs offline.
 			return values
 				.map((value) => parseLocalCopy<T>(value, account, target))
-				.filter((copy): copy is LocalCopy<T> => !!copy && copy.source !== mine)
+				.filter(
+					(copy): copy is LocalCopy<T> =>
+						!!copy && copy.source !== mine && !live.has(lockName(copy.source))
+				)
 				.reduce<LocalCopy<T> | null>(
 					(newest, copy) => (newest && newest.savedAt >= copy.savedAt ? newest : copy),
 					null
@@ -213,6 +243,10 @@ export function localCopyKeeper<T>(opts: {
 				if (ok && account) store.delete(account, target, copy.source).catch(() => {});
 			});
 		},
-		kept: () => latest
+		kept: () => latest,
+		release() {
+			unlock?.();
+			unlock = null;
+		}
 	};
 }

@@ -426,7 +426,7 @@ describe('restoreLocalCopy', () => {
 		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
 	});
 
-	it('keeps the text on the device when the server refuses it as changed elsewhere', async () => {
+	it('lets the server keep the text when it refuses it as changed elsewhere', async () => {
 		const sent = mockFetch([changed(noteFields('Plan', 'Old.'))]);
 		const editor = editorWith(noteFields('Plan', 'Typed offline.'), [
 			hashOf(noteFields('Plan', 'Older.'))
@@ -434,11 +434,10 @@ describe('restoreLocalCopy', () => {
 		await editor.restore();
 		await vi.waitFor(() => expect(sent).toHaveLength(1));
 		expect(sent[0].baseHashes).toEqual([hashOf(noteFields('Plan', 'Older.'))]);
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		// Taken over by this page's own copy.
-		expect([...editor.rows.values()].map((row) => (row as { data: unknown }).data)).toEqual([
-			noteFields('Plan', 'Typed offline.')
-		]);
+		// The server's conflict copy holds it now; replaying it again on the
+		// next open would only bring a settled copy back.
+		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
+		expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline.'));
 	});
 
 	it('drops a copy the server already holds, sending nothing', async () => {

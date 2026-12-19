@@ -50,7 +50,7 @@ export type AutosaveOptions = {
 	onPageHideAnswered?: () => void;
 	// Keeps the unsaved text on the device until the server confirms it (see
 	// localCopyKeeper).
-	local?: Pick<LocalKeeper<unknown>, 'write' | 'writeNow' | 'clear' | 'kept'>;
+	local?: Pick<LocalKeeper<unknown>, 'write' | 'writeNow' | 'clear' | 'kept' | 'release'>;
 };
 
 export type Autosave = {
@@ -188,13 +188,13 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let chain: Promise<void> = Promise.resolve();
 
 	const local = options.local;
-	// Offline only once the latest copy is known to be on the device.
+	// Offline only once the latest copy is known to be on the device; decided
+	// before showing, so the pill does not flash "error" first.
 	function showFailed(err: unknown) {
-		setStatus('error');
+		if (!local || !unreached(err)) return setStatus('error');
 		const shown = shownStatuses;
-		if (!local || !unreached(err)) return;
 		void local.kept().then((kept) => {
-			if (kept && shown === shownStatuses) setStatus('offline');
+			if (shown === shownStatuses) setStatus(kept ? 'offline' : 'error');
 		});
 	}
 	// Back online: a save waiting out its back-off goes now.
@@ -221,10 +221,12 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		dirty = false;
 		inFlight = true;
 		setStatus('saving');
+		const sentEdits = edits;
+		let written: number | undefined;
 		try {
 			const saving = options.save({ keepalive: false });
 			// After the save started, so the copy holds its fingerprint and number.
-			const written = local?.writeNow();
+			written = local?.writeNow();
 			await saving;
 			failures = 0;
 			lastError = null;
@@ -239,6 +241,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		} catch (err) {
 			dirty = true;
 			lastError = err;
+			// The server kept this text as a conflict copy, the durable record now;
+			// replaying it on the next open would only bring a settled copy back.
+			if (err instanceof ConflictSaveError && edits === sentEdits) local?.clear(written);
 			showFailed(err);
 			retryLater(err);
 		} finally {
@@ -373,6 +378,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			stopped = true;
 			clearTimeout(timer);
 			if (dirty) enqueue();
+			// Another editor of this page may now take what is left on the device.
+			chain = chain.then(() => local?.release());
 			return chain;
 		}
 	};

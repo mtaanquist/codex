@@ -569,9 +569,42 @@ describe('the copy kept on the device', () => {
 			write: vi.fn(),
 			writeNow: vi.fn(() => ++written),
 			clear: vi.fn(),
-			kept: () => Promise.resolve(kept)
+			kept: () => Promise.resolve(kept),
+			release: vi.fn()
 		};
 	}
+
+	it('is cleared when the server keeps the refused text as a conflict copy', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		await tick();
+		expect(local.clear).toHaveBeenCalledWith(1);
+	});
+
+	it('is kept after a conflict when the writer typed while the save was out', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		autosave.schedule();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		await tick();
+		expect(local.clear).not.toHaveBeenCalled();
+	});
+
+	it('lets go of its lock once torn down', async () => {
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save: async () => {}, local });
+		await autosave.teardown();
+		expect(local.release).toHaveBeenCalled();
+	});
 
 	it('is written on edits and as a save goes out, and cleared once it lands', async () => {
 		const { calls, save } = manualSave();
@@ -620,7 +653,8 @@ describe('the copy kept on the device', () => {
 		calls[0].reject(new TypeError('Failed to fetch'));
 		await tick();
 		await tick();
-		expect(statuses.at(-1)).toBe('offline');
+		// Decided before showing: no "error" first.
+		expect(statuses).toEqual(['saving', 'offline']);
 	});
 
 	it('shows an error for a refusal, or when the copy could not be written', async () => {

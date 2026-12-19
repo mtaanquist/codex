@@ -117,6 +117,32 @@ describe('localCopyKeeper', () => {
 		expect(await keeper.kept()).toBe(false);
 	});
 
+	it('skips the copy of an editor still open in another tab, and frees its own on release', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				},
+				query: async () => ({ held: [...held].map((name) => ({ name })) })
+			}
+		});
+		try {
+			const { store } = memoryStore();
+			const open = keeperFor(store, 'user-1', 'sourceBBBB');
+			open.keeper.writeNow();
+			await flush();
+			const mine = keeperFor(store, 'user-1');
+			expect(await mine.keeper.read()).toBeNull();
+			open.keeper.release();
+			await flush();
+			expect(await mine.keeper.read()).toMatchObject({ source: 'sourceBBBB' });
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('keeps nothing without an account, and reads only its own account', async () => {
 		const { rows, store } = memoryStore();
 		keeperFor(store, null).keeper.writeNow();
