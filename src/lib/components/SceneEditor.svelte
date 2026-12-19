@@ -327,7 +327,7 @@
 	// change made elsewhere since meets the conflict check.
 	// Skipped once the writer has typed here: the copy stays for the next open.
 	async function restoreLocalCopy() {
-		const copy = await local.read();
+		const copy = await local.read(() => void restoreLocalCopy());
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const { bodyMd, title: keptTitle } = editedFields(copy, {

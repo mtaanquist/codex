@@ -6,6 +6,7 @@ import { idbOutbox, openedOnly } from './outbox';
 import { signOutSubmit } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({ openLocalDb: vi.fn(), stopKeeping: vi.fn() }));
 vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
@@ -30,8 +31,24 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('signOutSubmit', () => {
 	beforeEach(() => {
+		vi.clearAllMocks();
 		confirmPrompt.pending = null;
 		vi.stubGlobal('navigator', { onLine: false });
+		vi.stubGlobal('fetch', async () => new Response('ok'));
+	});
+
+	it('does not sign out, nor touch the device, while the server cannot be reached', async () => {
+		vi.stubGlobal('fetch', async () => {
+			throw new TypeError('offline');
+		});
+		const sent = submit();
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe('Signing out needs a connection');
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(stopKeeping).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
 	it('signs out when the browser has no device database', async () => {

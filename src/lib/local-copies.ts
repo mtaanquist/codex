@@ -148,7 +148,9 @@ export type LocalKeeper<T> = {
 	// newer was written since, so a save of older text does not delete it.
 	clear: (token?: number) => void;
 	// The newest copy another page left for this account and target, if any.
-	read: () => Promise<LocalCopy<T> | null>;
+	// later: called once if an editor of this tab still held a copy when the
+	// wait ran out and has let go since, to read again.
+	read: (later?: () => void) => Promise<LocalCopy<T> | null>;
 	// That copy is now in this page's hands (put back, or already on the
 	// server): delete it, once this page's own copy is written if it writes one.
 	drop: (copy: LocalCopy<T>) => void;
@@ -257,7 +259,7 @@ export function localCopyKeeper<T>(opts: {
 			const mine = source();
 			if (account && mine) store.delete(account, target, mine).catch(() => {});
 		},
-		async read() {
+		async read(later) {
 			if (!account) return null;
 			const mine = source();
 			const all = () => store.getAll(account, target).catch(() => []);
@@ -269,11 +271,16 @@ export function localCopyKeeper<T>(opts: {
 			});
 			if (waits.length > 0) {
 				let timer: ReturnType<typeof setTimeout> | undefined;
-				await Promise.race([
-					Promise.all(waits),
-					new Promise((resolve) => (timer = setTimeout(resolve, WAIT_FOR_RELEASE_MS)))
+				const released = Promise.all(waits).then(() => true);
+				const inTime = await Promise.race([
+					released,
+					new Promise<false>(
+						(resolve) => (timer = setTimeout(() => resolve(false), WAIT_FOR_RELEASE_MS))
+					)
 				]);
 				clearTimeout(timer);
+				// Still saving: its copy is read again once it lets go.
+				if (!inTime && later) void released.then(later);
 				// Its save may have landed meanwhile, and its copy gone with it.
 				values = await all();
 			}

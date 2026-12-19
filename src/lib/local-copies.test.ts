@@ -173,6 +173,32 @@ describe('localCopyKeeper', () => {
 		expect(await reading).toMatchObject({ source: 'sourceBBBB' });
 	});
 
+	it('reads again once an editor of this tab that held on past the wait lets go', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				},
+				query: async () => ({ held: [...held].map((name) => ({ name })) })
+			}
+		});
+		const { store } = memoryStore();
+		const left = keeperFor(store, 'user-1', 'sourceBBBB');
+		left.keeper.writeNow();
+		await flush();
+		const later = vi.fn();
+		const reading = keeperFor(store, 'user-1').keeper.read(later);
+		await vi.advanceTimersByTimeAsync(3000);
+		// Its save is still out: nothing to put back yet.
+		expect(await reading).toBeNull();
+		expect(later).not.toHaveBeenCalled();
+		left.keeper.release();
+		await flush();
+		expect(later).toHaveBeenCalledTimes(1);
+	});
+
 	it('keeps nothing without an account, and reads only its own account', async () => {
 		const { rows, store } = memoryStore();
 		keeperFor(store, null).keeper.writeNow();

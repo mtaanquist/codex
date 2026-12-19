@@ -330,6 +330,19 @@ describe('waiting', () => {
 		});
 	});
 
+	it('names the scene of a review edit from the offline copy', async () => {
+		const review = {
+			...copy(S1, 'reviewed'),
+			target: `review:${S1}`,
+			data: { bodyMd: 'reviewed' }
+		};
+		const { kept, store } = memoryOutbox([], [review]);
+		store.scene = async () => ({ storyId: STORY, chapterId: null, title: 'The Harbour' });
+		const { fetcher } = server(applied, () => Response.json({ conflict: true }, { status: 409 }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(kept.notices[0].message).toMatch(/^“The Harbour” was also changed elsewhere/);
+	});
+
 	it('sends a review edit left on the device through the scene save', async () => {
 		const review = { ...copy(S1, 'reviewed'), target: `review:${S1}` };
 		const { kept, store } = memoryOutbox([], [review]);

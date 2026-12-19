@@ -188,7 +188,7 @@ export async function restoreLocalCopy<F>(editor: {
 	show: (fields: F) => void;
 }): Promise<void> {
 	const { local, saver, autosave } = editor;
-	const copy = await local.read();
+	const copy = await local.read(() => void restoreLocalCopy(editor));
 	const shown = editor.shown();
 	if (!copy || !shown || autosave.hasUnsaved()) return;
 	// Unless the server already holds them (a page-hide save that landed).

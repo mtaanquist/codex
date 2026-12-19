@@ -1,9 +1,19 @@
+import { resolve } from '$app/paths';
 import { page } from '$app/state';
 import { askConfirm } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { dropAppShell, wipeAccount } from './offline-copy';
-import { idbOutbox, inWords, notices, openedOnly, replayNow, waiting } from './outbox';
+import {
+	ENTRY_WORDS,
+	idbOutbox,
+	inWords,
+	NOTE_WORDS,
+	notices,
+	openedOnly,
+	replayNow,
+	waiting
+} from './outbox';
 
 // Forms already through the check, submitted again.
 const checked = new WeakSet<HTMLFormElement>();
@@ -21,6 +31,21 @@ export function signOutSubmit(event: SubmitEvent): void {
 	const submitter = event.submitter as HTMLButtonElement | null;
 	void (async () => {
 		const account = page.data.user?.id;
+		// The sign-out itself needs the server: without it the session stays,
+		// and wiping the device (and stopping every tab keeping) would leave
+		// tabs signed in that keep nothing.
+		const reachable = await fetch(resolve('/healthz'), { cache: 'no-store' }).then(
+			(response) => response.ok,
+			() => false
+		);
+		if (!reachable) {
+			await askConfirm({
+				title: 'Signing out needs a connection',
+				body: 'Codex cannot reach its server, so you are still signed in, and your changes stay on this device. Try again once you are online.',
+				confirmLabel: 'OK'
+			});
+			return;
+		}
 		if (account && !(await mayDropDeviceCopy(account))) return;
 		dropAllDraftForms();
 		checked.add(form);
@@ -46,8 +71,8 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		// Every kind the wipe removes, named: scenes, notes, entries, the rest.
 		const what = inWords([
 			[scenes, 'scene', 'scenes'],
-			[notes, 'note', 'notes'],
-			[entries, 'character, place or lore entry', 'characters, places or lore entries'],
+			[notes, ...NOTE_WORDS],
+			[entries, ...ENTRY_WORDS],
 			[other + kept.filter((notice) => notice.text).length, 'other change', 'other changes']
 		]);
 		if (what) {

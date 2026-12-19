@@ -221,7 +221,7 @@
 	// Text this account left unsaved on this device goes out again as an edit,
 	// built on what it was built on (see SceneEditor's restoreLocalCopy).
 	async function restoreLocalCopy() {
-		const copy = await local.read();
+		const copy = await local.read(() => void restoreLocalCopy());
 		if (!copy || !view || paused || autosave.hasUnsaved()) return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;

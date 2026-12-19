@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { dismiss } from '#lib/dismiss';
-	import { dismissNotice, inWords } from '#lib/outbox';
+	import { dismissNotice, ENTRY_WORDS, inWords, NOTE_WORDS } from '#lib/outbox';
 	import { refreshSyncStatus, syncStatus } from '#lib/sync-status.svelte';
 
 	// The app bar's word on what this device still holds for the server (see
@@ -31,10 +31,13 @@
 		const n = syncStatus.notices.length;
 		if (n > 0) return { label: `Changed elsewhere (${n})`, notices: true };
 		const kept = inWords([
-			[syncStatus.notes, 'note', 'notes'],
-			[syncStatus.entries, 'entry', 'entries']
+			[syncStatus.notes, ...NOTE_WORDS],
+			[syncStatus.entries, ...ENTRY_WORDS]
 		]);
-		if (kept) return { label: `${kept} kept on this device, sent when you open them` };
+		if (kept) {
+			const it = syncStatus.notes + syncStatus.entries === 1 ? 'it' : 'them';
+			return { label: `${kept} kept on this device, sent when you open ${it}` };
+		}
 		if (syncStatus.justSaved) return { label: 'All changes saved' };
 		return fallback ? { label: fallback } : null;
 	});
