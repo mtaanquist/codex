@@ -99,9 +99,14 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		error(404, 'Scene not found');
 	}
 	if (!result.ok) {
-		// The scene changed somewhere else since this editor last saw it; the
-		// editor offers to load that version or keep its own.
-		return Response.json({ conflict: true, ...result.conflict }, { status: 409 });
+		// The scene changed somewhere else since this editor last saw it. The
+		// refused text is kept as a conflict copy (keptId), so a replay with no
+		// editor open loses nothing; an editor offers to load that version or
+		// keep its own.
+		return Response.json(
+			{ conflict: true, ...result.conflict, keptId: result.keptId },
+			{ status: 409 }
+		);
 	}
 	if (result.bodyChanged) {
 		await queueSceneMentions(row.id);

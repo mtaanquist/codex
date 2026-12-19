@@ -4,20 +4,34 @@
 	// Two versions of a text, line by line: what `to` added over `from` and
 	// what it took out. Used wherever an older text is compared with a newer.
 	// Most screen readers do not announce ins and del, so each part also says
-	// what it is in hidden text.
-	let { from, to, class: className = '' }: { from: string; to: string; class?: string } = $props();
+	// what it is in hidden text. side: one column of a side-by-side compare,
+	// `from` with what only it has marked, or `to` with what only it has.
+	let {
+		from,
+		to,
+		side,
+		class: className = ''
+	}: { from: string; to: string; side?: 'from' | 'to'; class?: string } = $props();
 
-	const parts = $derived(diffLines(from, to));
+	const parts = $derived(
+		diffLines(from, to).filter((part) =>
+			side === 'from' ? !part.added : side === 'to' ? !part.removed : true
+		)
+	);
 </script>
 
 <div class="diff-view {className}">
 	{#each parts as part, index (index)}{#if part.added}<ins class="diff-add">
-				<span class="visually-hidden">Added: </span>{part.value}<span class="visually-hidden">
-					(end of added text)
+				<span class="visually-hidden">
+					{side ? 'Only in this version: ' : 'Added: '}
+				</span>{part.value}<span class="visually-hidden">
+					(end of {side ? 'that part' : 'added text'})
 				</span>
-			</ins>{:else if part.removed}<del class="diff-del">
-				<span class="visually-hidden">Removed: </span>{part.value}<span class="visually-hidden">
-					(end of removed text)
+			</ins>{:else if part.removed}<del class="diff-del" class:diff-only={side}>
+				<span class="visually-hidden">
+					{side ? 'Only in this version: ' : 'Removed: '}
+				</span>{part.value}<span class="visually-hidden">
+					(end of {side ? 'that part' : 'removed text'})
 				</span>
 			</del>{:else}<span>{part.value}</span>{/if}{/each}
 </div>
@@ -40,5 +54,9 @@
 		background: color-mix(in oklab, var(--danger) 18%, transparent);
 		text-decoration: line-through;
 		border-radius: 3px;
+	}
+	/* In a side-by-side column the text is not removed, only not in the other. */
+	.diff-only {
+		text-decoration: none;
 	}
 </style>

@@ -8,10 +8,12 @@ import * as schema from '../../src/lib/server/db/schema';
 import { refusedEdits, users } from '../../src/lib/server/db/schema';
 import {
 	listRefusedEdits,
+	pruneRefusedEdits,
 	purgeRefusedEdits,
 	recordRefusedEdit,
 	REFUSED_EDIT_DAYS,
-	REFUSED_EDITS_PER_ITEM
+	REFUSED_EDITS_PER_ITEM,
+	settleRefusedEdit
 } from '../../src/lib/server/refused-edits';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -81,7 +83,7 @@ describe('recordRefusedEdit', () => {
 
 describe('refused edits per item', () => {
 	it('keeps only the newest ones for an item', async () => {
-		const edit = { ownerId, entityType: 'scene' as const, entityId };
+		const edit = { ownerId, entityType: 'note' as const, entityId };
 		for (let i = 0; i <= REFUSED_EDITS_PER_ITEM; i++) {
 			await recordRefusedEdit(db, { ...edit, bodyMd: `Version ${i}` });
 		}
@@ -90,6 +92,24 @@ describe('refused edits per item', () => {
 		expect(rows).toHaveLength(REFUSED_EDITS_PER_ITEM);
 		expect(rows.map((row) => row.bodyMd)).not.toContain('Version 0');
 		expect(await db.select().from(refusedEdits)).toHaveLength(REFUSED_EDITS_PER_ITEM + 1);
+	});
+
+	it("never drops a scene's conflict copy still waiting for a choice", async () => {
+		const edit = { ownerId, entityType: 'scene' as const, entityId };
+		const first = await recordRefusedEdit(db, { ...edit, bodyMd: 'Waiting.' });
+		const settled = await recordRefusedEdit(db, { ...edit, bodyMd: 'Chosen on.' });
+		await settleRefusedEdit(db, ownerId, settled);
+		for (let i = 0; i < REFUSED_EDITS_PER_ITEM; i++) {
+			await settleRefusedEdit(
+				db,
+				ownerId,
+				await recordRefusedEdit(db, { ...edit, bodyMd: `Version ${i}` })
+			);
+		}
+		await pruneRefusedEdits(db, 'scene', entityId);
+		const ids = (await db.select().from(refusedEdits)).map((row) => row.id);
+		expect(ids).toContain(first);
+		expect(ids).not.toContain(settled);
 	});
 });
 
@@ -114,14 +134,19 @@ describe('listRefusedEdits', () => {
 describe('purgeRefusedEdits', () => {
 	it(`drops refused edits older than ${REFUSED_EDIT_DAYS} days`, async () => {
 		const edit = { ownerId, entityType: 'scene' as const, entityId };
-		await recordRefusedEdit(db, { ...edit, bodyMd: 'old' });
+		await settleRefusedEdit(db, ownerId, await recordRefusedEdit(db, { ...edit, bodyMd: 'old' }));
 		await recordRefusedEdit(db, { ...edit, bodyMd: 'recent' });
+		// A conflict copy still waiting for the writer's choice stays, however old.
+		await recordRefusedEdit(db, { ...edit, bodyMd: 'old, waiting' });
 		await db
 			.update(refusedEdits)
 			.set({ createdAt: sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS + 1})` })
-			.where(eq(refusedEdits.bodyMd, 'old'));
+			.where(sql`${refusedEdits.bodyMd} like 'old%'`);
 		expect(await purgeRefusedEdits(db)).toBe(1);
-		expect((await db.select().from(refusedEdits)).map((row) => row.bodyMd)).toEqual(['recent']);
+		expect((await db.select().from(refusedEdits)).map((row) => row.bodyMd).sort()).toEqual([
+			'old, waiting',
+			'recent'
+		]);
 	});
 
 	it('goes with the account', async () => {

@@ -40,7 +40,8 @@ export type SceneSaveResult =
 	// can skip the mention rebuild. superseded: a later save from the same
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
-	| { ok: false; conflict: { bodyMd: string; title: string | null } }
+	// keptId: the refused text, kept as the scene's conflict copy (refused-edits).
+	| { ok: false; conflict: { bodyMd: string; title: string | null }; keptId: string }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
@@ -210,7 +211,7 @@ export async function saveSceneBody(
 				.select({ ownerId: stories.ownerId })
 				.from(stories)
 				.where(eq(stories.id, current.storyId));
-			await recordRefusedEdit(tx, {
+			const keptId = await recordRefusedEdit(tx, {
 				ownerId: story.ownerId,
 				entityType: 'scene',
 				entityId: sceneId,
@@ -221,7 +222,8 @@ export async function saveSceneBody(
 			});
 			return {
 				ok: false as const,
-				conflict: { bodyMd: current.bodyMd, title: current.title }
+				conflict: { bodyMd: current.bodyMd, title: current.title },
+				keptId
 			};
 		}
 		const count = wordCount(save.bodyMd);

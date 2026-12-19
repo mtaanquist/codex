@@ -75,6 +75,9 @@ const revisionsRoute = await import('../../src/routes/api/revisions/+server');
 const restoreRoute = await import('../../src/routes/api/revisions/[id=uuid]/restore/+server');
 const refusedRestoreRoute =
 	await import('../../src/routes/api/refused-edits/[id=uuid]/restore/+server');
+const refusedRoute = await import('../../src/routes/api/refused-edits/[id=uuid]/+server');
+const refusedSettleRoute =
+	await import('../../src/routes/api/refused-edits/[id=uuid]/settle/+server');
 const notesRoute = await import('../../src/routes/api/notes/+server');
 const noteRoute = await import('../../src/routes/api/notes/[id=uuid]/+server');
 const characterRoute = await import('../../src/routes/api/characters/[id=uuid]/+server');
@@ -564,9 +567,28 @@ describe('revision routes refuse another user', () => {
 				{ ownerId: B.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Planted.' }
 			])
 			.returning();
-		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: kept.id } }));
-		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: planted.id } }));
-		await expectAllowed(refusedRestoreRoute.POST, event(A, { params: { id: kept.id } }));
+		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: kept.id }, body: {} }));
+		await expectRefused(
+			refusedRestoreRoute.POST,
+			event(B, { params: { id: planted.id }, body: {} })
+		);
+		await expectAllowed(refusedRestoreRoute.POST, event(A, { params: { id: kept.id }, body: {} }));
+	});
+
+	it('GET /api/refused-edits/[id] and POST .../settle', async () => {
+		const [kept, planted] = await db
+			.insert(refusedEdits)
+			.values([
+				{ ownerId: A.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Typed in A.' },
+				{ ownerId: B.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Planted.' }
+			])
+			.returning();
+		await expectRefused(refusedRoute.GET, event(B, { method: 'GET', params: { id: kept.id } }));
+		// B's own row over A's scene does not show A's text.
+		await expectRefused(refusedRoute.GET, event(B, { method: 'GET', params: { id: planted.id } }));
+		await expectAllowed(refusedRoute.GET, event(A, { method: 'GET', params: { id: kept.id } }));
+		await expectRefused(refusedSettleRoute.POST, event(B, { params: { id: kept.id } }));
+		await expectAllowed(refusedSettleRoute.POST, event(A, { params: { id: kept.id } }));
 	});
 });
 
