@@ -8,6 +8,7 @@ import {
 	OPS_STORE,
 	parseLocalCopy,
 	ROWS_STORE,
+	asConflict,
 	sentUnanswered,
 	storedScene,
 	unedited,
@@ -333,15 +334,19 @@ async function sendText(
 	// Text the copy did not change (only its title did), or a save of it that
 	// landed after all (see sentUnanswered), is not sent over newer text: the
 	// stored text goes instead, so only the title can meet the conflict check.
+	// One History holds but not as landed goes so it can only conflict.
 	const hash = textHash(bodyMd);
 	const unchanged = copy.baseHashes[0] === hash;
 	if (!recreated && (unchanged || sentUnanswered(copy))) {
 		const stored = await storedScene(sceneOf(copy), copy, fetcher);
-		if (stored && (unchanged ? unedited(copy.baseHashes, bodyMd, stored.bodyMd) : stored.sent)) {
+		if (
+			stored &&
+			(unchanged ? unedited(copy.baseHashes, bodyMd, stored.bodyMd) : stored.sent === 'landed')
+		) {
 			if (!sendTitle) return 'saved';
 			bodyMd = stored.bodyMd;
 			baseHashes = [textHash(bodyMd)];
-		}
+		} else if (!unchanged && stored?.sent === 'held') baseHashes = asConflict(copy).baseHashes;
 	}
 	let response: Response;
 	try {

@@ -20,7 +20,7 @@ import {
 	settleRefusedEdit
 } from '../../src/lib/server/refused-edits';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
-import { sentTextHeld } from '../../src/lib/server/revisions';
+import { sentTextState } from '../../src/lib/server/revisions';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -379,68 +379,59 @@ describe('saveSceneBody', () => {
 	// #1334: the save sent as the page is left puts the text back as it was,
 	// and lands before an older save still on its way. The fingerprints cannot
 	// tell the two apart; the save numbers can.
-	it('keeps the text another editor copy left in History, to tell a save that landed', async () => {
-		const sent = 'Sent as the page closed.';
-		await saveSceneBody(
+	// A device copy's save its page never heard back from: what became of it.
+	const at = (bodyMd: string, before: string, source: string, seq: number) =>
+		saveSceneBody(
 			db,
 			sceneId,
-			save({ bodyMd: 'Typed first.', order: { source: 'copy-a', seq: 1 } })
+			save({ bodyMd, baseHashes: [textHash(before)], order: { source, seq } })
 		);
-		await saveSceneBody(
-			db,
-			sceneId,
-			save({
-				bodyMd: sent,
-				baseHashes: [textHash('Typed first.')],
-				order: { source: 'copy-a', seq: 2 }
-			})
-		);
-		// Built on it elsewhere at once: a new entry, not rolled into the last.
-		await saveSceneBody(
-			db,
-			sceneId,
-			save({
-				bodyMd: 'Newer elsewhere.',
-				baseHashes: [textHash(sent)],
-				order: { source: 'copy-b', seq: 1 }
-			})
-		);
-		expect((await history()).map((row) => row.bodyMd)).toEqual([sent, 'Newer elsewhere.']);
-		// The copy's base was rolled forward into the sent text by its own save.
-		const base = textHash('Typed first.');
-		expect(await sentTextHeld(db, sceneId, textHash(sent), base)).toBe(true);
-		expect(await sentTextHeld(db, sceneId, textHash('Never sent.'), base)).toBe(false);
+	const state = async (sent: string, base: string) =>
+		sentTextState(db, sceneId, (await stored()).bodyMd, textHash(sent), textHash(base));
+	// Sent again as the client does for 'held': built on its own text only.
+	const asConflict = (bodyMd: string) =>
+		saveSceneBody(db, sceneId, save({ bodyMd, baseHashes: [textHash(bodyMd)] }));
+
+	it('tells a save that landed, newer than its base, or held now', async () => {
+		await at('Base.', START, 'copy-a', 1);
+		// Two minutes apart, as the copy's base and the save sent as the page closed.
+		await db.update(revisions).set({ createdAt: sql`now() - interval '1 hour'` });
+		await at('Sent.', 'Base.', 'copy-a', 2);
+		expect(await state('Sent.', 'Base.')).toBe('landed');
+		await at('Newer elsewhere.', 'Sent.', 'copy-b', 1);
+		expect(await state('Sent.', 'Base.')).toBe('landed');
+		expect(await state('Never sent.', 'Base.')).toBe('absent');
+	});
+
+	it('keeps a sent text the writer restored the base over as a conflict copy', async () => {
+		await at('Base.', START, 'copy-a', 1);
+		await db.update(revisions).set({ createdAt: sql`now() - interval '1 hour'` });
+		await at('Sent.', 'Base.', 'copy-a', 2);
+		// Elsewhere the writer puts the base back.
+		await at('Base.', 'Sent.', 'copy-b', 1);
+		expect(await state('Sent.', 'Base.')).toBe('held');
+		const result = await asConflict('Sent.');
+		expect(result).toMatchObject({ ok: false, keptId: expect.any(String) });
+		expect((await stored()).bodyMd).toBe('Base.');
+	});
+
+	it('keeps an undo to an older text as a conflict copy, its base kept or not', async () => {
+		await at('Yesterday.', START, 'copy-old', 1);
+		await at('Today.', 'Yesterday.', 'copy-new', 1);
+		// The undo back to yesterday's text never landed.
+		expect(await state('Yesterday.', 'Today.')).toBe('held');
+		expect(await state('Yesterday.', 'Not in History.')).toBe('held');
+		expect(await asConflict('Yesterday.')).toMatchObject({ ok: false });
+		expect((await stored()).bodyMd).toBe('Today.');
+		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Yesterday.']);
 	});
 
 	it('starts a History entry for another editor copy, and rolls on within one', async () => {
-		const at = (bodyMd: string, before: string, source: string, seq: number) =>
-			saveSceneBody(
-				db,
-				sceneId,
-				save({ bodyMd, baseHashes: [textHash(before)], order: { source, seq } })
-			);
 		await at('One.', START, 'copy-a', 1);
 		await at('One, two.', 'One.', 'copy-a', 2);
 		await at('Three.', 'One, two.', 'copy-b', 1);
 		await at('Three, four.', 'Three.', 'copy-b', 2);
 		expect((await history()).map((row) => row.bodyMd)).toEqual(['One, two.', 'Three, four.']);
-	});
-
-	it('does not count an undo to an older text as a save that landed', async () => {
-		const at = (bodyMd: string, before: string, source: string, seq: number) =>
-			saveSceneBody(
-				db,
-				sceneId,
-				save({ bodyMd, baseHashes: [textHash(before)], order: { source, seq } })
-			);
-		await at('Yesterday.', START, 'copy-old', 1);
-		// A new copy saves this; the writer then undoes back to yesterday's text,
-		// and that save never lands.
-		await at('Today.', 'Yesterday.', 'copy-new', 1);
-		expect(await sentTextHeld(db, sceneId, textHash('Yesterday.'), textHash('Today.'))).toBe(false);
-		// Had it landed, it would be the newer of the two.
-		await at('Yesterday.', 'Today.', 'copy-third', 1);
-		expect(await sentTextHeld(db, sceneId, textHash('Yesterday.'), textHash('Today.'))).toBe(true);
 	});
 
 	it('drops an older save from the same editor that lands after a later one', async () => {

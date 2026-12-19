@@ -69,7 +69,7 @@ const queued = (op: Record<string, unknown>): QueuedOp => ({
 function server(
 	answer: (op: SyncOp) => Omit<OpResult, 'id'> | null,
 	put: () => Response = () => Response.json({}),
-	stored?: { bodyMd: string; title: string | null; sent: boolean }
+	stored?: { bodyMd: string; title: string | null; sent: 'landed' | 'held' | 'absent' }
 ) {
 	const calls: { url: string; body: Record<string, unknown> }[] = [];
 	const fetcher = (async (url: string, init: RequestInit) => {
@@ -378,7 +378,7 @@ describe('replayOutbox', () => {
 	it('sends only a title changed offline, over text changed elsewhere', async () => {
 		const renamed = { ...copy(S1, 'before'), data: { bodyMd: 'before', title: 'New' } };
 		const { kept, store } = memoryOutbox([], [renamed]);
-		const stored = { bodyMd: 'Changed elsewhere.', title: 'Old', sent: false };
+		const stored = { bodyMd: 'Changed elsewhere.', title: 'Old', sent: 'absent' as const };
 		const { calls, fetcher } = server(applied, undefined, stored);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		expect(calls.slice(1).map((call) => call.body)).toEqual([
@@ -394,19 +394,29 @@ describe('replayOutbox', () => {
 	it('does not put back text whose save landed after all, and sends it when unsure', async () => {
 		// The page closed with this save out; the server took it, then newer text.
 		const landed = { ...copy(S1, 'mine'), baseHashes: [textHash('before'), textHash('mine')] };
-		const newer = { bodyMd: 'mine, and more', title: 'Old', sent: true };
+		const newer = { bodyMd: 'mine, and more', title: 'Old', sent: 'landed' as const };
 		const first = memoryOutbox([], [landed]);
 		const { calls, fetcher } = server(applied, undefined, newer);
 		expect(await replayOutbox('a', first.store, fetcher)).toBe('done');
 		expect(calls.slice(1)).toEqual([]);
 		expect(first.kept).toMatchObject({ copies: [], notices: [] });
-		// Not held (or not known): it goes, and the conflict check keeps it.
-		for (const unsure of [{ ...newer, sent: false }, undefined]) {
+		// Not in History (or not known): it goes as it was built.
+		for (const unsure of [{ ...newer, sent: 'absent' as const }, undefined]) {
 			const again = memoryOutbox([], [landed]);
 			const sent = server(applied, undefined, unsure);
 			expect(await replayOutbox('a', again.store, sent.fetcher)).toBe('done');
 			expect(sent.calls.slice(1).map((call) => call.body.bodyMd)).toEqual(['mine']);
+			expect(sent.calls[1].body.baseHashes).toEqual(landed.baseHashes);
 		}
+		// In History but not landed (the base was put back since): it goes so it
+		// can only conflict, and the server keeps it as a conflict copy.
+		const held = memoryOutbox([], [landed]);
+		const conflict = server(applied, undefined, { ...newer, sent: 'held' as const });
+		await replayOutbox('a', held.store, conflict.fetcher);
+		expect(conflict.calls[1].body).toMatchObject({
+			bodyMd: 'mine',
+			baseHashes: [textHash('mine')]
+		});
 	});
 
 	it('keeps everything when signed out, outdated, offline or for another account', async () => {

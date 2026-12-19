@@ -416,9 +416,12 @@ describe('stopKeeping', () => {
 		key(true);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(false);
-		// Back from the back-forward cache, it keeps again.
+		// Back from the back-forward cache: it loads again, keeping nothing meanwhile.
+		const reload = vi.fn();
+		Object.assign(window, { location: { reload } });
 		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
-		expect(await iKeep()).toBe(true);
+		expect(reload).toHaveBeenCalled();
+		expect(await iKeep()).toBe(false);
 		// A key pressed later: the writer stayed at the leave prompt.
 		signingOut.stopKeeping('user-1');
 		clock = 10_000;
