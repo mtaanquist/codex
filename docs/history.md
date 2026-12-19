@@ -10,6 +10,20 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Flattened migrations (v5.0.0, 2026-12-19, #2528, #2674). Migrations 0000 to
+0160 became one baseline, `drizzle/0160_baseline.sql`, from `pg_dump
+--schema-only` of a database migrated by 4.4.0 (not drizzle-kit: functions,
+triggers and extensions would be missed) plus the rows those migrations seeded
+(relation types, the default plan, genres and warnings). It carries 0160's
+journal time, so a 4.4.0 database skips it; the migrator refuses a database
+whose last migration is older than the journal's first entry, which makes
+4.4.0 a required stepping stone. `tests/integration/baseline.test.ts` pins a
+digest of the catalog that matches the old migrations' result. The tests of
+one-off data migrations (0068, 0080, 0083, 0094, 0125, 0127, 0158 to 0160)
+went with them, as did the "Old database image upgrade" CI job: its musl
+reindex (0131) now runs only on the way through 4.4.0. The old digest queue
+drain went too; 4.4.0's worker empties those queues.
+
 Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
 A writer's Assistant, embeddings and narration connections became saved
 profiles, one type each, picked by pointer; the picks made under each are kept

@@ -869,8 +869,8 @@ restore a dump from the old server's backup bucket into it. Do not run
 
 A dump holds the data, not the database files, so moving from a 3.x install
 this way skips the database image and locale steps of "Updating to 4.0.0":
-restore the 3.x dump into a fresh 4.x install and it is brought up to date on
-the next start.
+restore the 3.x dump into a fresh 4.4.0 install and it is brought up to date
+on the next start, then update to the current release.
 
 ## Health checks and monitoring
 
@@ -902,6 +902,11 @@ logged there and shown in Site admin's run history.
 Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" below first. Updating
 to 4.2.1 or later with sign-in through a provider? Read "Updating to 4.2.x"
 below first.
+
+Updating to 5.0.0 from a release older than 4.4.0? Update to 4.4.0 first,
+start it and leave it running for ten minutes (its migrations apply and its
+worker sends email digests older releases queued), then update to 5.0.0.
+5.0.0 refuses to start on a database older than 4.4.0 and says so.
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are

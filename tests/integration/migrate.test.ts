@@ -8,7 +8,8 @@ import {
 	hasPgvector,
 	PGVECTOR_MISSING_MESSAGE,
 	readJournal,
-	runMigrations
+	runMigrations,
+	TOO_OLD_MESSAGE
 } from '../../src/lib/server/db/migrate';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -154,4 +155,30 @@ describe('runMigrations during a long read', () => {
 			await second.end();
 		}
 	}, 30_000);
+});
+
+describe('runMigrations on a database older than the baseline', () => {
+	const old = new URL(TEST_DATABASE_URL);
+	old.pathname = `${old.pathname}_migrate_old`;
+
+	it('stops with directions and applies nothing', async () => {
+		await ensureTestDatabase(old.toString());
+		const client = new pg.Client({ connectionString: old.toString() });
+		await client.connect();
+		try {
+			// As a release before 4.4.0 left it: the ledger stops before the baseline.
+			await client.query(`drop schema if exists drizzle cascade; drop schema public cascade;
+				create schema public; create table users (id int);
+				create schema drizzle;
+				create table drizzle.__drizzle_migrations (id serial primary key, hash text not null, created_at bigint);
+				insert into drizzle.__drizzle_migrations (hash, created_at) values ('x', ${readJournal('drizzle')[0].when - 1});`);
+			await expect(runMigrations(old.toString())).rejects.toThrow(TOO_OLD_MESSAGE);
+			const { rows } = await client.query(
+				'select count(*)::int as n from drizzle.__drizzle_migrations'
+			);
+			expect(rows[0].n).toBe(1);
+		} finally {
+			await client.end();
+		}
+	});
 });

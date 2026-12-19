@@ -84,22 +84,36 @@ insert into publications (id, story_id, owner_id, handle, title, content, publis
 insert into publication_assets (publication_id, asset_id) values
 	('00000000-0000-4000-8000-0000000000ac', '00000000-0000-4000-8000-0000000000ab');
 
--- All three connections set up, as the release stored them; each becomes a
--- connection profile (migrations 0158 to 0160). Keys under the test's APP_SECRET.
+-- All three connections set up, as the release stored them: a connection
+-- profile each, pointed at by its use, with the picks under the profile and
+-- the pre-profile keys 4.3.x wrote still beside them. Keys under the test's
+-- APP_SECRET.
+insert into connection_profiles (id, type, user_id, name, provider, endpoint, api_key_enc, key_server, models, settings) values
+	('00000000-0000-4000-8000-0000000000a2', 'assistant', '00000000-0000-4000-8000-0000000000a1', 'Assistant - Custom endpoint', 'custom', 'https://api.example.com/v1', '6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==', null, '{"review-model":{"priceManual":{"prompt":0.000001,"completion":0.000002}}}', '{"extraParams":{"top_p":0.9}}'),
+	('00000000-0000-4000-8000-0000000000a3', 'embeddings', '00000000-0000-4000-8000-0000000000a1', 'Embeddings - OpenAI', 'openai', 'https://api.openai.com/v1', '6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==', 'openai', '{"text-embedding-3-small":{"pricePerToken":0.00000002}}', '{}'),
+	('00000000-0000-4000-8000-0000000000a4', 'narration', '00000000-0000-4000-8000-0000000000a1', 'Voice - ElevenLabs', 'elevenlabs', 'https://api.elevenlabs.io', '6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==', null, '{"eleven_turbo_v2":{"pricePer1kCharsUsd":0.3}}', '{}');
 update users set
-	llm_config = '{"enabled":true,"provider":"custom","endpoint":"https://api.example.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","models":{"reviewer":"review-model"},"tuning":{"reviewer":{"temperature":0.2}},"modelPricingManual":{"review-model":{"prompt":0.000001,"completion":0.000002}},"extraParams":{"top_p":0.9},"toolProfile":"minimal","embeddings":{"enabled":true,"provider":"openai","endpoint":"https://api.openai.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","keyServer":"openai","model":"text-embedding-3-small","pricePerToken":0.00000002}}',
-	voice_config = '{"provider":"elevenlabs","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","voice":{"id":"v1","name":"Vera"},"model":"eleven_turbo_v2","format":"mp3_44100_128","pricePer1kCharsUsd":0.3}'
+	assistant_profile_id = '00000000-0000-4000-8000-0000000000a2',
+	embeddings_profile_id = '00000000-0000-4000-8000-0000000000a3',
+	narration_profile_id = '00000000-0000-4000-8000-0000000000a4',
+	llm_config = '{"enabled":true,"provider":"custom","endpoint":"https://api.example.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","models":{"reviewer":"review-model"},"tuning":{"reviewer":{"temperature":0.2}},"modelPricingManual":{"review-model":{"prompt":0.000001,"completion":0.000002}},"extraParams":{"top_p":0.9},"toolProfile":"minimal","embeddings":{"enabled":true,"provider":"openai","endpoint":"https://api.openai.com/v1","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","keyServer":"openai","model":"text-embedding-3-small","pricePerToken":0.00000002},"byProfile":{"00000000-0000-4000-8000-0000000000a2":{"models":{"reviewer":"review-model"},"tuning":{"reviewer":{"temperature":0.2}},"toolProfile":"minimal"},"00000000-0000-4000-8000-0000000000a3":{"model":"text-embedding-3-small"}}}',
+	voice_config = '{"provider":"elevenlabs","apiKeyEnc":"6DLtNyamFSHLP9PS:UJFUxmRb9fng3AnCTEAuvg==:oln6XNR1P1VLGQ==","voice":{"id":"v1","name":"Vera"},"model":"eleven_turbo_v2","format":"mp3_44100_128","pricePer1kCharsUsd":0.3,"byProfile":{"00000000-0000-4000-8000-0000000000a4":{"voice":{"id":"v1","name":"Vera"},"model":"eleven_turbo_v2","format":"mp3_44100_128"}}}'
 where id = '00000000-0000-4000-8000-0000000000a1';
 
 -- A co-author model picked on the Harbour universe and a continuation model
--- on The Long Tide, kept under the Assistant profile after the upgrade; a
--- service voice picked on Harbour, kept under the Narration profile; and a
--- device voice picked for The Long Tide, kept under 'none' for any connection.
+-- on The Long Tide, under the Assistant profile; a service voice picked on
+-- Harbour, under the Narration profile; and a device voice picked for The
+-- Long Tide, under 'none' for any connection.
 update universes set
-	llm_config = '{"models":{"coauthor":"harbour-model"}}',
-	voice_config = '{"voice":{"kind":"provider","provider":"elevenlabs","endpoint":"","id":"v2","name":"Harbour Voice"}}'
+	llm_config = '{"models":{"coauthor":"harbour-model"},"byProfile":{"00000000-0000-4000-8000-0000000000a2":{"models":{"coauthor":"harbour-model"}}}}',
+	voice_config = '{"voice":{"kind":"provider","provider":"elevenlabs","endpoint":"","id":"v2","name":"Harbour Voice"},"byProfile":{"00000000-0000-4000-8000-0000000000a4":{"voice":{"kind":"provider","provider":"elevenlabs","endpoint":"","id":"v2","name":"Harbour Voice"}}}}'
 where id = '00000000-0000-4000-8000-0000000000b1';
 update stories set
-	llm_config = '{"models":{"continuation":"tide-model"}}',
-	voice_config = '{"voice":{"kind":"device","name":"Wren"}}'
+	llm_config = '{"models":{"continuation":"tide-model"},"byProfile":{"00000000-0000-4000-8000-0000000000a2":{"models":{"continuation":"tide-model"}}}}',
+	voice_config = '{"voice":{"kind":"device","name":"Wren"},"byProfile":{"none":{"voice":{"kind":"device","name":"Wren"}}}}'
 where id = '00000000-0000-4000-8000-0000000000c1';
+
+-- A conflict copy of the Quay, kept when the writer had already answered it
+-- in the editor.
+insert into refused_edits (owner_id, entity_type, entity_id, body_md, created_at) values
+	('00000000-0000-4000-8000-0000000000a1', 'scene', '00000000-0000-4000-8000-0000000000e1', 'Mara reached the quay. Again.', now() - interval '5 days');
