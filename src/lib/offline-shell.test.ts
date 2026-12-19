@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { handling, oldShellCaches, precachePaths, shellCacheName } from './offline-shell';
+
+describe('shell caches', () => {
+	it('names one cache per build and deletes only earlier builds of its own', () => {
+		const current = shellCacheName('200');
+		expect(oldShellCaches([shellCacheName('100'), current, 'someone-else'], current)).toEqual([
+			shellCacheName('100')
+		]);
+	});
+
+	it('puts each file under the base path', () => {
+		const files = [{ path: '_app/immutable/a.js' }, { path: '/offline.html' }];
+		expect(precachePaths('https://codex.example/', files)).toEqual([
+			'/_app/immutable/a.js',
+			'/offline.html'
+		]);
+		expect(precachePaths('https://codex.example/codex/', files)).toEqual([
+			'/codex/_app/immutable/a.js',
+			'/codex/offline.html'
+		]);
+	});
+});
+
+describe('handling', () => {
+	const origin = 'https://codex.example';
+	const precached = new Set(['/_app/immutable/a.js']);
+	const get = (url: string, mode = 'cors') =>
+		handling({ method: 'GET', mode, url }, origin, precached);
+
+	it('serves built files from the cache', () => {
+		expect(get(`${origin}/_app/immutable/a.js`)).toBe('cached');
+	});
+
+	it('leaves pages to the network, with the offline page as the fallback', () => {
+		expect(get(`${origin}/stories/abc`, 'navigate')).toBe('page');
+	});
+
+	it('never handles data, API calls, posts or other sites', () => {
+		expect(get(`${origin}/stories/abc/__data.json`)).toBe('network');
+		expect(get(`${origin}/api/scenes/1`)).toBe('network');
+		expect(get(`${origin}/_app/version.json`)).toBe('network');
+		expect(
+			handling({ method: 'POST', mode: 'navigate', url: `${origin}/login` }, origin, precached)
+		).toBe('network');
+		expect(get('https://elsewhere.example/_app/immutable/a.js')).toBe('network');
+	});
+});
