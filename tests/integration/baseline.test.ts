@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { createDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 // drizzle/0160_baseline.sql stands in for migrations 0000 to 0160. A fresh
 // database given only the baseline must end up as one that ran all of those:
@@ -53,35 +53,23 @@ url.pathname = `${url.pathname}_baseline`;
 let pool: pg.Pool;
 let folder: string;
 
-const names = [url.pathname.slice(1), `${url.pathname.slice(1)}_ext`];
-
-// Runs on the server's postgres database, outside the test's own.
-async function onServer(work: (client: pg.Client) => Promise<unknown>) {
-	const admin = new URL(url);
-	admin.pathname = '/postgres';
-	const client = new pg.Client({ connectionString: admin.toString() });
+// Emptied rather than dropped and created again: a dropped database forces a
+// checkpoint, which takes seconds while the rest of the suite writes.
+async function emptyDatabase() {
+	await ensureTestDatabase(url.toString());
+	const client = new pg.Client({ connectionString: url.toString() });
 	await client.connect();
 	try {
-		await work(client);
+		await client.query(`drop extension if exists citext, pg_trgm, vector cascade;
+			drop schema if exists drizzle, extensions cascade;
+			drop schema public cascade; create schema public`);
 	} finally {
 		await client.end();
 	}
 }
 
-const drop = (name: string) =>
-	onServer((client) => client.query(`drop database if exists "${name}" with (force)`));
-
-// A new, empty database of the given name; returns its URL.
-async function freshDatabase(name: string): Promise<string> {
-	await drop(name);
-	await onServer((client) => createDatabase(client, name));
-	const fresh = new URL(url);
-	fresh.pathname = `/${name}`;
-	return fresh.toString();
-}
-
 beforeAll(async () => {
-	await freshDatabase(names[0]);
+	await emptyDatabase();
 	pool = new pg.Pool({ connectionString: url.toString() });
 	folder = mkdtempSync(join(tmpdir(), 'codex-baseline-'));
 	cpSync('drizzle', folder, { recursive: true });
@@ -95,7 +83,6 @@ beforeAll(async () => {
 afterAll(async () => {
 	await pool?.end();
 	if (folder) rmSync(folder, { recursive: true, force: true });
-	for (const name of names) await drop(name);
 });
 
 describe('the migrations baseline', () => {
@@ -109,29 +96,22 @@ describe('the migrations baseline', () => {
 	// Managed services often keep extensions in a schema of their own, found
 	// through search_path, as the old migrations' unqualified names were.
 	it('applies when the extensions live in another schema', async () => {
-		const elsewhere = await freshDatabase(names[1]);
-		const setup = new pg.Client({ connectionString: elsewhere });
-		await setup.connect();
-		try {
-			await setup.query(`create schema extensions;
-				create extension citext with schema extensions;
-				create extension pg_trgm with schema extensions;
-				create extension vector with schema extensions;
-				alter database "${names[1]}" set search_path = public, extensions`);
-		} finally {
-			await setup.end();
-		}
-		const other = new pg.Pool({ connectionString: elsewhere });
-		try {
-			await migrate(drizzle(other), { migrationsFolder: 'drizzle' });
-			const { rows } = await other.query(
-				`select t.typname, t.typnamespace::regnamespace::text as schema
-				 from pg_attribute a join pg_type t on t.oid = a.atttypid
-				 where a.attrelid = 'public.scene_chunks'::regclass and a.attname = 'embedding'`
-			);
-			expect(rows).toEqual([{ typname: 'vector', schema: 'extensions' }]);
-		} finally {
-			await other.end();
-		}
+		await pool.end();
+		await emptyDatabase();
+		pool = new pg.Pool({
+			connectionString: url.toString(),
+			options: '-c search_path=public,extensions'
+		});
+		await pool.query(`create schema extensions;
+			create extension citext with schema extensions;
+			create extension pg_trgm with schema extensions;
+			create extension vector with schema extensions`);
+		await migrate(drizzle(pool), { migrationsFolder: 'drizzle' });
+		const { rows } = await pool.query(
+			`select t.typname, t.typnamespace::regnamespace::text as schema
+			 from pg_attribute a join pg_type t on t.oid = a.atttypid
+			 where a.attrelid = 'public.scene_chunks'::regclass and a.attname = 'embedding'`
+		);
+		expect(rows).toEqual([{ typname: 'vector', schema: 'extensions' }]);
 	});
 });
