@@ -174,8 +174,13 @@
 		if (signedOutOf) void wipeAccount(signedOutOf).catch(() => {});
 		if (!account) return dropOffline();
 		const shared = isSharedComputer();
+		const keepShell = () => void keepAppShell().catch(() => {});
 		if (shared) dropOffline(account);
-		else void keepAppShell().catch(() => {});
+		else keepShell();
+		// A new service worker deletes the old build's files the kept shell loads:
+		// keep the new build's shell.
+		const worker = shared ? undefined : navigator.serviceWorker;
+		worker?.addEventListener('controllerchange', keepShell);
 		const status = () => refreshSyncStatus(account);
 		void status();
 		window.addEventListener('offline', status);
@@ -193,6 +198,7 @@
 		return () => {
 			stop();
 			window.removeEventListener('offline', status);
+			worker?.removeEventListener('controllerchange', keepShell);
 		};
 	});
 

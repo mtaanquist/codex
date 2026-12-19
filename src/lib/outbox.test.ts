@@ -115,6 +115,24 @@ describe('replayOutbox', () => {
 		]);
 	});
 
+	it('sends no scene.keep for a scene trashed on this device, so it stays trashed', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S1 });
+		const restore = queued({ type: 'scene.restore', sceneId: S2 });
+		const trashAgain = queued({ type: 'scene.trash', sceneId: S2 });
+		const back = queued({ type: 'scene.restore', sceneId: S2 });
+		const { store } = memoryOutbox(
+			[trash, restore, trashAgain, back],
+			[copy(S1, 'mine'), copy(S2, 'theirs')],
+			[S1, S2]
+		);
+		const { calls, fetcher } = server(applied);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		const ops = calls[0].body.ops as SyncOp[];
+		expect(ops.filter((op) => op.type === 'scene.keep').map((op) => op.sceneId)).toEqual([S2]);
+		// The trashed scene's text still goes, to its History.
+		expect(calls.slice(1).map((call) => call.url)).toContain(`/api/scenes/${S1}`);
+	});
+
 	it('holds a scene’s text while the op that makes it failed, and keeps both', async () => {
 		const create = queued({ type: 'scene.create', sceneId: S2, chapterId: null });
 		const { kept, store } = memoryOutbox([create], [copy(S2, 'new')]);

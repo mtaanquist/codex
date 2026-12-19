@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox, openedOnly } from './outbox';
+import { idbOutbox, openedOnly, replayNow } from './outbox';
 import { signOutSubmit } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
@@ -11,6 +11,7 @@ vi.mock('./local-copies', () => ({ openLocalDb: vi.fn(), stopKeeping: vi.fn() })
 vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
 	wipeAccount: vi.fn(),
+	syncLock: (account: string) => `codex-sync:${account}`,
 	keepSavedScene: vi.fn(),
 	signedOut: vi.fn()
 }));
@@ -51,6 +52,29 @@ describe('signOutSubmit', () => {
 		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
+	it('sends what waits inside the lock the tabs’ syncs take', async () => {
+		const held: string[] = [];
+		const request = vi.fn(async (name: string, run: () => Promise<unknown>) => {
+			held.push(name);
+			try {
+				return await run();
+			} finally {
+				held.pop();
+			}
+		});
+		let during: string[] = [];
+		vi.mocked(replayNow).mockImplementationOnce(async () => {
+			during = [...held];
+			return 'done';
+		});
+		vi.stubGlobal('navigator', { onLine: true, locks: { request } });
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(during).toEqual(['codex-sync:a1']);
+		expect(sent).toHaveBeenCalled();
+	});
+
 	it('signs out when the browser has no device database', async () => {
 		vi.mocked(openLocalDb).mockRejectedValueOnce(new Error('private window'));
 		const sent = submit();
@@ -72,6 +96,20 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
 		expect(wipeAccount).not.toHaveBeenCalled();
+	});
+
+	it('says the session ended when what waits could not be sent for it', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(replayNow).mockResolvedValueOnce('signed-out');
+		vi.stubGlobal('navigator', { onLine: true });
+		submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.body).toContain('Your session has already ended');
+		expect(confirmPrompt.pending?.body).not.toContain('connect to the internet');
+		confirmPrompt.pending?.answer(false);
+		await settle();
 	});
 
 	it('asks before signing out when the device data could not be removed', async () => {

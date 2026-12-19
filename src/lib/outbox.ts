@@ -111,6 +111,13 @@ export async function replayOutbox(
 	const made = new Set(
 		queued.flatMap(({ op }) => (op.type === 'scene.create' ? [op.sceneId] : []))
 	);
+	// Scenes this device left in the trash: a scene.keep would bring them back.
+	// Their text still goes, into the trashed scene's History.
+	const trashed = new Set<string>();
+	for (const { op } of queued) {
+		if (op.type === 'scene.trash') trashed.add(op.sceneId);
+		if (op.type === 'scene.restore') trashed.delete(op.sceneId);
+	}
 	const keeps: SyncOp[] = [];
 	// Scene titles from the offline copy, for notices about a review edit (whose
 	// copy has no title).
@@ -118,7 +125,7 @@ export async function replayOutbox(
 	for (const sceneId of new Set(copies.map(sceneOf))) {
 		const where = await store.scene(account, sceneId);
 		if (where?.title) names.set(sceneId, where.title);
-		if (made.has(sceneId) || !where) continue;
+		if (made.has(sceneId) || trashed.has(sceneId) || !where) continue;
 		keeps.push({
 			id: newId(),
 			type: 'scene.keep',
