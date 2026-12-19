@@ -199,13 +199,50 @@ export const idbCopyStore: CopyStore = {
 	}
 };
 
-/** Drops the offline copy of the account (not its unsent text or changes):
- * a shared computer keeps none. */
-export async function dropCopy(account: string): Promise<void> {
+// What a landed scene save changed: the text, and the title when it sent one.
+export type SavedScene = { bodyMd: string; title?: string | null };
+
+/** A scene save landed: the offline copy holds that text now, so the next
+ * offline edit builds on it rather than on what the last sync brought. Only a
+ * scene the copy already holds (none on a shared computer). */
+export async function keepSavedScene(
+	account: string | null | undefined,
+	sceneId: string,
+	fields: SavedScene
+): Promise<void> {
+	if (!account || typeof indexedDB === 'undefined') return;
+	const db = await openLocalDb();
+	const tx = db.transaction(ROWS_STORE, 'readwrite');
+	const rows = tx.objectStore(ROWS_STORE);
+	const read = rows.get([account, 'scenes', sceneId]);
+	read.onsuccess = () => {
+		const row = read.result as CopyRow | undefined;
+		if (row) rows.put({ ...row, value: { ...row.value, ...fields } });
+	};
+	await done(tx);
+}
+
+/** Drops the offline copy (not unsent text, changes or notices): a shared
+ * computer keeps none, nor does a session that ended. With no account, every
+ * account's copy, for a page that finds no one signed in. */
+export async function dropCopy(account?: string): Promise<void> {
 	const db = await openLocalDb();
 	const tx = db.transaction([ROWS_STORE, META_STORE], 'readwrite');
-	tx.objectStore(ROWS_STORE).delete(accountRange(account));
-	tx.objectStore(META_STORE).delete(accountRange(account));
+	const rows = tx.objectStore(ROWS_STORE);
+	const meta = tx.objectStore(META_STORE);
+	if (account) {
+		rows.delete(accountRange(account));
+		meta.delete([account, 'cursor']);
+	} else {
+		rows.clear();
+		const walk = meta.openCursor();
+		walk.onsuccess = () => {
+			const at = walk.result;
+			if (!at) return;
+			if ((at.key as string[])[1] === 'cursor') at.delete();
+			at.continue();
+		};
+	}
 	await done(tx);
 }
 

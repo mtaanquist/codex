@@ -10,7 +10,7 @@ import {
 	UNSAVED_STORE,
 	type LocalCopy
 } from './local-copies';
-import { signedOut } from './offline-copy';
+import { keepSavedScene, signedOut, type SavedScene } from './offline-copy';
 import { newSaveSource } from './save-order';
 import { outdatedApp, saveProtocolHeaders } from './save-protocol';
 import { textHash } from './text-hash';
@@ -50,6 +50,8 @@ export type OutboxStore = {
 		sceneId: string
 	) => Promise<{ storyId: string; chapterId: string | null } | null>;
 	notice: (account: string, notice: Notice) => Promise<void>;
+	// The text landed: the offline copy holds it now (see keepSavedScene).
+	saved: (account: string, sceneId: string, fields: SavedScene) => Promise<void>;
 };
 
 export type ReplayResult = 'done' | 'offline' | 'signed-out' | 'outdated' | 'wrong-account';
@@ -108,27 +110,28 @@ export async function replayOutbox(
 
 	const ops = [...queued.map((q) => q.op), ...keeps];
 	const results = new Map<string, OpResult>();
+	const post = (chunk: SyncOp[]) => postOps(account, chunk, fetcher);
 	// Sent even when empty, to check the account before any text goes.
 	for (let at = 0; at === 0 || at < ops.length; at += MAX_OPS) {
 		const chunk = ops.slice(at, at + MAX_OPS);
-		let response: Response;
-		try {
-			response = await fetcher('/api/sync/ops', {
-				method: 'POST',
-				headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
-				body: JSON.stringify({ account, ops: chunk })
-			});
-		} catch {
-			return 'offline';
+		let answer = await post(chunk);
+		// One change the server will never take refuses its whole request:
+		// send them one at a time, so only that one is held up, and keep its
+		// words in a notice.
+		if (answer === 'invalid') {
+			answer = [];
+			for (const op of chunk) {
+				const one = await post([op]);
+				if (one === 'invalid') answer.push(invalidResult(op));
+				else if (typeof one === 'string') return one;
+				else if (one.length === 0) break;
+				else answer.push(...one);
+			}
 		}
-		if (signedOut(response)) return 'signed-out';
-		if (outdatedApp(response)) return 'outdated';
-		if (response.status === 409) return 'wrong-account';
-		if (!response.ok) return 'offline';
-		const answer = (await response.json()) as { results: OpResult[] };
-		for (const result of answer.results) results.set(result.id, result);
+		if (typeof answer === 'string') return answer;
+		for (const result of answer) results.set(result.id, result);
 		// The server stopped early (a passing error): the rest go next time.
-		if (answer.results.length < chunk.length) break;
+		if (answer.length < chunk.length) break;
 	}
 
 	// Scenes whose text must wait: the op that makes them is not through yet.
@@ -179,10 +182,12 @@ export async function replayOutbox(
 			await store.dropCopy(copy);
 			continue;
 		}
-		const outcome = await sendText(copy, recreated.has(sceneId), fetcher);
+		const outcome = await sendText(copy, recreated.has(sceneId), fetcher, (fields) =>
+			store.saved(account, sceneId, fields)
+		);
 		if (outcome === 'offline' || outcome === 'signed-out' || outcome === 'outdated') return outcome;
 		if (outcome !== 'saved') {
-			const kept = outcome === 'gone' ? words(copy) : undefined;
+			const kept = outcome === 'gone' || outcome === 'refused' ? words(copy) : undefined;
 			await store.notice(account, notice(TEXT_NOTICE[outcome](copy), kept));
 		}
 		await store.dropCopy(copy);
@@ -196,6 +201,8 @@ const TEXT_NOTICE = {
 		`${titled(copy)} was also changed elsewhere while you were offline. Both versions are kept: open the story to compare them and choose.`,
 	trash: (copy: SceneCopy) =>
 		`${titled(copy)} is in the trash, or its story is. Your offline text is kept in the scene’s History.`,
+	refused: (copy: SceneCopy) =>
+		`${titled(copy)}: your offline text could not be saved, the server did not accept it (it may be too long). It is kept here: copy it into the scene.`,
 	gone: (copy: SceneCopy) =>
 		`${titled(copy)} was deleted for good, so your offline text could not be saved to it. It is kept here: copy it into a scene.`
 };
@@ -205,8 +212,11 @@ const TEXT_NOTICE = {
 async function sendText(
 	copy: SceneCopy,
 	recreated: boolean,
-	fetcher: typeof fetch
-): Promise<'saved' | 'conflict' | 'trash' | 'gone' | 'offline' | 'signed-out' | 'outdated'> {
+	fetcher: typeof fetch,
+	onSaved: (fields: SavedScene) => Promise<void>
+): Promise<
+	'saved' | 'conflict' | 'trash' | 'gone' | 'refused' | 'offline' | 'signed-out' | 'outdated'
+> {
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
 	const titleBases = recreated ? empty : copy.titleHashes;
@@ -235,7 +245,56 @@ async function sendText(
 	if (response.status === 409) return 'conflict';
 	if (response.status === 410) return 'trash';
 	if (response.status === 404) return 'gone';
-	return response.ok ? 'saved' : 'offline';
+	if (refusedAsSent(response)) return 'refused';
+	if (!response.ok) return 'offline';
+	const fields: SavedScene = { bodyMd: copy.data.bodyMd };
+	if (sendTitle) fields.title = title || null;
+	else if (recreated) fields.title = null;
+	await onSaved(fields).catch(() => {});
+	return 'saved';
+}
+
+// A 4xx the same request will always get (too long, malformed); not one that
+// passes (a rate limit, a timeout) or that the callers handle themselves.
+function refusedAsSent(response: Response): boolean {
+	const { status } = response;
+	return status >= 400 && status < 500 && ![401, 408, 409, 429].includes(status);
+}
+
+// Sends ops: the answers, 'invalid' when the server refused them as sent, or
+// why the replay stops.
+async function postOps(
+	account: string,
+	ops: SyncOp[],
+	fetcher: typeof fetch
+): Promise<OpResult[] | 'invalid' | Exclude<ReplayResult, 'done'>> {
+	let response: Response;
+	try {
+		response = await fetcher('/api/sync/ops', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
+			body: JSON.stringify({ account, ops })
+		});
+	} catch {
+		return 'offline';
+	}
+	if (signedOut(response)) return 'signed-out';
+	if (outdatedApp(response)) return 'outdated';
+	if (response.status === 409) return 'wrong-account';
+	if (refusedAsSent(response)) return 'invalid';
+	if (!response.ok) return 'offline';
+	return ((await response.json()) as { results: OpResult[] }).results;
+}
+
+// An op the server refused as sent: dropped, its words kept in the notice.
+function invalidResult(op: SyncOp): OpResult {
+	return {
+		id: op.id,
+		status: 'refused',
+		message: 'A change made offline could not be applied: the server did not accept it.',
+		...('body' in op ? { body: op.body } : {}),
+		...('title' in op && op.title ? { title: op.title } : {})
+	};
 }
 
 /** How much waits on this device: scenes with unsent text or queued changes,
@@ -326,6 +385,7 @@ export const idbOutbox: OutboxStore = {
 			chapterId: typeof chapterId === 'string' ? chapterId : null
 		};
 	},
+	saved: keepSavedScene,
 	notice: (account, item) =>
 		run([META_STORE], 'readwrite', (tx) => {
 			tx.objectStore(META_STORE).put({ account, key: `notice:${item.id}`, value: item });

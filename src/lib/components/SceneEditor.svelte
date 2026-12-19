@@ -23,6 +23,7 @@
 	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { localCopyKeeper } from '#lib/local-copies';
+	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 	import {
@@ -257,7 +258,14 @@
 	} | null>(null);
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
-	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
+	const saver = createSceneSaver(
+		sceneId,
+		body,
+		(next) => (conflict = next),
+		title ?? null,
+		// The offline copy follows what landed (offline-copy.ts).
+		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {})
+	);
 	// The check for newer text (see watchStoredScene), set on mount.
 	let checkStored = () => {};
 	// svelte-ignore state_referenced_locally

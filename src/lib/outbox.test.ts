@@ -18,7 +18,12 @@ const S1 = '00000000-0000-4000-8000-0000000000a1';
 const S2 = '00000000-0000-4000-8000-0000000000a2';
 
 function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] = []) {
-	const kept = { ops: [...queued], copies: [...copies], notices: [] as Notice[] };
+	const kept = {
+		ops: [...queued],
+		copies: [...copies],
+		notices: [] as Notice[],
+		saved: [] as unknown[]
+	};
 	const store: OutboxStore = {
 		ops: async () => [...kept.ops],
 		dropOp: async (_, seq) => void (kept.ops = kept.ops.filter((q) => q.seq !== seq)),
@@ -26,7 +31,8 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 		dropCopy: async (copy) => void (kept.copies = kept.copies.filter((c) => c !== copy)),
 		scene: async (_, sceneId) =>
 			scenes.includes(sceneId) ? { storyId: STORY, chapterId: null } : null,
-		notice: async (_, notice) => void kept.notices.push(notice)
+		notice: async (_, notice) => void kept.notices.push(notice),
+		saved: async (_, sceneId, fields) => void kept.saved.push([sceneId, fields])
 	};
 	return { kept, store };
 }
@@ -92,7 +98,12 @@ describe('replayOutbox', () => {
 		// Built on what the copy was built on; the unchanged title stays out.
 		expect(calls[1].body.baseHashes).toEqual([textHash('before')]);
 		expect(calls[1].body.title).toBeUndefined();
-		expect(kept).toEqual({ ops: [], copies: [], notices: [] });
+		expect(kept).toMatchObject({ ops: [], copies: [], notices: [] });
+		// The offline copy follows what landed.
+		expect(kept.saved).toEqual([
+			[S1, { bodyMd: 'mine' }],
+			[S2, { bodyMd: 'new' }]
+		]);
 	});
 
 	it('holds a scene’s text while the op that makes it failed, and keeps both', async () => {
@@ -146,6 +157,35 @@ describe('replayOutbox', () => {
 			['story deleted', 'Old\n\nmine']
 		]);
 		expect(kept.copies).toEqual([]);
+	});
+
+	it('drops what the server refuses as sent, keeping its words, and goes on', async () => {
+		const long = queued({ type: 'chapter.rename', chapterId: S1, title: 'x'.repeat(600) });
+		const trash = queued({ type: 'scene.trash', sceneId: S2 });
+		const { kept, store } = memoryOutbox([long, trash], [copy(S1, 'mine')]);
+		const sent: string[][] = [];
+		const fetcher = (async (url: string, init: RequestInit) => {
+			const body = JSON.parse(String(init.body)) as { ops?: SyncOp[] };
+			if (url !== '/api/sync/ops') return new Response('too long', { status: 413 });
+			const ops = body.ops!;
+			sent.push(ops.map((op) => op.type));
+			if (ops.some((op) => op.type === 'chapter.rename')) {
+				return new Response('bad', { status: 400 });
+			}
+			return Response.json({ results: ops.map((op) => ({ id: op.id, status: 'applied' })) });
+		}) as unknown as typeof fetch;
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(sent).toEqual([['chapter.rename', 'scene.trash'], ['chapter.rename'], ['scene.trash']]);
+		expect(kept.ops).toEqual([]);
+		expect(kept.copies).toEqual([]);
+		expect(kept.notices.map((n) => n.text)).toEqual(['x'.repeat(600), 'Old\n\nmine']);
+	});
+
+	it('waits out a rate limit rather than dropping anything', async () => {
+		const { kept, store } = memoryOutbox([queued({ type: 'scene.trash', sceneId: S1 })], []);
+		const fetcher = (async () => new Response('', { status: 429 })) as unknown as typeof fetch;
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.ops).toHaveLength(1);
 	});
 
 	it('lets the conflict copy keep a text changed elsewhere', async () => {

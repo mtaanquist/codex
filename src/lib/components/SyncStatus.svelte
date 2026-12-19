@@ -13,6 +13,7 @@
 
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement>();
+	let heading = $state<HTMLElement>();
 
 	const count = $derived(syncStatus.scenes + syncStatus.other);
 	const things = $derived(
@@ -38,15 +39,19 @@
 		if (!account) return;
 		await dismissNotice(account, id).catch(() => {});
 		await refreshSyncStatus(account);
-		if (syncStatus.notices.length === 0) {
+		// The button just pressed is gone: on to the list, or back to the trigger.
+		if (syncStatus.notices.length > 0) heading?.focus();
+		else {
 			open = false;
 			trigger?.focus();
 		}
 	}
 </script>
 
+<!-- Always present, so a change in what it says is announced. -->
+<span class="visually-hidden" aria-live="polite" aria-atomic="true">{shown?.label ?? ''}</span>
 {#if syncStatus.signedOut && count > 0}
-	<span class="saved" role="status">
+	<span class="saved">
 		<span class="dot"></span>
 		{shown?.label}.
 		<a href={resolve('/login')} data-sveltekit-reload>Sign in to send them</a>
@@ -69,7 +74,9 @@
 		</button>
 		{#if open}
 			<div class="topbar-pop sync-panel" role="dialog" aria-label="Changed elsewhere">
-				<div class="topbar-pop-head topbar-pop-title">Changed elsewhere</div>
+				<div class="topbar-pop-head topbar-pop-title" tabindex="-1" bind:this={heading}>
+					Changed elsewhere
+				</div>
 				<ul class="topbar-pop-list">
 					{#each syncStatus.notices as notice (notice.id)}
 						<li class="sync-item">
@@ -96,7 +103,7 @@
 		{/if}
 	</div>
 {:else if shown}
-	<span class="saved" role="status"><span class="dot"></span> {shown.label}</span>
+	<span class="saved"><span class="dot"></span> {shown.label}</span>
 {/if}
 
 <style>

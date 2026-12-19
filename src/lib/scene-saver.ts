@@ -10,6 +10,7 @@ import {
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
 import type { SavePosition } from './local-copies';
+import type { SavedScene } from './offline-copy';
 import { toLf } from './line-endings';
 import { textHash } from './text-hash';
 import { saveProtocolHeaders, outdatedApp } from './save-protocol';
@@ -87,7 +88,9 @@ export function createSceneSaver(
 	initialBodyMd: string,
 	onConflict: (conflict: SceneConflict | null) => void,
 	// For an editor that saves the title: the title it opened with.
-	initialTitle?: string | null
+	initialTitle?: string | null,
+	// A save landed: the server holds this text (and title, when sent).
+	onLanded?: (fields: SavedScene) => void
 ): SceneSaver {
 	// The fingerprints of the texts the server may hold (see save-bases).
 	const bases = createSaveBases(initialBodyMd);
@@ -191,6 +194,10 @@ export function createSceneSaver(
 			} finally {
 				clearTimeout(timer);
 			}
+			onLanded?.({
+				bodyMd,
+				...(titleSave ? { title: storedTitle(title ?? null) || null } : {})
+			});
 			if (started === generation) {
 				bases.landed(hash);
 				savedBody = bodyMd;

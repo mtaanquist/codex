@@ -1,7 +1,7 @@
 import { page } from '$app/state';
 import { askConfirm } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
-import { stopKeeping } from './local-copies';
+import { openLocalDb, stopKeeping } from './local-copies';
 import { dropAppShell, wipeAccount } from './offline-copy';
 import { idbOutbox, notices, replayNow, waiting } from './outbox';
 
@@ -30,6 +30,11 @@ export function signOutSubmit(event: SubmitEvent): void {
 
 async function mayDropDeviceCopy(account: string): Promise<boolean> {
 	try {
+		await openLocalDb();
+	} catch {
+		return true; // No device database (a private window): nothing is kept here.
+	}
+	try {
 		if (navigator.onLine) await replayNow(account).catch(() => {});
 		const [queued, copies, kept] = await Promise.all([
 			idbOutbox.ops(account),
@@ -56,7 +61,12 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		await dropAppShell().catch(() => {});
 		await wipeAccount(account);
 	} catch {
-		// No device database: nothing is kept here.
+		return askConfirm({
+			title: 'Could not remove your data from this device',
+			body: 'Your stories and any changes not yet sent may still be stored in this browser. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
+			confirmLabel: 'Sign out anyway',
+			danger: true
+		});
 	}
 	return true;
 }

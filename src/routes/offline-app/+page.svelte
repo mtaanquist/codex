@@ -12,6 +12,7 @@
 	import { idbOutbox, newId, queueOp } from '#lib/outbox';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { SyncOp } from '#lib/server/sync-ops';
+	import { MAX_COMMENT_LENGTH } from '#lib/review-shape';
 
 	// The library and the story page with no connection (#2053), read from the
 	// copy kept on this device (offline-copy.ts). The service worker opens this
@@ -54,6 +55,10 @@
 	let saveStatus = $state<SaveStatus>('idle');
 	// Back online: the editor closes while what waits is sent.
 	let closing = $state(false);
+	// What the last try to reach the server found, for the live region.
+	let news = $state('');
+	// The server's limit on a chapter's name (MAX_TITLE in sync-ops.ts).
+	const MAX_CHAPTER_NAME = 500;
 
 	async function storyRows(key: string): Promise<CopyRow[]> {
 		let rows = await idbCopyStore.story(account!, key);
@@ -67,24 +72,26 @@
 
 	$effect(() => {
 		void changed;
-		const key = at.story;
+		void at.story;
 		if (!account) return;
 		void refreshSyncStatus(account);
-		if (!key) {
-			void loadLibrary();
-			return;
-		}
-		void (async () => {
-			try {
-				const rows = await storyRows(key);
-				const storyId = rows.find((row) => row.kind === 'stories')?.id ?? key;
-				const ops = (await idbOutbox.ops(account)).map((q) => q.op);
-				story = offlineStory(storyId, rows, ops);
-			} catch {
-				story = null;
-			}
-		})();
+		void load();
 	});
+
+	// Reads the story (or the library) from the device again.
+	async function load() {
+		const key = at.story;
+		if (!account) return;
+		if (!key) return loadLibrary();
+		try {
+			const rows = await storyRows(key);
+			const storyId = rows.find((row) => row.kind === 'stories')?.id ?? key;
+			const ops = (await idbOutbox.ops(account)).map((q) => q.op);
+			story = offlineStory(storyId, rows, ops);
+		} catch {
+			story = null;
+		}
+	}
 
 	async function loadLibrary() {
 		try {
@@ -119,6 +126,16 @@
 		await queueOp(account, { id: newId(), storyId: story.id, ...op } as SyncOp);
 		changed++;
 		void refreshSyncStatus(account);
+		// A reply posted after the connection came back: on to the story now.
+		if (navigator.onLine) void back();
+	}
+
+	// shortcut: prompt() for a chapter's name, until the page has a dialog of its own.
+	function askChapterName(question: string, current = ''): string | null {
+		const name = prompt(`${question} (at most ${MAX_CHAPTER_NAME} characters)`, current);
+		if (name === null || name.trim().length <= MAX_CHAPTER_NAME) return name;
+		alert(`A chapter's name can be at most ${MAX_CHAPTER_NAME} characters.`);
+		return null;
 	}
 
 	async function newScene(chapterId: string | null) {
@@ -128,13 +145,13 @@
 	}
 
 	async function newChapter() {
-		const title = prompt('Name of the new chapter (optional)');
+		const title = askChapterName('Name of the new chapter (optional)');
 		if (title === null) return;
 		await queue({ type: 'chapter.create', chapterId: newId(), title: title.trim() || undefined });
 	}
 
 	async function renameChapter(chapterId: string, current: string | null) {
-		const title = prompt('Rename the chapter', current ?? '')?.trim();
+		const title = askChapterName('Rename the chapter', current ?? '')?.trim();
 		if (title) await queue({ type: 'chapter.rename', chapterId, title });
 	}
 
@@ -155,16 +172,39 @@
 		if (to) void queue({ type: 'scene.move', sceneId, ...to });
 	}
 
+	// Whether Codex's server answers, not only the network: the worker also
+	// sends a page here when the server is down.
+	const reachable = () =>
+		fetch(resolve('/healthz'), { cache: 'no-store' }).then(
+			(response) => response.ok,
+			() => false
+		);
+
 	// Back online: send what waits, then open the page this one stands for.
-	onMount(() => {
-		const back = async () => {
-			if (!account) return;
+	// Stays while a reply is half written, so it is not lost.
+	let trying = false;
+	async function back(asked = false) {
+		if (!account || trying || closing) return;
+		trying = true;
+		try {
+			if (!(await reachable())) {
+				if (asked) news = 'Codex still cannot reach its server. Your changes stay on this device.';
+				return;
+			}
 			// Close the editor first, so its text is the outbox's to send.
 			closing = true;
+			news = 'Back online. Sending your changes...';
 			await new Promise((resolve) => setTimeout(resolve, 50));
 			const result = await withSyncLock(account, () => replayAndRefresh(account));
-			if (result !== 'done') {
+			const drafting = Object.values(reply).some((text) => text?.trim());
+			if (result !== 'done' || drafting) {
+				// What was sent is in the copy now (keepSavedScene): open on that.
+				await load();
 				closing = false;
+				news =
+					result === 'done'
+						? 'Back online, and your changes were sent. Post or clear your reply, then open the story.'
+						: '';
 				return;
 			}
 			if (at.from) return location.assign(at.from);
@@ -173,9 +213,20 @@
 					? withQuery(resolve('/stories/[id]', { id: story.id }), { scene: scene?.id ?? null })
 					: resolve('/');
 			await goto(target);
+		} finally {
+			trying = false;
+		}
+	}
+
+	onMount(() => {
+		const online = () => void back();
+		window.addEventListener('online', online);
+		// No online event when the network stayed up and the server came back.
+		const timer = setInterval(() => navigator.onLine && void back(), 30_000);
+		return () => {
+			window.removeEventListener('online', online);
+			clearInterval(timer);
 		};
-		window.addEventListener('online', back);
-		return () => window.removeEventListener('online', back);
 	});
 
 	let reply = $state<Record<string, string>>({});
@@ -200,7 +251,12 @@
 				connection is back. Offline you can write, add, move and trash scenes and chapters, and
 				answer review notes; the plan is read only. The Assistant, Insights, publishing, images,
 				search, settings and deleting for good need a connection.
+				<button type="button" class="btn btn-sm btn-secondary" onclick={() => back(true)}>
+					Try again
+				</button>
 			</p>
+			<!-- Present from the start, so what it says is announced. -->
+			<p class="offline-meta" role="status">{news}</p>
 
 			{#if !account}
 				<p>Sign in to see your stories.</p>
@@ -208,13 +264,6 @@
 				<div class="empty-state">
 					<p class="empty-state-text">This page needs a connection.</p>
 					<a class="btn btn-primary empty-state-action" href={here({})}>Open your library</a>
-					<button
-						type="button"
-						class="btn btn-secondary"
-						onclick={() => at.from && location.assign(at.from)}
-					>
-						Try again
-					</button>
 				</div>
 			{:else if !at.story}
 				<h1 class="page-title">Your library</h1>
@@ -310,6 +359,7 @@
 														<button
 															type="button"
 															class="btn btn-sm btn-ghost"
+															disabled={!stepMove(story, id, -1)}
 															onclick={() => moveScene(id, -1)}
 														>
 															Up<span class="visually-hidden">: move {name} up</span>
@@ -317,6 +367,7 @@
 														<button
 															type="button"
 															class="btn btn-sm btn-ghost"
+															disabled={!stepMove(story, id, 1)}
 															onclick={() => moveScene(id, 1)}
 														>
 															Down<span class="visually-hidden">: move {name} down</span>
@@ -385,7 +436,7 @@
 							<p class="empty-state-text">This story has no scenes yet.</p>
 						{:else if pane === 'write'}
 							{#if closing}
-								<p class="offline-meta" role="status">Back online. Sending your changes...</p>
+								<p class="offline-meta">Back online. Sending your changes...</p>
 							{:else}
 								{#key scene.id}
 									<SceneEditor
@@ -494,7 +545,12 @@
 		}}
 	>
 		<label class="visually-hidden" for="reply-{id}">Reply</label>
-		<textarea id="reply-{id}" class="input" rows="2" bind:value={reply[id]}></textarea>
+		<textarea
+			id="reply-{id}"
+			class="input"
+			rows="2"
+			maxlength={MAX_COMMENT_LENGTH}
+			bind:value={reply[id]}></textarea>
 		<button type="submit" class="btn btn-sm btn-secondary">Reply</button>
 	</form>
 {/snippet}

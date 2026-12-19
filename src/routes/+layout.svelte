@@ -121,7 +121,8 @@
 		const to = navigation.to;
 		if (!to || navigation.willUnload || !account || navigator.onLine || isSharedComputer()) return;
 		const id = to.route.id;
-		const story = id?.startsWith('/stories/[id]') ? to.params?.id : null;
+		const pages = ['/stories/[id]', '/stories/[id]/plan', '/stories/[id]/review'];
+		const story = id && pages.includes(id) ? to.params?.id : null;
 		if (id !== '/' && !story) return;
 		const pane = id?.endsWith('/plan') ? 'plan' : id?.endsWith('/review') ? 'review' : null;
 		navigation.cancel();
@@ -157,17 +158,24 @@
 	// writer's stories current, unless they signed in on a shared computer,
 	// which keeps none. Both at start, on reconnect and every few minutes.
 	const account = $derived(data.user?.id);
+	// No one signed in, or the session ended without the sign-out form: the
+	// stories leave the device; unsent text and changes wait for the next sign-in.
+	const dropOffline = (account?: string) =>
+		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
-		if (!account) return;
+		if (!account) return dropOffline();
 		const shared = isSharedComputer();
-		if (shared) void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
+		if (shared) dropOffline(account);
 		else void keepAppShell().catch(() => {});
 		const status = () => refreshSyncStatus(account);
 		void status();
 		window.addEventListener('offline', status);
 		const stop = keepCopyCurrent(account, {
 			copy: !shared,
-			before: async () => void (await replayAndRefresh(account))
+			before: async () => {
+				if ((await replayAndRefresh(account)) === 'signed-out') dropOffline(account);
+			},
+			onSignedOut: () => dropOffline(account)
 		});
 		return () => {
 			stop();
