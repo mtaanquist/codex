@@ -591,6 +591,12 @@
 		return holdsOwnVersion();
 	}
 
+	// Sends edits held on a conflict, so the server keeps them as a conflict
+	// copy before the page remounts this editor; false when they could not be sent.
+	export function sendHeld(): Promise<boolean> {
+		return conflict ? autosave.settle() : Promise.resolve(true);
+	}
+
 	export function keptInTrash(): boolean {
 		return trashKept;
 	}

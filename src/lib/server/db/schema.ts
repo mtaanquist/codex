@@ -1281,7 +1281,10 @@ export const refusedEdits = pgTable(
 		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
-			.default(sql`clock_timestamp()`)
+			.default(sql`clock_timestamp()`),
+		// When the writer chose between a scene's conflict copy and the stored
+		// text. Null while it waits in the story's "Changed elsewhere" list.
+		settledAt: timestamp('settled_at', { withTimezone: true })
 	},
 	(table) => [
 		index('refused_edits_item_idx').on(table.entityType, table.entityId, table.createdAt.desc()),

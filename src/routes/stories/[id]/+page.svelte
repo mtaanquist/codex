@@ -50,6 +50,8 @@
 	import type { EntityCardData } from '#lib/wire-types';
 	import RevisionHistory from '#lib/components/RevisionHistory.svelte';
 	import RevisionPreview from '#lib/components/RevisionPreview.svelte';
+	import ChangedElsewhere from '#lib/components/ChangedElsewhere.svelte';
+	import ConflictCopyDialog from '#lib/components/ConflictCopyDialog.svelte';
 	import SceneEditor, { type SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import type { EditorView } from '@codemirror/view';
 	import AssistantPanel from '#lib/components/AssistantPanel.svelte';
@@ -61,6 +63,8 @@
 	import type { ActionData, PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
+	import { post } from '#lib/api';
+	import { textHash } from '#lib/text-hash';
 	import { createPlaceTracker } from '#lib/last-place';
 	import {
 		toggleCommandMarkers as toggleCommandMarkersView,
@@ -512,6 +516,61 @@
 		});
 	}
 
+	// The conflict copy open in the compare dialog (see ConflictCopyDialog).
+	let comparing = $state<string | null>(null);
+	// This tab's own typing lands first, so the dialog compares with what is stored.
+	async function compare(id: string) {
+		await flushEditors();
+		comparing = id;
+	}
+	// The dialog's opener may be gone with the choice: focus the list, or the pane.
+	async function closeComparing() {
+		comparing = null;
+		await tick();
+		(document.getElementById('changed-elsewhere-title') ?? paneEls.read)?.focus();
+	}
+	// Keeping the copy replaces the scene's text, so pending saves land first
+	// and the open editors remount on it, as after a merge. An editor held on a
+	// conflict does not block it: it sends its edits as it remounts, and the
+	// server keeps them as a conflict copy of their own.
+	async function keepConflictCopy(copy: {
+		id: string;
+		sceneId: string;
+		current: { title: string | null; bodyMd: string };
+	}): Promise<string | null> {
+		if (typingPaused) return BUSY;
+		if (uploading()) return WAIT_UPLOADING;
+		return await pauseTypingWhile(async () => {
+			await flushEditors();
+			// Never remount over held edits that did not reach the server.
+			for (const editor of openEditors()) if (!(await editor.sendHeld())) return SAVE_FAILED;
+			if (unsavedOnLeave(openEditors())) return SAVE_FAILED;
+			const result = await post(
+				`/api/refused-edits/${copy.id}/restore`,
+				{
+					baseHashes: [textHash(copy.current.bodyMd)],
+					titleHashes: [textHash(copy.current.title ?? '')]
+				},
+				'Could not keep this version.'
+			);
+			if (!result.ok) return result.message;
+			await openChangedScene(copy.sceneId);
+			await closeComparing();
+			return null;
+		});
+	}
+	async function keepSceneVersion(id: string): Promise<string | null> {
+		const result = await post(
+			`/api/refused-edits/${id}/settle`,
+			{},
+			'Could not keep this version.'
+		);
+		if (!result.ok) return result.message;
+		await refreshStoryLive();
+		await closeComparing();
+		return null;
+	}
+
 	// Find and replace across the chapter or the story reads and writes the
 	// stored text, so pending saves land before it searches and replaces.
 	async function prepareFindReplace(): Promise<string | null> {
@@ -932,6 +991,7 @@
 				holdsConflict: () => boolean;
 				keptInTrash: () => boolean;
 				isUploading: () => boolean;
+				sendHeld: () => Promise<boolean>;
 		  }
 		| undefined
 	> = $state({});
@@ -1054,6 +1114,9 @@
 		</aside>
 		<main id="main" class="pane center" tabindex="-1" bind:this={paneEls.read}>
 			{#if !inWholeStory}<h1 class="visually-hidden">{data.story.title} - Write</h1>{/if}
+			{#if data.changedElsewhere.length > 0 && !viewPreview}
+				<ChangedElsewhere copies={data.changedElsewhere} onCompare={compare} />
+			{/if}
 			{#if viewStory}
 				{#snippet docScene(scene: NonNullable<typeof data.storyDoc>[number])}
 					<article class="doc-scene" id="scene-{scene.id}">
@@ -1314,6 +1377,7 @@
 								refused={data.sceneRefused}
 								previewId={data.revisionPreview?.id}
 								previewHref={(revisionId) => withQuery(sceneHref, { revision: revisionId })}
+								onCompare={compare}
 							/>
 						{:else if id === 'notes'}
 							{@const onScene = new Set(data.sceneNotes.map((note) => note.id))}
@@ -1461,6 +1525,16 @@
 	{/if}
 </div>
 
+{#if comparing}
+	{#key comparing}
+		<ConflictCopyDialog
+			id={comparing}
+			onKeepCopy={keepConflictCopy}
+			onKeepScene={keepSceneVersion}
+			onClose={() => (comparing = null)}
+		/>
+	{/key}
+{/if}
 {#if rowMenu}
 	<StoryRowMenu
 		menu={rowMenu}

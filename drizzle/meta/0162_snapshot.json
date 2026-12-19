@@ -1,6 +1,6 @@
 {
-	"id": "2c31f501-ffa6-4dce-a520-51be54bf8deb",
-	"prevId": "ec15b3af-e0a6-4e93-a68e-a8edb2bf8675",
+	"id": "2c594d49-ae11-4df0-be39-6967ec4996a4",
+	"prevId": "d847a872-6e9d-4172-91d0-0d13cd68aada",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -5641,6 +5641,12 @@
 					"primaryKey": false,
 					"notNull": true,
 					"default": "clock_timestamp()"
+				},
+				"settled_at": {
+					"name": "settled_at",
+					"type": "timestamp with time zone",
+					"primaryKey": false,
+					"notNull": false
 				}
 			},
 			"indexes": {
