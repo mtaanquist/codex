@@ -29,6 +29,8 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+	// shortcut: an open tab of the old build loses its cached lazy chunks here, so it
+	// cannot load them offline until reloaded; keep old caches until no client uses them if that bites.
 	event.waitUntil(
 		caches
 			.keys()

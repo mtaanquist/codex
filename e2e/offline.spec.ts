@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 
+// Every file in static/; anything else outside the build folder is a cached answer.
+const statics = new Set(['/offline.html', '/robots.txt']);
+
 test.use({ serviceWorkers: 'allow' });
 
 // The service worker keeps the built code and an offline page, so a page load
@@ -29,7 +32,7 @@ test('a page opened with no connection shows the offline page', async ({ page, c
 	});
 	expect(cached).toContain('/offline.html');
 	expect(
-		cached.filter((path) => !path.startsWith('/_app/immutable/') && !/^\/[^/]+\.\w+$/.test(path))
+		cached.filter((path) => !path.startsWith('/_app/immutable/') && !statics.has(path))
 	).toEqual([]);
 
 	await context.setOffline(true);

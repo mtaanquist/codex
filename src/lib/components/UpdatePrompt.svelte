@@ -14,12 +14,17 @@
 	});
 </script>
 
-{#if updated.current}
-	<div class="update-prompt" role="status">
-		<span>A new version of Codex is ready.</span>
-		<button type="button" class="btn btn-primary" onclick={() => location.reload()}>Reload</button>
-	</div>
-{/if}
+<!-- The live region is always there, so screen readers announce text added to it. -->
+<div role="status">
+	{#if updated.current}
+		<div class="update-prompt">
+			<span>A new version of Codex is ready.</span>
+			<button type="button" class="btn btn-primary" onclick={() => location.reload()}>
+				Reload
+			</button>
+		</div>
+	{/if}
+</div>
 
 <style>
 	.update-prompt {
