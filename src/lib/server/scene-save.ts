@@ -31,7 +31,7 @@ export type SceneSave = {
 	// save-order). Null for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
 	// The text is a refused edit being restored, kept already: a scene in the
-	// trash keeps no second copy of it.
+	// trash, or changed since it was compared, keeps no second copy of it.
 	alreadyKept?: true;
 };
 
@@ -40,8 +40,9 @@ export type SceneSaveResult =
 	// can skip the mention rebuild. superseded: a later save from the same
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
-	// keptId: the refused text, kept as the scene's conflict copy (refused-edits).
-	| { ok: false; conflict: { bodyMd: string; title: string | null }; keptId: string }
+	// keptId: the refused text, kept as the scene's conflict copy (refused-edits);
+	// null for alreadyKept text, whose row holds it already.
+	| { ok: false; conflict: { bodyMd: string; title: string | null }; keptId: string | null }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
@@ -211,15 +212,17 @@ export async function saveSceneBody(
 				.select({ ownerId: stories.ownerId })
 				.from(stories)
 				.where(eq(stories.id, current.storyId));
-			const keptId = await recordRefusedEdit(tx, {
-				ownerId: story.ownerId,
-				entityType: 'scene',
-				entityId: sceneId,
-				bodyMd: save.bodyMd,
-				// Only a title the save sent: null when it sent none, '' when it
-				// cleared the title.
-				title: save.title === undefined ? null : (save.title ?? '')
-			});
+			const keptId = save.alreadyKept
+				? null
+				: await recordRefusedEdit(tx, {
+						ownerId: story.ownerId,
+						entityType: 'scene',
+						entityId: sceneId,
+						bodyMd: save.bodyMd,
+						// Only a title the save sent: null when it sent none, '' when it
+						// cleared the title.
+						title: save.title === undefined ? null : (save.title ?? '')
+					});
 			return {
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title },

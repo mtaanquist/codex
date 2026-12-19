@@ -93,8 +93,13 @@ export function createSceneSaver(
 	// For an editor that saves the title: the title it opened with.
 	initialTitle?: string | null,
 	// A save landed: the server holds this text (and title, when sent).
-	onLanded?: (fields: SavedScene) => void
+	onLanded?: (fields: SavedScene) => void,
+	// Conflict copies left the story's "Scenes with two versions" list.
+	onCopiesSettled?: () => void
 ): SceneSaver {
+	const settle = (ids: string[]) => {
+		if (ids.length > 0) void Promise.all(ids.map(settleCopy)).then(() => onCopiesSettled?.());
+	};
 	// The fingerprints of the texts the server may hold (see save-bases).
 	const bases = createSaveBases(initialBodyMd);
 	// The text the server holds as far as this editor knows, for bodyEdited.
@@ -117,8 +122,8 @@ export function createSceneSaver(
 		if (!conflict) {
 			conflictSaved = null;
 			// The writer chose here (or the edits landed after all), so the copies
-			// leave the story's "Changed elsewhere" list; they stay in History.
-			keptIds.forEach(settleCopy);
+			// leave the story's "Scenes with two versions" list; they stay in History.
+			settle(keptIds);
 			keptIds = [];
 		} else conflictSaved ??= { body: savedBody, title: savedTitle };
 		onConflict(conflict);
@@ -178,7 +183,7 @@ export function createSceneSaver(
 					const keptId = typeof answer.keptId === 'string' ? answer.keptId : null;
 					if (started !== generation) {
 						// The retry carries this text onto the new base.
-						if (keptId) settleCopy(keptId);
+						if (keptId) settle([keptId]);
 						throw new RetryConflictError('save refused before the base moved');
 					}
 					// Last: the copy that holds the latest refused text.
@@ -210,7 +215,7 @@ export function createSceneSaver(
 					savedTitle = storedTitle(title ?? null);
 				}
 				overwrite = false;
-				settleOnLand.forEach(settleCopy);
+				settle(settleOnLand);
 				settleOnLand = [];
 				// A save sent while a conflict showed (the edits sent before
 				// loading the newer version) was taken: the server holds this
@@ -270,10 +275,10 @@ export function createSceneSaver(
 	};
 }
 
-// Takes a conflict copy off the story's "Changed elsewhere" list; it stays in
+// Takes a conflict copy off the story's "Scenes with two versions" list; it stays in
 // History. Lost on a network error: the copy then waits there to be chosen on.
-function settleCopy(id: string) {
-	void fetch(`/api/refused-edits/${id}/settle`, { method: 'POST' }).catch(() => {});
+function settleCopy(id: string): Promise<unknown> {
+	return fetch(`/api/refused-edits/${id}/settle`, { method: 'POST' }).catch(() => {});
 }
 
 // A title as the server stores it, '' for none.

@@ -180,7 +180,8 @@
 		onToggleNonPrinting?: () => void;
 		onToggleCommandMarkers?: () => void;
 		onStatus: (status: SaveStatus) => void;
-		// A save was refused as a conflict: the server keeps a conflict copy.
+		// A save was refused as a conflict (the server keeps a conflict copy), or
+		// this editor's copies were settled: the story's list of them changed.
 		onConflict?: () => void;
 	} = $props();
 
@@ -270,7 +271,8 @@
 		},
 		title ?? null,
 		// The offline copy follows what landed (offline-copy.ts).
-		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {})
+		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {}),
+		() => onConflict?.()
 	);
 	// The check for newer text (see watchStoredScene), set on mount.
 	let checkStored = () => {};

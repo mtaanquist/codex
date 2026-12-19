@@ -531,6 +531,23 @@ describe('conflict copies (#2051)', () => {
 		expect((await stored()).bodyMd).toBe('Typed offline on the phone.');
 	});
 
+	it('keeps no second copy of a save into the trash compared over a scene changed since', async () => {
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Into the trash.' }));
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+		const [row] = await listRefusedEdits(db, ownerId, 'scene', sceneId);
+		const stale = { baseHashes: [textHash('Not the text.')], titleHashes: [textHash('')] };
+		expect(await restoreRefusedEdit(db, ownerId, row.id, stale)).toMatchObject({
+			ok: false,
+			code: 'conflict'
+		});
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toEqual([row]);
+		expect(await waiting()).toEqual([]);
+	});
+
 	it("lists only the writer's own copies of live scenes, and no save into the trash", async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
 		const id = await refused('Typed offline on the phone.');

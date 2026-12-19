@@ -141,7 +141,8 @@ describe('createSceneSaver', () => {
 				);
 			})
 		);
-		const saver = createSceneSaver('s', 'a', () => {});
+		const settled = vi.fn();
+		const saver = createSceneSaver('s', 'a', () => {}, undefined, undefined, settled);
 		await expect(saver.save(save('ab'))).rejects.toThrow();
 		await expect(saver.save(save('abc'))).rejects.toThrow();
 		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
@@ -160,6 +161,8 @@ describe('createSceneSaver', () => {
 			'/api/refused-edits/k1/settle',
 			'/api/refused-edits/k2/settle'
 		]);
+		// Once both are settled, so the story's list reads them as settled.
+		await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
 	});
 
 	it('lists its conflict copies, the one holding the latest refused text last', async () => {
