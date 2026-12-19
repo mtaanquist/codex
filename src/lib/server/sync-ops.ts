@@ -187,7 +187,8 @@ export async function applyOps(
 					.returning({ opId: syncOps.opId });
 				if (!claimed) {
 					const [done] = await tx.select({ result: syncOps.result }).from(syncOps).where(key);
-					return done.result as OpResult;
+					// Its answer was cleared with age (purgeSyncRecords); it was applied once.
+					return (done.result as OpResult | null) ?? answer(op, applied.result);
 				}
 				const done = await applyOp(tx, db, writer, op);
 				after = done.after;
@@ -261,7 +262,11 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 		.from(stories)
 		.where(and(eq(stories.id, op.storyId), eq(stories.ownerId, writer.id)));
 	if (!story) {
-		return outcome('refused', 'This story was deleted, so a change made offline was not applied.');
+		// Deleted for good, or another account's: the words fit both.
+		return outcome(
+			'refused',
+			'This story was deleted, or is not yours to change, so a change made offline was not applied.'
+		);
 	}
 	if (!story.live) {
 		return outcome(

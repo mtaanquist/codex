@@ -99,6 +99,7 @@ import { purgeReviewRuns } from '../lib/server/review-runs.ts';
 import { purgeSessions } from '../lib/server/auth.ts';
 import { purgeAuthTokens } from '../lib/server/tokens.ts';
 import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
+import { purgeSyncRecords } from '../lib/server/sync-changes.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
 import { insertNotifications } from '../lib/server/notify-core.ts';
@@ -1192,6 +1193,9 @@ export function createHandlers(deps: WorkerDeps) {
 			// So do refused edits past their REFUSED_EDIT_DAYS.
 			const refused = await purgeRefusedEdits(db);
 			if (refused > 0) logEvent('info', 'purge.refused_edits', { removed: refused });
+			// And offline sync's deletions and op answers past their SYNC_KEEP_DAYS.
+			const sync = await purgeSyncRecords(db);
+			if (sync > 0) logEvent('info', 'purge.sync_records', { removed: sync });
 		},
 
 		async remapMarkers() {

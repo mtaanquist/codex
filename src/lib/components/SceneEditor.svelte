@@ -642,8 +642,12 @@
 
 	// Sends edits held on a conflict, so the server keeps them as a conflict
 	// copy before the page remounts this editor; false when they could not be sent.
-	export function sendHeld(): Promise<boolean> {
-		return conflict ? autosave.settle() : Promise.resolve(true);
+	export async function sendHeld(): Promise<boolean> {
+		if (!conflict) return true;
+		const delivered = await autosave.settle();
+		// The page's message names no scene: this banner says whose edits were not sent.
+		if (!delivered && conflict) notSent = autosave.notSentReason();
+		return delivered;
 	}
 
 	export function keptInTrash(): boolean {
