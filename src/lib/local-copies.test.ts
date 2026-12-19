@@ -241,4 +241,12 @@ describe('editedFields', () => {
 		});
 		expect(editedFields(copy('Base.', ' Old '), now)).toEqual(now);
 	});
+
+	it('keeps the copy where the server holds a save it typed back over', () => {
+		// "Base. Mine." landed unseen, then the writer deleted back to "Base.".
+		expect(editedFields(copy('Base.', 'Old'), { bodyMd: 'Base. Mine.', title: 'Old' })).toEqual({
+			bodyMd: 'Base.',
+			title: 'Old'
+		});
+	});
 });

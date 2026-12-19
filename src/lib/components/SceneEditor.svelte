@@ -656,14 +656,18 @@
 
 	// Closing the tab asks first while words or an image are not yet stored.
 	function warnBeforeUnload(event: BeforeUnloadEvent) {
+		if (handedOver) return;
 		if (isUploading()) event.preventDefault();
 		else autosave.warnBeforeUnload(event);
 	}
 
-	// Writes the text to this device now, for the offline page to hand over.
-	export function keepOnDevice(): Promise<boolean> {
+	// Writes the text to this device now, for the offline page to hand over:
+	// once it is there, leaving needs no warning (the next page restores it).
+	let handedOver = false;
+	export async function keepOnDevice(): Promise<boolean> {
 		local.writeNow();
-		return local.kept();
+		handedOver = await local.kept();
+		return handedOver;
 	}
 
 	// The continuous view's shared formatting toolbar runs its commands on

@@ -194,13 +194,20 @@
 			return;
 		}
 		leaving = true;
-		await editor?.keepOnDevice();
+		if (editor && !(await editor.keepOnDevice())) {
+			leaving = false;
+			news =
+				'Back online, but your text could not be kept on this device, so this page stays open. Copy your text before you leave.';
+			return;
+		}
 		location.assign(
 			at.from ??
 				(at.story && story
 					? withQuery(resolve('/stories/[id]', { id: story.id }), { scene: scene?.id ?? null })
 					: resolve('/'))
 		);
+		// Still here (the load was stopped): the next try may go.
+		setTimeout(() => (leaving = false), 5000);
 	}
 
 	onMount(() => {

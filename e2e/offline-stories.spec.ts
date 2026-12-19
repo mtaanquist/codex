@@ -93,12 +93,21 @@ test('a story never opened opens offline, takes edits and a new scene, and lands
 	await page.keyboard.type('A scene made offline.');
 	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
 
+	// The hand-over leaves an editor with unsent text: no "Leave site?" prompt.
+	const dialogs: string[] = [];
+	page.on('dialog', (dialog) => {
+		dialogs.push(dialog.type());
+		void dialog.dismiss();
+	});
 	await context.setOffline(false);
 	// The story page itself opens, and sends what waits; the new scene shows.
+	// shortcut: it opens on another scene, as the new one is made only once the
+	// page's outbox is sent; open the new scene there if writers miss it.
 	await expect(page).toHaveURL(/\/stories\/[^?]+\?scene=/);
 	await expect.poll(() => sceneText(story.sceneId!)).toBe('Written online. Written offline.');
 	await expect.poll(() => sceneText(newScene)).toBe('A scene made offline.');
 	await expect(page.locator('.scene-name', { hasText: 'Untitled scene' })).toBeVisible();
+	expect(dialogs).toEqual([]);
 });
 
 test('a scene changed elsewhere while offline keeps both versions', async ({ page, context }) => {

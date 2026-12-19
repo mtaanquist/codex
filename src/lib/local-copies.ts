@@ -281,9 +281,13 @@ export function editedFields(
 	copy: LocalCopy<{ bodyMd: string; title: string }>,
 	now: { bodyMd: string; title: string }
 ): { bodyMd: string; title: string } {
+	// Unedited: the copy holds its base, and the server's text is not one of
+	// the copy's unsettled saves (the writer may have typed back over it).
+	const unedited = (hashes: string[] | undefined, mine: string, current: string) =>
+		hashes?.[0] === textHash(mine) && !hashes.slice(1).includes(textHash(current));
 	const { bodyMd, title } = copy.data;
 	return {
-		bodyMd: copy.baseHashes[0] === textHash(bodyMd) ? now.bodyMd : bodyMd,
-		title: copy.titleHashes?.[0] === textHash(title.trim()) ? now.title : title
+		bodyMd: unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
+		title: unedited(copy.titleHashes, title.trim(), now.title.trim()) ? now.title : title
 	};
 }
