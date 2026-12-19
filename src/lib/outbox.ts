@@ -75,7 +75,9 @@ export function newId(): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-const sceneOf = (copy: SceneCopy) => copy.target.slice('scene:'.length);
+// A scene's text, from its Write pane ("scene:<id>") or the review centre ("review:<id>").
+const SCENE_TEXT = /^(scene|review):(.+)$/;
+const sceneOf = (copy: SceneCopy) => copy.target.replace(SCENE_TEXT, '$2');
 const notice = (message: string, text?: string): Notice => ({
 	id: newId(),
 	at: Date.now(),
@@ -356,18 +358,35 @@ function invalidResult(op: SyncOp): OpResult {
 }
 
 /** How much waits on this device: scenes with unsent text or queued changes,
- * and other changes. */
+ * other changes, and the notes and entries (characters, places, lore) whose
+ * text is sent when they are opened again (opened: their copies' targets). */
 export function waiting(
 	queued: QueuedOp[],
-	copies: SceneCopy[]
-): { scenes: number; other: number } {
+	copies: SceneCopy[],
+	opened: string[] = []
+): { scenes: number; other: number; notes: number; entries: number } {
 	const scenes = new Set(copies.map(sceneOf));
 	let other = 0;
 	for (const { op } of queued) {
 		if ('sceneId' in op) scenes.add(op.sceneId);
 		else other++;
 	}
-	return { scenes: scenes.size, other };
+	const notes = new Set(opened.filter((target) => target.startsWith('note:'))).size;
+	// An entry's copy is kept per story it was opened in: count the entry once.
+	const entries = new Set(
+		opened.filter((target) => !target.startsWith('note:')).map((t) => t.split(':', 2).join(':'))
+	).size;
+	return { scenes: scenes.size, other, notes, entries };
+}
+
+/** Names counts in words: "2 scenes, 1 note and 1 entry". */
+export function inWords(counts: [number, string, string][]): string {
+	const parts = counts
+		.filter(([n]) => n > 0)
+		.map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+	return parts.length < 2
+		? (parts[0] ?? '')
+		: `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
 // Every key of one account (see offline-copy.ts).
@@ -384,6 +403,26 @@ async function run<T>(
 		const request = fn(tx);
 		tx.oncomplete = () => resolve(request ? request.result : (undefined as T));
 		tx.onerror = tx.onabort = () => reject(tx.error);
+	});
+}
+
+// Every unsaved copy this account left on the device.
+const unsaved = (account: string) =>
+	run<unknown[]>([UNSAVED_STORE], 'readonly', (tx) =>
+		tx.objectStore(UNSAVED_STORE).getAll(range(account))
+	);
+
+/** The targets of copies only their own editor sends, once opened again
+ * (notes, entries): their saves need the editor's fields and checks. */
+export async function openedOnly(
+	account: string,
+	// Lock names of editors open now, whose copies are theirs to send.
+	live: Set<string> = new Set()
+): Promise<string[]> {
+	return (await unsaved(account)).flatMap((value) => {
+		const { target, source } = value as { target?: unknown; source?: unknown };
+		if (typeof target !== 'string' || SCENE_TEXT.test(target)) return [];
+		return typeof source === 'string' && live.has(lockName(source)) ? [] : [target];
 	});
 }
 
@@ -408,19 +447,13 @@ export const idbOutbox: OutboxStore = {
 	dropOp: (account, seq) =>
 		run([OPS_STORE], 'readwrite', (tx) => void tx.objectStore(OPS_STORE).delete([account, seq])),
 	copies: async (account) =>
-		(
-			await run<unknown[]>([UNSAVED_STORE], 'readonly', (tx) =>
-				// Every target starting "scene:" (';' follows ':').
-				tx
-					.objectStore(UNSAVED_STORE)
-					.getAll(IDBKeyRange.bound([account, 'scene:'], [account, 'scene;']))
-			)
-		).flatMap((value) => {
+		(await unsaved(account)).flatMap((value) => {
 			const target = (value as { target?: unknown }).target;
-			if (typeof target !== 'string' || !target.startsWith('scene:')) return [];
+			if (typeof target !== 'string' || !SCENE_TEXT.test(target)) return [];
 			const copy = parseLocalCopy<SceneFields>(value, account, target);
 			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
 		}),
+
 	dropCopy: (copy) =>
 		run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);

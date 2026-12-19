@@ -3,7 +3,7 @@ import { askConfirm } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { dropAppShell, wipeAccount } from './offline-copy';
-import { idbOutbox, notices, replayNow, waiting } from './outbox';
+import { idbOutbox, inWords, notices, openedOnly, replayNow, waiting } from './outbox';
 
 // Forms already through the check, submitted again.
 const checked = new WeakSet<HTMLFormElement>();
@@ -36,22 +36,24 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 	}
 	try {
 		if (navigator.onLine) await replayNow(account).catch(() => {});
-		const [queued, copies, kept] = await Promise.all([
+		const [queued, copies, kept, opened] = await Promise.all([
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
-			notices(account)
+			notices(account),
+			openedOnly(account)
 		]);
-		const { scenes, other } = waiting(queued, copies);
-		const words = other + kept.filter((notice) => notice.text).length;
-		const n = scenes + words;
-		if (n > 0) {
-			const what =
-				words === 0
-					? `${scenes} scene${scenes === 1 ? ' has' : 's have'} changes that are`
-					: `${n} change${n === 1 ? ' is' : 's are'}`;
+		const { scenes, other, notes, entries } = waiting(queued, copies, opened);
+		// Every kind the wipe removes, named: scenes, notes, entries, the rest.
+		const what = inWords([
+			[scenes, 'scene', 'scenes'],
+			[notes, 'note', 'notes'],
+			[entries, 'character, place or lore entry', 'characters, places or lore entries'],
+			[other + kept.filter((notice) => notice.text).length, 'other change', 'other changes']
+		]);
+		if (what) {
 			const ok = await askConfirm({
 				title: 'Sign out and remove changes from this device?',
-				body: `${what} only on this device. Signing out removes them. To keep them, connect to the internet and wait until they are sent, or copy your text first.`,
+				body: `${what}: changes only on this device. Signing out removes them. To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.`,
 				confirmLabel: 'Sign out and remove them',
 				danger: true
 			});
