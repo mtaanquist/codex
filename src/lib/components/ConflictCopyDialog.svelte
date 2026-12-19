@@ -1,0 +1,207 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { formatDateTime } from '#lib/format';
+	import { modal } from '#lib/modal';
+	import DiffView from './DiffView.svelte';
+	import Icon from './Icon.svelte';
+
+	// A scene's conflict copy next to the scene's text now (see refused-edits):
+	// what happened in plain words, both versions side by side with what only
+	// one has marked, and a choice of which to keep. The other stays in History.
+	let {
+		id,
+		onKeepCopy,
+		onKeepScene,
+		onClose
+	}: {
+		id: string;
+		// Each resolves to an error message, or null once the choice is made.
+		onKeepCopy: (copy: { id: string; sceneId: string }) => Promise<string | null>;
+		onKeepScene: (id: string) => Promise<string | null>;
+		onClose: () => void;
+	} = $props();
+
+	type Copy = {
+		id: string;
+		sceneId: string;
+		createdAt: string;
+		title: string | null;
+		bodyMd: string;
+		current: { title: string | null; bodyMd: string };
+	};
+	let copy = $state<Copy | null>(null);
+	let note = $state<string | null>(null);
+	let busy = $state(false);
+
+	onMount(async () => {
+		try {
+			const response = await fetch(`/api/refused-edits/${id}`);
+			if (response.ok) copy = (await response.json()) as Copy;
+			else note = 'This version is no longer kept, or its scene is in the trash.';
+		} catch {
+			note = 'Could not load the two versions. Check your connection and try again.';
+		}
+	});
+
+	// null: the copy left the title as it was.
+	const copyTitle = $derived(copy && copy.title !== null ? copy.title : copy?.current.title);
+	const titlesDiffer = $derived(copy !== null && (copyTitle ?? '') !== (copy.current.title ?? ''));
+
+	async function choose(choice: () => Promise<string | null>) {
+		busy = true;
+		note = null;
+		try {
+			note = await choice();
+		} finally {
+			busy = false;
+		}
+	}
+	function close() {
+		if (!busy) onClose();
+	}
+</script>
+
+<div
+	class="modal-backdrop"
+	role="presentation"
+	data-over-menus
+	onclick={(event) => {
+		if (event.target === event.currentTarget) close();
+	}}
+>
+	<div
+		class="modal-panel cc-panel"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="conflict-copy-title"
+		aria-describedby="conflict-copy-what"
+		use:modal={{ close }}
+	>
+		<div class="modal-head">
+			<div class="modal-head-main">
+				<h2 class="modal-title" id="conflict-copy-title">
+					This scene has two versions{copy?.current.title ? `: ${copy.current.title}` : ''}
+				</h2>
+			</div>
+			<button class="icon-btn sm" type="button" aria-label="Close" onclick={close}>
+				<Icon name="close" size={14} />
+			</button>
+		</div>
+		<div class="modal-body">
+			<div id="conflict-copy-what">
+				<p>
+					This scene was changed in two places: on another device or in another tab, and here (or
+					while you were offline). Codex could not put both into the scene, so it kept both
+					versions. Nothing is lost.
+				</p>
+				<p>
+					Compare them below: the parts only one version has are marked. You can select and copy
+					text from either side. Then choose the version to keep. The other one stays in the scene's
+					History, so you can go back to it at any time.
+				</p>
+			</div>
+			{#if note}
+				<p class="form-error" role="alert">{note}</p>
+			{/if}
+			{#if copy}
+				<div class="cc-columns">
+					<section class="cc-column" aria-labelledby="cc-scene-head">
+						<div class="cc-head">
+							<h3 id="cc-scene-head">In the scene now</h3>
+							<button
+								class="btn btn-sm btn-secondary"
+								type="button"
+								disabled={busy}
+								onclick={() => choose(() => onKeepScene(copy!.id))}
+							>
+								Keep this version
+							</button>
+						</div>
+						{#if titlesDiffer}
+							<p class="cc-title">Title: {copy.current.title || 'none'}</p>
+						{/if}
+						<DiffView
+							class="prose-historical cc-text"
+							from={copy.current.bodyMd}
+							to={copy.bodyMd}
+							side="from"
+						/>
+					</section>
+					<section class="cc-column" aria-labelledby="cc-copy-head">
+						<div class="cc-head">
+							<h3 id="cc-copy-head">
+								Kept copy, {formatDateTime(copy.createdAt, page.data.timeZone)}
+							</h3>
+							<button
+								class="btn btn-sm btn-secondary"
+								type="button"
+								disabled={busy}
+								onclick={() => choose(() => onKeepCopy({ id: copy!.id, sceneId: copy!.sceneId }))}
+							>
+								Keep this version
+							</button>
+						</div>
+						{#if titlesDiffer}
+							<p class="cc-title">Title: {copyTitle || 'none'}</p>
+						{/if}
+						<DiffView
+							class="prose-historical cc-text"
+							from={copy.current.bodyMd}
+							to={copy.bodyMd}
+							side="to"
+						/>
+					</section>
+				</div>
+			{:else if !note}
+				<p role="status">Loading the two versions...</p>
+			{/if}
+		</div>
+		<div class="modal-foot">
+			<div class="modal-foot-note">The scene stays as it is until you choose.</div>
+			<button class="btn btn-sm btn-secondary" type="button" disabled={busy} onclick={close}>
+				Decide later
+			</button>
+		</div>
+	</div>
+</div>
+
+<style>
+	.cc-panel {
+		width: min(1100px, 100%);
+		max-width: min(1100px, 100%);
+		max-height: 90vh;
+	}
+	.cc-columns {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+		gap: var(--space-3, 12px);
+		margin-top: var(--space-3, 12px);
+	}
+	.cc-column {
+		min-width: 0;
+		border: 1px solid var(--border);
+		border-radius: var(--radius, 9px);
+		padding: 10px 14px;
+	}
+	.cc-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		margin-bottom: 8px;
+	}
+	.cc-head h3 {
+		margin: 0;
+		font-size: 13px;
+	}
+	.cc-title {
+		margin: 0 0 8px;
+		font-size: 12.5px;
+		color: var(--text-muted);
+	}
+	.cc-column :global(.cc-text) {
+		max-height: 50vh;
+		overflow-y: auto;
+	}
+</style>

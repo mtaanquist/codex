@@ -7,19 +7,22 @@
 	import { revisionNote, revisionTitle } from '#lib/revision-title';
 
 	type Row = { id: string; reason: string | null; label: string | null; createdAt: Date };
-	type RefusedRow = { id: string; title: string | null; createdAt: Date };
+	// waiting: a scene's conflict copy the writer has not chosen on yet.
+	type RefusedRow = { id: string; title: string | null; createdAt: Date; waiting?: boolean };
 
 	// The History tab: the open item's timeline, newest first, with a
-	// checkpoint form on top. Versions a save could not store because the item
-	// changed in another window come first, under their own heading.
+	// checkpoint form on top. Conflict copies (versions a save could not store
+	// because the item changed elsewhere) come first, under their own heading.
 	// Previewing happens in the centre column; the rows only link there.
+	// onCompare opens a scene's copy side by side with the scene's text.
 	let {
 		entityType,
 		entityId,
 		revisions = [],
 		refused = [],
 		previewId,
-		previewHref
+		previewHref,
+		onCompare
 	}: {
 		entityType: string;
 		entityId: string;
@@ -28,6 +31,7 @@
 		previewId?: string;
 		// Builds the link that opens a revision in the centre column.
 		previewHref: (revisionId: string) => ResolvedPathname;
+		onCompare?: (refusedId: string) => void;
 	} = $props();
 
 	let label = $state('');
@@ -81,7 +85,7 @@
 		<button class="btn btn-sm btn-secondary" type="submit" disabled={saving}>Checkpoint now</button>
 	</form>
 	{#if refused.length > 0}
-		<div class="r-sub hist-sub">Not saved: changed in another window</div>
+		<div class="r-sub hist-sub">Conflict copies: changed elsewhere</div>
 		<div class="hist-list">
 			{#each refused as row (row.id)}
 				<div class="hist-row" class:previewing={row.id === previewId}>
@@ -89,19 +93,31 @@
 					<div class="hist-main">
 						<div class="hist-label">
 							{row.title === ''
-								? 'Your edit (title cleared)'
+								? 'Conflict copy (title cleared)'
 								: row.title
-									? `Your edit (title "${row.title}")`
-									: 'Your edit'}
+									? `Conflict copy (title "${row.title}")`
+									: 'Conflict copy'}
 						</div>
 						<div class="hist-meta">
 							<span>{relativeShort(row.createdAt, page.data.timeZone, now())}</span>
+							{#if row.waiting}
+								<span class="hist-note">Waiting for your choice</span>
+							{/if}
 						</div>
-						{#if row.id !== previewId}
-							<div class="hist-actions">
+						<div class="hist-actions">
+							{#if onCompare}
+								<button
+									class="btn btn-sm btn-secondary"
+									type="button"
+									onclick={() => onCompare(row.id)}
+								>
+									Compare
+								</button>
+							{/if}
+							{#if row.id !== previewId}
 								<a class="btn btn-sm btn-secondary" href={previewHref(row.id)}>Preview</a>
-							</div>
-						{/if}
+							{/if}
+						</div>
 					</div>
 				</div>
 			{/each}

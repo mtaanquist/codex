@@ -98,6 +98,35 @@ describe('createSceneSaver', () => {
 		expect('title' in sent[0]).toBe(false);
 	});
 
+	it("takes this editor's conflict copies off the waiting list once the writer chooses", async () => {
+		const urls: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				return new Response(
+					JSON.stringify({
+						conflict: true,
+						bodyMd: 'newer',
+						title: null,
+						keptId: `k${urls.length}`
+					}),
+					{ status: 409 }
+				);
+			})
+		);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
+		saver.keepMine('newer');
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([
+			'/api/refused-edits/k1/settle',
+			'/api/refused-edits/k2/settle'
+		]);
+	});
+
 	it('sends no title for an editor that does not edit it', async () => {
 		const sent = mockFetch([ok]);
 		await createSceneSaver('s', 'a', () => {}).save({ keepalive: false, bodyMd: 'ab' });

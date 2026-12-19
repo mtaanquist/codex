@@ -166,7 +166,7 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		}
 	}
 
-	const { storySiblings, scenes: sceneList, storyTodos } = live;
+	const { storySiblings, scenes: sceneList, storyTodos, changedElsewhere } = live;
 	const {
 		entities: mentionEntities,
 		storyMembers: storyMemberIds,
@@ -251,6 +251,7 @@ export const load: PageServerLoad = async ({ params, locals, url, request }) => 
 		drafts: drafts.map((draft) => ({ id: draft.id, label: draft.label })),
 		sceneRevisions,
 		sceneRefused,
+		changedElsewhere,
 		revisionPreview,
 		sceneMarkers,
 		sceneMarkersVersion,

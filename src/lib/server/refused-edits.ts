@@ -1,6 +1,7 @@
-import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { refusedEdits } from './db/schema.ts';
+import { refusedEdits, scenes } from './db/schema.ts';
+import { inLiveStory } from './universe-scope.ts';
 import type { RefusedEntityFields } from '#lib/entity-snapshot';
 
 // Edits a save refused because the item changed in another window or on
@@ -9,6 +10,8 @@ import type { RefusedEntityFields } from '#lib/entity-snapshot';
 // carried. They show in the item's History panel under their own heading,
 // where the writer can preview and restore them (refused-edit-restore.ts).
 // They never enter revisions, which hold only text the item really had.
+// A scene's refused edit is its conflict copy (#2051): it waits in the
+// story's "Changed elsewhere" list until the writer picks a version.
 
 export type RefusedEntityType = 'scene' | 'character' | 'place' | 'lore_entry' | 'note';
 
@@ -28,8 +31,11 @@ export type RefusedEdit = {
 	fields?: RefusedEntityFields | null;
 };
 
-/** Keeps a refused edit, once: the same one refused again (a retry) adds no row. */
-export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promise<void> {
+/**
+ * Keeps a refused edit, once: the same one refused again (a retry) adds no row.
+ * Returns its id.
+ */
+export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promise<string> {
 	const title = edit.title ?? null;
 	const fields = edit.fields ?? null;
 	const [same] = await db
@@ -39,6 +45,8 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 			and(
 				eq(refusedEdits.entityType, edit.entityType),
 				eq(refusedEdits.entityId, edit.entityId),
+				// Not a save into the trash (scene-save.ts), which never waits for a choice.
+				isNull(refusedEdits.saveSource),
 				sql`${refusedEdits.bodyMd} = ${edit.bodyMd}`,
 				sql`${refusedEdits.title} is not distinct from ${title}`,
 				sql`${refusedEdits.fields} is not distinct from ${fields === null ? null : JSON.stringify(fields)}::jsonb`
@@ -46,22 +54,27 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 		)
 		.limit(1);
 	if (same) {
-		// Seen again: it counts from now for pruning and sorts as the newest.
+		// Seen again: it counts from now for pruning and sorts as the newest,
+		// and waits for a choice again.
 		await db
 			.update(refusedEdits)
-			.set({ createdAt: sql`clock_timestamp()` })
+			.set({ createdAt: sql`clock_timestamp()`, settledAt: null })
 			.where(eq(refusedEdits.id, same.id));
-		return;
+		return same.id;
 	}
-	await db.insert(refusedEdits).values({
-		ownerId: edit.ownerId,
-		entityType: edit.entityType,
-		entityId: edit.entityId,
-		bodyMd: edit.bodyMd,
-		title,
-		fields
-	});
+	const [row] = await db
+		.insert(refusedEdits)
+		.values({
+			ownerId: edit.ownerId,
+			entityType: edit.entityType,
+			entityId: edit.entityId,
+			bodyMd: edit.bodyMd,
+			title,
+			fields
+		})
+		.returning({ id: refusedEdits.id });
 	await pruneRefusedEdits(db, edit.entityType, edit.entityId);
+	return row.id;
 }
 
 /** Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits. */
@@ -80,7 +93,13 @@ export async function pruneRefusedEdits(
 	`);
 }
 
-export type RefusedEditRow = { id: string; title: string | null; createdAt: Date };
+// waiting: a scene's conflict copy the writer has not chosen on yet.
+export type RefusedEditRow = {
+	id: string;
+	title: string | null;
+	createdAt: Date;
+	waiting: boolean;
+};
 
 /** The item's refused edits, newest first, for its History panel. */
 export async function listRefusedEdits(
@@ -90,7 +109,12 @@ export async function listRefusedEdits(
 	entityId: string
 ): Promise<RefusedEditRow[]> {
 	return await db
-		.select({ id: refusedEdits.id, title: refusedEdits.title, createdAt: refusedEdits.createdAt })
+		.select({
+			id: refusedEdits.id,
+			title: refusedEdits.title,
+			createdAt: refusedEdits.createdAt,
+			waiting: waiting()
+		})
 		.from(refusedEdits)
 		.where(
 			and(
@@ -101,6 +125,61 @@ export async function listRefusedEdits(
 		)
 		.orderBy(desc(refusedEdits.createdAt))
 		.limit(REFUSED_EDITS_PER_ITEM);
+}
+
+const waiting = () =>
+	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
+
+export type ChangedElsewhereRow = {
+	id: string;
+	sceneId: string;
+	sceneTitle: string | null;
+	createdAt: Date;
+};
+
+/** The story's scene conflict copies still waiting for the writer's choice, newest first. */
+export async function listChangedElsewhere(
+	db: Database,
+	ownerId: string,
+	storyId: string
+): Promise<ChangedElsewhereRow[]> {
+	return await db
+		.select({
+			id: refusedEdits.id,
+			sceneId: scenes.id,
+			sceneTitle: scenes.title,
+			createdAt: refusedEdits.createdAt
+		})
+		.from(refusedEdits)
+		.innerJoin(scenes, eq(scenes.id, refusedEdits.entityId))
+		.where(
+			and(
+				eq(refusedEdits.ownerId, ownerId),
+				eq(refusedEdits.entityType, 'scene'),
+				waiting(),
+				eq(scenes.storyId, storyId),
+				isNull(scenes.deletedAt),
+				inLiveStory(scenes.storyId)
+			)
+		)
+		.orderBy(desc(refusedEdits.createdAt), desc(refusedEdits.id));
+}
+
+/**
+ * The writer kept the stored text over a conflict copy: the copy leaves the
+ * "Changed elsewhere" list and stays in History. False when it is not kept.
+ */
+export async function settleRefusedEdit(
+	db: Database,
+	ownerId: string,
+	id: string
+): Promise<boolean> {
+	const rows = await db
+		.update(refusedEdits)
+		.set({ settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())` })
+		.where(and(eq(refusedEdits.id, id), eq(refusedEdits.ownerId, ownerId)))
+		.returning({ id: refusedEdits.id });
+	return rows.length > 0;
 }
 
 /** One refused edit of the writer's, for the given item. */

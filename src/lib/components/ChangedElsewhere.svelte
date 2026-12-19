@@ -1,0 +1,70 @@
+<script lang="ts">
+	import { page } from '$app/state';
+	import { relativeShort } from '#lib/format';
+	import { now } from '#lib/now.svelte';
+	import Icon from './Icon.svelte';
+
+	// The story's scenes whose conflict copy waits for the writer to choose a
+	// version (see refused-edits). Each opens the compare dialog.
+	let {
+		copies,
+		onCompare
+	}: {
+		copies: { id: string; sceneTitle: string | null; createdAt: Date }[];
+		onCompare: (id: string) => void;
+	} = $props();
+</script>
+
+<section class="revision-banner ce" aria-labelledby="changed-elsewhere-title">
+	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
+	<div class="revision-banner-main">
+		<h2 class="revision-banner-title" id="changed-elsewhere-title">Changed elsewhere</h2>
+		<div class="revision-banner-sub">
+			{copies.length === 1 ? 'This scene was' : 'These scenes were'} changed in two places, so Codex kept
+			both versions. Nothing is lost: compare them and choose the one to keep.
+		</div>
+		<ul class="ce-list">
+			{#each copies as copy (copy.id)}
+				<li>
+					<span class="ce-name">{copy.sceneTitle || 'Untitled scene'}</span>
+					<span class="ce-when">{relativeShort(copy.createdAt, page.data.timeZone, now())}</span>
+					<button class="btn btn-sm btn-secondary" type="button" onclick={() => onCompare(copy.id)}>
+						Compare and choose
+					</button>
+				</li>
+			{/each}
+		</ul>
+	</div>
+</section>
+
+<style>
+	.ce h2 {
+		margin: 0;
+		font-size: inherit;
+	}
+	.ce-list {
+		list-style: none;
+		margin: 8px 0 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.ce-list li {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.ce-name {
+		font-weight: 500;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ce-when {
+		color: var(--text-faint);
+		font-size: 12px;
+		margin-right: auto;
+	}
+</style>

@@ -50,6 +50,8 @@
 	import type { EntityCardData } from '#lib/wire-types';
 	import RevisionHistory from '#lib/components/RevisionHistory.svelte';
 	import RevisionPreview from '#lib/components/RevisionPreview.svelte';
+	import ChangedElsewhere from '#lib/components/ChangedElsewhere.svelte';
+	import ConflictCopyDialog from '#lib/components/ConflictCopyDialog.svelte';
 	import SceneEditor, { type SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import type { EditorView } from '@codemirror/view';
 	import AssistantPanel from '#lib/components/AssistantPanel.svelte';
@@ -61,6 +63,7 @@
 	import type { ActionData, PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
+	import { post } from '#lib/api';
 	import { createPlaceTracker } from '#lib/last-place';
 	import {
 		toggleCommandMarkers as toggleCommandMarkersView,
@@ -510,6 +513,38 @@
 			mergeSelection.clear();
 			await openChangedScene(result.targetSceneId);
 		});
+	}
+
+	// The conflict copy open in the compare dialog (see ConflictCopyDialog).
+	let comparing = $state<string | null>(null);
+	// Keeping the copy replaces the scene's text, so pending saves land first
+	// and the open editors remount on it, as after a merge.
+	async function keepConflictCopy(copy: { id: string; sceneId: string }): Promise<string | null> {
+		if (typingPaused) return BUSY;
+		if (uploading()) return WAIT_UPLOADING;
+		return await pauseTypingWhile(async () => {
+			if (!(await flushEditors())) return SAVE_FAILED;
+			const result = await post(
+				`/api/refused-edits/${copy.id}/restore`,
+				{},
+				'Could not keep this version.'
+			);
+			if (!result.ok) return result.message;
+			comparing = null;
+			await openChangedScene(copy.sceneId);
+			return null;
+		});
+	}
+	async function keepSceneVersion(id: string): Promise<string | null> {
+		const result = await post(
+			`/api/refused-edits/${id}/settle`,
+			{},
+			'Could not keep this version.'
+		);
+		if (!result.ok) return result.message;
+		comparing = null;
+		await refreshStoryLive();
+		return null;
 	}
 
 	// Find and replace across the chapter or the story reads and writes the
@@ -1054,6 +1089,9 @@
 		</aside>
 		<main id="main" class="pane center" tabindex="-1" bind:this={paneEls.read}>
 			{#if !inWholeStory}<h1 class="visually-hidden">{data.story.title} - Write</h1>{/if}
+			{#if data.changedElsewhere.length > 0 && !viewPreview}
+				<ChangedElsewhere copies={data.changedElsewhere} onCompare={(id) => (comparing = id)} />
+			{/if}
 			{#if viewStory}
 				{#snippet docScene(scene: NonNullable<typeof data.storyDoc>[number])}
 					<article class="doc-scene" id="scene-{scene.id}">
@@ -1314,6 +1352,7 @@
 								refused={data.sceneRefused}
 								previewId={data.revisionPreview?.id}
 								previewHref={(revisionId) => withQuery(sceneHref, { revision: revisionId })}
+								onCompare={(id) => (comparing = id)}
 							/>
 						{:else if id === 'notes'}
 							{@const onScene = new Set(data.sceneNotes.map((note) => note.id))}
@@ -1461,6 +1500,16 @@
 	{/if}
 </div>
 
+{#if comparing}
+	{#key comparing}
+		<ConflictCopyDialog
+			id={comparing}
+			onKeepCopy={keepConflictCopy}
+			onKeepScene={keepSceneVersion}
+			onClose={() => (comparing = null)}
+		/>
+	{/key}
+{/if}
 {#if rowMenu}
 	<StoryRowMenu
 		menu={rowMenu}

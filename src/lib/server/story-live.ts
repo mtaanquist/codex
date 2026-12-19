@@ -5,7 +5,7 @@ import { entityNameColumn, entityTable, type EntityType } from './entity-lookups
 import { numberedChapterCount } from './chapter-sql';
 import { listStoryTodos } from './markers';
 import { listRevisions, type RevisionRow } from './revisions';
-import { listRefusedEdits, type RefusedEditRow } from './refused-edits.ts';
+import { listChangedElsewhere, listRefusedEdits, type RefusedEditRow } from './refused-edits.ts';
 import { storyReadingOrder } from './series.ts';
 
 export type InSceneEntity = {
@@ -26,7 +26,7 @@ export async function loadStoryLive(
 	db: Database,
 	ids: { storyId: string; universeId: string; sceneId: string | null; ownerId: string }
 ) {
-	const [siblingResult, sceneList, storyTodos, sceneLive] = await Promise.all([
+	const [siblingResult, sceneList, storyTodos, sceneLive, changedElsewhere] = await Promise.all([
 		// The sidebar's book switcher: every story in the universe, with the
 		// chapter and word counts its menu rows show.
 		db.execute(sql`
@@ -55,7 +55,9 @@ export async function loadStoryLive(
 			.orderBy(asc(scenes.globalPosition)),
 		// Everything still to do across the story, for the right panel.
 		listStoryTodos(db, ids.storyId),
-		ids.sceneId ? loadSceneLive(db, ids.sceneId, ids.ownerId) : Promise.resolve(null)
+		ids.sceneId ? loadSceneLive(db, ids.sceneId, ids.ownerId) : Promise.resolve(null),
+		// Scenes whose conflict copy waits for the writer to pick a version.
+		listChangedElsewhere(db, ids.ownerId, ids.storyId)
 	]);
 	const storySiblings = siblingResult.rows.map((row) => {
 		const r = row as { id: string; slug: string; title: string; chapters: number; words: number };
@@ -65,6 +67,7 @@ export async function loadStoryLive(
 		storySiblings,
 		scenes: sceneList,
 		storyTodos,
+		changedElsewhere,
 		sceneRevisions: sceneLive?.revisions ?? ([] as RevisionRow[]),
 		sceneRefused: sceneLive?.refused ?? ([] as RefusedEditRow[]),
 		inScene: sceneLive?.inScene ?? ([] as InSceneEntity[])

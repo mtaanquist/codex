@@ -13,7 +13,12 @@ import {
 	universes
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody, type SceneSave } from '../../src/lib/server/scene-save';
-import { listRefusedEdits, REFUSED_EDITS_PER_ITEM } from '../../src/lib/server/refused-edits';
+import {
+	listChangedElsewhere,
+	listRefusedEdits,
+	REFUSED_EDITS_PER_ITEM,
+	settleRefusedEdit
+} from '../../src/lib/server/refused-edits';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
@@ -100,7 +105,8 @@ describe('saveSceneBody', () => {
 		const stale = await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
 		expect(stale).toEqual({
 			ok: false,
-			conflict: { bodyMd: 'Newer words from the desktop.', title: null }
+			conflict: { bodyMd: 'Newer words from the desktop.', title: null },
+			keptId: expect.any(String)
 		});
 		expect((await stored()).bodyMd).toBe('Newer words from the desktop.');
 		// History holds only the stored text; the refused one is kept apart.
@@ -195,7 +201,11 @@ describe('saveSceneBody', () => {
 			sceneId,
 			save({ title: 'Gate', bodyMd: 'The gate opened!', titleHashes: [textHash('Gate')] })
 		);
-		expect(stale).toEqual({ ok: false, conflict: { bodyMd: START, title: 'Iron Gate' } });
+		expect(stale).toEqual({
+			ok: false,
+			conflict: { bodyMd: START, title: 'Iron Gate' },
+			keptId: expect.any(String)
+		});
 		expect(await stored()).toMatchObject({ title: 'Iron Gate', bodyMd: START });
 		// The same rename typed here goes through, and so does a save that knows it.
 		expect(
@@ -458,6 +468,67 @@ describe('saveSceneBody', () => {
 
 // #1139, #1194: stored stamps come from the database clock, so an app server
 // whose clock runs ahead (or behind) cannot order two writes the wrong way.
+describe('conflict copies (#2051)', () => {
+	// A save refused because another device or tab changed the scene, as an
+	// offline replay with no editor open would send it.
+	async function refused(bodyMd: string) {
+		const result = await saveSceneBody(db, sceneId, save({ bodyMd }));
+		if (result.ok || !('keptId' in result)) throw new Error('expected a conflict');
+		return result.keptId;
+	}
+	const waiting = async () => (await listChangedElsewhere(db, ownerId, storyId)).map((r) => r.id);
+
+	it('keeps the refused text as a copy that waits in the story list until the writer chooses', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect((await stored()).bodyMd).toBe('Typed on the laptop.');
+		expect(await listChangedElsewhere(db, ownerId, storyId)).toEqual([
+			{ id, sceneId, sceneTitle: null, createdAt: expect.any(Date) }
+		]);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: true }
+		]);
+		// Keeping the scene's text overwrites nothing; the copy stays in History.
+		expect(await settleRefusedEdit(db, ownerId, id)).toBe(true);
+		expect(await waiting()).toEqual([]);
+		expect((await stored()).bodyMd).toBe('Typed on the laptop.');
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: false }
+		]);
+		// Refused again (a replay sent twice), it waits again, still one copy.
+		expect(await refused('Typed offline on the phone.')).toBe(id);
+		expect(await waiting()).toEqual([id]);
+	});
+
+	it('keeping the copy puts it in the scene and the other version in History', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ ok: true });
+		expect((await stored()).bodyMd).toBe('Typed offline on the phone.');
+		expect(await history()).toContainEqual({
+			bodyMd: 'Typed on the laptop.',
+			reason: 'checkpoint'
+		});
+		expect(await waiting()).toEqual([]);
+	});
+
+	it("lists only the writer's own copies of live scenes, and no save into the trash", async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		const stranger = await seedUser(db, { email: 'stranger@example.com', displayName: 'X' });
+		expect(await listChangedElsewhere(db, stranger.id, storyId)).toEqual([]);
+		expect(await settleRefusedEdit(db, stranger.id, id)).toBe(false);
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Into the trash.' }));
+		expect(await waiting()).toEqual([]);
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+		expect(await waiting()).toEqual([id]);
+	});
+});
+
 describe('saves stamp the database clock', () => {
 	const dbTime = async () =>
 		new Date((await pool.query<{ at: string }>('select clock_timestamp() as at')).rows[0].at);

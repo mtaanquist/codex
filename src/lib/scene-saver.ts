@@ -92,9 +92,16 @@ export function createSceneSaver(
 	let overwrite = false;
 	// What this editor had saved when the reported conflict came in.
 	let conflictSaved: { body: string; title: string } | null = null;
+	// The conflict copies the server kept of this editor's refused saves.
+	let keptIds: string[] = [];
 	function report(conflict: SceneConflict | null) {
-		if (!conflict) conflictSaved = null;
-		else conflictSaved ??= { body: savedBody, title: savedTitle };
+		if (!conflict) {
+			conflictSaved = null;
+			// The writer chose here (or the edits landed after all), so the copies
+			// leave the story's "Changed elsewhere" list; they stay in History.
+			keptIds.forEach(settleCopy);
+			keptIds = [];
+		} else conflictSaved ??= { body: savedBody, title: savedTitle };
 		onConflict(conflict);
 	}
 	// Bumped whenever the editor settles a conflict or rebases, so a refusal
@@ -142,15 +149,20 @@ export function createSceneSaver(
 				if (titleSave) titleBases?.answered(titleSave.hash);
 				if (response.status === 409) {
 					const answer = (await response.json().catch(() => null)) as
-						(SceneConflict & { conflict?: boolean }) | null;
+						(SceneConflict & { conflict?: boolean; keptId?: unknown }) | null;
 					// Without the stored version there is nothing to show the writer,
 					// so the save is tried again rather than held without a notice.
 					if (!answer?.conflict || typeof answer.bodyMd !== 'string')
 						throw new RetryConflictError('save refused without the stored version');
 					// The editor moved to a new base while this save was out (the
 					// writer chose, or an accept landed): the next try builds on it.
-					if (started !== generation)
+					const keptId = typeof answer.keptId === 'string' ? answer.keptId : null;
+					if (started !== generation) {
+						// The retry carries this text onto the new base.
+						if (keptId) settleCopy(keptId);
 						throw new RetryConflictError('save refused before the base moved');
+					}
+					if (keptId && !keptIds.includes(keptId)) keptIds.push(keptId);
 					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else');
 				}
@@ -215,6 +227,12 @@ export function createSceneSaver(
 		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
 		knows: bases.knows
 	};
+}
+
+// Takes a conflict copy off the story's "Changed elsewhere" list; it stays in
+// History. Lost on a network error: the copy then waits there to be chosen on.
+function settleCopy(id: string) {
+	void fetch(`/api/refused-edits/${id}/settle`, { method: 'POST' }).catch(() => {});
 }
 
 // A title as the server stores it, '' for none.
