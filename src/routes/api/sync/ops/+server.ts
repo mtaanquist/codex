@@ -1,0 +1,22 @@
+import { error } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { db } from '#lib/server/db';
+import { applyOps, MAX_OPS, parseOp, type SyncOp } from '#lib/server/sync-ops';
+import { readJson } from '#lib/server/validation';
+import { rateLimitWrites } from '#lib/server/write-guard';
+import { outdatedApp } from '#lib/server/outdated-app';
+
+// The changes a device queued offline, applied in order, each at most once.
+export const POST: RequestHandler = async ({ request, locals }) => {
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
+	rateLimitWrites(locals.user!.id);
+	const payload = await readJson<{ ops?: unknown }>(request);
+	if (!Array.isArray(payload.ops) || payload.ops.length > MAX_OPS) {
+		error(400, `ops must be a list of at most ${MAX_OPS} changes`);
+	}
+	const ops = payload.ops.map(parseOp);
+	const bad = ops.findIndex((op) => op === null);
+	if (bad >= 0) error(400, `ops[${bad}] is not a change this server knows`);
+	return Response.json(await applyOps(db, locals.user!, ops as SyncOp[]));
+};

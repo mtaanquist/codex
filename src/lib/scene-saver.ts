@@ -1,6 +1,7 @@
 import {
 	ConflictSaveError,
 	keepaliveFits,
+	OutdatedAppError,
 	RetryConflictError,
 	saveFailure,
 	saveTimeoutMs,
@@ -11,6 +12,7 @@ import { newSaveSource } from './save-order';
 import type { SavePosition } from './local-copies';
 import { toLf } from './line-endings';
 import { textHash } from './text-hash';
+import { saveProtocolHeaders, outdatedApp } from './save-protocol';
 
 // The scene editors' save request, with the conflict check. Each save sends
 // the fingerprint of the text this editor last saw on the server; when the
@@ -149,7 +151,7 @@ export function createSceneSaver(
 			try {
 				const response = await fetch(`/api/scenes/${sceneId}`, {
 					method: 'PUT',
-					headers: { 'content-type': 'application/json' },
+					headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
 					keepalive: sentKeepalive,
 					body,
 					// A close-tab save sent as keepalive outlives the page; nothing
@@ -179,6 +181,8 @@ export function createSceneSaver(
 				}
 				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
 				if (response.status === 404) throw new SceneGoneError('the scene is gone');
+				// Not saved yet, like a lost connection: the text stays and goes again.
+				if (outdatedApp(response)) throw new OutdatedAppError('save refused: the app was updated');
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its text.

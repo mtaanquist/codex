@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
+import {
+	createAutosave,
+	OutdatedAppError,
+	RetryConflictError,
+	UnretryableSaveError
+} from './autosave';
 import {
 	createSceneSaver,
 	MAX_BASE_HASHES,
@@ -10,6 +15,10 @@ import {
 	watchStoredScene
 } from './scene-saver';
 import { textHash } from './text-hash';
+import { APP_OUTDATED_HEADER } from './save-protocol';
+import { updated } from '$app/state';
+
+vi.mock('$app/state', () => ({ updated: { check: vi.fn(async () => false) } }));
 
 type Sent = {
 	baseHashes: string[];
@@ -301,6 +310,22 @@ describe('createSceneSaver', () => {
 		const retryable = saver.save(save('c'));
 		await expect(retryable).rejects.toThrow('save failed: 503');
 		await expect(retryable).rejects.not.toBeInstanceOf(UnretryableSaveError);
+	});
+
+	it('keeps a save refused as from an outdated page to send again, and asks for the new build', async () => {
+		mockFetch([
+			() => new Response('{}', { status: 412, headers: { [APP_OUTDATED_HEADER]: '1' } }),
+			() => new Response('{}', { status: 412 })
+		]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		const outdated = saver.save(save('b'));
+		await expect(outdated).rejects.toThrow('the app was updated');
+		await expect(outdated).rejects.not.toBeInstanceOf(UnretryableSaveError);
+		await expect(outdated).rejects.toBeInstanceOf(OutdatedAppError);
+		expect(updated.check).toHaveBeenCalledTimes(1);
+		// Any other 412 keeps its meaning.
+		await expect(saver.save(save('c'))).rejects.toBeInstanceOf(UnretryableSaveError);
+		expect(updated.check).toHaveBeenCalledTimes(1);
 	});
 
 	it('tells a scene in the trash apart, and does not retry it', async () => {

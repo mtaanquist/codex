@@ -526,7 +526,8 @@ export async function listThreads(
 				end: number
 		  ) => { start: number; end: number } | null),
 	viewer?: ReviewViewer,
-	opts?: { originalText?: boolean }
+	// sceneIds: only these scenes' threads.
+	opts?: { originalText?: boolean; sceneIds?: string[] }
 ): Promise<ThreadView[]> {
 	const mapper = typeof mapAnchor === 'function' ? { range: mapAnchor } : mapAnchor;
 	const threadRows = await db
@@ -538,7 +539,12 @@ export async function listThreads(
 		.from(reviewThreads)
 		.innerJoin(scenes, eq(reviewThreads.sceneId, scenes.id))
 		.leftJoin(revisions, eq(reviewThreads.baseRevisionId, revisions.id))
-		.where(eq(reviewThreads.storyId, storyId))
+		.where(
+			and(
+				eq(reviewThreads.storyId, storyId),
+				opts?.sceneIds && inArray(reviewThreads.sceneId, opts.sceneIds)
+			)
+		)
 		.orderBy(asc(reviewThreads.createdAt));
 	if (threadRows.length === 0) return [];
 

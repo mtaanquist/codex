@@ -63,6 +63,7 @@
 		saving: 'Saving...',
 		saved: 'Saved just now',
 		offline: 'Offline, kept on this device',
+		reload: 'Codex was updated. Reload the page to keep saving.',
 		error: 'Not saved. Retrying on your next change.'
 	} as const;
 

@@ -53,6 +53,16 @@ const vector = customType<{ data: number[]; driverData: string }>({
 	}
 });
 
+// The transaction that last changed what a device's offline copy holds of the
+// row, set by the sync_stamp trigger (see sync-changes.ts); null on rows not
+// changed since the column was added.
+const syncXid = () =>
+	customType<{ data: string }>({
+		dataType() {
+			return 'xid8';
+		}
+	})('sync_xid');
+
 export const users = pgTable(
 	'users',
 	{
@@ -277,6 +287,7 @@ export const universes = pgTable(
 	'universes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		ownerId: uuid('owner_id')
 			.references(() => users.id)
 			.notNull(),
@@ -392,6 +403,7 @@ export const stories = pgTable(
 	'stories',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -587,6 +599,7 @@ export const chapters = pgTable(
 	'chapters',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -625,6 +638,7 @@ export const scenes = pgTable(
 	'scenes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -709,6 +723,7 @@ export const characters = pgTable(
 	'characters',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -781,6 +796,7 @@ export const characterStoryNotes = pgTable(
 	'character_story_notes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		characterId: uuid('character_id')
 			.references(() => characters.id)
 			.notNull(),
@@ -830,6 +846,7 @@ export const characterBookArcs = pgTable(
 // places may join one, which then drives their badge colour.
 export const entityCategories = pgTable('entity_categories', {
 	id: uuid('id').primaryKey().defaultRandom(),
+	syncXid: syncXid(),
 	universeId: uuid('universe_id')
 		.references(() => universes.id)
 		.notNull(),
@@ -848,6 +865,7 @@ export const loreEntries = pgTable(
 	'lore_entries',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -908,6 +926,7 @@ export const loreStoryNotes = pgTable(
 	'lore_story_notes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		loreEntryId: uuid('lore_entry_id')
 			.references(() => loreEntries.id)
 			.notNull(),
@@ -928,6 +947,7 @@ export const places = pgTable(
 	'places',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -985,6 +1005,7 @@ export const placeStoryNotes = pgTable(
 	'place_story_notes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		placeId: uuid('place_id')
 			.references(() => places.id)
 			.notNull(),
@@ -1126,6 +1147,7 @@ export const entityRelationships = pgTable(
 	'entity_relationships',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -1846,6 +1868,7 @@ export const reviewThreads = pgTable(
 	'review_threads',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -1883,6 +1906,7 @@ export const reviewComments = pgTable(
 	'review_comments',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		threadId: uuid('thread_id')
 			.references(() => reviewThreads.id)
 			.notNull(),
@@ -1932,6 +1956,7 @@ export const reviewSuggestions = pgTable(
 	'review_suggestions',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -2852,4 +2877,38 @@ export const sceneChunks = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [primaryKey({ columns: [table.sceneId, table.chunkIndex] })]
+);
+
+// Rows deleted for good, so a device's offline copy drops them too (see
+// sync-changes.ts). Written by the sync_deleted trigger on each table the copy
+// holds. kind 'review' names a scene whose review notes lost a thread, comment
+// or suggestion: its notes are sent again whole. No foreign key to the owner,
+// so a delete takes no lock on the user's row; account deletion clears them.
+export const syncDeletions = pgTable(
+	'sync_deletions',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id').notNull(),
+		kind: text('kind').notNull(),
+		rowId: uuid('row_id').notNull(),
+		syncXid: syncXid()
+			.notNull()
+			.default(sql`pg_current_xact_id()`),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [index('sync_deletions_owner_idx').on(table.ownerId, table.syncXid)]
+);
+
+// A device's queued changes applied while it was offline, by the id the device
+// gave each, so one sent again returns the answer it got the first time and is
+// not applied twice (see sync-ops.ts). No foreign key to the owner, as above.
+export const syncOps = pgTable(
+	'sync_ops',
+	{
+		ownerId: uuid('owner_id').notNull(),
+		opId: uuid('op_id').notNull(),
+		result: jsonb('result'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [primaryKey({ columns: [table.ownerId, table.opId] })]
 );

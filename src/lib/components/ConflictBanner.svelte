@@ -102,6 +102,11 @@
 					Your latest edits could not be saved as they are, for example because a text is too long.
 					Change them first, then select "Load newer version" or "Keep mine" again.
 				</div>
+			{:else if notSent === 'reload'}
+				<div class="revision-banner-sub">
+					Your latest edits were not saved yet, because Codex has been updated. Reload the page to
+					keep saving; your edits are kept until then.
+				</div>
 			{:else if notSent === 'retry'}
 				<div class="revision-banner-sub">
 					Your latest edits were not saved yet. Select "Load newer version" again in a moment.
