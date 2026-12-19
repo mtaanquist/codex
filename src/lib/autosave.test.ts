@@ -664,6 +664,26 @@ describe('the copy kept on the device', () => {
 		expect(statuses).toEqual(['saving', 'offline']);
 	});
 
+	it('asks for a reload on a save from an older save protocol, keeping the copy', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const local = keeper();
+		const autosave = createAutosave({
+			debounceMs: 100,
+			save,
+			local,
+			onStatus: (status) => statuses.push(status)
+		});
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new OutdatedAppError('the app was updated'));
+		await tick();
+		expect(statuses).toEqual(['saving', 'reload']);
+		expect(local.clear).not.toHaveBeenCalled();
+		expect(autosave.isDirty()).toBe(true);
+	});
+
 	it('shows an error for a refusal, or when the copy could not be written', async () => {
 		for (const [err, kept] of [
 			[saveFailure(500), true],

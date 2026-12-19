@@ -8,15 +8,17 @@ import type { LocalKeeper } from './local-copies';
 // text is not silently dropped.
 
 // offline: the save could not reach the server, and the text is kept on
-// this device until it can (see local-copies).
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'error';
+// this device until it can (see local-copies). reload: the server refused the
+// page's save protocol (save-protocol.ts); the text waits for a reload.
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'reload' | 'error';
 
 const statusRank: Record<SaveStatus, number> = {
 	idle: 0,
 	saved: 1,
 	saving: 2,
 	offline: 3,
-	error: 4
+	reload: 4,
+	error: 5
 };
 
 // One indicator fed by several save queues: the worst state wins, so one
@@ -196,6 +198,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	// Offline only once the latest copy is known to be on the device; decided
 	// before showing, so the pill does not flash "error" first.
 	function showFailed(err: unknown) {
+		if (err instanceof OutdatedAppError) return setStatus('reload');
 		if (!local || !unreached(err)) return setStatus('error');
 		const shown = shownStatuses;
 		void local.kept().then((kept) => {
