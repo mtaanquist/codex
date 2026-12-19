@@ -209,6 +209,11 @@ of it. Set `ORIGIN` to the exact public URL the browser sees (scheme, host, and
 any non-standard port). A mismatch rejects every form submission, so this is the
 first thing to check if sign-in or saving fails with a 403.
 
+Opening Codex with no connection needs HTTPS: browsers only run the app's
+service worker on `https://` addresses (and on `localhost`). On plain HTTP
+everything else works the same, but with no connection the browser shows its
+own error page instead of Codex. Nothing needs configuring either way.
+
 Behind any proxy, set `ADDRESS_HEADER` to the header carrying the client
 address (`x-forwarded-for` by default) and `XFF_DEPTH` to the number of proxies.
 Without it, every request looks like it comes from the proxy, and the per-address
