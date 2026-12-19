@@ -22,7 +22,8 @@ const SYNC_KINDS = [
 	'characterNotes',
 	'placeNotes',
 	'loreNotes',
-	'relationships'
+	'relationships',
+	'notes'
 ] as const;
 type SyncKind = (typeof SYNC_KINDS)[number];
 
@@ -74,7 +75,8 @@ const DELETED: Record<string, SyncKind> = {
 	character_note: 'characterNotes',
 	place_note: 'placeNotes',
 	lore_note: 'loreNotes',
-	relationship: 'relationships'
+	relationship: 'relationships',
+	note: 'notes'
 };
 
 const rowId = (kind: SyncKind, value: Record<string, unknown>) =>
@@ -160,29 +162,44 @@ type CopyOfEntry = {
 	data: Record<string, unknown>;
 };
 
-// The kinds whose editor keeps an unsaved copy as "<kind>:<id>:<story>".
-const ENTRY_KINDS = new Set<SyncKind>(['characters', 'places', 'lore']);
+// The unsaved copies of a row: an entry's editor keeps one per story it was
+// opened in ("<kind>:<id>:<story>"), a note's one ("note:<id>").
+function unsavedOf(account: string, kind: SyncKind, id: string): IDBKeyRange | null {
+	if (kind === 'notes')
+		return IDBKeyRange.bound([account, `note:${id}`], [account, `note:${id}`, []]);
+	if (kind !== 'characters' && kind !== 'places' && kind !== 'lore') return null;
+	const prefix = `${kind}:${id}:`;
+	return IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
+}
 
-/** For "Changed elsewhere": an entry deleted for good while this device held
- * unsaved changes to it, with their words. */
+/** For "Changed elsewhere": an entry or note deleted for good while this
+ * device held unsaved changes to it, with their words. */
 export function goneEntryNotice(copy: {
 	target: string;
 	savedAt: number;
 	data: Record<string, unknown>;
 }): { id: string; at: number; message: string; text: string } {
-	const { name, summaryMd, bodyMd, storyNotesMd, details } = copy.data;
+	// A note's copy holds its title where an entry's holds its name.
+	const { summaryMd, bodyMd, storyNotesMd, details } = copy.data;
+	const name = copy.data.name ?? copy.data.title;
 	const lines = Array.isArray(details)
 		? details.map((detail: { label?: unknown; value?: unknown }) =>
 				[detail.label, detail.value].filter((part) => typeof part === 'string').join(': ')
 			)
 		: [];
+	const label =
+		typeof name === 'string' && name.trim()
+			? `“${name.trim()}”`
+			: copy.target.startsWith('note:')
+				? 'A note'
+				: 'An entry';
 	const text = [name, summaryMd, ...lines, bodyMd, storyNotesMd]
 		.filter((part): part is string => typeof part === 'string' && part.trim() !== '')
 		.join('\n\n');
 	return {
 		id: `gone:${copy.target}:${copy.savedAt}`,
 		at: Date.now(),
-		message: `“${typeof name === 'string' && name.trim() ? name.trim() : 'An entry'}” was deleted elsewhere, so your changes to it on this device could not be saved. They are kept here: copy them if you need them.`,
+		message: `${label} was deleted elsewhere, so your changes to it on this device could not be saved. They are kept here: copy them if you need them.`,
 		text
 	};
 }
@@ -205,12 +222,10 @@ export const idbCopyStore: CopyStore = {
 		for (const row of write.put) rows.put(row);
 		for (const { kind, id } of write.drop) {
 			rows.delete([account, kind, id]);
-			if (!ENTRY_KINDS.has(kind)) continue;
-			// Its unsaved copies (one per story it was opened in) can never be
-			// saved now: their words become a notice.
-			const prefix = `${kind}:${id}:`;
+			const range = unsavedOf(account, kind, id);
+			if (!range) continue;
+			// Its unsaved copies can never be saved now: their words become a notice.
 			const unsaved = tx.objectStore(UNSAVED_STORE);
-			const range = IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
 			unsaved.getAll(range).onsuccess = (event) => {
 				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
 					const notice = goneEntryNotice(copy);
@@ -319,6 +334,8 @@ export function keepCopyCurrent(
 		before?: () => Promise<void>;
 		// false on a shared computer: only before runs.
 		copy?: boolean;
+		// After the copy is refreshed: it may have turned unsaved copies into notices.
+		after?: () => void;
 		onSignedOut?: () => void;
 	} = {}
 ): () => void {
@@ -330,6 +347,7 @@ export function keepCopyCurrent(
 				await opts.before?.();
 				if (opts.copy === false) return;
 				await syncDown(account, idbCopyStore);
+				opts.after?.();
 				void navigator.storage?.persist?.().catch(() => {});
 			} catch (err) {
 				if (err instanceof SignedOutError) opts.onSignedOut?.();

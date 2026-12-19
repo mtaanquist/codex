@@ -8,6 +8,7 @@ import {
 	entityRelationships,
 	loreEntries,
 	loreStoryNotes,
+	notes,
 	placeStoryNotes,
 	places,
 	relationTypes,
@@ -40,7 +41,8 @@ import { isUuid } from '../slug.ts';
 const PAGE_ROWS = 500;
 const PAGE_CHARS = 2_000_000;
 const QUERY_ROWS = 100;
-const CURSOR_VERSION = 2;
+// 3: notes joined, so older copies fill again to get them.
+const CURSOR_VERSION = 3;
 // Deletions and op answers are kept this long (purgeSyncRecords). A cursor
 // from before then may have missed a deletion, so it starts a first fill; a
 // day early, for a transaction still running when its snapshot was taken.
@@ -281,6 +283,22 @@ function loadEntityNotes(
 			.where(and(inArray(table.id, ids), eq(stories.ownerId, owner)));
 }
 
+function loadNotes(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: notes.id,
+			universeId: notes.universeId,
+			storyId: notes.storyId,
+			chapterId: notes.chapterId,
+			sceneId: notes.sceneId,
+			title: notes.title,
+			bodyMd: notes.bodyMd,
+			pinned: notes.pinned
+		})
+		.from(notes)
+		.where(and(inArray(notes.id, ids), eq(notes.ownerId, owner)));
+}
+
 // shortcut: a relation type's labels ride on its relationships, so renaming a
 // universe's own type reaches a device when the relationship next changes;
 // stamp relation_types too if renaming types becomes common.
@@ -318,7 +336,8 @@ const DELETION_TABLES: Record<string, string> = {
 	character_note: 'character_story_notes',
 	place_note: 'place_story_notes',
 	lore_note: 'lore_story_notes',
-	relationship: 'entity_relationships'
+	relationship: 'entity_relationships',
+	note: 'notes'
 };
 
 async function loadDeletions(db: Database, owner: string, ids: string[]) {
@@ -440,6 +459,11 @@ const KINDS: Kind[] = [
 		load: async (...a) => byId(await loadRelationships(...a))
 	},
 	{
+		key: 'notes',
+		ids: simpleIds('notes', 'owner'),
+		load: async (...a) => byId(await loadNotes(...a))
+	},
+	{
 		// A first fill has nothing to drop.
 		key: 'deleted',
 		ids: (owner, since) =>
@@ -477,6 +501,7 @@ export type SyncChanges = {
 	placeNotes: EntityNote[];
 	loreNotes: EntityNote[];
 	relationships: Rows<typeof loadRelationships>;
+	notes: Rows<typeof loadNotes>;
 	deleted: { kind: string; id: string }[];
 };
 

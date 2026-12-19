@@ -180,6 +180,7 @@
 				// Changes made offline are on the server now: show them on this page.
 				else if (sent) void refreshAll();
 			},
+			after: status,
 			onSignedOut: () => dropOffline(account)
 		});
 		return () => {
