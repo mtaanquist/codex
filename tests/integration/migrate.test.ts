@@ -6,6 +6,7 @@ import pg from 'pg';
 import {
 	CANCEL_ON_MIGRATE_APP_NAME,
 	hasPgvector,
+	NO_LEDGER_MESSAGE,
 	PGVECTOR_MISSING_MESSAGE,
 	readJournal,
 	runMigrations,
@@ -178,11 +179,11 @@ describe('runMigrations on a database older than the baseline', () => {
 			);
 			expect(rows[0].n).toBe(1);
 
-			// App tables with an empty ledger, or none, are refused the same way.
+			// A users table with an empty ledger, or none, is no Codex database to set up.
 			await client.query('delete from drizzle.__drizzle_migrations');
-			await expect(runMigrations(old.toString())).rejects.toThrow(TOO_OLD_MESSAGE);
+			await expect(runMigrations(old.toString())).rejects.toThrow(NO_LEDGER_MESSAGE);
 			await client.query('drop schema drizzle cascade');
-			await expect(runMigrations(old.toString())).rejects.toThrow(TOO_OLD_MESSAGE);
+			await expect(runMigrations(old.toString())).rejects.toThrow(NO_LEDGER_MESSAGE);
 			const left = await client.query(
 				`select count(*)::int as n from pg_tables where schemaname = 'public'`
 			);

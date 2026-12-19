@@ -48,6 +48,11 @@ async function lastApplied(client: pg.Client): Promise<number | null> {
 	return last.rows[0].when === null ? null : Number(last.rows[0].when);
 }
 
+export const NO_LEDGER_MESSAGE =
+	'This database has a users table but no Codex migration history, so it is not a Codex ' +
+	'database this release can set up. Point DATABASE_URL at an empty database, or restore a ' +
+	'Codex backup into it. See docs/SELF-HOSTING.md.';
+
 export const TOO_OLD_MESSAGE =
 	'This database was last updated by a Codex release older than 4.4.0, and this release ' +
 	'cannot update it directly. Run Codex 4.4.0 once so its migrations apply, then start ' +
@@ -192,13 +197,16 @@ export async function runMigrations(
 		// The first entry is the baseline of every migration up to 4.4.0, under
 		// the time of the last of them: drizzle would skip it on a database that
 		// stopped earlier, and apply the later ones to a schema they do not fit.
-		// With no ledger, app tables mean the same: the baseline would fail on them.
-		const tooOld =
-			applied === null
-				? (await client.query(`select to_regclass('public.users') is not null as found`)).rows[0]
-						.found
-				: entries.length > 0 && applied < entries[0].when;
-		if (tooOld) throw new Error(TOO_OLD_MESSAGE);
+		if (applied !== null && entries.length > 0 && applied < entries[0].when) {
+			throw new Error(TOO_OLD_MESSAGE);
+		}
+		// Without a ledger the baseline would clash with the tables already there.
+		if (applied === null) {
+			const { rows } = await client.query<{ found: boolean }>(
+				`select to_regclass('public.users') is not null as found`
+			);
+			if (rows[0].found) throw new Error(NO_LEDGER_MESSAGE);
+		}
 		if (entries.length > 0 && entries[entries.length - 1].when > (applied ?? -Infinity)) {
 			// Checked first so a server without it stops with directions instead
 			// of postgres's bare "extension is not available".

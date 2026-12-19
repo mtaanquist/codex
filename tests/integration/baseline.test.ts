@@ -53,25 +53,35 @@ url.pathname = `${url.pathname}_baseline`;
 let pool: pg.Pool;
 let folder: string;
 
-// A new, empty database of the given name; returns its URL.
-async function freshDatabase(name: string): Promise<string> {
+const names = [url.pathname.slice(1), `${url.pathname.slice(1)}_ext`];
+
+// Runs on the server's postgres database, outside the test's own.
+async function onServer(work: (client: pg.Client) => Promise<unknown>) {
 	const admin = new URL(url);
 	admin.pathname = '/postgres';
 	const client = new pg.Client({ connectionString: admin.toString() });
 	await client.connect();
 	try {
-		await client.query(`drop database if exists "${name}" with (force)`);
-		await createDatabase(client, name);
+		await work(client);
 	} finally {
 		await client.end();
 	}
+}
+
+const drop = (name: string) =>
+	onServer((client) => client.query(`drop database if exists "${name}" with (force)`));
+
+// A new, empty database of the given name; returns its URL.
+async function freshDatabase(name: string): Promise<string> {
+	await drop(name);
+	await onServer((client) => createDatabase(client, name));
 	const fresh = new URL(url);
 	fresh.pathname = `/${name}`;
 	return fresh.toString();
 }
 
 beforeAll(async () => {
-	await freshDatabase(url.pathname.slice(1));
+	await freshDatabase(names[0]);
 	pool = new pg.Pool({ connectionString: url.toString() });
 	folder = mkdtempSync(join(tmpdir(), 'codex-baseline-'));
 	cpSync('drizzle', folder, { recursive: true });
@@ -85,6 +95,7 @@ beforeAll(async () => {
 afterAll(async () => {
 	await pool?.end();
 	if (folder) rmSync(folder, { recursive: true, force: true });
+	for (const name of names) await drop(name);
 });
 
 describe('the migrations baseline', () => {
@@ -98,15 +109,18 @@ describe('the migrations baseline', () => {
 	// Managed services often keep extensions in a schema of their own, found
 	// through search_path, as the old migrations' unqualified names were.
 	it('applies when the extensions live in another schema', async () => {
-		const elsewhere = await freshDatabase(`${url.pathname.slice(1)}_ext`);
+		const elsewhere = await freshDatabase(names[1]);
 		const setup = new pg.Client({ connectionString: elsewhere });
 		await setup.connect();
-		await setup.query(`create schema extensions;
-			create extension citext with schema extensions;
-			create extension pg_trgm with schema extensions;
-			create extension vector with schema extensions;
-			alter database "${url.pathname.slice(1)}_ext" set search_path = public, extensions`);
-		await setup.end();
+		try {
+			await setup.query(`create schema extensions;
+				create extension citext with schema extensions;
+				create extension pg_trgm with schema extensions;
+				create extension vector with schema extensions;
+				alter database "${names[1]}" set search_path = public, extensions`);
+		} finally {
+			await setup.end();
+		}
 		const other = new pg.Pool({ connectionString: elsewhere });
 		try {
 			await migrate(drizzle(other), { migrationsFolder: 'drizzle' });
