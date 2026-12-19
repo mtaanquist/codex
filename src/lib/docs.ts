@@ -31,6 +31,7 @@ const REGISTRY: { slug: string; summary: string }[] = [
 		summary: 'Universes, stories, and scenes, and how to make your first one.'
 	},
 	{ slug: 'editor', summary: 'Drafting scenes, mentions, and marks in the editor.' },
+	{ slug: 'offline', summary: 'Writing with no connection, and how your changes are sent later.' },
 	{ slug: 'drafts', summary: 'Keeping a copy of the whole story you can always go back to.' },
 	{ slug: 'planning', summary: 'Characters, places, lore, the outline, and relationships.' },
 	{ slug: 'series', summary: 'Grouping stories into a series and setting their reading order.' },

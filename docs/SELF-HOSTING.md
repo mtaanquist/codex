@@ -212,7 +212,12 @@ first thing to check if sign-in or saving fails with a 403.
 Opening Codex with no connection needs HTTPS: browsers only run the app's
 service worker on `https://` addresses (and on `localhost`). On plain HTTP
 everything else works the same, but with no connection the browser shows its
-own error page instead of Codex. Nothing needs configuring either way.
+own error page instead of Codex, and writers cannot open their stories
+offline. Unsaved text is still kept in the browser and sent when the connection
+is back. Plain HTTP also lacks Web Locks, which keep one tab from sending
+another open tab's unsaved text, so two tabs can send the same text twice
+(nothing is lost; the scene may show a matching conflict copy). Nothing needs
+configuring either way.
 
 Behind any proxy, set `ADDRESS_HEADER` to the header carrying the client
 address (`x-forwarded-for` by default) and `XFF_DEPTH` to the number of proxies.

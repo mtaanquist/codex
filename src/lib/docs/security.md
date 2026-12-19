@@ -77,7 +77,9 @@ first and then open the link from the email again.
 
 The sessions list shows where you are signed in. Revoke any one of them, or sign
 out everywhere else at once, if you used a shared or lost device. Signing out
-everywhere else asks for your password.
+everywhere else asks for your password. Signing out in a browser removes the copy of your
+stories that Codex keeps there. A browser you signed out from this list drops
+its copy the next time it opens Codex; see [Writing offline](/docs/offline).
 
 ## Export everything
 
