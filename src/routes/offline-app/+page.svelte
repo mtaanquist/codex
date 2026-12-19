@@ -119,6 +119,9 @@
 	);
 	const trashed = $derived(story ? [...story.scenes.values()].filter((s) => s.trashed) : []);
 
+	// Replies on their way to the queue, so a second Enter does not queue one twice.
+	const sending: Record<string, boolean> = {};
+
 	async function queue(op: Record<string, unknown>) {
 		if (!account || !story) return;
 		await queueOp(account, { id: newId(), storyId: story.id, ...op } as SyncOp);
@@ -544,16 +547,26 @@
 {#snippet replyForm(id: string, kind: 'thread' | 'suggestion')}
 	<form
 		class="offline-reply"
-		onsubmit={(event) => {
+		onsubmit={async (event) => {
 			event.preventDefault();
 			const body = reply[id]?.trim();
-			if (!body) return;
-			reply[id] = '';
-			void queue(
-				kind === 'thread'
-					? { type: 'thread.reply', threadId: id, body }
-					: { type: 'suggestion.reply', suggestionId: id, body }
-			);
+			if (!body || sending[id]) return;
+			// The box empties only once the reply is kept on the device.
+			sending[id] = true;
+			try {
+				await queue(
+					kind === 'thread'
+						? { type: 'thread.reply', threadId: id, body }
+						: { type: 'suggestion.reply', suggestionId: id, body }
+				);
+			} catch {
+				news =
+					'Your reply could not be kept on this device (its storage may be full). It is still in the box: copy it before you leave.';
+				return;
+			} finally {
+				sending[id] = false;
+			}
+			if (reply[id]?.trim() === body) reply[id] = '';
 		}}
 	>
 		<label class="visually-hidden" for="reply-{id}">Reply</label>

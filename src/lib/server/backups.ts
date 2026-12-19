@@ -471,9 +471,14 @@ export async function listRecentBackupRuns(db: Database, limit = 10) {
 // app_settings key of the random epoch each restore writes (see restoreWithList).
 export const SYNC_EPOCH_KEY = 'sync_epoch';
 // The dump's script empties search_path; triggers on the table need public.
+// A dump older than app_settings (migration 0019) has no copies to outdate.
 const NEW_SYNC_EPOCH = `SET LOCAL search_path TO public;
+DO $$ BEGIN
+IF to_regclass('public.app_settings') IS NOT NULL THEN
 INSERT INTO app_settings (key, value) VALUES ('${SYNC_EPOCH_KEY}', to_jsonb(gen_random_uuid()::text))
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+END IF;
+END $$;
 `;
 
 // Empties the public schema except for extensions; objects owned by another

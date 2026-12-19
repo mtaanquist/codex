@@ -176,6 +176,16 @@ describe('changes endpoint', () => {
 			])
 		);
 
+		// Another account using the id (devices choose ids) does not hide the deletion.
+		const theirs = await seedStory(db, otherId, { title: 'Theirs too' });
+		await seedScene(db, theirs.id, { id: sceneId, bodyMd: 'Same id.' });
+		const still = await syncAll(ownerId, cursor);
+		expect(still.all.flatMap((page) => page.deleted)).toContainEqual({
+			kind: 'scene',
+			id: sceneId
+		});
+		await db.delete(scenes).where(eq(scenes.id, sceneId));
+
 		await seedScene(db, storyId, { id: sceneId, bodyMd: 'Back.' });
 		const again = await syncAll(ownerId, cursor);
 		expect(again.all.flatMap((page) => page.deleted)).toEqual([{ kind: 'chapter', id: chapterId }]);
@@ -222,6 +232,12 @@ describe('changes endpoint', () => {
 		expect((await readChanges(db, ownerId, forged({ a: `${ownerId}@1` }))).reset).toBe(true);
 		const tooBig = (2n ** 64n).toString();
 		expect((await readChanges(db, ownerId, forged({ since: tooBig }))).reset).toBe(true);
+		// From before the database was rolled back: past every transaction here.
+		const ahead = '9000000000000000000';
+		expect((await readChanges(db, ownerId, forged({ since: ahead }))).reset).toBe(true);
+		expect(
+			(await readChanges(db, ownerId, forged({ upTo: ahead, kind: 0, after: null }))).reset
+		).toBe(true);
 	});
 
 	it(`starts again from a cursor older than ${SYNC_KEEP_DAYS} days, whose deletions are gone`, async () => {
@@ -248,11 +264,18 @@ describe('changes endpoint', () => {
 			{ ownerId, opId: crypto.randomUUID(), result: answer, createdAt: longAgo },
 			{ ownerId, opId: crypto.randomUUID(), result: answer }
 		]);
-		expect(await purgeSyncRecords(db)).toBe(2);
+		// Refused because the story was already deleted for good: its words go.
+		const refused = { id: 'y', status: 'refused', body: 'Words of a deleted story.' };
+		await db.insert(syncOps).values([
+			{ ownerId, opId: crypto.randomUUID(), storyId: crypto.randomUUID(), result: refused },
+			{ ownerId, opId: crypto.randomUUID(), storyId, result: refused }
+		]);
+		expect(await purgeSyncRecords(db)).toBe(3);
 		expect(await db.select().from(syncDeletions)).toHaveLength(1);
 		// The key rows stay, so neither op can apply twice.
 		const ops = await db.select().from(syncOps);
-		expect(ops.map((row) => row.result).sort()).toEqual([answer, null]);
+		expect(ops.map((row) => row.result)).toEqual(expect.arrayContaining([answer, null, refused]));
+		expect(ops).toHaveLength(3);
 	});
 
 	it('pages a large fill without losing or repeating rows', async () => {

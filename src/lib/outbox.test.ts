@@ -65,12 +65,18 @@ const queued = (op: Record<string, unknown>): QueuedOp => ({
 
 // A server that answers ops with answer(op) (null: stops there) and scene
 // saves with put.
+// stored: the scene as a GET reads it (a network error without).
 function server(
 	answer: (op: SyncOp) => Omit<OpResult, 'id'> | null,
-	put: () => Response = () => Response.json({})
+	put: () => Response = () => Response.json({}),
+	stored?: { bodyMd: string; title: string | null; sent: 'landed' | 'held' | 'absent' }
 ) {
 	const calls: { url: string; body: Record<string, unknown> }[] = [];
 	const fetcher = (async (url: string, init: RequestInit) => {
+		if (init.method === undefined) {
+			if (!stored) throw new TypeError('network');
+			return Response.json(stored);
+		}
 		const body = JSON.parse(String(init.body)) as Record<string, unknown>;
 		calls.push({ url, body });
 		if (url !== '/api/sync/ops') return put();
@@ -303,6 +309,30 @@ describe('replayOutbox', () => {
 		);
 	});
 
+	it('sends nothing after an op that failed, sent apart or in a later request', async () => {
+		const long = queued({ type: 'chapter.rename', chapterId: S1, title: 'x'.repeat(600) });
+		const trash = queued({ type: 'scene.trash', sceneId: S2 });
+		const restore = queued({ type: 'scene.restore', sceneId: S2 });
+		const { kept, store } = memoryOutbox([long, trash, restore], []);
+		const sent: string[][] = [];
+		const fetcher = (async (_url: string, init: RequestInit) => {
+			const ops = (JSON.parse(String(init.body)) as { ops: SyncOp[] }).ops;
+			sent.push(ops.map((op) => op.type));
+			if (ops.length > 1) return Response.json({ message: 'bad' }, { status: 400 });
+			const status = ops[0].type === 'scene.trash' ? 'failed' : 'applied';
+			return Response.json({ results: [{ id: ops[0].id, status, message: 'busy' }] });
+		}) as unknown as typeof fetch;
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		// The restore waits behind the trash, as the server holds it in one request.
+		expect(sent).toEqual([
+			['chapter.rename', 'scene.trash', 'scene.restore'],
+			['chapter.rename'],
+			['scene.trash']
+		]);
+		expect(kept.ops).toEqual([trash, restore]);
+		expect(kept.notices).toEqual([]);
+	});
+
 	it('holds the ops after a stuck one, but not the text of a scene it does not make', async () => {
 		const trash = queued({ type: 'scene.trash', sceneId: S2 });
 		const rename = queued({ type: 'chapter.rename', chapterId: S2, title: 'Two' });
@@ -345,6 +375,50 @@ describe('replayOutbox', () => {
 		expect(kept.notices[0].message).toContain('Both versions are kept');
 	});
 
+	it('sends only a title changed offline, over text changed elsewhere', async () => {
+		const renamed = { ...copy(S1, 'before'), data: { bodyMd: 'before', title: 'New' } };
+		const { kept, store } = memoryOutbox([], [renamed]);
+		const stored = { bodyMd: 'Changed elsewhere.', title: 'Old', sent: 'absent' as const };
+		const { calls, fetcher } = server(applied, undefined, stored);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls.slice(1).map((call) => call.body)).toEqual([
+			expect.objectContaining({
+				bodyMd: 'Changed elsewhere.',
+				baseHashes: [textHash('Changed elsewhere.')],
+				title: 'New'
+			})
+		]);
+		expect(kept).toMatchObject({ copies: [], notices: [] });
+	});
+
+	it('does not put back text whose save landed after all, and sends it when unsure', async () => {
+		// The page closed with this save out; the server took it, then newer text.
+		const landed = { ...copy(S1, 'mine'), baseHashes: [textHash('before'), textHash('mine')] };
+		const newer = { bodyMd: 'mine, and more', title: 'Old', sent: 'landed' as const };
+		const first = memoryOutbox([], [landed]);
+		const { calls, fetcher } = server(applied, undefined, newer);
+		expect(await replayOutbox('a', first.store, fetcher)).toBe('done');
+		expect(calls.slice(1)).toEqual([]);
+		expect(first.kept).toMatchObject({ copies: [], notices: [] });
+		// Not in History (or not known): it goes as it was built.
+		for (const unsure of [{ ...newer, sent: 'absent' as const }, undefined]) {
+			const again = memoryOutbox([], [landed]);
+			const sent = server(applied, undefined, unsure);
+			expect(await replayOutbox('a', again.store, sent.fetcher)).toBe('done');
+			expect(sent.calls.slice(1).map((call) => call.body.bodyMd)).toEqual(['mine']);
+			expect(sent.calls[1].body.baseHashes).toEqual(landed.baseHashes);
+		}
+		// In History but not landed (the base was put back since): it goes so it
+		// can only conflict, and the server keeps it as a conflict copy.
+		const held = memoryOutbox([], [landed]);
+		const conflict = server(applied, undefined, { ...newer, sent: 'held' as const });
+		await replayOutbox('a', held.store, conflict.fetcher);
+		expect(conflict.calls[1].body).toMatchObject({
+			bodyMd: 'mine',
+			baseHashes: [textHash('mine')]
+		});
+	});
+
 	it('keeps everything when signed out, outdated, offline or for another account', async () => {
 		const login = new Response('<html>');
 		Object.defineProperty(login, 'redirected', { value: true });
@@ -378,6 +452,9 @@ describe('replayOutbox', () => {
 		expect(await replayOutbox('a', store, fetcher, live)).toBe('done');
 		expect(calls).toHaveLength(0);
 		expect(kept.copies).toHaveLength(1);
+		// Left by a page now gone, for an editor open in this tab to put back.
+		expect(await replayOutbox('a', store, fetcher, new Set([open.target]))).toBe('done');
+		expect(calls).toHaveLength(0);
 	});
 });
 

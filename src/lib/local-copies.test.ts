@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
 	editedFields,
 	localCopyKeeper,
+	openTargets,
 	parseLocalCopy,
 	unedited,
 	type LocalCopy,
@@ -242,6 +243,27 @@ describe('localCopyKeeper before the first save', () => {
 	});
 });
 
+describe('openTargets', () => {
+	const make = () =>
+		localCopyKeeper({
+			account: 'a',
+			target: 'scene:9',
+			store: memoryStore().store,
+			snapshot: () => null
+		});
+	it('lists an editor open in the browser until let go, and none rendered on the server', () => {
+		make();
+		expect(openTargets).toEqual([]);
+		vi.stubGlobal('window', {});
+		const keeper = make();
+		expect(openTargets).toEqual(['scene:9']);
+		keeper.release();
+		keeper.release();
+		expect(openTargets).toEqual([]);
+		vi.unstubAllGlobals();
+	});
+});
+
 describe('parseLocalCopy', () => {
 	const copy = {
 		account: 'u',
@@ -323,7 +345,7 @@ describe('unedited', () => {
 describe('stopKeeping', () => {
 	it('stops other tabs keeping only once the sign-out landed', async () => {
 		vi.useRealTimers();
-		vi.stubGlobal('window', {});
+		vi.stubGlobal('window', new EventTarget());
 		const session = new Map<string, string>();
 		vi.stubGlobal('sessionStorage', {
 			getItem: (key: string) => session.get(key) ?? null,
@@ -365,6 +387,48 @@ describe('stopKeeping', () => {
 		expect(signingOut.signOutLanded(false)).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
+		// This tab keeps on until the page goes: the writer may stay at the leave prompt.
+		const mine = signingOut.localCopyKeeper<{ bodyMd: string }>({
+			account: 'user-1',
+			target: 'scene:1',
+			store,
+			snapshot: () => ({
+				data: { bodyMd: 'x' },
+				baseHashes: ['abc'],
+				order: { source: 's', seq: 1 }
+			})
+		});
+		const iKeep = async () => {
+			rows.clear();
+			mine.writeNow();
+			await mine.kept();
+			return rows.size === 1;
+		};
+		let clock = 0;
+		vi.spyOn(performance, 'now').mockImplementation(() => clock);
+		const key = (repeat: boolean) =>
+			window.dispatchEvent(Object.assign(new Event('keydown'), { repeat }));
+		signingOut.stopKeeping('user-1');
+		expect(await iKeep()).toBe(true);
+		// Right after confirming, or a held key repeating: still going.
+		key(false);
+		clock = 5000;
+		key(true);
+		window.dispatchEvent(new Event('pagehide'));
+		expect(await iKeep()).toBe(false);
+		// Back from the back-forward cache: it loads again, keeping nothing meanwhile.
+		const reload = vi.fn();
+		Object.assign(window, { location: { reload } });
+		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+		expect(reload).toHaveBeenCalled();
+		expect(await iKeep()).toBe(false);
+		// A key pressed later: the writer stayed at the leave prompt.
+		signingOut.stopKeeping('user-1');
+		clock = 10_000;
+		key(false);
+		window.dispatchEvent(new Event('pagehide'));
+		expect(await iKeep()).toBe(true);
+		vi.mocked(performance.now).mockRestore();
 		// Signed out: the next page has no one signed in, and wipes the account again.
 		signingOut.stopKeeping('user-1');
 		expect(signingOut.signOutLanded(false)).toBe('user-1');

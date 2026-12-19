@@ -22,7 +22,13 @@
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { editedFields, localCopyKeeper } from '#lib/local-copies';
+	import {
+		asConflict,
+		editedFields,
+		localCopyKeeper,
+		sentUnanswered,
+		storedScene
+	} from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
@@ -180,7 +186,8 @@
 		onToggleNonPrinting?: () => void;
 		onToggleCommandMarkers?: () => void;
 		onStatus: (status: SaveStatus) => void;
-		// A save was refused as a conflict: the server keeps a conflict copy.
+		// A save was refused as a conflict (the server keeps a conflict copy), or
+		// this editor's copies were settled: the story's list of them changed.
 		onConflict?: () => void;
 	} = $props();
 
@@ -270,7 +277,8 @@
 		},
 		title ?? null,
 		// The offline copy follows what landed (offline-copy.ts).
-		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {})
+		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {}),
+		() => onConflict?.()
 	);
 	// The check for newer text (see watchStoredScene), set on mount.
 	let checkStored = () => {};
@@ -336,13 +344,23 @@
 		const copy = await local.read(() => void restoreLocalCopy());
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
-		const { bodyMd, title: keptTitle } = editedFields(copy, {
-			bodyMd: storedText(view.state).text,
-			title: titleValue
-		});
+		const before = storedText(view.state).text;
+		// A save of this text its page never heard back about may have landed,
+		// and newer text been saved on top of it: then it is not put back.
+		const sent =
+			copy.data.bodyMd !== before && sentUnanswered(copy)
+				? (await storedScene(sceneId, copy))?.sent
+				: undefined;
+		if (!view || tornDown || autosave.hasUnsaved() || storedText(view.state).text !== before)
+			return;
+		const { bodyMd, title: keptTitle } = editedFields(
+			copy,
+			{ bodyMd: before, title: titleValue },
+			sent === 'landed'
+		);
 		// Unless the server already holds it (a page-hide save that landed).
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
-			saver.resume(copy);
+			saver.resume(sent === 'held' ? asConflict(copy) : copy);
 			titleValue = keptTitle;
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			scheduleSave();
@@ -452,7 +470,11 @@
 		};
 	}
 
-	const scheduleSave = autosave.schedule;
+	// An edit after a hand-over (keepOnDevice) is not on the device yet.
+	const scheduleSave = () => {
+		handedOver = false;
+		autosave.schedule();
+	};
 	// The writer's own version waits for their choice, or is held to put back.
 	const holding = (): ConflictHolding => (conflict ? 'conflict' : kept ? 'kept' : null);
 	const holdsOwnVersion = () => holding() !== null;

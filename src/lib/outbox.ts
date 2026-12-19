@@ -3,10 +3,15 @@ import {
 	heldLocks,
 	lockName,
 	META_STORE,
+	openTargets,
 	openLocalDb,
 	OPS_STORE,
 	parseLocalCopy,
 	ROWS_STORE,
+	asConflict,
+	sentUnanswered,
+	storedScene,
+	unedited,
 	UNSAVED_STORE,
 	type LocalCopy
 } from './local-copies';
@@ -99,12 +104,13 @@ export async function replayOutbox(
 	account: string,
 	store: OutboxStore,
 	fetcher: typeof fetch = fetch,
-	// The copies whose editor is open: it sends them itself.
+	// The locks of open editors, and the targets of this tab's: they send
+	// their copies themselves.
 	live: Set<string> = new Set()
 ): Promise<ReplayResult> {
 	const queued = await store.ops(account);
 	const all = await store.copies(account);
-	const open = (copy: SceneCopy) => live.has(lockName(copy.source));
+	const open = (copy: SceneCopy) => live.has(lockName(copy.source)) || live.has(copy.target);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
 	if (queued.length === 0 && copies.length === 0) return 'done';
 
@@ -161,6 +167,8 @@ export async function replayOutbox(
 					else if (typeof one === 'string') return one;
 					break;
 				} else answer.push(...one);
+				// Sent apart, the rest would not be held behind it (sync-ops.ts applyOps).
+				if (answer.some((result) => result.status === 'failed')) break;
 			}
 		}
 		if (typeof answer === 'string') return answer;
@@ -171,8 +179,9 @@ export async function replayOutbox(
 		for (const result of answer) results.set(result.id, result);
 		const failed = answer.find((result) => result.status === 'failed');
 		if (failed) stuck ??= failed.message ?? 'failed';
-		// The server stopped early (a passing error): the rest go next time.
-		if (answer.length < chunk.length) {
+		// The server stopped early (a passing error), or held ops behind a failed
+		// one only within this request: the rest go next time.
+		if (failed || answer.length < chunk.length) {
 			stuck ??= 'not answered';
 			break;
 		}
@@ -320,16 +329,35 @@ async function sendText(
 	// elsewhere is not undone by an unchanged one.
 	const sendTitle =
 		title !== undefined && titleBases !== undefined && !titleBases.includes(textHash(title));
+	let bodyMd = copy.data.bodyMd;
+	let baseHashes = recreated ? empty : copy.baseHashes;
+	// Text the copy did not change (only its title did), or a save of it that
+	// landed after all (see sentUnanswered), is not sent over newer text: the
+	// stored text goes instead, so only the title can meet the conflict check.
+	// One History holds but not as landed goes so it can only conflict.
+	const hash = textHash(bodyMd);
+	const unchanged = copy.baseHashes[0] === hash;
+	if (!recreated && (unchanged || sentUnanswered(copy))) {
+		const stored = await storedScene(sceneOf(copy), copy, fetcher);
+		if (
+			stored &&
+			(unchanged ? unedited(copy.baseHashes, bodyMd, stored.bodyMd) : stored.sent === 'landed')
+		) {
+			if (!sendTitle) return 'saved';
+			bodyMd = stored.bodyMd;
+			baseHashes = [textHash(bodyMd)];
+		} else if (!unchanged && stored?.sent === 'held') baseHashes = asConflict(copy).baseHashes;
+	}
 	let response: Response;
 	try {
 		response = await fetcher(`/api/scenes/${sceneOf(copy)}`, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
 			body: JSON.stringify({
-				bodyMd: copy.data.bodyMd,
+				bodyMd,
 				title: sendTitle ? title : undefined,
 				titleHashes: sendTitle ? titleBases : undefined,
-				baseHashes: recreated ? empty : copy.baseHashes,
+				baseHashes,
 				order: { source: newSaveSource(), seq: 1 }
 			})
 		});
@@ -343,7 +371,7 @@ async function sendText(
 	if (response.status === 404) return 'gone';
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok) return response.status;
-	const fields: SavedScene = { bodyMd: copy.data.bodyMd };
+	const fields: SavedScene = { bodyMd };
 	if (sendTitle) fields.title = title || null;
 	else if (recreated) fields.title = null;
 	await onSaved(fields).catch(() => {});
@@ -479,12 +507,19 @@ export async function openedOnly(
 let lastSeq = 0;
 
 /** Queues a change made offline, after every change queued before it. */
-export function queueOp(account: string, op: SyncOp): Promise<void> {
-	// Time-ordered across tabs, and strictly increasing within this one.
-	lastSeq = Math.max(lastSeq + 1, Date.now() * 1000);
-	return run([OPS_STORE], 'readwrite', (tx) => {
-		tx.objectStore(OPS_STORE).put({ account, seq: lastSeq, op });
-	});
+export async function queueOp(account: string, op: SyncOp): Promise<void> {
+	// Time-ordered across tabs, and strictly increasing within this one. add,
+	// not put: another tab may have taken the same number, and its op stays.
+	for (;;) {
+		lastSeq = Math.max(lastSeq + 1, Date.now() * 1000);
+		try {
+			return await run([OPS_STORE], 'readwrite', (tx) => {
+				tx.objectStore(OPS_STORE).add({ account, seq: lastSeq, op });
+			});
+		} catch (err) {
+			if ((err as DOMException | null)?.name !== 'ConstraintError') throw err;
+		}
+	}
 }
 
 export const idbOutbox: OutboxStore = {
@@ -565,5 +600,5 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 
 /** Sends what waits, leaving alone the copies of editors open in any tab. */
 export async function replayNow(account: string): Promise<ReplayResult> {
-	return replayOutbox(account, idbOutbox, fetch, await heldLocks());
+	return replayOutbox(account, idbOutbox, fetch, new Set([...(await heldLocks()), ...openTargets]));
 }

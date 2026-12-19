@@ -17,6 +17,7 @@ function editor(shown: NoteFields, base: NoteFields) {
 		settle: vi.fn(async () => true),
 		notSentReason: vi.fn(),
 		discard: vi.fn(),
+		hasUnsaved: vi.fn(() => false),
 		schedule: vi.fn(),
 		flush: vi.fn(async () => {})
 	} as unknown as Autosave;
@@ -40,7 +41,8 @@ describe('RecordConflict', () => {
 		await flow.loadNewer();
 		expect(state.shown).toEqual({ title: 'Renamed log', bodyMd: 'Written elsewhere.' });
 		expect(flow.kept?.mine).toEqual({ title: 'Ship log', bodyMd: 'Typed here.' });
-		expect(autosave.discard).toHaveBeenCalled();
+		// The device copy keeps the writer's version meanwhile.
+		expect(autosave.discard).toHaveBeenCalledWith(true);
 
 		flow.conflict = null;
 		flow.putBack();
@@ -50,6 +52,19 @@ describe('RecordConflict', () => {
 		expect(flow.kept).toBeNull();
 		expect(saver.keepMine).toHaveBeenCalledWith();
 		expect(autosave.flush).toHaveBeenCalled();
+	});
+
+	it('lets the device copy go once the writer closes the held version', async () => {
+		const { autosave, flow } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		await flow.loadNewer();
+		flow.conflict = null;
+		flow.dismiss();
+		expect(flow.kept).toBeNull();
+		expect(autosave.discard).toHaveBeenLastCalledWith();
 	});
 
 	it('loads nothing when the edits typed since could not be sent', async () => {

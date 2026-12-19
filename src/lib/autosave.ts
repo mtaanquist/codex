@@ -89,8 +89,10 @@ export type Autosave = {
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
 	// The editor now shows what the server holds (the newer version loaded
-	// after a conflict), so the edit waiting to be saved is dropped.
-	discard: () => void;
+	// after a conflict), so the edit waiting to be saved is dropped. keepCopy:
+	// the device copy stays, holding the writer's version until they are done
+	// with it (a note's or entry's refused edits can be pruned on the server).
+	discard: (keepCopy?: boolean) => void;
 };
 
 // A save the timer must not repeat, because sending the same text again would
@@ -387,9 +389,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 				return 'refused';
 			return 'offline';
 		},
-		discard() {
+		discard(keepCopy = false) {
 			clearTimeout(timer);
-			local?.clear();
+			if (!keepCopy) local?.clear();
 			dirty = false;
 			failures = 0;
 			if (!inFlight) setStatus('saved');

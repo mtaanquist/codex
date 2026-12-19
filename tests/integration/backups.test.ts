@@ -288,6 +288,13 @@ describe('pg_dump round trip', () => {
 					.rows;
 				expect(kept).not.toBeNull();
 
+				// A dump from before app_settings (migration 0019) still restores.
+				await restoredPool.query('drop table app_settings cascade');
+				const old = `${dumpFile}.old`;
+				await run('pg_dump', ['--format=custom', '--file', old, restoreUrl.toString()]);
+				await restoreDumpFile(restoreUrl.toString(), old);
+				await rm(old, { force: true });
+
 				// psql stopping early (here, a database that does not exist) fails
 				// the restore instead of leaving pg_restore stuck on a full pipe. The
 				// dump is made well past the pipe buffer so the stall would show.

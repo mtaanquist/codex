@@ -912,16 +912,20 @@ to 4.2.1 or later with sign-in through a provider? Read "Updating to 4.2.x"
 below first.
 
 Updating to 5.0.0 from a release older than 4.4.0? Update to 4.4.0 first,
-start it and leave it running for ten minutes (its migrations apply and its
-worker sends email digests older releases queued), then update to 5.0.0.
-5.0.0 refuses to start on a database older than 4.4.0 and says so.
+then update to 5.0.0. Whichever way you reached 4.4.0, let it run for at
+least ten minutes before updating to 5.0.0 (its migrations apply and its
+worker sends email digests older releases queued). 5.0.0 refuses to start on
+a database older than 4.4.0 and says so.
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
 forward-only, so take a backup before updating if you are not running the
 scheduled ones; with
 `BACKUP_S3_*` set the worker already keeps hourly dumps, and
-`node scripts/restore-backup.ts latest` brings the newest one back.
+`node scripts/restore-backup.ts latest` brings the newest one back. That is
+also the way back to an earlier release, 5.x ones included: once a later
+release's migrations applied, an earlier one refuses to start on the database
+and says so, so restore a backup taken before the update.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images
@@ -1047,11 +1051,12 @@ it in step 3 instead.
 
 3. In your compose file, set the `db` service's image to
    `pgvector/pgvector:1.0.0-pg18-trixie` and, in the same edit, the Codex
-   image tag to 4.0.0 or later. Keep the same volume; the data carries over.
+   image tag to a release from 4.0.0 to 4.4.0, not 5.x (see the 5.0.0 note
+   under "Updating"). Keep the same volume; the data carries over.
    Do not run an older Codex against the new database image, even briefly:
    until 4.0.0 has rebuilt the indexes, it can write rows the indexes miss.
-   If you build Codex from source, `git pull` (or checking out the 4.0.0
-   tag) makes both changes, so do it only now, after step 2.
+   If you build Codex from source, checking out the 4.4.0 tag makes both
+   changes (a plain `git pull` brings 5.x), so do it only now, after step 2.
 4. Run `docker compose pull` and then `docker compose up -d`. If you build
    Codex from source, run `docker compose up -d --build` instead.
 

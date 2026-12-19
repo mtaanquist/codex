@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { localCopyKeeper, unedited } from '#lib/local-copies';
+	import {
+		asConflict,
+		localCopyKeeper,
+		sentUnanswered,
+		storedScene,
+		unedited
+	} from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
@@ -227,8 +233,13 @@
 		if (typeof bodyMd !== 'string') return;
 		// A copy that changed nothing would only meet a newer text as a conflict.
 		const now = view.state.doc.toString();
-		if (bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now)) {
-			saver.resume(copy);
+		// Nor one whose save landed after all (see SceneEditor's restoreLocalCopy).
+		const edited = bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now);
+		const sent =
+			edited && sentUnanswered(copy) ? (await storedScene(scene.id, copy))?.sent : undefined;
+		if (!view || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now) return;
+		if (edited && sent !== 'landed') {
+			saver.resume(sent === 'held' ? asConflict(copy) : copy);
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			local.writeNow();
 		}

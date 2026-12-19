@@ -556,13 +556,14 @@
 			);
 			if (!result.ok) return { message: result.message, reload: true };
 			// A held editor's guard would ask to leave edits already in History:
-			// remount it in place on the stored text before moving.
-			if (held.length > 0) {
+			// remount it in place on the stored text before moving. The whole-story
+			// view stays where it is.
+			if (held.length > 0 || viewStory) {
 				await refreshAll();
 				editorNonce++;
 				await tick();
 			}
-			await openChangedScene(copy.sceneId);
+			if (!viewStory) await openChangedScene(copy.sceneId);
 			await closeComparing();
 			return null;
 		});

@@ -125,7 +125,7 @@
 			notSent={flow.notSent}
 		/>
 	{:else if flow.kept}
-		<ConflictBanner noun="note" onPutBack={flow.putBack} onDismiss={() => (flow.kept = null)} />
+		<ConflictBanner noun="note" onPutBack={flow.putBack} onDismiss={flow.dismiss} />
 	{/if}
 	<div class="detail-head">
 		<input
