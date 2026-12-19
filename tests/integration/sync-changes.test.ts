@@ -146,6 +146,18 @@ describe('changes endpoint', () => {
 		expect((await readChanges(db, ownerId, 'not a cursor')).reset).toBe(true);
 	});
 
+	it('does not take a cursor from another cluster, or one past any transaction id', async () => {
+		const { cursor } = await syncAll(ownerId, null);
+		const state = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+		const forged = (fields: object) =>
+			Buffer.from(JSON.stringify({ ...state, ...fields })).toString('base64url');
+		expect((await readChanges(db, ownerId, forged({}))).reset).toBe(false);
+		// Restored from a dump into another cluster, whose ids start again.
+		expect((await readChanges(db, ownerId, forged({ a: `${ownerId}@1` }))).reset).toBe(true);
+		const tooBig = (2n ** 64n).toString();
+		expect((await readChanges(db, ownerId, forged({ since: tooBig }))).reset).toBe(true);
+	});
+
 	it('pages a large fill without losing or repeating rows', async () => {
 		const many = await db
 			.insert(scenes)

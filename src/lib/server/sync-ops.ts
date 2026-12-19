@@ -24,6 +24,7 @@ import { errorFields, logEvent } from './log.ts';
 import { teaser } from '../notifications.ts';
 import { textHash } from '../text-hash.ts';
 import { isUuid } from '../slug.ts';
+import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 
 // The structure and review changes a device queued while offline (#2054),
 // applied in order and each at most once: the device's id for an op is
@@ -76,6 +77,8 @@ export type OpResult = {
 	bodyHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
+	// A reply not applied: its words, whole, so the device can keep them.
+	body?: string;
 	// suggestion.accept skipped: the scene whose offline text holds the
 	// accept. Send that text with baseHashes [textHash(that text)]: the save
 	// keeps it as a conflict copy unless the server already holds it.
@@ -120,6 +123,8 @@ export function parseOp(raw: unknown): SyncOp | null {
 	}
 	const title = op.title as string | undefined;
 	if (title !== undefined && title.length > MAX_TITLE) return null;
+	if (typeof op.body === 'string' && op.body.length > MAX_COMMENT_LENGTH) return null;
+	if (op.stamp === '') return null;
 	return op as SyncOp;
 }
 
@@ -155,14 +160,30 @@ export async function applyOps(
 				}
 				const done = await applyOp(tx, db, writer, op);
 				after = done.after;
-				const result: OpResult = { id: op.id, ...done.result };
+				const result = answer(op, done.result);
 				await tx.update(syncOps).set({ result }).where(key);
 				return result;
 			});
 			results.push(result);
 		} catch (err) {
 			logEvent('error', 'sync_op_failed', { type: op.type, ...errorFields(err) });
-			break;
+			if (passes(err)) break;
+			// The same op would fail the same way every time: answered, so the
+			// rest of the queue is not held up behind it.
+			const result = answer(op, {
+				status: 'refused',
+				message: 'A change made offline could not be applied, because of an error on the server.'
+			});
+			try {
+				await db
+					.insert(syncOps)
+					.values({ ownerId: writer.id, opId: op.id, result })
+					.onConflictDoNothing();
+			} catch {
+				break;
+			}
+			results.push(result);
+			continue;
 		}
 		// After the commit: a mention rebuild or an email for a change that
 		// rolled back would be wrong.
@@ -171,6 +192,25 @@ export async function applyOps(
 		);
 	}
 	return { results };
+}
+
+function answer(op: SyncOp, result: Omit<OpResult, 'id'>): OpResult {
+	const body = 'body' in op && result.status !== 'applied' ? { body: op.body } : {};
+	return { id: op.id, ...result, ...body };
+}
+
+// Whether an op that threw may go through when sent again: the connection,
+// the server's resources, or a clash with another transaction, rather than
+// the op itself.
+function passes(err: unknown): boolean {
+	const cause = (err as { cause?: unknown })?.cause ?? err;
+	const code = (cause as { code?: unknown })?.code;
+	if (typeof code === 'string') {
+		// SQLSTATE classes 08, 40, 53, 57, and 55P03 (lock not available); a
+		// code that is not a SQLSTATE is the driver's (ECONNRESET and the like).
+		return !/^[0-9A-Z]{5}$/.test(code) || /^(08|40|53|57)/.test(code) || code === '55P03';
+	}
+	return /connection|timeout|terminated/i.test(String((cause as Error)?.message ?? cause));
 }
 
 // A scene by id: where it is and whether it is in the trash. other: the id is

@@ -47,9 +47,14 @@ type Cursor = {
 };
 
 const XID = /^\d{1,20}$/;
+// A transaction id as Postgres can read one: at most 2^64 - 1.
+const isXid = (value: unknown): value is string =>
+	typeof value === 'string' && XID.test(value) && BigInt(value) < 2n ** 64n;
 
-// The cursor names the account, so one from another account is no use here:
-// it starts a first fill instead.
+// The cursor names the account and the database cluster (its transaction ids
+// start again in another, as after a restore from a dump), so one from another
+// account or cluster is no use here: it starts a first fill instead. bound is
+// both, as boundTo gives them.
 function encodeCursor(owner: string, cursor: Cursor | { since: string }): string {
 	const state =
 		'upTo' in cursor
@@ -69,10 +74,10 @@ function decodeCursor(owner: string, raw: string): Cursor | { since: string } | 
 	if (state.v !== CURSOR_VERSION || state.a !== owner) return null;
 	const { since, upTo, kind, after } = state;
 	if (upTo === undefined) {
-		return typeof since === 'string' && XID.test(since) ? { since } : null;
+		return isXid(since) ? { since } : null;
 	}
-	if (since !== null && !(typeof since === 'string' && XID.test(since))) return null;
-	if (typeof upTo !== 'string' || !XID.test(upTo)) return null;
+	if (since !== null && !isXid(since)) return null;
+	if (!isXid(upTo)) return null;
 	if (!Number.isInteger(kind) || (kind as number) < 0 || (kind as number) >= KINDS.length) {
 		return null;
 	}
@@ -166,6 +171,10 @@ function loadScenes(db: Database, owner: string, ids: string[]) {
 // A scene's review notes, whole: threads and suggestions as the review page
 // shows them (anchors mapped onto the scene's current text), so a change to
 // the text or to any note sends the scene's notes again.
+// shortcut: names shown on the notes (a reviewer's or the writer's display
+// name, the Assistant's name) and the status of the edit a follow-up follows are
+// read through joins nothing stamps, so a rename reaches a device when the
+// scene's notes next change; stamp those rows too if that proves confusing.
 async function loadReviews(db: Database, owner: string, ids: string[]) {
 	const rows = await db
 		.select({ id: scenes.id, storyId: scenes.storyId })
@@ -441,6 +450,13 @@ export type SyncChanges = {
 	deleted: { kind: string; id: string }[];
 };
 
+async function boundTo(db: Database, owner: string): Promise<string> {
+	const result = await db.execute(
+		sql`select system_identifier::text as id from pg_control_system()`
+	);
+	return `${owner}@${(result.rows[0] as { id: string }).id}`;
+}
+
 async function snapshotXmin(db: Database): Promise<string> {
 	const result = await db.execute(
 		sql`select pg_snapshot_xmin(pg_current_snapshot())::text as xmin`
@@ -455,7 +471,8 @@ export async function readChanges(
 	owner: string,
 	rawCursor: string | null
 ): Promise<SyncChanges> {
-	const decoded = rawCursor === null ? null : decodeCursor(owner, rawCursor);
+	const bound = await boundTo(db, owner);
+	const decoded = rawCursor === null ? null : decodeCursor(bound, rawCursor);
 	const reset = rawCursor !== null && decoded === null;
 	// Taken before anything is read: see the top of this file.
 	const cursor: Cursor =
@@ -491,7 +508,7 @@ export async function readChanges(
 				if (rows >= PAGE_ROWS || chars >= PAGE_CHARS) {
 					return {
 						...(page as unknown as SyncChanges),
-						cursor: encodeCursor(owner, { ...cursor, kind: k, after }),
+						cursor: encodeCursor(bound, { ...cursor, kind: k, after }),
 						more: true,
 						reset
 					};
@@ -502,7 +519,7 @@ export async function readChanges(
 	}
 	return {
 		...(page as unknown as SyncChanges),
-		cursor: encodeCursor(owner, { since: cursor.upTo }),
+		cursor: encodeCursor(bound, { since: cursor.upTo }),
 		more: false,
 		reset
 	};

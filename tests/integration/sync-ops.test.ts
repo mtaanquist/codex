@@ -6,6 +6,7 @@ import type pg from 'pg';
 import {
 	chapters,
 	reviewComments,
+	reviewThreads,
 	reviewSuggestions,
 	scenes,
 	stories
@@ -43,6 +44,20 @@ vi.mock('#lib/server/notify', async (importOriginal) => ({
 	notifySuggestionDiscussion: vi.fn(async () => {})
 }));
 vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
+// Arms the next trash to throw, to see what a failing op does to the batch.
+const failNext = vi.hoisted(() => ({ error: null as unknown }));
+vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('../../src/lib/server/scene-lifecycle')>();
+	return {
+		...actual,
+		trashScene: async (...args: Parameters<typeof actual.trashScene>) => {
+			const error = failNext.error;
+			failNext.error = null;
+			if (error) throw error;
+			return await actual.trashScene(...args);
+		}
+	};
+});
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as { db: Database; pool: pg.Pool };
 const { POST } = await import('../../src/routes/api/sync/ops/+server');
@@ -131,6 +146,12 @@ describe('sync ops: requests', () => {
 		expect((await send([{ ...reply, sceneId: 'not-an-id' }])).status).toBe(400);
 		// MCP and scripts send no build.
 		expect((await send([reply], {})).status).toBe(200);
+		const thread = crypto.randomUUID();
+		expect(
+			(await send([op('thread.reply', { threadId: thread, body: 'x'.repeat(5001) })])).status
+		).toBe(400);
+		const suggestionId = crypto.randomUUID();
+		expect((await send([op('suggestion.accept', { suggestionId, stamp: '' })])).status).toBe(400);
 	});
 });
 
@@ -303,5 +324,111 @@ describe('sync ops: when the server moved on', () => {
 			[decided]: 'rejected',
 			[waiting]: 'accepted'
 		});
+	});
+});
+
+describe('sync ops: a failing op', () => {
+	const trashed = async (id: string) =>
+		(await db.select({ at: scenes.deletedAt }).from(scenes).where(eq(scenes.id, id)))[0].at !==
+		null;
+
+	it('stops the batch on a failure that may pass, and applies it when sent again', async () => {
+		failNext.error = Object.assign(new Error('Failed query'), { cause: { code: '40001' } });
+		const ops = [op('scene.trash', { sceneId: s1 }), op('scene.trash', { sceneId: s2 })];
+		expect((await send(ops)).results).toEqual([]);
+		expect([await trashed(s1), await trashed(s2)]).toEqual([false, false]);
+		const { results } = await send(ops);
+		expect(results.map((r) => r.status)).toEqual(['applied', 'applied']);
+	});
+
+	it('answers an op that fails the same way every time, and goes on with the rest', async () => {
+		failNext.error = new TypeError('a bug');
+		const ops = [op('scene.trash', { sceneId: s1 }), op('scene.trash', { sceneId: s2 })];
+		const first = await send(ops);
+		expect(first.results.map((r) => r.status)).toEqual(['refused', 'applied']);
+		expect([await trashed(s1), await trashed(s2)]).toEqual([false, true]);
+		expect((await send(ops)).results).toEqual(first.results);
+	});
+});
+
+describe('sync ops: review and trash', () => {
+	const thread = async () => {
+		const created = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { userId: writer.id },
+			body: 'Note'
+		});
+		if (!created.ok) throw new Error(created.reason);
+		return created.threadId;
+	};
+
+	it('resolves and reopens a thread', async () => {
+		const threadId = await thread();
+		const resolvedAt = async () =>
+			(
+				await db
+					.select({ at: reviewThreads.resolvedAt })
+					.from(reviewThreads)
+					.where(eq(reviewThreads.id, threadId))
+			)[0].at;
+		expect((await send([op('thread.resolve', { threadId })])).results[0].status).toBe('applied');
+		expect(await resolvedAt()).not.toBeNull();
+		expect((await send([op('thread.reopen', { threadId })])).results[0].status).toBe('applied');
+		expect(await resolvedAt()).toBeNull();
+		const gone = crypto.randomUUID();
+		expect((await send([op('thread.resolve', { threadId: gone })])).results[0].status).toBe(
+			'skipped'
+		);
+	});
+
+	it('replies on a suggestion, opening its discussion', async () => {
+		const made = await createSuggestion(db, {
+			storyId,
+			sceneId: s1,
+			author: { userId: writer.id },
+			range: { start: 4, end: 9 },
+			replacement: 'slow'
+		});
+		if (!made.ok) throw new Error(made.reason);
+		const { results } = await send([
+			op('suggestion.reply', { suggestionId: made.suggestionId, body: 'Why slow?' })
+		]);
+		expect(results[0]).toMatchObject({ status: 'applied', threadId: expect.any(String) });
+		const comments = await db
+			.select({ body: reviewComments.bodyMd })
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, results[0].threadId as string));
+		expect(comments).toEqual([{ body: 'Why slow?' }]);
+	});
+
+	it('gives back the whole text of a reply it could not post', async () => {
+		const body = 'A long reply. '.repeat(30);
+		const gone = crypto.randomUUID();
+		let { results } = await send([op('thread.reply', { threadId: gone, body })]);
+		expect(results[0]).toMatchObject({ status: 'skipped', body });
+		const threadId = await thread();
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		({ results } = await send([op('thread.reply', { threadId, body })]));
+		expect(results[0]).toMatchObject({ status: 'refused', body });
+	});
+
+	it('trashes and restores a scene, and says when it is gone for good', async () => {
+		const deletedAt = async () =>
+			(await db.select({ at: scenes.deletedAt }).from(scenes).where(eq(scenes.id, s1)))[0]?.at;
+		let { results } = await send([
+			op('scene.trash', { sceneId: s1 }),
+			op('scene.trash', { sceneId: s1 })
+		]);
+		expect(results.map((r) => r.status)).toEqual(['applied', 'applied']);
+		expect(await deletedAt()).not.toBeNull();
+		({ results } = await send([op('scene.restore', { sceneId: s1 })]));
+		expect(results[0].status).toBe('applied');
+		expect(await deletedAt()).toBeNull();
+		await trashScene(db, writer.id, s1);
+		await destroyScene(db, writer.id, s1);
+		({ results } = await send([op('scene.restore', { sceneId: s1 })]));
+		expect(results[0].status).toBe('skipped');
 	});
 });
