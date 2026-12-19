@@ -41,7 +41,6 @@ import { backupConfig, effectiveBackupConfig } from '../lib/server/backups.ts';
 import { createHandlers } from './handlers.ts';
 import { registerSchedules } from './schedules.ts';
 import { stopWorker } from './shutdown.ts';
-import { deleteLegacyQueues } from './legacy-queues.ts';
 import { resolveOrigin } from '../lib/server/origin-rule.ts';
 import { errorFields, logEvent } from '../lib/server/log.ts';
 
@@ -98,8 +97,6 @@ await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
 await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
 await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-// The review and summaries queues used before #986, and drained until #1041.
-await deleteLegacyQueues(boss);
 
 // Each Assistant queue runs several jobs at once, but one per writer (the job's
 // group), so one writer's slow or hung endpoint does not hold up anyone else.
