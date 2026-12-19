@@ -1,0 +1,297 @@
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { and, asc, eq, isNull } from 'drizzle-orm';
+import { isHttpError } from '@sveltejs/kit';
+import type pg from 'pg';
+import {
+	chapters,
+	reviewComments,
+	reviewSuggestions,
+	scenes,
+	stories
+} from '../../src/lib/server/db/schema';
+import type { Database } from '../../src/lib/server/auth';
+import { deleteChapter, destroyScene, trashScene } from '../../src/lib/server/scene-lifecycle';
+import {
+	createSuggestion,
+	createThread,
+	decideSuggestion,
+	suggestionStamp
+} from '../../src/lib/server/review';
+import { textHash } from '../../src/lib/text-hash';
+import { APP_BUILD_HEADER, appBuildHeaders } from '../../src/lib/app-build';
+import { ensureTestDatabase } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
+
+// The route runs against the test database; queueing and email are stubbed.
+vi.mock('#lib/server/db', async () => {
+	const { default: pgModule } = await import('pg');
+	const { drizzle } = await import('drizzle-orm/node-postgres');
+	const schemaModule = await import('../../src/lib/server/db/schema');
+	const { TEST_DATABASE_URL } = await import('./test-db');
+	const testPool = new pgModule.Pool({ connectionString: TEST_DATABASE_URL });
+	return { db: drizzle(testPool, { schema: schemaModule }), pool: testPool };
+});
+vi.mock('#lib/server/jobs', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	queueSceneMentions: vi.fn(async () => {})
+}));
+vi.mock('#lib/server/notify', async (importOriginal) => ({
+	...(await importOriginal<object>()),
+	notifyThreadReviewers: vi.fn(async () => {}),
+	notifySuggestionDiscussion: vi.fn(async () => {})
+}));
+vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
+
+const { db, pool } = (await import('#lib/server/db')) as unknown as { db: Database; pool: pg.Pool };
+const { POST } = await import('../../src/routes/api/sync/ops/+server');
+
+let writer: { id: string; displayName: string };
+let otherId: string;
+let storyId: string;
+let chapterId: string;
+let s1: string;
+let s2: string;
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+});
+
+beforeEach(async () => {
+	await pool.query(
+		'truncate table review_comments, review_threads, review_suggestions, revisions, scenes, chapters, stories, universes, sync_ops, sync_deletions, activity_events, users cascade'
+	);
+	const user = await seedUser(db, { displayName: 'Wren' });
+	writer = { id: user.id, displayName: user.displayName };
+	otherId = (await seedUser(db)).id;
+	storyId = (await seedStory(db, writer.id, { title: 'Mine' })).id;
+	[{ id: chapterId }] = await db
+		.insert(chapters)
+		.values({ storyId, position: 1, title: 'One' })
+		.returning();
+	s1 = (
+		await seedScene(db, storyId, {
+			chapterId,
+			positionInChapter: 1,
+			globalPosition: 1,
+			bodyMd: 'The quick fox.'
+		})
+	).id;
+	s2 = (await seedScene(db, storyId, { chapterId, positionInChapter: 2, globalPosition: 2 })).id;
+});
+
+afterAll(async () => {
+	await pool.end();
+});
+
+type Result = { id: string; status: string; message?: string; [key: string]: unknown };
+
+async function send(ops: unknown[], headers: Record<string, string> = appBuildHeaders) {
+	const event = {
+		locals: { user: writer },
+		request: new Request('http://localhost/api/sync/ops', {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({ ops })
+		})
+	};
+	try {
+		const response = (await POST(event as never)) as Response;
+		return {
+			status: response.status,
+			results: ((await response.json()) as { results: Result[] }).results
+		};
+	} catch (err) {
+		if (isHttpError(err)) return { status: err.status, results: [] };
+		throw err;
+	}
+}
+const op = (type: string, fields: Record<string, unknown>) => ({
+	id: crypto.randomUUID(),
+	type,
+	storyId,
+	...fields
+});
+const liveOrder = async () =>
+	(
+		await db
+			.select({ id: scenes.id, chapterId: scenes.chapterId })
+			.from(scenes)
+			.where(and(eq(scenes.storyId, storyId), isNull(scenes.deletedAt)))
+			.orderBy(asc(scenes.globalPosition))
+	).map((row) => [row.id, row.chapterId]);
+
+describe('sync ops: requests', () => {
+	it('refuses a page of an older build, and a change it does not know', async () => {
+		const reply = op('scene.trash', { sceneId: s1 });
+		expect((await send([reply], { [APP_BUILD_HEADER]: 'old' })).status).toBe(412);
+		expect((await send([{ ...reply, type: 'scene.destroy' }])).status).toBe(400);
+		expect((await send([{ ...reply, sceneId: 'not-an-id' }])).status).toBe(400);
+		// MCP and scripts send no build.
+		expect((await send([reply], {})).status).toBe(200);
+	});
+});
+
+describe('sync ops: order and retries', () => {
+	it('applies in order, so a scene can go into a chapter made just before', async () => {
+		const newChapter = crypto.randomUUID();
+		const newScene = crypto.randomUUID();
+		const { results } = await send([
+			op('chapter.create', { chapterId: newChapter, title: 'Two' }),
+			op('scene.create', { sceneId: newScene, chapterId: newChapter })
+		]);
+		expect(results.map((r) => r.status)).toEqual(['applied', 'applied']);
+		const [scene] = await db.select().from(scenes).where(eq(scenes.id, newScene));
+		expect(scene.chapterId).toBe(newChapter);
+		const [chapter] = await db.select().from(chapters).where(eq(chapters.id, newChapter));
+		expect(chapter.title).toBe('Two');
+	});
+
+	it('applies an op sent again only once, and answers it the same', async () => {
+		const created = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { userId: writer.id },
+			body: 'Note'
+		});
+		if (!created.ok) throw new Error(created.reason);
+		const reply = op('thread.reply', { threadId: created.threadId, body: 'Offline answer' });
+		const first = await send([reply]);
+		const again = await send([reply]);
+		expect(again.results).toEqual(first.results);
+		const comments = await db
+			.select()
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, created.threadId));
+		expect(comments.map((c) => c.bodyMd)).toEqual(['Note', 'Offline answer']);
+	});
+});
+
+describe('sync ops: whose rows', () => {
+	it('refuses another account’s story, and a device id another account uses', async () => {
+		const theirs = await seedStory(db, otherId);
+		const theirScene = await seedScene(db, theirs.id, { bodyMd: 'Theirs.' });
+		const { results } = await send([
+			{ ...op('scene.trash', { sceneId: theirScene.id }), storyId: theirs.id },
+			op('scene.create', { sceneId: theirScene.id, chapterId: null }),
+			op('scene.keep', { sceneId: theirScene.id, chapterId: null }),
+			op('scene.trash', { sceneId: theirScene.id })
+		]);
+		expect(results.map((r) => r.status)).toEqual(['refused', 'refused', 'refused', 'refused']);
+		const [row] = await db.select().from(scenes).where(eq(scenes.id, theirScene.id));
+		expect(row).toMatchObject({ storyId: theirs.id, deletedAt: null, bodyMd: 'Theirs.' });
+	});
+
+	it('refuses changes to a story in the trash', async () => {
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		const { results } = await send([op('scene.trash', { sceneId: s1 })]);
+		expect(results[0].status).toBe('refused');
+		expect(results[0].message).toContain('in the trash');
+	});
+});
+
+describe('sync ops: when the server moved on', () => {
+	it('brings back a scene edited offline but trashed elsewhere', async () => {
+		await trashScene(db, writer.id, s1);
+		const { results } = await send([op('scene.keep', { sceneId: s1, chapterId })]);
+		expect(results[0].status).toBe('changed');
+		const [row] = await db.select().from(scenes).where(eq(scenes.id, s1));
+		expect(row.deletedAt).toBeNull();
+		expect(row.bodyMd).toBe('The quick fox.');
+	});
+
+	it('makes again a scene edited offline but deleted for good elsewhere', async () => {
+		await trashScene(db, writer.id, s1);
+		await destroyScene(db, writer.id, s1);
+		const { results } = await send([op('scene.keep', { sceneId: s1, chapterId })]);
+		expect(results[0]).toMatchObject({ status: 'changed', recreated: true });
+		const [row] = await db.select().from(scenes).where(eq(scenes.id, s1));
+		expect(row).toMatchObject({ chapterId, bodyMd: '', deletedAt: null });
+	});
+
+	it('puts a scene made offline at the end of the story when its chapter went', async () => {
+		await deleteChapter(db, writer.id, chapterId);
+		const sceneId = crypto.randomUUID();
+		const { results } = await send([op('scene.create', { sceneId, chapterId })]);
+		expect(results[0].status).toBe('changed');
+		expect((await liveOrder()).at(-1)).toEqual([sceneId, null]);
+	});
+
+	it('moves on top of the server order, to the end when the neighbour is gone', async () => {
+		const s3 = (
+			await seedScene(db, storyId, { chapterId, positionInChapter: 3, globalPosition: 3 })
+		).id;
+		// s3 first in its chapter: as asked.
+		let { results } = await send([op('scene.move', { sceneId: s3, chapterId, afterId: null })]);
+		expect(results[0].status).toBe('applied');
+		expect(await liveOrder()).toEqual([
+			[s3, chapterId],
+			[s1, chapterId],
+			[s2, chapterId]
+		]);
+		// After s1, which was deleted elsewhere: the end of the chapter.
+		await trashScene(db, writer.id, s1);
+		({ results } = await send([op('scene.move', { sceneId: s3, chapterId, afterId: s1 })]));
+		expect(results[0].status).toBe('changed');
+		expect(await liveOrder()).toEqual([
+			[s2, chapterId],
+			[s3, chapterId]
+		]);
+		// Into a chapter deleted elsewhere: outside any chapter, at the end.
+		const gone = crypto.randomUUID();
+		({ results } = await send([op('scene.move', { sceneId: s2, chapterId: gone, afterId: null })]));
+		expect(results[0].status).toBe('changed');
+		expect((await liveOrder()).at(-1)).toEqual([s2, null]);
+	});
+
+	it('puts a moved chapter at the end when the chapter it followed is gone', async () => {
+		const [two] = await db.insert(chapters).values({ storyId, position: 2 }).returning();
+		const [three] = await db.insert(chapters).values({ storyId, position: 3 }).returning();
+		let { results } = await send([op('chapter.move', { chapterId: three.id, afterId: null })]);
+		expect(results[0].status).toBe('applied');
+		await deleteChapter(db, writer.id, two.id);
+		({ results } = await send([op('chapter.move', { chapterId: three.id, afterId: two.id })]));
+		expect(results[0].status).toBe('changed');
+		const order = await db
+			.select({ id: chapters.id })
+			.from(chapters)
+			.where(eq(chapters.storyId, storyId))
+			.orderBy(asc(chapters.position));
+		expect(order.map((row) => row.id)).toEqual([chapterId, three.id]);
+	});
+
+	it('skips a suggestion already decided elsewhere, and accepts one still waiting', async () => {
+		const suggest = async (start: number, end: number, replacement: string) => {
+			const made = await createSuggestion(db, {
+				storyId,
+				sceneId: s1,
+				author: { userId: writer.id },
+				range: { start, end },
+				replacement
+			});
+			if (!made.ok) throw new Error(made.reason);
+			return made.suggestionId;
+		};
+		const decided = await suggest(4, 9, 'slow');
+		const waiting = await suggest(10, 13, 'hare');
+		await decideSuggestion(db, writer.id, storyId, decided, false);
+		const { results } = await send([
+			op('suggestion.accept', { suggestionId: decided, stamp: suggestionStamp('slow') }),
+			op('suggestion.accept', { suggestionId: waiting, stamp: suggestionStamp('hare') })
+		]);
+		expect(results[0].status).toBe('skipped');
+		expect(results[1]).toMatchObject({
+			status: 'applied',
+			bodyHash: textHash('The quick hare.')
+		});
+		const rows = await db
+			.select({ id: reviewSuggestions.id, status: reviewSuggestions.status })
+			.from(reviewSuggestions);
+		expect(Object.fromEntries(rows.map((row) => [row.id, row.status]))).toEqual({
+			[decided]: 'rejected',
+			[waiting]: 'accepted'
+		});
+	});
+});
