@@ -16,8 +16,16 @@ function memoryStore() {
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
-beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+// No Web Locks unless a test brings its own: Node 24+ has a real
+// navigator.locks, whose locks would outlive the keepers that took them.
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.stubGlobal('navigator', {});
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
 
 function keeperFor(store: LocalStore, account: string | null, source = 'sourceAAAA') {
 	let text = 'one';
@@ -128,19 +136,15 @@ describe('localCopyKeeper', () => {
 				query: async () => ({ held: [...held].map((name) => ({ name })) })
 			}
 		});
-		try {
-			const { store } = memoryStore();
-			const open = keeperFor(store, 'user-1', 'sourceBBBB');
-			open.keeper.writeNow();
-			await flush();
-			const mine = keeperFor(store, 'user-1');
-			expect(await mine.keeper.read()).toBeNull();
-			open.keeper.release();
-			await flush();
-			expect(await mine.keeper.read()).toMatchObject({ source: 'sourceBBBB' });
-		} finally {
-			vi.unstubAllGlobals();
-		}
+		const { store } = memoryStore();
+		const open = keeperFor(store, 'user-1', 'sourceBBBB');
+		open.keeper.writeNow();
+		await flush();
+		const mine = keeperFor(store, 'user-1');
+		expect(await mine.keeper.read()).toBeNull();
+		open.keeper.release();
+		await flush();
+		expect(await mine.keeper.read()).toMatchObject({ source: 'sourceBBBB' });
 	});
 
 	it('keeps nothing without an account, and reads only its own account', async () => {
