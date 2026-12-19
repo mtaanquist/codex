@@ -34,5 +34,8 @@ describe('isTransientDbError', () => {
 		expect(isTransientDbError(server('23505'))).toBe(false);
 		expect(isTransientDbError(server('22P02'))).toBe(false);
 		expect(isTransientDbError(new TypeError('a bug'))).toBe(false);
+		expect(
+			isTransientDbError(Object.assign(new TypeError('bad'), { code: 'ERR_INVALID_ARG_TYPE' }))
+		).toBe(false);
 	});
 });

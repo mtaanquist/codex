@@ -363,6 +363,17 @@ describe('sync ops: a failing op', () => {
 	});
 });
 
+describe('sync ops: after a failed op', () => {
+	it('fails the later ops on the same scene too, so they go again in order', async () => {
+		failNext.error = new TypeError('a bug');
+		const ops = [op('scene.trash', { sceneId: s1 }), op('scene.restore', { sceneId: s1 })];
+		expect((await send(ops)).results.map((r) => r.status)).toEqual(['failed', 'failed']);
+		expect((await send(ops)).results.map((r) => r.status)).toEqual(['applied', 'applied']);
+		const [row] = await db.select().from(scenes).where(eq(scenes.id, s1));
+		expect(row.deletedAt).toBeNull();
+	});
+});
+
 describe('sync ops: review and trash', () => {
 	const thread = async () => {
 		const created = await createThread(db, {

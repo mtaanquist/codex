@@ -74,8 +74,11 @@ export type OpResult = {
 	// skipped: not done, because of a change made elsewhere; the same.
 	// refused: not done, and never will be (not the writer's, invalid, the
 	// story is gone or in the trash); the same.
-	// failed: not done because of an error on the server, and not recorded;
-	// the device keeps the op and sends it again later.
+	// failed: not done because of an error on the server, or because an
+	// earlier op on the same scene, chapter, thread or suggestion failed; not
+	// recorded. The device keeps the op and sends it again later, in order,
+	// and holds back a scene's text save while that scene's scene.create or
+	// scene.keep is failed (the save would 404).
 	status: 'applied' | 'changed' | 'skipped' | 'refused' | 'failed';
 	message?: string;
 	// scene.keep that made the scene again: send its text with
@@ -154,7 +157,25 @@ export async function applyOps(
 	ops: SyncOp[]
 ): Promise<{ results: OpResult[] }> {
 	const results: OpResult[] = [];
+	// The scenes, chapters, threads and suggestions of ops that failed: a later
+	// op naming one would act on a state the writer never left it in, so it
+	// fails too and goes again, in order, with them.
+	const held = new Set<string>();
+	const failed = (op: SyncOp) => {
+		for (const id of refs(op)) held.add(id);
+		results.push(
+			answer(op, {
+				status: 'failed',
+				message:
+					'A change made offline could not be applied right now. It is kept on this device and tried again later.'
+			})
+		);
+	};
 	for (const op of ops) {
+		if (refs(op).some((id) => held.has(id))) {
+			failed(op);
+			continue;
+		}
 		let after: (() => Promise<void>) | undefined;
 		try {
 			const result = await db.transaction(async (tx) => {
@@ -180,13 +201,7 @@ export async function applyOps(
 			if (isTransientDbError(err)) break;
 			// Its transaction rolled back, so nothing is recorded: sent again
 			// once the cause is fixed, it applies. The rest go on meanwhile.
-			results.push(
-				answer(op, {
-					status: 'failed',
-					message:
-						'A change made offline could not be applied right now. It is kept on this device and tried again later.'
-				})
-			);
+			failed(op);
 			continue;
 		}
 		// After the commit: a mention rebuild or an email for a change that
@@ -196,6 +211,15 @@ export async function applyOps(
 		);
 	}
 	return { results };
+}
+
+// The ids an op acts on or places against, a device-made one included.
+function refs(op: SyncOp): string[] {
+	return Object.entries(op).flatMap(([key, value]) =>
+		key !== 'id' && key !== 'storyId' && key.endsWith('Id') && typeof value === 'string'
+			? [value]
+			: []
+	);
 }
 
 // An op not applied gives back the words it carried, so the device keeps them.

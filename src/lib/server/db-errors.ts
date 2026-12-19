@@ -42,6 +42,6 @@ export function isTransientDbError(err: unknown): boolean {
 	if ('severity' in (cause as object)) {
 		return /^(08|40|53|57|58)/.test(code) || code === '55P03';
 	}
-	// Node's system errors: ECONNRESET, EPIPE and the like.
-	return code.startsWith('E');
+	// Node's system errors: ECONNRESET, EPIPE and the like, not ERR_* (bugs).
+	return /^E[A-Z]+$/.test(code);
 }
