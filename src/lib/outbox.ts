@@ -103,9 +103,9 @@ export async function replayOutbox(
 	live: Set<string> = new Set()
 ): Promise<ReplayResult> {
 	const queued = await store.ops(account);
-	const copies = (await store.copies(account))
-		.filter((copy) => !live.has(lockName(copy.source)))
-		.sort((a, b) => a.savedAt - b.savedAt);
+	const all = await store.copies(account);
+	const open = (copy: SceneCopy) => live.has(lockName(copy.source));
+	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
 	if (queued.length === 0 && copies.length === 0) return 'done';
 
 	const made = new Set(
@@ -192,10 +192,12 @@ export async function replayOutbox(
 	const lost = new Map<string, string>();
 	const recreated = new Set<string>();
 	let kept = false;
-	const texts = new Set(copies.map(sceneOf));
-	// Applied trash ops whose scene's text is still to go, and scenes whose text stays.
+	// Every scene with text on the device, an open editor's too.
+	const texts = new Set(all.map(sceneOf));
+	// Applied trash ops whose scene's text is still to go, and scenes whose
+	// text stays (an open editor sends its own).
 	const trashWaits: { seq: number; sceneId: string }[] = [];
-	const textLeft = new Set<string>();
+	const textLeft = new Set(all.filter(open).map(sceneOf));
 	for (const { seq, op } of queued) {
 		const result = results.get(op.id);
 		if (!result || result.status === 'failed') {
@@ -212,7 +214,12 @@ export async function replayOutbox(
 			await store.notice(account, notice(result.message ?? 'A change was not applied.', words));
 			if (op.type === 'scene.create' && result.status !== 'changed') lost.set(op.sceneId, '');
 		}
-		if (op.type === 'scene.trash' && trashed.has(op.sceneId) && texts.has(op.sceneId)) {
+		if (
+			result.status === 'applied' &&
+			op.type === 'scene.trash' &&
+			trashed.has(op.sceneId) &&
+			texts.has(op.sceneId)
+		) {
 			trashWaits.push({ seq, sceneId: op.sceneId });
 			continue;
 		}
