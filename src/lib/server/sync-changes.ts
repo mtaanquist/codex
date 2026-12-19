@@ -325,21 +325,22 @@ function loadRelationships(db: Database, owner: string, ids: string[]) {
 }
 
 // The table each deletion kind names, to leave out a deletion whose id is in
-// use again (a scene recreated from offline text keeps its id).
-const DELETION_TABLES: Record<string, string> = {
-	universe: 'universes',
-	story: 'stories',
-	chapter: 'chapters',
-	scene: 'scenes',
-	category: 'entity_categories',
-	character: 'characters',
-	place: 'places',
-	lore: 'lore_entries',
-	character_note: 'character_story_notes',
-	place_note: 'place_story_notes',
-	lore_note: 'lore_story_notes',
-	relationship: 'entity_relationships',
-	note: 'notes'
+// use again in this account (a scene recreated from offline text keeps its id;
+// ids are chosen by devices, so another account's row with that id does not count).
+const DELETION_TABLES: Record<string, [string, 'owner' | 'story']> = {
+	universe: ['universes', 'owner'],
+	story: ['stories', 'owner'],
+	chapter: ['chapters', 'story'],
+	scene: ['scenes', 'story'],
+	category: ['entity_categories', 'owner'],
+	character: ['characters', 'owner'],
+	place: ['places', 'owner'],
+	lore: ['lore_entries', 'owner'],
+	character_note: ['character_story_notes', 'story'],
+	place_note: ['place_story_notes', 'story'],
+	lore_note: ['lore_story_notes', 'story'],
+	relationship: ['entity_relationships', 'owner'],
+	note: ['notes', 'owner']
 };
 
 async function loadDeletions(db: Database, owner: string, ids: string[]) {
@@ -353,7 +354,7 @@ async function loadDeletions(db: Database, owner: string, ids: string[]) {
 		if (!table) continue;
 		const kindIds = rows.filter((row) => row.kind === kind).map((row) => row.rowId);
 		const found = await db.execute(
-			sql`select id from ${sql.identifier(table)} where id in (${sql.join(
+			sql`select id from (${simpleIds(...table)(owner, null)}) as back where id in (${sql.join(
 				kindIds.map((id) => sql`${id}::uuid`),
 				sql`, `
 			)})`
@@ -517,11 +518,12 @@ async function boundTo(db: Database, owner: string): Promise<string> {
 	return `${owner}@${id}@${epoch ?? ''}`;
 }
 
-async function snapshotXmin(db: Database): Promise<string> {
+async function snapshot(db: Database): Promise<{ xmin: string; xmax: string }> {
 	const result = await db.execute(
-		sql`select pg_snapshot_xmin(pg_current_snapshot())::text as xmin`
+		sql`select pg_snapshot_xmin(s)::text as xmin, pg_snapshot_xmax(s)::text as xmax
+			from pg_current_snapshot() as s`
 	);
-	return (result.rows[0] as { xmin: string }).xmin;
+	return result.rows[0] as { xmin: string; xmax: string };
 }
 
 /** One page of what changed in the account since the cursor (everything when
@@ -532,16 +534,24 @@ export async function readChanges(
 	rawCursor: string | null
 ): Promise<SyncChanges> {
 	const bound = await boundTo(db, owner);
-	const decoded = rawCursor === null ? null : decodeCursor(bound, rawCursor);
-	const reset = rawCursor !== null && decoded === null;
 	// Taken before anything is read: see the top of this file.
+	const { xmin, xmax } = await snapshot(db);
+	let decoded = rawCursor === null ? null : decodeCursor(bound, rawCursor);
+	// A cursor past every transaction here comes from before the database was
+	// rolled back (a volume snapshot or point-in-time restore keeps the cluster's
+	// identity): the rows it saw may be gone, so it starts a first fill.
+	const ahead = (xid: string | null) => xid !== null && BigInt(xid) > BigInt(xmax);
+	if (decoded && (ahead(decoded.since) || ('upTo' in decoded && ahead(decoded.upTo)))) {
+		decoded = null;
+	}
+	const reset = rawCursor !== null && decoded === null;
 	const cursor: Cursor =
 		decoded && 'upTo' in decoded
 			? decoded
 			: {
 					since: decoded?.since ?? null,
 					sinceAt: decoded?.sinceAt ?? null,
-					upTo: await snapshotXmin(db),
+					upTo: xmin,
 					upToAt: Date.now(),
 					kind: 0,
 					after: null
@@ -594,7 +604,7 @@ export async function readChanges(
 
 /** Drops deletions older than SYNC_KEEP_DAYS (a device that has not synced
  * since starts a first fill, see decodeCursor) and clears the stored answers of
- * ops applied that long ago. An op's key row stays until its story is deleted for
+ * ops applied that long ago, and the ops of stories deleted before they came. An op's key row stays until its story is deleted for
  * good, so an op sent again never applies twice (sync-ops.ts): a device that never
  * got an answer may send its op again after any time offline. */
 export async function purgeSyncRecords(db: Database): Promise<number> {
@@ -609,5 +619,14 @@ export async function purgeSyncRecords(db: Database): Promise<number> {
 		// Only applied answers: the others carry the writer's words back to the device.
 		.where(and(lt(syncOps.createdAt, cutoff), sql`${syncOps.result}->>'status' = 'applied'`))
 		.returning({ opId: syncOps.opId });
-	return deletions.length + answers.length;
+	// Ops that named a story already deleted for good when they came: deleting the
+	// story cleared the others, and these hold words of it. Nothing of theirs
+	// applied, so one sent again is only refused again.
+	const orphans = await db
+		.delete(syncOps)
+		.where(
+			sql`${syncOps.storyId} is not null and not exists (select 1 from stories where stories.id = ${syncOps.storyId})`
+		)
+		.returning({ opId: syncOps.opId });
+	return deletions.length + answers.length + orphans.length;
 }

@@ -33,7 +33,8 @@ const waiting = () =>
 // When a refused edit came to rest in History, for its order there and its
 // age: a copy that waited counts from when it was settled, so one settled by
 // the cap is kept like a new one. The count prune ranks by when each was
-// typed instead, so a flood of settled copies never pushes out a save into the trash.
+// typed instead, so a flood of copies settled by the cap never pushes out a
+// save into the trash typed after them (40 typed later do, like any other kind).
 const inHistorySince = () =>
 	sql<Date>`coalesce(${refusedEdits.settledAt}, ${refusedEdits.createdAt})`;
 
