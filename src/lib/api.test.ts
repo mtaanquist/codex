@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { del, patch, post, put, upload } from './api';
+import { appBuildHeaders } from './app-build';
 
 function stubFetch(impl: (url: string, init: RequestInit) => Promise<Response>) {
 	const fetchMock = vi.fn(impl);
@@ -22,7 +23,7 @@ describe('api helpers', () => {
 			const init = fetchMock.mock.lastCall![1];
 			expect(init.method).toBe(method);
 			expect(init.body).toBe('{"a":1}');
-			expect(init.headers).toEqual({ 'content-type': 'application/json' });
+			expect(init.headers).toEqual({ 'content-type': 'application/json', ...appBuildHeaders });
 		}
 	});
 

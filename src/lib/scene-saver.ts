@@ -10,6 +10,7 @@ import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
 import { toLf } from './line-endings';
 import { textHash } from './text-hash';
+import { appBuildHeaders } from './app-build';
 
 // The scene editors' save request, with the conflict check. Each save sends
 // the fingerprint of the text this editor last saw on the server; when the
@@ -131,7 +132,7 @@ export function createSceneSaver(
 			try {
 				const response = await fetch(`/api/scenes/${sceneId}`, {
 					method: 'PUT',
-					headers: { 'content-type': 'application/json' },
+					headers: { 'content-type': 'application/json', ...appBuildHeaders },
 					keepalive: sentKeepalive,
 					body,
 					// A close-tab save sent as keepalive outlives the page; nothing

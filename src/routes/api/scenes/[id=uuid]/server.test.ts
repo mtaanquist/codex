@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { isHttpError } from '@sveltejs/kit';
 import { MAX_BASE_HASHES, storedFingerprint } from '#lib/scene-saver';
 import { textHash } from '#lib/text-hash';
+import { APP_BUILD_HEADER, appBuildHeaders } from '#lib/app-build';
 
 // Only the request checks are under test; the scene lookup and save are stubbed.
 vi.mock('#lib/server/db', () => ({ db: {} }));
@@ -86,5 +87,32 @@ describe('scene text check', () => {
 			bodyMd: 'Words.',
 			title: 'Gate'
 		});
+	});
+});
+
+describe('scene save from an outdated page', () => {
+	const save = async (headers: Record<string, string>) => {
+		const event = {
+			params: { id: 'scene' },
+			locals: { user: { id: 'user' } },
+			request: new Request('http://localhost/api/scenes/scene', {
+				method: 'PUT',
+				headers,
+				body: JSON.stringify({ bodyMd: 'Words.', baseHashes: hashes(1) })
+			})
+		};
+		try {
+			return ((await PUT(event as never)) as Response).status;
+		} catch (err) {
+			if (isHttpError(err)) return err.status;
+			throw err;
+		}
+	};
+
+	it('refuses a page of another build, and takes this build or none', async () => {
+		expect(await save({ [APP_BUILD_HEADER]: 'an-older-build' })).toBe(412);
+		expect(await save(appBuildHeaders)).toBe(200);
+		// MCP and scripts send no build.
+		expect(await save({})).toBe(200);
 	});
 });
