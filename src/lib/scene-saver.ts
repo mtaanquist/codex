@@ -10,7 +10,7 @@ import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
 import { toLf } from './line-endings';
 import { textHash } from './text-hash';
-import { appBuildHeaders } from './app-build';
+import { appBuildHeaders, outdatedApp } from './app-build';
 
 // The scene editors' save request, with the conflict check. Each save sends
 // the fingerprint of the text this editor last saw on the server; when the
@@ -172,6 +172,8 @@ export function createSceneSaver(
 				}
 				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');
 				if (response.status === 404) throw new SceneGoneError('the scene is gone');
+				// Not saved yet, like a lost connection: the text stays and goes again.
+				if (outdatedApp(response)) throw new Error('save refused: the app was updated');
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its text.

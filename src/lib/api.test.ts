@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { del, patch, post, put, upload } from './api';
-import { appBuildHeaders } from './app-build';
+import { APP_OUTDATED_HEADER, appBuildHeaders } from './app-build';
+import { updated } from '$app/state';
+
+vi.mock('$app/state', () => ({ updated: { check: vi.fn(async () => false) } }));
 
 function stubFetch(impl: (url: string, init: RequestInit) => Promise<Response>) {
 	const fetchMock = vi.fn(impl);
@@ -25,6 +28,20 @@ describe('api helpers', () => {
 			expect(init.body).toBe('{"a":1}');
 			expect(init.headers).toEqual({ 'content-type': 'application/json', ...appBuildHeaders });
 		}
+	});
+
+	it('answers a refusal as from an outdated page like a lost connection, and asks for the new build', async () => {
+		stubFetch(async () =>
+			Response.json(
+				{ message: 'Codex has been updated.' },
+				{
+					status: 412,
+					headers: { [APP_OUTDATED_HEADER]: '1' }
+				}
+			)
+		);
+		expect(await post('/api/sync/ops', {}, 'fallback')).toEqual({ ok: false, message: 'fallback' });
+		expect(updated.check).toHaveBeenCalled();
 	});
 
 	it('surfaces the server message on a refused request', async () => {

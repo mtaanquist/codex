@@ -4,11 +4,12 @@ import { db } from '#lib/server/db';
 import { applyOps, MAX_OPS, parseOp, type SyncOp } from '#lib/server/sync-ops';
 import { readJson } from '#lib/server/validation';
 import { rateLimitWrites } from '#lib/server/write-guard';
-import { refuseOutdatedApp } from '#lib/server/outdated-app';
+import { outdatedApp } from '#lib/server/outdated-app';
 
 // The changes a device queued offline, applied in order, each at most once.
 export const POST: RequestHandler = async ({ request, locals }) => {
-	refuseOutdatedApp(request);
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
 	const payload = await readJson<{ ops?: unknown }>(request);
 	if (!Array.isArray(payload.ops) || payload.ops.length > MAX_OPS) {

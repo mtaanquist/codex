@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { ownedScene, sceneInTrash } from '#lib/server/scene-access';
 import { queueSceneMentions, queueStoryEmbeddings } from '#lib/server/jobs';
 import { rateLimitWrites } from '#lib/server/write-guard';
-import { refuseOutdatedApp } from '#lib/server/outdated-app';
+import { outdatedApp } from '#lib/server/outdated-app';
 import { checkNoNull, checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
 import { saveSceneBody } from '#lib/server/scene-save';
 import { setSceneStatus } from '#lib/server/scene-status';
@@ -31,7 +31,8 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
 // Debounced autosave target for the scene editor.
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
-	refuseOutdatedApp(request);
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
 	// A scene in the trash still takes the save: saveSceneBody keeps the text.
 	const row =
@@ -126,7 +127,8 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 // Status changes come from the scene board, separate from the autosave: no
 // revision, no mention rebuild, just the ladder position.
 export const PATCH: RequestHandler = async ({ params, request, locals }) => {
-	refuseOutdatedApp(request);
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
 	const payload = await readJson<{ status?: unknown }>(request);
 	if (!isSceneStatus(payload.status)) {
