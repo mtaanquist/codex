@@ -25,7 +25,6 @@ import {
 import { setSceneStatus } from '../../src/lib/server/scene-status';
 import { trashScene } from '../../src/lib/server/scene-lifecycle';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
-import { recordEntityRevision } from '../../src/lib/server/revisions';
 import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // Storing the account API key encrypts it with APP_SECRET (needed for enrich).
@@ -34,7 +33,6 @@ process.env.APP_SECRET = process.env.APP_SECRET || 'entity-enrich-test-secret';
 const { stageEntitySuggestions, decideEntitySuggestion, listPendingForEntity } =
 	await import('../../src/lib/server/entity-suggestions');
 const { enrichEntity, enrichUniverse } = await import('../../src/lib/server/llm/enrich');
-const { requestHash } = await import('../../src/lib/server/llm/request-hash');
 const { saveStoryLlmOverride, saveUniverseModels } =
 	await import('../../src/lib/server/llm/config');
 
@@ -628,91 +626,6 @@ describe('enrichUniverse', () => {
 		expect(calls).toBe(2);
 	});
 
-	it('keeps a read stored under the fingerprint of releases up to 3.21.4', async () => {
-		const bram = await makeCharacter({
-			name: 'Bram',
-			aliases: ['The Grey'],
-			details: [{ label: 'Eyes', value: 'grey' }]
-		});
-		const sceneId = await sceneWithProse('Bram at the harbour.');
-		const pass = () => enrichUniverse(db, { userId: ownerId, universeId }, deps);
-		expect((await pass()).entities).toBe(1);
-		// Those releases hashed the request as it was sent, aliases and details
-		// included (less the persona the gateway puts first).
-		const asStoredThen = requestHash(JSON.parse(lastPrompt).slice(1));
-		const stored = async () =>
-			(
-				await db
-					.select({ input: characters.assistantEnrichedInput })
-					.from(characters)
-					.where(eq(characters.id, bram))
-			)[0].input;
-		const today = await stored();
-		expect(asStoredThen).not.toBe(today);
-		await db
-			.update(characters)
-			.set({ assistantEnrichedInput: asStoredThen })
-			.where(eq(characters.id, bram));
-
-		expect(await pass()).toMatchObject({ entities: 0, unchanged: 1 });
-		expect(await stored()).toBe(today);
-		expect(calls).toBe(1);
-
-		// One whose passages have changed since is read again.
-		await db
-			.update(characters)
-			.set({ assistantEnrichedInput: asStoredThen })
-			.where(eq(characters.id, bram));
-		await rewrite(sceneId, 'Bram on the quay.');
-		expect((await pass()).entities).toBe(1);
-		expect(calls).toBe(2);
-	});
-
-	it('keeps a 3.21.4 read whose aliases or details were edited after it, from the entry history (#1322)', async () => {
-		const bram = await makeCharacter({
-			name: 'Bram',
-			aliases: ['The Grey'],
-			details: [{ label: 'Eyes', value: 'grey' }]
-		});
-		// The entry as it was when that release read it, kept in its history.
-		await recordEntityRevision(db, 'character', bram, 'checkpoint');
-		await sceneWithProse('Bram at the harbour.');
-		const pass = () => enrichUniverse(db, { userId: ownerId, universeId }, deps);
-		expect((await pass()).entities).toBe(1);
-		const asStoredThen = requestHash(JSON.parse(lastPrompt).slice(1));
-		const stored = async () =>
-			(
-				await db
-					.select({ input: characters.assistantEnrichedInput })
-					.from(characters)
-					.where(eq(characters.id, bram))
-			)[0].input;
-		const today = await stored();
-		const storedThen = () =>
-			db
-				.update(characters)
-				.set({ assistantEnrichedInput: asStoredThen })
-				.where(eq(characters.id, bram));
-
-		// Edited after the read: neither fingerprint formula matches the entry
-		// as it is now.
-		await db
-			.update(characters)
-			.set({ aliases: ['The Grey', 'Old Bram'], details: [] })
-			.where(eq(characters.id, bram));
-		await recordEntityRevision(db, 'character', bram);
-		await storedThen();
-		expect(await pass()).toMatchObject({ entities: 0, unchanged: 1 });
-		expect(await stored()).toBe(today);
-		expect(calls).toBe(1);
-
-		// A new name is a new request, whatever the history holds.
-		await storedThen();
-		await db.update(characters).set({ name: 'Bramwell' }).where(eq(characters.id, bram));
-		expect((await pass()).entities).toBe(1);
-		expect(calls).toBe(2);
-	});
-
 	it('does not send a request cut off at the reply limit again until it, the model or the limit changes (#1322)', async () => {
 		const bram = await makeCharacter({ name: 'Bram' });
 		const sceneId = await sceneWithProse('Bram at the harbour.');
@@ -1122,53 +1035,14 @@ describe('enrichUniverse', () => {
 	});
 
 	describe('a read stored by an earlier release', () => {
-		async function stored(id: string) {
-			const [row] = await db
-				.select({ at: characters.assistantEnrichedAt, input: characters.assistantEnrichedInput })
-				.from(characters)
-				.where(eq(characters.id, id));
-			return row;
-		}
 		const pass = () => enrichUniverse(db, { userId: ownerId, universeId }, deps);
 
-		it('is given its fingerprint without asking the model when nothing changed since', async () => {
+		// Releases up to 3.21.4 stored no fingerprint; v5.0.0 no longer adopts
+		// those reads (#2538).
+		it('is read again when it has no fingerprint, even with nothing changed since', async () => {
 			const bram = await makeCharacter({ name: 'Bram' });
-			const sceneId = await sceneWithProse('Bram at the harbour.');
+			await sceneWithProse('Bram at the harbour.');
 			await pool.query(`update characters set assistant_enriched_at = now() where id = $1`, [bram]);
-			const before = await stored(bram);
-			expect(await pass()).toMatchObject({ entities: 0, unchanged: 1 });
-			expect(calls).toBe(0);
-			const after = await stored(bram);
-			expect(after.input).not.toBeNull();
-			expect(after.at).toEqual(before.at);
-
-			await rewrite(sceneId, 'Bram on the quay.');
-			expect((await pass()).entities).toBe(1);
-			expect(calls).toBe(1);
-		});
-
-		it('is read again when a scene that mentions the entity changed after it', async () => {
-			const bram = await makeCharacter({ name: 'Bram' });
-			await sceneWithProse('Bram at the harbour.');
-			await pool.query(
-				`update characters set assistant_enriched_at = now() - interval '1 day' where id = $1`,
-				[bram]
-			);
-			expect((await pass()).entities).toBe(1);
-			expect(calls).toBe(1);
-		});
-
-		it('is read again when that release marked it', async () => {
-			const bram = await makeCharacter({ name: 'Bram' });
-			await sceneWithProse('Bram at the harbour.');
-			await pool.query(
-				`update scenes set updated_at = now() - interval '60 years' where story_id = $1`,
-				[storyId]
-			);
-			await pool.query(
-				`update characters set assistant_enriched_at = now() - interval '50 years' where id = $1`,
-				[bram]
-			);
 			expect((await pass()).entities).toBe(1);
 			expect(calls).toBe(1);
 		});

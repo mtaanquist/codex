@@ -296,14 +296,13 @@ describe('upgrading from the previous release', () => {
 		const upgraded = { mara: await row(MARA), tam: await row(TAM) };
 		calls = [];
 		const result = await enrichUniverse(db, { userId: USER, universeId: HARBOUR }, deps);
-		// Tam's read was out of date. Mara's was stored under the release's
-		// fingerprint and the Quay's before fingerprints; neither is sent again.
+		// Tam's read was out of date; Mara's is current and not sent again.
 		expect(calls).toHaveLength(1);
 		expect(calls[0]).toContain('Enrich the character "Tam"');
-		expect(result).toMatchObject({ entities: 1, unchanged: 2 });
+		expect(result).toMatchObject({ entities: 1, unchanged: 1 });
 		const mara = await row(MARA);
 		expect(mara.assistantEnrichedAt).toEqual(upgraded.mara.assistantEnrichedAt);
-		expect(mara.assistantEnrichedInput).not.toBe(upgraded.mara.assistantEnrichedInput);
+		expect(mara.assistantEnrichedInput).toBe(upgraded.mara.assistantEnrichedInput);
 		expect((await row(TAM)).assistantEnrichedAt!.getFullYear()).toBeGreaterThan(2000);
 
 		calls = [];
