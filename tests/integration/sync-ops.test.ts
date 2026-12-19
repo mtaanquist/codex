@@ -21,7 +21,7 @@ import {
 } from '../../src/lib/server/review';
 import { textHash } from '../../src/lib/text-hash';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
-import { APP_BUILD_HEADER, appBuildHeaders } from '../../src/lib/app-build';
+import { SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '../../src/lib/save-protocol';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
 
@@ -103,7 +103,7 @@ afterAll(async () => {
 
 type Result = { id: string; status: string; message?: string; [key: string]: unknown };
 
-async function send(ops: unknown[], headers: Record<string, string> = appBuildHeaders) {
+async function send(ops: unknown[], headers: Record<string, string> = saveProtocolHeaders) {
 	const event = {
 		locals: { user: writer },
 		request: new Request('http://localhost/api/sync/ops', {
@@ -139,12 +139,12 @@ const liveOrder = async () =>
 	).map((row) => [row.id, row.chapterId]);
 
 describe('sync ops: requests', () => {
-	it('refuses a page of an older build, and a change it does not know', async () => {
+	it('refuses a page of another save protocol, and a change it does not know', async () => {
 		const reply = op('scene.trash', { sceneId: s1 });
-		expect((await send([reply], { [APP_BUILD_HEADER]: 'old' })).status).toBe(412);
+		expect((await send([reply], { [SAVE_PROTOCOL_HEADER]: '0' })).status).toBe(412);
 		expect((await send([{ ...reply, type: 'scene.destroy' }])).status).toBe(400);
 		expect((await send([{ ...reply, sceneId: 'not-an-id' }])).status).toBe(400);
-		// MCP and scripts send no build.
+		// MCP and scripts send none.
 		expect((await send([reply], {})).status).toBe(200);
 		const thread = crypto.randomUUID();
 		expect(

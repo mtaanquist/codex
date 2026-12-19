@@ -67,9 +67,13 @@ describe('conflictLeaveQuestion', () => {
 		);
 	});
 
+	it('asks for a reload when the page is of an older save protocol', () => {
+		expect(conflictLeaveQuestion('note', 'kept', 'reload').body).toContain('needs reloading');
+	});
+
 	it('uses only plain ASCII', () => {
 		for (const holding of ['conflict', 'kept'] as const)
-			for (const sent of [true, 'offline', 'retry', 'refused'] as const) {
+			for (const sent of [true, 'offline', 'retry', 'refused', 'reload'] as const) {
 				const { title, body, confirmLabel } = conflictLeaveQuestion('note', holding, sent);
 				expect(`${title}${body}${confirmLabel}`).toMatch(/^[\x20-\x7e]*$/);
 			}

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
+import {
+	createAutosave,
+	OutdatedAppError,
+	RetryConflictError,
+	UnretryableSaveError
+} from './autosave';
 import {
 	createSceneSaver,
 	MAX_BASE_HASHES,
@@ -10,7 +15,7 @@ import {
 	watchStoredScene
 } from './scene-saver';
 import { textHash } from './text-hash';
-import { APP_OUTDATED_HEADER } from './app-build';
+import { APP_OUTDATED_HEADER } from './save-protocol';
 import { updated } from '$app/state';
 
 vi.mock('$app/state', () => ({ updated: { check: vi.fn(async () => false) } }));
@@ -316,6 +321,7 @@ describe('createSceneSaver', () => {
 		const outdated = saver.save(save('b'));
 		await expect(outdated).rejects.toThrow('the app was updated');
 		await expect(outdated).rejects.not.toBeInstanceOf(UnretryableSaveError);
+		await expect(outdated).rejects.toBeInstanceOf(OutdatedAppError);
 		expect(updated.check).toHaveBeenCalledTimes(1);
 		// Any other 412 keeps its meaning.
 		await expect(saver.save(save('c'))).rejects.toBeInstanceOf(UnretryableSaveError);

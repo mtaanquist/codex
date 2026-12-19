@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { isHttpError } from '@sveltejs/kit';
 import { MAX_BASE_HASHES, storedFingerprint } from '#lib/scene-saver';
 import { textHash } from '#lib/text-hash';
-import { APP_BUILD_HEADER, appBuildHeaders } from '#lib/app-build';
+import { SAVE_PROTOCOL, SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '#lib/save-protocol';
 
 // Only the request checks are under test; the scene lookup and save are stubbed.
 vi.mock('#lib/server/db', () => ({ db: {} }));
@@ -90,7 +90,7 @@ describe('scene text check', () => {
 	});
 });
 
-describe('scene save from an outdated page', () => {
+describe('scene save from a page of another save protocol', () => {
 	const save = async (headers: Record<string, string>) => {
 		const event = {
 			params: { id: 'scene' },
@@ -109,10 +109,10 @@ describe('scene save from an outdated page', () => {
 		}
 	};
 
-	it('refuses a page of another build, and takes this build or none', async () => {
-		expect(await save({ [APP_BUILD_HEADER]: 'an-older-build' })).toBe(412);
-		expect(await save(appBuildHeaders)).toBe(200);
-		// MCP and scripts send no build.
+	it('refuses a page of another save protocol, and takes this one or none', async () => {
+		expect(await save({ [SAVE_PROTOCOL_HEADER]: String(SAVE_PROTOCOL - 1) })).toBe(412);
+		expect(await save(saveProtocolHeaders)).toBe(200);
+		// MCP and scripts send none.
 		expect(await save({})).toBe(200);
 	});
 });

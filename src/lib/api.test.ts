@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { del, patch, post, put, upload } from './api';
-import { APP_OUTDATED_HEADER, appBuildHeaders } from './app-build';
+import { APP_OUTDATED_HEADER, saveProtocolHeaders } from './save-protocol';
 import { updated } from '$app/state';
 
 vi.mock('$app/state', () => ({ updated: { check: vi.fn(async () => false) } }));
@@ -26,7 +26,7 @@ describe('api helpers', () => {
 			const init = fetchMock.mock.lastCall![1];
 			expect(init.method).toBe(method);
 			expect(init.body).toBe('{"a":1}');
-			expect(init.headers).toEqual({ 'content-type': 'application/json', ...appBuildHeaders });
+			expect(init.headers).toEqual({ 'content-type': 'application/json', ...saveProtocolHeaders });
 		}
 	});
 

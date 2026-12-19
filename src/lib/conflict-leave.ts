@@ -37,7 +37,9 @@ export function conflictLeaveQuestion(
 			? 'could not be saved as they are, for example because a text is too long.'
 			: sent === 'retry'
 				? 'were not saved yet. Wait a moment, then try again.'
-				: 'could not be sent. Check your connection.';
+				: sent === 'reload'
+					? 'were not saved yet, because Codex has been updated and the page needs reloading.'
+					: 'could not be sent. Check your connection.';
 	return {
 		title: 'Leave without your latest edits?',
 		body: `${lead} ${why} If you leave now, they are lost. Cancel to stay on the ${noun}.`,

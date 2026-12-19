@@ -67,8 +67,9 @@ export type Autosave = {
 	// isDirty, or a save is still on its way and may yet fail.
 	hasUnsaved: () => boolean;
 	// After settle answered false: whether the last save failed on the way
-	// ('offline'), was refused in a way worth sending again ('retry'), or was
-	// refused as it stands, such as over a length limit ('refused').
+	// ('offline'), was refused in a way worth sending again ('retry'), was
+	// refused as it stands, such as over a length limit ('refused'), or needs
+	// the page reloaded first ('reload').
 	notSentReason: () => NotSentReason;
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
@@ -91,8 +92,12 @@ export class ConflictSaveError extends UnretryableSaveError {}
 // builds on the editor's current base.
 export class RetryConflictError extends Error {}
 
+// A save refused because the page speaks an older save protocol (see
+// save-protocol.ts). Retried, so the text is kept until the writer reloads.
+export class OutdatedAppError extends Error {}
+
 // Why settle could not deliver the edits, for the conflict notice.
-export type NotSentReason = 'offline' | 'retry' | 'refused';
+export type NotSentReason = 'offline' | 'retry' | 'refused' | 'reload';
 export type NotSent = false | NotSentReason;
 
 // The error a save throws for a refused response. A 4xx means this request
@@ -298,6 +303,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';
+			if (lastError instanceof OutdatedAppError) return 'reload';
 			if (lastError instanceof UnretryableSaveError && !(lastError instanceof ConflictSaveError))
 				return 'refused';
 			return 'offline';

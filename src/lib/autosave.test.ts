@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+	OutdatedAppError,
 	ConflictSaveError,
 	createAutosave,
 	keepaliveFits,
@@ -496,6 +497,12 @@ describe('held saves (a conflict showing)', () => {
 		calls[2].reject(saveFailure(413));
 		expect(await settling).toBe(false);
 		expect(autosave.notSentReason()).toBe('refused');
+		// From a page of an older save protocol: a reload, not the connection.
+		settling = autosave.settle();
+		await tick();
+		calls[3].reject(new OutdatedAppError('the app was updated'));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('reload');
 	});
 
 	it('settle also sends an edit made while its save was out', async () => {
