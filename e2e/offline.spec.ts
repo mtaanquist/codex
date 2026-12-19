@@ -20,10 +20,12 @@ test('a page opened with no connection shows the offline page', async ({ page, c
 		}
 	});
 
-	// Only built code and static files are kept: no page, data or API answer.
+	// The worker keeps only built code and static files: no page, data or API
+	// answer. The app shell is the page's own, kept apart (offline-shell.ts).
 	const cached = await page.evaluate(async () => {
 		const urls: string[] = [];
 		for (const name of await caches.keys()) {
+			if (name === 'codex-app-shell') continue;
 			for (const request of await (await caches.open(name)).keys()) {
 				urls.push(new URL(request.url).pathname);
 			}
@@ -37,10 +39,10 @@ test('a page opened with no connection shows the offline page', async ({ page, c
 
 	await context.setOffline(true);
 	await page.goto('/account');
-	await expect(page.getByRole('heading', { level: 1, name: 'No connection' })).toBeVisible();
+	await expect(page.getByText('This page needs a connection.')).toBeVisible();
 
+	// Back online, the page asked for opens.
 	await context.setOffline(false);
-	await page.getByRole('link', { name: 'Try again' }).click();
 	await expect(page).toHaveURL('/account');
-	await expect(page.getByRole('heading', { level: 1, name: 'No connection' })).toBeHidden();
+	await expect(page.getByText('This page needs a connection.')).toBeHidden();
 });

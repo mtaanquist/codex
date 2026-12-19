@@ -5,6 +5,9 @@
 	import { withQuery } from '#lib/href';
 	import { formatDateTime, formatNumber, pluralSuffix, spentPhrase } from '#lib/format';
 	import HelpLink from '#lib/components/HelpLink.svelte';
+	import { onMount } from 'svelte';
+	import { storageUsed } from '#lib/offline-copy';
+	import { isSharedComputer } from '#lib/shared-computer';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -42,6 +45,12 @@
 	function searchPhrase(count: number): string {
 		return `${count} web search${count === 1 ? '' : 'es'}`;
 	}
+
+	// The offline copy of the stories (offline-copy.ts), as the browser counts it.
+	let device = $state<{ used: number | null; shared: boolean } | null>(null);
+	onMount(() => {
+		void storageUsed().then((used) => (device = { used, shared: isSharedComputer() }));
+	});
 
 	// Each source pages on its own; the other sources keep their page.
 	function pageHref(id: Source['id'], n: number): ResolvedPathname {
@@ -155,3 +164,25 @@
 		</div>
 	</div>
 {/each}
+
+<div class="admin-block" id="usage-device">
+	<div class="settings-group">
+		<header class="settings-group-header">
+			<h2 class="settings-group-title">On this device</h2>
+			<p class="settings-group-subtitle">
+				Codex keeps a copy of your stories in this browser, so you can open and write them without a
+				connection. Images are not kept. Signing out removes the copy.
+			</p>
+		</header>
+		{#if device?.shared}
+			<p class="field-hint">
+				You signed in on a shared computer, so no copy of your stories is kept here.
+			</p>
+		{/if}
+		{#if device?.used != null}
+			<p class="field-hint">
+				Codex uses {formatNumber(Math.ceil(device.used / 1_000_000))} MB on this device.
+			</p>
+		{/if}
+	</div>
+</div>

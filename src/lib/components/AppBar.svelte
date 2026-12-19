@@ -7,6 +7,7 @@
 	import NotificationBell from './NotificationBell.svelte';
 	import BackgroundJobs from './BackgroundJobs.svelte';
 	import UserMenu from './UserMenu.svelte';
+	import SyncStatus from './SyncStatus.svelte';
 	import ThemePicker from './ThemePicker.svelte';
 	import { openPalette } from '#lib/palette.svelte';
 	import { browseHomeHref } from '#lib/browse-adult.svelte';
@@ -143,8 +144,14 @@
 	{/if}
 
 	<div class="appbar-tools">
-		{#if saveStatus !== 'idle'}
+		<!-- One indicator: an editor's own save state first, else what this
+		     device still holds for the server. -->
+		{#if saveStatus !== 'idle' && saveStatus !== 'saved'}
 			<span class="saved" role="status"><span class="dot"></span> {SAVE_LABEL[saveStatus]}</span>
+		{:else if shell === 'author' && page.data.user}
+			<SyncStatus fallback={saveStatus === 'saved' ? SAVE_LABEL.saved : ''} />
+		{:else if saveStatus === 'saved'}
+			<span class="saved" role="status"><span class="dot"></span> {SAVE_LABEL.saved}</span>
 		{/if}
 		{#if shell === 'author' && page.data.user}
 			<button

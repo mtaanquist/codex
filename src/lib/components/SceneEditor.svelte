@@ -22,7 +22,8 @@
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { localCopyKeeper } from '#lib/local-copies';
+	import { editedFields, localCopyKeeper } from '#lib/local-copies';
+	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 	import {
@@ -96,7 +97,8 @@
 		onToggleCommandMarkers,
 		onStatus,
 		widerSearch,
-		leaving = false
+		leaving = false,
+		offline = false
 	}: {
 		sceneId: string;
 		// The owning story; continuation posts it so the server can gate and scope.
@@ -119,6 +121,9 @@
 		// The page is switching to another scene: the text stays on screen but
 		// takes no input, so nothing is typed into a scene about to be replaced.
 		leaving?: boolean;
+		// The offline page: saves are not tried, the text stays on the device
+		// for the outbox, which sends it after the changes it may depend on.
+		offline?: boolean;
 		// The story page's find and replace across the chapter or the story,
 		// offered from the find panel.
 		widerSearch?: WiderSearch;
@@ -253,7 +258,14 @@
 	} | null>(null);
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
-	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
+	const saver = createSceneSaver(
+		sceneId,
+		body,
+		(next) => (conflict = next),
+		title ?? null,
+		// The offline copy follows what landed (offline-copy.ts).
+		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {})
+	);
 	// The check for newer text (see watchStoredScene), set on mount.
 	let checkStored = () => {};
 	// svelte-ignore state_referenced_locally
@@ -280,6 +292,7 @@
 			if (!tornDown) saveSettled++;
 		},
 		save: async ({ keepalive }) => {
+			if (offline) throw new TypeError('offline: kept on this device');
 			if (!view) return;
 			const stored = storedText(view.state);
 			unsaved.sent(textHash(stored.text), stored.cuts);
@@ -316,8 +329,11 @@
 	async function restoreLocalCopy() {
 		const copy = await local.read();
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
-		const { bodyMd, title: keptTitle } = copy.data;
-		if (typeof bodyMd !== 'string' || typeof keptTitle !== 'string') return;
+		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
+		const { bodyMd, title: keptTitle } = editedFields(copy, {
+			bodyMd: storedText(view.state).text,
+			title: titleValue
+		});
 		// Unless the server already holds it (a page-hide save that landed).
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
 			saver.resume(copy);
@@ -644,8 +660,18 @@
 
 	// Closing the tab asks first while words or an image are not yet stored.
 	function warnBeforeUnload(event: BeforeUnloadEvent) {
+		if (handedOver) return;
 		if (isUploading()) event.preventDefault();
 		else autosave.warnBeforeUnload(event);
+	}
+
+	// Writes the text to this device now, for the offline page to hand over:
+	// once it is there, leaving needs no warning (the next page restores it).
+	let handedOver = false;
+	export async function keepOnDevice(): Promise<boolean> {
+		local.writeNow();
+		handedOver = await local.kept();
+		return handedOver;
 	}
 
 	// The continuous view's shared formatting toolbar runs its commands on

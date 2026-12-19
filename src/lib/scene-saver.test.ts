@@ -60,6 +60,22 @@ afterEach(() => {
 const save = (bodyMd: string, keepalive = false) => ({ keepalive, title: null, bodyMd });
 
 describe('createSceneSaver', () => {
+	it('reports what landed, and not a save that was refused or superseded', async () => {
+		mockFetch([
+			ok,
+			conflict('theirs'),
+			() => new Response(JSON.stringify({ superseded: true }), { status: 200 })
+		]);
+		const landed = vi.fn();
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate', landed);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'ab' });
+		expect(landed).toHaveBeenLastCalledWith({ bodyMd: 'ab', title: 'Iron Gate' });
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		saver.adopt('theirs');
+		await saver.save({ keepalive: false, bodyMd: 'abcd' });
+		expect(landed).toHaveBeenCalledTimes(1);
+	});
+
 	it('sends the title only when the writer changed it, with the fingerprint of the last saved one', async () => {
 		const sent = mockFetch([ok, ok, ok]);
 		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
