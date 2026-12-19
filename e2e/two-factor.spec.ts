@@ -45,6 +45,9 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 
 	// Begin setup and read the secret the page shows for manual entry.
 	await setUp.click();
+	// A full page load: digits typed before it hydrates never reach the code field.
+	await expect(page.locator('#totp-secret')).toBeVisible();
+	await waitForHydration(page);
 	const secret = await page.locator('#totp-secret').inputValue();
 	expect(secret.length).toBeGreaterThan(0);
 
