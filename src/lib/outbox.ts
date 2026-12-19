@@ -52,11 +52,17 @@ export type OutboxStore = {
 	notice: (account: string, notice: Notice) => Promise<void>;
 	// The text landed: the offline copy holds it now (see keepSavedScene).
 	saved: (account: string, sceneId: string, fields: SavedScene) => Promise<void>;
+	// Counts a send the server answered but did not take, on the stored item;
+	// returns the count so far.
+	opFailed: (account: string, seq: number) => Promise<number>;
+	copyFailed: (copy: SceneCopy) => Promise<number>;
 };
 
 export type ReplayResult = 'done' | 'offline' | 'signed-out' | 'outdated' | 'wrong-account';
 
 const MAX_OPS = 100;
+// Failed sends of one item before the writer is told it is stuck.
+const TELL_AFTER = 3;
 
 // crypto.randomUUID needs a secure origin; the unsaved copies also work on
 // plain http, so a scene.keep can be made there too.
@@ -83,7 +89,9 @@ const words = (copy: SceneCopy) =>
  * Sends what waits on this device for account: the queued ops in order (with
  * a scene.keep for each scene whose text waits, so a scene trashed or deleted
  * elsewhere is there to take it), then the text. Stops, keeping the rest, at a
- * lost connection, an ended session, an outdated page or another account.
+ * lost connection, an ended session, an outdated page or another account. An
+ * item the server answers but does not take stays for the next replay: an op
+ * holds up the ops after it (they may depend on it), a scene's text only itself.
  */
 export async function replayOutbox(
 	account: string,
@@ -111,6 +119,8 @@ export async function replayOutbox(
 	const ops = [...queued.map((q) => q.op), ...keeps];
 	const results = new Map<string, OpResult>();
 	const post = (chunk: SyncOp[]) => postOps(account, chunk, fetcher);
+	// Why the op queue stopped: an HTTP status, or the server's word on an op.
+	let stuck: string | null = null;
 	// Sent even when empty, to check the account before any text goes.
 	for (let at = 0; at === 0 || at < ops.length; at += MAX_OPS) {
 		const chunk = ops.slice(at, at + MAX_OPS);
@@ -123,15 +133,34 @@ export async function replayOutbox(
 			for (const op of chunk) {
 				const one = await post([op]);
 				if (one === 'invalid') answer.push(invalidResult(op));
-				else if (typeof one === 'string') return one;
-				else if (one.length === 0) break;
-				else answer.push(...one);
+				else if (typeof one !== 'object' || one.length === 0) {
+					if (typeof one === 'number') stuck = `HTTP ${one}`;
+					else if (typeof one === 'string') return one;
+					break;
+				} else answer.push(...one);
 			}
 		}
 		if (typeof answer === 'string') return answer;
+		if (typeof answer === 'number') {
+			stuck = `HTTP ${answer}`;
+			break;
+		}
 		for (const result of answer) results.set(result.id, result);
+		const failed = answer.find((result) => result.status === 'failed');
+		if (failed) stuck ??= failed.message ?? 'failed';
 		// The server stopped early (a passing error): the rest go next time.
-		if (answer.length < chunk.length) break;
+		if (answer.length < chunk.length) {
+			stuck ??= 'not answered';
+			break;
+		}
+	}
+	// The ops stopped before the scene.keeps: send them on their own, so the
+	// text of scenes no stuck op makes still goes.
+	const unsent = keeps.filter((op) => !results.has(op.id));
+	if (stuck && unsent.length > 0) {
+		const answer = await post(unsent);
+		if (typeof answer === 'string' && answer !== 'invalid') return answer;
+		if (typeof answer === 'object') for (const result of answer) results.set(result.id, result);
 	}
 
 	// Scenes whose text must wait: the op that makes them is not through yet.
@@ -144,6 +173,10 @@ export async function replayOutbox(
 		const result = results.get(op.id);
 		if (!result || result.status === 'failed') {
 			if (op.type === 'scene.create') held.add(op.sceneId);
+			// The op the queue stopped at.
+			if (stuck && !kept && (await store.opFailed(account, seq)) === TELL_AFTER) {
+				await store.notice(account, stuckNotice('a change made offline', stuck));
+			}
 			kept = true;
 			continue;
 		}
@@ -186,6 +219,13 @@ export async function replayOutbox(
 			store.saved(account, sceneId, fields)
 		);
 		if (outcome === 'offline' || outcome === 'signed-out' || outcome === 'outdated') return outcome;
+		if (typeof outcome === 'number') {
+			if ((await store.copyFailed(copy)) === TELL_AFTER) {
+				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
+			}
+			kept = true;
+			continue;
+		}
 		if (outcome !== 'saved') {
 			const kept = outcome === 'gone' || outcome === 'refused' ? words(copy) : undefined;
 			await store.notice(account, notice(TEXT_NOTICE[outcome](copy), kept));
@@ -195,6 +235,8 @@ export async function replayOutbox(
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
 
+const stuckNotice = (what: string, why: string) =>
+	notice(`Could not send ${what} (${why}). It stays on this device and will be tried again.`);
 const titled = (copy: SceneCopy) => `“${copy.data.title?.trim() || 'Untitled scene'}”`;
 const TEXT_NOTICE = {
 	conflict: (copy: SceneCopy) =>
@@ -215,7 +257,16 @@ async function sendText(
 	fetcher: typeof fetch,
 	onSaved: (fields: SavedScene) => Promise<void>
 ): Promise<
-	'saved' | 'conflict' | 'trash' | 'gone' | 'refused' | 'offline' | 'signed-out' | 'outdated'
+	| 'saved'
+	| 'conflict'
+	| 'trash'
+	| 'gone'
+	| 'refused'
+	| 'offline'
+	| 'signed-out'
+	| 'outdated'
+	// An answer that took nothing (a 5xx, a proxy's page): this copy waits.
+	| number
 > {
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
@@ -246,7 +297,7 @@ async function sendText(
 	if (response.status === 410) return 'trash';
 	if (response.status === 404) return 'gone';
 	if (await refusedAsSent(response)) return 'refused';
-	if (!response.ok) return 'offline';
+	if (!response.ok) return response.status;
 	const fields: SavedScene = { bodyMd: copy.data.bodyMd };
 	if (sendTitle) fields.title = title || null;
 	else if (recreated) fields.title = null;
@@ -267,13 +318,13 @@ async function refusedAsSent(response: Response): Promise<boolean> {
 	return typeof body?.message === 'string';
 }
 
-// Sends ops: the answers, 'invalid' when the server refused them as sent, or
-// why the replay stops.
+// Sends ops: the answers, 'invalid' when the server refused them as sent, the
+// status of an answer that took nothing, or why the replay stops.
 async function postOps(
 	account: string,
 	ops: SyncOp[],
 	fetcher: typeof fetch
-): Promise<OpResult[] | 'invalid' | Exclude<ReplayResult, 'done'>> {
+): Promise<OpResult[] | 'invalid' | number | Exclude<ReplayResult, 'done'>> {
 	let response: Response;
 	try {
 		response = await fetcher('/api/sync/ops', {
@@ -288,8 +339,9 @@ async function postOps(
 	if (outdatedApp(response)) return 'outdated';
 	if (response.status === 409) return 'wrong-account';
 	if (await refusedAsSent(response)) return 'invalid';
-	if (!response.ok) return 'offline';
-	return ((await response.json()) as { results: OpResult[] }).results;
+	if (!response.ok) return response.status;
+	const body = (await response.json().catch(() => null)) as { results?: OpResult[] } | null;
+	return Array.isArray(body?.results) ? body.results : response.status;
 }
 
 // An op the server refused as sent: dropped, its words kept in the notice.
@@ -392,11 +444,27 @@ export const idbOutbox: OutboxStore = {
 		};
 	},
 	saved: keepSavedScene,
+	opFailed: (account, seq) => countFailure(OPS_STORE, [account, seq]),
+	copyFailed: (copy) => countFailure(UNSAVED_STORE, [copy.account, copy.target, copy.source]),
 	notice: (account, item) =>
 		run([META_STORE], 'readwrite', (tx) => {
 			tx.objectStore(META_STORE).put({ account, key: `notice:${item.id}`, value: item });
 		})
 };
+
+async function countFailure(storeName: string, key: IDBValidKey): Promise<number> {
+	let attempts = 0;
+	await run([storeName], 'readwrite', (tx) => {
+		const store = tx.objectStore(storeName);
+		store.get(key).onsuccess = (event) => {
+			const item = (event.target as IDBRequest<{ attempts?: number } | undefined>).result;
+			if (!item) return;
+			attempts = (item.attempts ?? 0) + 1;
+			store.put({ ...item, attempts });
+		};
+	});
+	return attempts;
+}
 
 export async function notices(account: string): Promise<Notice[]> {
 	const rows = await run<{ value: Notice }[]>([META_STORE], 'readonly', (tx) =>

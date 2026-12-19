@@ -31,8 +31,10 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 	syncStatus.online = globalThis.navigator?.onLine !== false;
 }
 
-/** Sends what waits, then counts again. */
-export async function replayAndRefresh(account: string): Promise<ReplayResult> {
+/** Sends what waits, then counts again; sent: whether anything went out. */
+export async function replayAndRefresh(
+	account: string
+): Promise<{ result: ReplayResult; sent: boolean }> {
 	await refreshSyncStatus(account);
 	const before = syncStatus.scenes + syncStatus.other;
 	const result = await replayNow(account).catch(() => 'offline' as const);
@@ -44,5 +46,5 @@ export async function replayAndRefresh(account: string): Promise<ReplayResult> {
 		clearTimeout(savedTimer);
 		savedTimer = setTimeout(() => (syncStatus.justSaved = false), 5000);
 	}
-	return result;
+	return { result, sent: syncStatus.scenes + syncStatus.other < before };
 }

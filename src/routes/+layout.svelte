@@ -173,7 +173,10 @@
 		const stop = keepCopyCurrent(account, {
 			copy: !shared,
 			before: async () => {
-				if ((await replayAndRefresh(account)) === 'signed-out') dropOffline(account);
+				const { result, sent } = await replayAndRefresh(account);
+				if (result === 'signed-out') dropOffline(account);
+				// Changes made offline are on the server now: show them on this page.
+				else if (sent) void refreshAll();
 			},
 			onSignedOut: () => dropOffline(account)
 		});

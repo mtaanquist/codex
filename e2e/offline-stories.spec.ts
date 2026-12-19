@@ -70,7 +70,7 @@ test('a story never opened opens offline, takes edits and a new scene, and lands
 	context
 }) => {
 	test.slow();
-	const title = `Kept ${Date.now()}`;
+	const title = `Kept ${crypto.randomUUID().slice(0, 8)}`;
 	const story = await seed(title, 'Written online.');
 	await keptOnDevice(page, title);
 
@@ -94,15 +94,16 @@ test('a story never opened opens offline, takes edits and a new scene, and lands
 	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
 
 	await context.setOffline(false);
-	// Sent, then the story page itself opens on the new scene.
-	await expect(page).toHaveURL(new RegExp(`/stories/[^?]+\\?scene=${newScene}`));
+	// The story page itself opens, and sends what waits; the new scene shows.
+	await expect(page).toHaveURL(/\/stories\/[^?]+\?scene=/);
 	await expect.poll(() => sceneText(story.sceneId!)).toBe('Written online. Written offline.');
 	await expect.poll(() => sceneText(newScene)).toBe('A scene made offline.');
+	await expect(page.locator('.scene-name', { hasText: 'Untitled scene' })).toBeVisible();
 });
 
 test('a scene changed elsewhere while offline keeps both versions', async ({ page, context }) => {
 	test.slow();
-	const title = `Both ${Date.now()}`;
+	const title = `Both ${crypto.randomUUID().slice(0, 8)}`;
 	const story = await seed(title, 'Base.');
 	await keptOnDevice(page, title);
 
@@ -135,12 +136,12 @@ test('a scene changed elsewhere while offline keeps both versions', async ({ pag
 	expect(kept).toContain('Base. Mine.');
 });
 
-test('a reply half written keeps the page open on reconnect, showing what was sent', async ({
+test('a reply half written keeps the page open on reconnect, then lands', async ({
 	page,
 	context
 }) => {
 	test.slow();
-	const title = `Reply ${Date.now()}`;
+	const title = `Reply ${crypto.randomUUID().slice(0, 8)}`;
 	const story = await seed(title, 'Noted.');
 	await withDb(async (pool) => {
 		const {
@@ -170,19 +171,19 @@ test('a reply half written keeps the page open on reconnect, showing what was se
 	await context.setOffline(false);
 	await expect(page.getByText('Post or clear your reply, then open the story.')).toBeVisible();
 	await expect(page).toHaveURL(/\/offline-app/);
-	// The new scene was sent and is still listed, from a fresh copy.
 	await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeVisible();
 	expect(await page.getByLabel('Reply').inputValue()).toBe('Half a thought');
 
 	await page.getByRole('button', { name: 'Reply', exact: true }).click();
 	await expect(page).toHaveURL(/\/stories\//);
-	const replies = await withDb(async (pool) => {
-		const { rows } = await pool.query<{ body_md: string }>(
-			`select c.body_md from review_comments c join review_threads t on t.id = c.thread_id
-			 where t.scene_id = $1`,
-			[story.sceneId]
-		);
-		return rows.map((row) => row.body_md);
-	});
-	expect(replies).toContain('Half a thought');
+	const replies = () =>
+		withDb(async (pool) => {
+			const { rows } = await pool.query<{ body_md: string }>(
+				`select c.body_md from review_comments c join review_threads t on t.id = c.thread_id
+				 where t.scene_id = $1`,
+				[story.sceneId]
+			);
+			return rows.map((row) => row.body_md);
+		});
+	await expect.poll(replies).toContain('Half a thought');
 });

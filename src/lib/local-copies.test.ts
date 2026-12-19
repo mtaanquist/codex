@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { localCopyKeeper, parseLocalCopy, type LocalCopy, type LocalStore } from './local-copies';
+import {
+	editedFields,
+	localCopyKeeper,
+	parseLocalCopy,
+	type LocalCopy,
+	type LocalStore
+} from './local-copies';
+import { textHash } from './text-hash';
 
 // The store as a Map, keyed the way the IndexedDB store is.
 function memoryStore() {
@@ -202,5 +209,36 @@ describe('parseLocalCopy', () => {
 		['nothing', undefined]
 	])('refuses %s', (_, value) => {
 		expect(parseLocalCopy(value, 'u', 't')).toBeNull();
+	});
+});
+
+describe('editedFields', () => {
+	const copy = (bodyMd: string, title: string): LocalCopy<{ bodyMd: string; title: string }> => ({
+		account: 'a',
+		target: 'scene:1',
+		source: 'src1xxxxxxxx',
+		data: { bodyMd, title },
+		// The base, then a save whose outcome is unknown.
+		baseHashes: [textHash('Base.'), textHash('Base. Mine.')],
+		titleHashes: [textHash('Old')],
+		order: { source: 'src1xxxxxxxx', seq: 1 },
+		savedAt: 1
+	});
+	const now = { bodyMd: 'Base. Newer.', title: 'Newest' };
+
+	it('keeps what the copy changed', () => {
+		expect(editedFields(copy('Base. Mine.', 'Mine'), now)).toEqual({
+			bodyMd: 'Base. Mine.',
+			title: 'Mine'
+		});
+	});
+
+	it('keeps the newer text where the copy changed nothing', () => {
+		// A rename that landed, its copy left behind: the text stays the newer one.
+		expect(editedFields(copy('Base.', 'Renamed'), now)).toEqual({
+			bodyMd: 'Base. Newer.',
+			title: 'Renamed'
+		});
+		expect(editedFields(copy('Base.', ' Old '), now)).toEqual(now);
 	});
 });

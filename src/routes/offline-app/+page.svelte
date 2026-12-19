@@ -7,10 +7,10 @@
 	import AppBar from '#lib/components/AppBar.svelte';
 	import SceneEditor, { type SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import { withQuery } from '#lib/href';
-	import { idbCopyStore, syncDown, withSyncLock, type CopyRow } from '#lib/offline-copy';
+	import { idbCopyStore, type CopyRow } from '#lib/offline-copy';
 	import { offlineStory, readingOrder, stepMove, type OfflineStory } from '#lib/offline-view';
 	import { idbOutbox, newId, queueOp } from '#lib/outbox';
-	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
+	import { refreshSyncStatus } from '#lib/sync-status.svelte';
 	import type { SyncOp } from '#lib/server/sync-ops';
 	import { MAX_COMMENT_LENGTH } from '#lib/review-shape';
 
@@ -53,8 +53,7 @@
 	// Bumped after each queued change, to read the story again.
 	let changed = $state(0);
 	let saveStatus = $state<SaveStatus>('idle');
-	// Back online: the editor closes while what waits is sent.
-	let closing = $state(false);
+	let editor = $state<SceneEditor>();
 	// What the last try to reach the server found, for the live region.
 	let news = $state('');
 	// The server's limit on a chapter's name (MAX_TITLE in sync-ops.ts).
@@ -127,7 +126,7 @@
 		changed++;
 		void refreshSyncStatus(account);
 		// A reply posted after the connection came back: on to the story now.
-		if (navigator.onLine) void back({ retry: true });
+		if (navigator.onLine) void back();
 	}
 
 	// shortcut: prompt() for a chapter's name, until the page has a dialog of its own.
@@ -180,69 +179,35 @@
 			() => false
 		);
 
-	// Back online: send what waits, then open the page this one stands for.
-	// Stays while a reply is half written, so it is not lost.
-	let trying = false;
-	// The last try needs the writer first (sign in, another account, a reply
-	// half written): only they, or Try again, start the next.
-	let waitForWriter = false;
-	async function back({ retry = false, say = false } = {}) {
-		if (!account || trying || closing || (waitForWriter && !retry)) return;
-		trying = true;
-		try {
-			if (!(await reachable())) {
-				if (say) news = 'Codex still cannot reach its server. Your changes stay on this device.';
-				return;
-			}
-			// Close the editor first, so its text is the outbox's to send.
-			closing = true;
-			news = 'Back online. Sending your changes...';
-			await new Promise((resolve) => setTimeout(resolve, 50));
-			const result = await withSyncLock(account, async () => {
-				const result = await replayAndRefresh(account);
-				// What was applied left the outbox: show it from a fresh copy, or,
-				// if that cannot be had, keep what is on screen.
-				if (result === 'offline' || (result === 'done' && drafting())) {
-					await syncDown(account, idbCopyStore).then(load, () => {});
-				}
-				return result;
-			});
-			const held = drafting();
-			waitForWriter = held || result === 'signed-out' || result === 'wrong-account';
-			if (result !== 'done' || held) {
-				closing = false;
-				news =
-					result === 'signed-out'
-						? 'Back online, but you are signed out. Sign in to send your changes.'
-						: result === 'wrong-account'
-							? 'Back online, but signed in to another account. Your changes stay on this device.'
-							: held
-								? 'Back online. Post or clear your reply, then open the story.'
-								: '';
-				return;
-			}
-			if (at.from) return location.assign(at.from);
-			const target =
-				at.story && story
-					? withQuery(resolve('/stories/[id]', { id: story.id }), { scene: scene?.id ?? null })
-					: resolve('/');
-			await goto(target);
-		} finally {
-			trying = false;
+	// Back online: hand over to the page this one stands for, with a full load.
+	// Its editor restores the unsaved copy and the layout sends the outbox, as
+	// on any page. Stays while a reply is half written, so it is not lost.
+	let leaving = false;
+	async function back({ say = false } = {}) {
+		if (!account || leaving) return;
+		if (!(await reachable())) {
+			if (say) news = 'Codex still cannot reach its server. Your changes stay on this device.';
+			return;
 		}
+		if (drafting()) {
+			news = 'Back online. Post or clear your reply, then open the story.';
+			return;
+		}
+		leaving = true;
+		await editor?.keepOnDevice();
+		location.assign(
+			at.from ??
+				(at.story && story
+					? withQuery(resolve('/stories/[id]', { id: story.id }), { scene: scene?.id ?? null })
+					: resolve('/'))
+		);
 	}
 
 	onMount(() => {
 		const online = () => void back();
 		window.addEventListener('online', online);
-		// No online event when the network stayed up and the server came back:
-		// look every 30 s, and try once each time it comes back.
-		let up = false;
-		const timer = setInterval(async () => {
-			const now = navigator.onLine && (await reachable());
-			if (now && !up) void back();
-			up = now;
-		}, 30_000);
+		// No online event when the network stayed up and the server came back.
+		const timer = setInterval(() => navigator.onLine && void back(), 30_000);
 		return () => {
 			window.removeEventListener('online', online);
 			clearInterval(timer);
@@ -272,11 +237,7 @@
 				connection is back. Offline you can write, add, move and trash scenes and chapters, and
 				answer review notes; the plan is read only. The Assistant, Insights, publishing, images,
 				search, settings and deleting for good need a connection.
-				<button
-					type="button"
-					class="btn btn-sm btn-secondary"
-					onclick={() => back({ retry: true, say: true })}
-				>
+				<button type="button" class="btn btn-sm btn-secondary" onclick={() => back({ say: true })}>
 					Try again
 				</button>
 			</p>
@@ -460,20 +421,17 @@
 						{:else if !scene}
 							<p class="empty-state-text">This story has no scenes yet.</p>
 						{:else if pane === 'write'}
-							{#if closing}
-								<p class="offline-meta">Back online. Sending your changes...</p>
-							{:else}
-								{#key scene.id}
-									<SceneEditor
-										sceneId={scene.id}
-										storyId={story.id}
-										title={scene.title}
-										body={scene.bodyMd}
-										offline
-										onStatus={(status) => (saveStatus = status)}
-									/>
-								{/key}
-							{/if}
+							{#key scene.id}
+								<SceneEditor
+									bind:this={editor}
+									sceneId={scene.id}
+									storyId={story.id}
+									title={scene.title}
+									body={scene.bodyMd}
+									offline
+									onStatus={(status) => (saveStatus = status)}
+								/>
+							{/key}
 						{:else}
 							<h2>{scene.title || 'Untitled scene'}</h2>
 							{#if !review || (review.threads.length === 0 && review.suggestions.length === 0)}

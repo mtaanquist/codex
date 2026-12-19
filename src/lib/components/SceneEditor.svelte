@@ -22,7 +22,7 @@
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { localCopyKeeper } from '#lib/local-copies';
+	import { editedFields, localCopyKeeper } from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
@@ -329,8 +329,11 @@
 	async function restoreLocalCopy() {
 		const copy = await local.read();
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
-		const { bodyMd, title: keptTitle } = copy.data;
-		if (typeof bodyMd !== 'string' || typeof keptTitle !== 'string') return;
+		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
+		const { bodyMd, title: keptTitle } = editedFields(copy, {
+			bodyMd: storedText(view.state).text,
+			title: titleValue
+		});
 		// Unless the server already holds it (a page-hide save that landed).
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
 			saver.resume(copy);
@@ -655,6 +658,12 @@
 	function warnBeforeUnload(event: BeforeUnloadEvent) {
 		if (isUploading()) event.preventDefault();
 		else autosave.warnBeforeUnload(event);
+	}
+
+	// Writes the text to this device now, for the offline page to hand over.
+	export function keepOnDevice(): Promise<boolean> {
+		local.writeNow();
+		return local.kept();
 	}
 
 	// The continuous view's shared formatting toolbar runs its commands on

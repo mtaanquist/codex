@@ -22,7 +22,13 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 		ops: [...queued],
 		copies: [...copies],
 		notices: [] as Notice[],
-		saved: [] as unknown[]
+		saved: [] as unknown[],
+		// Failed sends per op seq or copy target.
+		attempts: new Map<number | string, number>()
+	};
+	const fail = (key: number | string) => {
+		kept.attempts.set(key, (kept.attempts.get(key) ?? 0) + 1);
+		return Promise.resolve(kept.attempts.get(key)!);
 	};
 	const store: OutboxStore = {
 		ops: async () => [...kept.ops],
@@ -32,7 +38,9 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 		scene: async (_, sceneId) =>
 			scenes.includes(sceneId) ? { storyId: STORY, chapterId: null } : null,
 		notice: async (_, notice) => void kept.notices.push(notice),
-		saved: async (_, sceneId, fields) => void kept.saved.push([sceneId, fields])
+		saved: async (_, sceneId, fields) => void kept.saved.push([sceneId, fields]),
+		opFailed: (_, seq) => fail(seq),
+		copyFailed: (copy) => fail(copy.target)
 	};
 	return { kept, store };
 }
@@ -181,7 +189,7 @@ describe('replayOutbox', () => {
 		expect(kept.notices.map((n) => n.text)).toEqual(['x'.repeat(600), 'Old\n\nmine']);
 	});
 
-	it('keeps everything on a 4xx that is not the app refusing what was sent', async () => {
+	it('keeps the ops on a 4xx that is not the app refusing them, and sends the text', async () => {
 		for (const answer of [
 			() => new Response('', { status: 429 }),
 			() => Response.json({ message: 'challenge' }, { status: 403 }),
@@ -190,10 +198,12 @@ describe('replayOutbox', () => {
 		]) {
 			const trash = queued({ type: 'scene.trash', sceneId: S2 });
 			const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')]);
-			const fetcher = (async () => answer()) as unknown as typeof fetch;
+			const fetcher = (async (url: string) =>
+				url === '/api/sync/ops' ? answer() : Response.json({})) as unknown as typeof fetch;
 			expect(await replayOutbox('a', store, fetcher)).toBe('offline');
 			expect(kept.ops).toHaveLength(1);
-			expect(kept.copies).toHaveLength(1);
+			expect(kept.attempts.get(trash.seq)).toBe(1);
+			expect(kept.copies).toEqual([]);
 			expect(kept.notices).toEqual([]);
 		}
 	});
@@ -205,6 +215,58 @@ describe('replayOutbox', () => {
 		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
 		expect(kept.copies).toHaveLength(1);
 		expect(kept.notices).toEqual([]);
+	});
+
+	it('goes on past a scene text a proxy refuses, and says so after three tries', async () => {
+		const big = copy(S1, 'long', 1);
+		const { kept, store } = memoryOutbox([], [big, copy(S2, 'short', 2)]);
+		const fetcher = (async (url: string) =>
+			url === `/api/scenes/${S1}`
+				? new Response('<html>413 Request Entity Too Large</html>', { status: 413 })
+				: Response.json(url === '/api/sync/ops' ? { results: [] } : {})) as unknown as typeof fetch;
+		for (let round = 1; round <= 4; round++) {
+			expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+			expect(kept.copies).toEqual([big]);
+			expect(kept.notices).toHaveLength(round < 3 ? 0 : 1);
+		}
+		expect(kept.saved).toEqual([[S2, { bodyMd: 'short' }]]);
+		expect(kept.notices[0].message).toBe(
+			'Could not send “Old” (HTTP 413). It stays on this device and will be tried again.'
+		);
+	});
+
+	it('holds the ops after a stuck one, but not the text of a scene it does not make', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S2 });
+		const rename = queued({ type: 'chapter.rename', chapterId: S2, title: 'Two' });
+		const { kept, store } = memoryOutbox([trash, rename], [copy(S1, 'mine')], [S1]);
+		const { calls, fetcher } = server((op) =>
+			op.type === 'scene.trash'
+				? { status: 'failed', message: 'busy' }
+				: op.type === 'scene.keep'
+					? applied()
+					: null
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(calls.map((call) => call.url)).toEqual([
+			'/api/sync/ops',
+			'/api/sync/ops',
+			`/api/scenes/${S1}`
+		]);
+		expect((calls[1].body.ops as SyncOp[]).map((op) => op.type)).toEqual(['scene.keep']);
+		expect(kept.ops).toEqual([trash, rename]);
+		expect(kept.copies).toEqual([]);
+		// Only the op the queue stopped at counts a try.
+		expect([...kept.attempts]).toEqual([[trash.seq, 1]]);
+	});
+
+	it('counts no try when the connection fails', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S2 });
+		const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')]);
+		const fetcher = (async () => {
+			throw new TypeError('failed to fetch');
+		}) as unknown as typeof fetch;
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.attempts.size).toBe(0);
 	});
 
 	it('lets the conflict copy keep a text changed elsewhere', async () => {

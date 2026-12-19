@@ -258,12 +258,6 @@ export async function wipeAccount(account: string): Promise<void> {
 
 const SYNC_EVERY_MS = 5 * 60_000;
 
-/** Runs fn once no other tab is syncing this account. */
-export async function withSyncLock<T>(account: string, fn: () => Promise<T>): Promise<T> {
-	const locks = globalThis.navigator?.locks;
-	return locks ? locks.request(`codex-sync:${account}`, fn) : fn();
-}
-
 /** Keeps the copy current while the page is open: now, when the connection
  * comes back, and every few minutes; before is called first each time. One tab syncs at a time (a Web Lock);
  * the others find the copy already current. Returns stop. */

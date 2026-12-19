@@ -1,5 +1,6 @@
 import { isBaseHashList } from './save-bases';
 import { parseSaveOrder, type SaveOrder } from './save-order';
+import { textHash } from './text-hash';
 
 // Unsaved editor text kept on this device (IndexedDB), so a reload, crash or
 // discarded tab while the server cannot be reached does not lose it. One copy
@@ -269,5 +270,20 @@ export function localCopyKeeper<T>(opts: {
 			unlock?.();
 			unlock = null;
 		}
+	};
+}
+
+/** A scene copy's text and title where they differ from its base (the last
+ * text a save was answered for, first of its fingerprints), else the editor's
+ * own (now): a copy left behind once its save landed (its page closed first)
+ * must not put older text back. */
+export function editedFields(
+	copy: LocalCopy<{ bodyMd: string; title: string }>,
+	now: { bodyMd: string; title: string }
+): { bodyMd: string; title: string } {
+	const { bodyMd, title } = copy.data;
+	return {
+		bodyMd: copy.baseHashes[0] === textHash(bodyMd) ? now.bodyMd : bodyMd,
+		title: copy.titleHashes?.[0] === textHash(title.trim()) ? now.title : title
 	};
 }
