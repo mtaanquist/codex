@@ -806,6 +806,32 @@ activity_events (
 
 Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts`) in the transaction of the change it records, so the change and its event commit together. No prose is stored. A writer's renames of one item within ten minutes (a title typed into an autosaving field) update one row; typing the old title back removes it. A run that starts from an empty title (a first title) is stored but not listed, and takes in only saves less than a minute apart; a later change starts a new run from the title by then. `assistant_drafts.client_name` and `client_host` (same migration) keep the app that staged a draft, for naming it in the log. Rows older than 90 days are deleted by the worker's daily `purge-review-runs` sweep. Only the owner's rows are read.
 
+### Offline sync
+
+A device keeps an offline copy of the writer's stories (#2053, #2054). Each table the copy holds (universes, stories, chapters, scenes, review threads, comments and suggestions, entity categories, characters, places, lore entries, their per-story notes, relationships) has `sync_xid xid8`: the transaction that last changed a column the copy holds, set by the `sync_stamp` trigger (migration 0162). `GET /api/sync/changes` sends the rows stamped at or past the cursor's xid, the cursor being a snapshot's xmin taken before the read, so a change committed late is never missed. Rows deleted for good are recorded by the `sync_deleted` trigger:
+
+```sql
+sync_deletions (
+  id          uuid primary key,
+  owner_id    uuid not null,       -- no foreign key: a delete takes no lock on the user row
+  kind        text not null,       -- 'scene' | 'chapter' | 'story' | ...; 'review' names a scene whose notes lost a row
+  row_id      uuid not null,
+  sync_xid    xid8 not null default pg_current_xact_id(),
+  created_at  timestamptz not null default now()
+)
+-- index on (owner_id, sync_xid)
+
+sync_ops (
+  owner_id    uuid not null,
+  op_id       uuid not null,       -- the device's id for a queued change
+  result      jsonb,               -- the answer it got, sent again on a retry
+  created_at  timestamptz not null default now(),
+  primary key (owner_id, op_id)
+)
+```
+
+`POST /api/sync/ops` (`src/lib/server/sync-ops.ts`) applies a device's queued changes, each in a transaction with its `sync_ops` row, so each applies at most once. Account deletion clears both tables.
+
 ---
 
 ## Saved drafts

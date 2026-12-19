@@ -2,6 +2,7 @@
 // auth server-side; these just shape the request and hand back either the
 // parsed body or a friendly message for the caller to surface.
 import { apiErrorMessage } from '#lib/format';
+import { saveProtocolHeaders, outdatedApp } from '#lib/save-protocol';
 
 export type Result<T> = ({ ok: true } & T) | { ok: false; message: string };
 
@@ -21,12 +22,14 @@ async function send<T>(
 	} catch {
 		return { ok: false, message: fallback };
 	}
+	// Not done yet, like a lost connection; the update prompt asks for a reload.
+	if (outdatedApp(response)) return { ok: false, message: fallback };
 	if (!response.ok) return { ok: false, message: await apiErrorMessage(response, fallback) };
 	const parsed = (await response.json().catch(() => ({}))) as T;
 	return { ok: true, ...parsed };
 }
 
-const JSON_HEADERS = { 'content-type': 'application/json' };
+const JSON_HEADERS = { 'content-type': 'application/json', ...saveProtocolHeaders };
 
 /** POSTs JSON and returns the parsed body merged into the result, or a message. */
 export function post<T>(url: string, body: unknown, fallback: string): Promise<Result<T>> {

@@ -8,15 +8,17 @@ import type { LocalKeeper } from './local-copies';
 // text is not silently dropped.
 
 // offline: the save could not reach the server, and the text is kept on
-// this device until it can (see local-copies).
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'error';
+// this device until it can (see local-copies). reload: the server refused the
+// page's save protocol (save-protocol.ts); the text waits for a reload.
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'reload' | 'error';
 
 const statusRank: Record<SaveStatus, number> = {
 	idle: 0,
 	saved: 1,
 	saving: 2,
 	offline: 3,
-	error: 4
+	reload: 4,
+	error: 5
 };
 
 // One indicator fed by several save queues: the worst state wins, so one
@@ -80,8 +82,9 @@ export type Autosave = {
 	// isDirty, or a save is still on its way and may yet fail.
 	hasUnsaved: () => boolean;
 	// After settle answered false: whether the last save failed on the way
-	// ('offline'), was refused in a way worth sending again ('retry'), or was
-	// refused as it stands, such as over a length limit ('refused').
+	// ('offline'), was refused in a way worth sending again ('retry'), was
+	// refused as it stands, such as over a length limit ('refused'), or needs
+	// the page reloaded first ('reload').
 	notSentReason: () => NotSentReason;
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
@@ -104,8 +107,12 @@ export class ConflictSaveError extends UnretryableSaveError {}
 // builds on the editor's current base.
 export class RetryConflictError extends Error {}
 
+// A save refused because the page speaks an older save protocol (see
+// save-protocol.ts). Retried, so the text is kept until the writer reloads.
+export class OutdatedAppError extends Error {}
+
 // Why settle could not deliver the edits, for the conflict notice.
-export type NotSentReason = 'offline' | 'retry' | 'refused';
+export type NotSentReason = 'offline' | 'retry' | 'refused' | 'reload';
 export type NotSent = false | NotSentReason;
 
 // The error a save throws for a refused response. A 4xx means this request
@@ -191,6 +198,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	// Offline only once the latest copy is known to be on the device; decided
 	// before showing, so the pill does not flash "error" first.
 	function showFailed(err: unknown) {
+		if (err instanceof OutdatedAppError) return setStatus('reload');
 		if (!local || !unreached(err)) return setStatus('error');
 		const shown = shownStatuses;
 		void local.kept().then((kept) => {
@@ -363,6 +371,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';
+			if (lastError instanceof OutdatedAppError) return 'reload';
 			if (lastError instanceof UnretryableSaveError && !(lastError instanceof ConflictSaveError))
 				return 'refused';
 			return 'offline';

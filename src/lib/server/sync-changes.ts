@@ -1,0 +1,526 @@
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import type { Database } from './auth.ts';
+import {
+	chapters,
+	characterStoryNotes,
+	characters,
+	entityCategories,
+	entityRelationships,
+	loreEntries,
+	loreStoryNotes,
+	placeStoryNotes,
+	places,
+	relationTypes,
+	scenes,
+	stories,
+	syncDeletions,
+	universes
+} from './db/schema.ts';
+import { listSuggestions, listThreads } from './review.ts';
+import { createAnchorMapper, WRITER_DIFF_BUDGET } from '../review-anchor.ts';
+import { isUuid } from '../slug.ts';
+
+// The changes endpoint: what a device needs to keep its offline copy of the
+// account current (#2053, #2054). Every row the copy holds carries sync_xid, the
+// transaction that last changed what the copy holds of it (the sync_stamp
+// trigger, migration 0162), and rows deleted for good leave a row in
+// sync_deletions. A sync takes the xmin of a snapshot before it reads: every
+// change it cannot see belongs to a transaction at or past that xmin, so the
+// next sync asks for rows stamped at or past it. Some rows come twice; none is
+// missed. A first fill (no cursor) reads everything and is paged like any other
+// sync, the pages keyed by kind and id.
+
+// A page stops at whichever comes first.
+const PAGE_ROWS = 500;
+const PAGE_CHARS = 2_000_000;
+const QUERY_ROWS = 100;
+const CURSOR_VERSION = 1;
+
+type Cursor = {
+	// Rows stamped at or past this xid are sent; null sends everything.
+	since: string | null;
+	// The xmin taken when this sync began: the next sync's since.
+	upTo: string;
+	// Where the pages got to: the kind's index and the last id sent.
+	kind: number;
+	after: string | null;
+};
+
+const XID = /^\d{1,20}$/;
+// A transaction id as Postgres can read one: at most 2^64 - 1.
+const isXid = (value: unknown): value is string =>
+	typeof value === 'string' && XID.test(value) && BigInt(value) < 2n ** 64n;
+
+// The cursor names the account and the database cluster (its transaction ids
+// start again in another, as after a restore from a dump), so one from another
+// account or cluster is no use here: it starts a first fill instead. bound is
+// both, as boundTo gives them.
+function encodeCursor(owner: string, cursor: Cursor | { since: string }): string {
+	const state =
+		'upTo' in cursor
+			? { v: CURSOR_VERSION, a: owner, ...cursor }
+			: { v: CURSOR_VERSION, a: owner, since: cursor.since };
+	return Buffer.from(JSON.stringify(state)).toString('base64url');
+}
+
+function decodeCursor(owner: string, raw: string): Cursor | { since: string } | null {
+	let state: Record<string, unknown>;
+	try {
+		state = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+	} catch {
+		return null;
+	}
+	if (typeof state !== 'object' || state === null) return null;
+	if (state.v !== CURSOR_VERSION || state.a !== owner) return null;
+	const { since, upTo, kind, after } = state;
+	if (upTo === undefined) {
+		return isXid(since) ? { since } : null;
+	}
+	if (since !== null && !isXid(since)) return null;
+	if (!isXid(upTo)) return null;
+	if (!Number.isInteger(kind) || (kind as number) < 0 || (kind as number) >= KINDS.length) {
+		return null;
+	}
+	if (after !== null && !(typeof after === 'string' && isUuid(after))) return null;
+	return { since, upTo, kind: kind as number, after };
+}
+
+const changed = (column: SQL, since: string | null) =>
+	since === null ? sql`true` : sql`${column} >= ${since}::xid8`;
+const ownedStories = (owner: string) => sql`select id from stories where owner_id = ${owner}`;
+
+// Each kind the copy holds: the ids of the account's rows changed since a
+// point (all of them when since is null), and the rows for some of those ids.
+// A row gone by the time it is loaded is left out; its deletion is recorded.
+type Kind = {
+	key: keyof Omit<SyncChanges, 'cursor' | 'more' | 'reset'>;
+	ids: (owner: string, since: string | null) => SQL;
+	load: (db: Database, owner: string, ids: string[]) => Promise<Map<string, unknown>>;
+};
+
+const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((row) => [row.id, row]));
+
+function loadUniverses(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: universes.id,
+			name: universes.name,
+			slug: universes.slug,
+			language: universes.language,
+			deletedAt: universes.deletedAt
+		})
+		.from(universes)
+		.where(and(inArray(universes.id, ids), eq(universes.ownerId, owner)));
+}
+
+function loadStories(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: stories.id,
+			universeId: stories.universeId,
+			title: stories.title,
+			slug: stories.slug,
+			language: stories.language,
+			seriesId: stories.seriesId,
+			positionInSeries: stories.positionInSeries,
+			deletedAt: stories.deletedAt
+		})
+		.from(stories)
+		.where(and(inArray(stories.id, ids), eq(stories.ownerId, owner)));
+}
+
+function loadChapters(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: chapters.id,
+			storyId: chapters.storyId,
+			position: chapters.position,
+			title: chapters.title,
+			role: chapters.role,
+			summaryMd: chapters.summaryMd
+		})
+		.from(chapters)
+		.innerJoin(stories, eq(chapters.storyId, stories.id))
+		.where(and(inArray(chapters.id, ids), eq(stories.ownerId, owner)));
+}
+
+function loadScenes(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: scenes.id,
+			storyId: scenes.storyId,
+			chapterId: scenes.chapterId,
+			positionInChapter: scenes.positionInChapter,
+			globalPosition: scenes.globalPosition,
+			title: scenes.title,
+			bodyMd: scenes.bodyMd,
+			status: scenes.status,
+			summaryMd: scenes.summaryMd,
+			povCharacterId: scenes.povCharacterId,
+			locationId: scenes.locationId,
+			storyTime: scenes.storyTime,
+			charactersPresent: scenes.charactersPresent,
+			wordCount: scenes.wordCount,
+			deletedAt: scenes.deletedAt
+		})
+		.from(scenes)
+		.innerJoin(stories, eq(scenes.storyId, stories.id))
+		.where(and(inArray(scenes.id, ids), eq(stories.ownerId, owner)));
+}
+
+// A scene's review notes, whole: threads and suggestions as the review page
+// shows them (anchors mapped onto the scene's current text), so a change to
+// the text or to any note sends the scene's notes again.
+// shortcut: names shown on the notes (a reviewer's or the writer's display
+// name, the Assistant's name) and the status of the edit a follow-up follows are
+// read through joins nothing stamps, so a rename reaches a device when the
+// scene's notes next change; stamp those rows too if that proves confusing.
+async function loadReviews(db: Database, owner: string, ids: string[]) {
+	const rows = await db
+		.select({ id: scenes.id, storyId: scenes.storyId })
+		.from(scenes)
+		.innerJoin(stories, eq(scenes.storyId, stories.id))
+		.where(and(inArray(scenes.id, ids), eq(stories.ownerId, owner)));
+	const mapper = createAnchorMapper(WRITER_DIFF_BUDGET);
+	const viewer = { userId: owner };
+	const out = [];
+	for (const storyId of new Set(rows.map((row) => row.storyId))) {
+		const sceneIds = rows.filter((row) => row.storyId === storyId).map((row) => row.id);
+		const threads = await listThreads(db, storyId, mapper, viewer, { sceneIds });
+		const suggestions = await listSuggestions(db, storyId, viewer, mapper, { sceneIds });
+		for (const sceneId of sceneIds) {
+			out.push({
+				sceneId,
+				storyId,
+				threads: threads.filter((thread) => thread.sceneId === sceneId),
+				suggestions: suggestions.filter((suggestion) => suggestion.sceneId === sceneId)
+			});
+		}
+	}
+	return out;
+}
+
+function loadCategories(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: entityCategories.id,
+			universeId: entityCategories.universeId,
+			name: entityCategories.name,
+			color: entityCategories.color,
+			sortOrder: entityCategories.sortOrder
+		})
+		.from(entityCategories)
+		.where(and(inArray(entityCategories.id, ids), eq(entityCategories.ownerId, owner)));
+}
+
+// Characters, places and lore in one shape: lore's title and keywords stand as
+// the name and aliases, as everywhere mentions are matched.
+function loadEntities(table: typeof characters | typeof places | typeof loreEntries) {
+	return (db: Database, owner: string, ids: string[]) =>
+		db
+			.select({
+				id: table.id,
+				universeId: table.universeId,
+				name: 'title' in table ? table.title : table.name,
+				aliases: 'keywords' in table ? table.keywords : table.aliases,
+				summaryMd: table.summaryMd,
+				bodyMd: table.bodyMd,
+				details: table.details,
+				categoryId: table.categoryId,
+				autoDetectMentions: table.autoDetectMentions,
+				badgeColor: table.badgeColor
+			})
+			.from(table)
+			.where(and(inArray(table.id, ids), eq(table.ownerId, owner)));
+}
+
+function loadEntityNotes(
+	table: typeof characterStoryNotes | typeof placeStoryNotes | typeof loreStoryNotes
+) {
+	const entityId =
+		'characterId' in table
+			? table.characterId
+			: 'placeId' in table
+				? table.placeId
+				: table.loreEntryId;
+	return (db: Database, owner: string, ids: string[]) =>
+		db
+			.select({ id: table.id, entityId, storyId: table.storyId, notesMd: table.notesMd })
+			.from(table)
+			.innerJoin(stories, eq(table.storyId, stories.id))
+			.where(and(inArray(table.id, ids), eq(stories.ownerId, owner)));
+}
+
+// shortcut: a relation type's labels ride on its relationships, so renaming a
+// universe's own type reaches a device when the relationship next changes;
+// stamp relation_types too if renaming types becomes common.
+function loadRelationships(db: Database, owner: string, ids: string[]) {
+	return db
+		.select({
+			id: entityRelationships.id,
+			universeId: entityRelationships.universeId,
+			storyId: entityRelationships.storyId,
+			fromType: entityRelationships.fromType,
+			fromId: entityRelationships.fromId,
+			toType: entityRelationships.toType,
+			toId: entityRelationships.toId,
+			notesMd: entityRelationships.notesMd,
+			forwardLabel: relationTypes.forwardLabel,
+			reverseLabel: relationTypes.reverseLabel,
+			bidirectional: relationTypes.bidirectional
+		})
+		.from(entityRelationships)
+		.innerJoin(relationTypes, eq(entityRelationships.relationTypeId, relationTypes.id))
+		.where(and(inArray(entityRelationships.id, ids), eq(entityRelationships.ownerId, owner)));
+}
+
+// The table each deletion kind names, to leave out a deletion whose id is in
+// use again (a scene recreated from offline text keeps its id).
+const DELETION_TABLES: Record<string, string> = {
+	universe: 'universes',
+	story: 'stories',
+	chapter: 'chapters',
+	scene: 'scenes',
+	category: 'entity_categories',
+	character: 'characters',
+	place: 'places',
+	lore: 'lore_entries',
+	character_note: 'character_story_notes',
+	place_note: 'place_story_notes',
+	lore_note: 'lore_story_notes',
+	relationship: 'entity_relationships'
+};
+
+async function loadDeletions(db: Database, owner: string, ids: string[]) {
+	const rows = await db
+		.select({ id: syncDeletions.id, kind: syncDeletions.kind, rowId: syncDeletions.rowId })
+		.from(syncDeletions)
+		.where(and(inArray(syncDeletions.id, ids), eq(syncDeletions.ownerId, owner)));
+	const back = new Set<string>();
+	for (const kind of new Set(rows.map((row) => row.kind))) {
+		const table = DELETION_TABLES[kind];
+		if (!table) continue;
+		const kindIds = rows.filter((row) => row.kind === kind).map((row) => row.rowId);
+		const found = await db.execute(
+			sql`select id from ${sql.identifier(table)} where id in (${sql.join(
+				kindIds.map((id) => sql`${id}::uuid`),
+				sql`, `
+			)})`
+		);
+		for (const row of found.rows) back.add((row as { id: string }).id);
+	}
+	// Keyed by the deletion's own id, which the pages run on.
+	return new Map(
+		rows
+			.filter((row) => !back.has(row.rowId))
+			.map((row) => [row.id, { kind: row.kind, id: row.rowId }])
+	);
+}
+
+function simpleIds(table: string, scope: 'owner' | 'story') {
+	return (owner: string, since: string | null) =>
+		sql`select id from ${sql.identifier(table)} where ${
+			scope === 'owner' ? sql`owner_id = ${owner}` : sql`story_id in (${ownedStories(owner)})`
+		} and ${changed(sql`sync_xid`, since)}`;
+}
+
+const KINDS: Kind[] = [
+	{
+		key: 'universes',
+		ids: simpleIds('universes', 'owner'),
+		load: async (...a) => byId(await loadUniverses(...a))
+	},
+	{
+		key: 'stories',
+		ids: simpleIds('stories', 'owner'),
+		load: async (...a) => byId(await loadStories(...a))
+	},
+	{
+		key: 'chapters',
+		ids: simpleIds('chapters', 'story'),
+		load: async (...a) => byId(await loadChapters(...a))
+	},
+	{
+		key: 'scenes',
+		ids: simpleIds('scenes', 'story'),
+		load: async (...a) => byId(await loadScenes(...a))
+	},
+	{
+		key: 'reviews',
+		ids: (owner, since) => {
+			const owned = ownedStories(owner);
+			if (since === null) {
+				return sql`select scene_id as id from review_threads where story_id in (${owned})
+					union select scene_id from review_suggestions where story_id in (${owned})`;
+			}
+			const after = (column: string) => changed(sql.raw(column), since);
+			return sql`select t.scene_id as id from review_threads t
+					where t.story_id in (${owned}) and ${after('t.sync_xid')}
+				union select t.scene_id from review_comments c join review_threads t on t.id = c.thread_id
+					where t.story_id in (${owned}) and ${after('c.sync_xid')}
+				union select s.scene_id from review_suggestions s
+					where s.story_id in (${owned}) and ${after('s.sync_xid')}
+				union select d.row_id from sync_deletions d
+					where d.owner_id = ${owner} and d.kind = 'review' and ${after('d.sync_xid')}
+				union select sc.id from scenes sc
+					where sc.story_id in (${owned}) and ${after('sc.sync_xid')}
+						and (exists (select 1 from review_threads t where t.scene_id = sc.id)
+							or exists (select 1 from review_suggestions s where s.scene_id = sc.id))`;
+		},
+		load: async (...a) => new Map((await loadReviews(...a)).map((row) => [row.sceneId, row]))
+	},
+	{
+		key: 'categories',
+		ids: simpleIds('entity_categories', 'owner'),
+		load: async (...a) => byId(await loadCategories(...a))
+	},
+	{
+		key: 'characters',
+		ids: simpleIds('characters', 'owner'),
+		load: async (...a) => byId(await loadEntities(characters)(...a))
+	},
+	{
+		key: 'places',
+		ids: simpleIds('places', 'owner'),
+		load: async (...a) => byId(await loadEntities(places)(...a))
+	},
+	{
+		key: 'lore',
+		ids: simpleIds('lore_entries', 'owner'),
+		load: async (...a) => byId(await loadEntities(loreEntries)(...a))
+	},
+	{
+		key: 'characterNotes',
+		ids: simpleIds('character_story_notes', 'story'),
+		load: async (...a) => byId(await loadEntityNotes(characterStoryNotes)(...a))
+	},
+	{
+		key: 'placeNotes',
+		ids: simpleIds('place_story_notes', 'story'),
+		load: async (...a) => byId(await loadEntityNotes(placeStoryNotes)(...a))
+	},
+	{
+		key: 'loreNotes',
+		ids: simpleIds('lore_story_notes', 'story'),
+		load: async (...a) => byId(await loadEntityNotes(loreStoryNotes)(...a))
+	},
+	{
+		key: 'relationships',
+		ids: simpleIds('entity_relationships', 'owner'),
+		load: async (...a) => byId(await loadRelationships(...a))
+	},
+	{
+		// A first fill has nothing to drop.
+		key: 'deleted',
+		ids: (owner, since) =>
+			since === null
+				? sql`select null::uuid as id where false`
+				: sql`select id from sync_deletions
+					where owner_id = ${owner} and kind <> 'review' and ${changed(sql`sync_xid`, since)}`,
+		load: loadDeletions
+	}
+];
+
+type Rows<T extends (...args: never[]) => unknown> = Awaited<ReturnType<T>>;
+type Entity = Rows<ReturnType<typeof loadEntities>>[number];
+type EntityNote = Rows<ReturnType<typeof loadEntityNotes>>[number];
+
+export type SyncChanges = {
+	// Send it back on the next call.
+	cursor: string;
+	// More pages wait: call again at once with cursor.
+	more: boolean;
+	// The cursor sent was not one for this account (or is no longer
+	// understood): this answer starts a first fill, and the device replaces
+	// its copy with what the pages bring.
+	reset: boolean;
+	universes: Rows<typeof loadUniverses>;
+	stories: Rows<typeof loadStories>;
+	chapters: Rows<typeof loadChapters>;
+	scenes: Rows<typeof loadScenes>;
+	reviews: Rows<typeof loadReviews>;
+	categories: Rows<typeof loadCategories>;
+	characters: Entity[];
+	places: Entity[];
+	lore: Entity[];
+	characterNotes: EntityNote[];
+	placeNotes: EntityNote[];
+	loreNotes: EntityNote[];
+	relationships: Rows<typeof loadRelationships>;
+	deleted: { kind: string; id: string }[];
+};
+
+async function boundTo(db: Database, owner: string): Promise<string> {
+	const result = await db.execute(
+		sql`select system_identifier::text as id from pg_control_system()`
+	);
+	return `${owner}@${(result.rows[0] as { id: string }).id}`;
+}
+
+async function snapshotXmin(db: Database): Promise<string> {
+	const result = await db.execute(
+		sql`select pg_snapshot_xmin(pg_current_snapshot())::text as xmin`
+	);
+	return (result.rows[0] as { xmin: string }).xmin;
+}
+
+/** One page of what changed in the account since the cursor (everything when
+ * there is none). */
+export async function readChanges(
+	db: Database,
+	owner: string,
+	rawCursor: string | null
+): Promise<SyncChanges> {
+	const bound = await boundTo(db, owner);
+	const decoded = rawCursor === null ? null : decodeCursor(bound, rawCursor);
+	const reset = rawCursor !== null && decoded === null;
+	// Taken before anything is read: see the top of this file.
+	const cursor: Cursor =
+		decoded && 'upTo' in decoded
+			? decoded
+			: { since: decoded?.since ?? null, upTo: await snapshotXmin(db), kind: 0, after: null };
+
+	const page = Object.fromEntries(KINDS.map((kind) => [kind.key, [] as unknown[]])) as Record<
+		Kind['key'],
+		unknown[]
+	>;
+	let rows = 0;
+	let chars = 0;
+	for (let k = cursor.kind; k < KINDS.length; k++) {
+		const kind = KINDS[k];
+		let after = k === cursor.kind ? cursor.after : null;
+		for (;;) {
+			const found = await db.execute(
+				sql`select id from (${kind.ids(owner, cursor.since)}) as changed
+					where ${after === null ? sql`true` : sql`id > ${after}::uuid`}
+					order by id limit ${QUERY_ROWS}`
+			);
+			const ids = found.rows.map((row) => (row as { id: string }).id);
+			if (ids.length === 0) break;
+			const loaded = await kind.load(db, owner, ids);
+			for (const id of ids) {
+				after = id;
+				const row = loaded.get(id);
+				if (row === undefined) continue;
+				page[kind.key].push(row);
+				rows += 1;
+				chars += JSON.stringify(row).length;
+				if (rows >= PAGE_ROWS || chars >= PAGE_CHARS) {
+					return {
+						...(page as unknown as SyncChanges),
+						cursor: encodeCursor(bound, { ...cursor, kind: k, after }),
+						more: true,
+						reset
+					};
+				}
+			}
+			if (ids.length < QUERY_ROWS) break;
+		}
+	}
+	return {
+		...(page as unknown as SyncChanges),
+		cursor: encodeCursor(bound, { since: cursor.upTo }),
+		more: false,
+		reset
+	};
+}

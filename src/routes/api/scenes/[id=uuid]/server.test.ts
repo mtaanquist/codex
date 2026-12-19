@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { isHttpError } from '@sveltejs/kit';
 import { MAX_BASE_HASHES, storedFingerprint } from '#lib/scene-saver';
 import { textHash } from '#lib/text-hash';
+import { SAVE_PROTOCOL, SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '#lib/save-protocol';
 
 // Only the request checks are under test; the scene lookup and save are stubbed.
 vi.mock('#lib/server/db', () => ({ db: {} }));
@@ -86,5 +87,32 @@ describe('scene text check', () => {
 			bodyMd: 'Words.',
 			title: 'Gate'
 		});
+	});
+});
+
+describe('scene save from a page of another save protocol', () => {
+	const save = async (headers: Record<string, string>) => {
+		const event = {
+			params: { id: 'scene' },
+			locals: { user: { id: 'user' } },
+			request: new Request('http://localhost/api/scenes/scene', {
+				method: 'PUT',
+				headers,
+				body: JSON.stringify({ bodyMd: 'Words.', baseHashes: hashes(1) })
+			})
+		};
+		try {
+			return ((await PUT(event as never)) as Response).status;
+		} catch (err) {
+			if (isHttpError(err)) return err.status;
+			throw err;
+		}
+	};
+
+	it('refuses a page of another save protocol, and takes this one or none', async () => {
+		expect(await save({ [SAVE_PROTOCOL_HEADER]: String(SAVE_PROTOCOL - 1) })).toBe(412);
+		expect(await save(saveProtocolHeaders)).toBe(200);
+		// MCP and scripts send none.
+		expect(await save({})).toBe(200);
 	});
 });
