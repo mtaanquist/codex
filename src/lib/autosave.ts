@@ -1,3 +1,5 @@
+import type { LocalKeeper } from './local-copies';
+
 // The debounced, chained autosave queue shared by every editor that persists
 // prose (scenes, review edits, entity descriptions, notes). One copy, because
 // this is the path the user's words travel: saves are chained so a slow
@@ -5,9 +7,17 @@
 // failed save restores the dirty flag and retries on a backoff timer, so the
 // text is not silently dropped.
 
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+// offline: the save could not reach the server, and the text is kept on
+// this device until it can (see local-copies).
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'error';
 
-const statusRank: Record<SaveStatus, number> = { idle: 0, saved: 1, saving: 2, error: 3 };
+const statusRank: Record<SaveStatus, number> = {
+	idle: 0,
+	saved: 1,
+	saving: 2,
+	offline: 3,
+	error: 4
+};
 
 // One indicator fed by several save queues: the worst state wins, so one
 // queue saving cleanly cannot hide another's failure.
@@ -38,6 +48,9 @@ export type AutosaveOptions = {
 	// A page-hide save was answered, perhaps on a page back from the
 	// back-forward cache that held off checking for newer text until then.
 	onPageHideAnswered?: () => void;
+	// Keeps the unsaved text on the device until the server confirms it (see
+	// localCopyKeeper).
+	local?: Pick<LocalKeeper<unknown>, 'write' | 'writeNow' | 'clear' | 'kept'>;
 };
 
 export type Autosave = {
@@ -138,6 +151,16 @@ export function saveTimeoutMs(body: string): number {
 // on its way before counting it as unsaved.
 export const PAGE_HIDE_WAIT_MS = 5000;
 
+// A failed fetch (TypeError) or one aborted on the timeout never reached the
+// server, unlike a refusal (saveFailure).
+function unreached(err: unknown): boolean {
+	return (
+		globalThis.navigator?.onLine === false ||
+		err instanceof TypeError ||
+		(err instanceof Error && err.name === 'AbortError')
+	);
+}
+
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 60_000;
 
@@ -159,12 +182,23 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let edits = 0;
 	let chain: Promise<void> = Promise.resolve();
 
+	const local = options.local;
+	const failedStatus = (err: unknown): SaveStatus =>
+		local?.kept() && unreached(err) ? 'offline' : 'error';
+	// Back online: a save waiting out its back-off goes now.
+	const retryNow = () => {
+		if (stopped || !dirty) return;
+		clearTimeout(timer);
+		enqueue();
+	};
+
 	function retryLater(err: unknown) {
 		if (stopped || err instanceof UnretryableSaveError) return;
 		const delay = Math.min(RETRY_BASE_MS * 2 ** failures, RETRY_MAX_MS);
 		failures++;
 		clearTimeout(timer);
 		timer = setTimeout(enqueue, delay);
+		if (typeof window !== 'undefined') window.addEventListener('online', retryNow, { once: true });
 	}
 
 	async function run(): Promise<void> {
@@ -176,17 +210,23 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		inFlight = true;
 		onStatus('saving');
 		try {
-			await options.save({ keepalive: false });
+			const saving = options.save({ keepalive: false });
+			// After the save started, so the copy holds its fingerprint and number.
+			local?.writeNow();
+			await saving;
 			failures = 0;
 			lastError = null;
 			// A keystroke during the await re-dirtied the doc; another save is
 			// already scheduled, so keep showing "saving".
 			onStatus(dirty ? 'saving' : 'saved');
-			if (!dirty) options.onSettled?.();
+			if (!dirty) {
+				local?.clear();
+				options.onSettled?.();
+			}
 		} catch (err) {
 			dirty = true;
 			lastError = err;
-			onStatus('error');
+			onStatus(failedStatus(err));
 			retryLater(err);
 		} finally {
 			inFlight = false;
@@ -201,6 +241,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		schedule() {
 			edits++;
 			dirty = true;
+			local?.write();
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
 		},
@@ -271,17 +312,23 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			}, SAVE_TIMEOUT_MAX_MS);
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
-			options.save({ keepalive: true }).then(
+			const sent = options.save({ keepalive: true });
+			// The text stays on the device in case this save never arrives.
+			local?.writeNow();
+			sent.then(
 				() => {
 					if (!answer()) return;
 					failures = 0;
-					if (!dirty) onStatus('saved');
+					if (!dirty) {
+						local?.clear();
+						onStatus('saved');
+					}
 					options.onPageHideAnswered?.();
 				},
 				(err) => {
 					if (!answer()) return;
 					dirty = true;
-					onStatus('error');
+					onStatus(failedStatus(err));
 					retryLater(err);
 					options.onPageHideAnswered?.();
 				}
@@ -304,6 +351,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		},
 		discard() {
 			clearTimeout(timer);
+			local?.clear();
 			dirty = false;
 			failures = 0;
 			if (!inFlight) onStatus('saved');

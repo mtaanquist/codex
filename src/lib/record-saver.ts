@@ -1,4 +1,5 @@
 import {
+	type Autosave,
 	ConflictSaveError,
 	keepaliveFits,
 	RetryConflictError,
@@ -7,6 +8,7 @@ import {
 } from './autosave';
 import { createSaveBases } from './save-bases';
 import { newSaveSource } from './save-order';
+import type { LocalKeeper, SavePosition } from './local-copies';
 import { textHash } from './text-hash';
 
 // The save request for a note or an entity editor, with the conflict check
@@ -37,6 +39,10 @@ export type RecordSaver<F> = {
 	// forced out since (Load newer version sends the edits first) does not
 	// make the writer's own edits look unchanged.
 	base: () => F;
+	// Where this editor's saves stand, and carrying on from a copy a page left
+	// on the device (see local-copies), as the scene saver does.
+	position: () => SavePosition;
+	resume: (position: SavePosition) => void;
 };
 
 export function createRecordSaver<F>(options: {
@@ -65,7 +71,7 @@ export function createRecordSaver<F>(options: {
 	}
 	// Numbered as the scene editor's are: a save aborted on the timeout may
 	// still reach the server after its retry (see save-order).
-	const source = newSaveSource();
+	let source = newSaveSource();
 	let seq = 0;
 
 	return {
@@ -158,6 +164,40 @@ export function createRecordSaver<F>(options: {
 			if (conflictHash === textHash(text(after))) report(null);
 		},
 		saved: () => saved,
-		base: () => conflictSaved ?? saved
+		base: () => conflictSaved ?? saved,
+		position: () => ({ baseHashes: bases.current(), order: { source, seq } }),
+		resume(position) {
+			generation++;
+			bases.resume(position.baseHashes);
+			({ source, seq } = position.order);
+		}
 	};
+}
+
+// Puts back the fields this account left unsaved on this device (a reload or
+// crash while offline, see local-copies) and saves them as an edit, built on
+// what they were built on: a change made elsewhere since meets the conflict
+// check. Skipped once the writer has typed here; their edits replace the copy.
+export async function restoreLocalCopy<F>(editor: {
+	local: LocalKeeper<F>;
+	saver: RecordSaver<F>;
+	autosave: Autosave;
+	text: (fields: F) => string;
+	// The fields as the editor shows them; null before it is mounted.
+	shown: () => F | null;
+	show: (fields: F) => void;
+}): Promise<void> {
+	const { local, saver, autosave } = editor;
+	const copy = await local.read();
+	const shown = editor.shown();
+	if (!copy || !shown || autosave.hasUnsaved()) return;
+	saver.resume(copy);
+	if (editor.text(copy.data) === editor.text(shown)) {
+		// The server already holds them (a page-hide save that landed).
+		saver.adopt(saver.saved());
+		local.clear();
+		return;
+	}
+	editor.show(copy.data);
+	autosave.schedule();
 }

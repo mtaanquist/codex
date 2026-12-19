@@ -8,6 +8,7 @@ import {
 } from './autosave';
 import { createSaveBases, MAX_BASE_HASHES } from './save-bases';
 import { newSaveSource } from './save-order';
+import type { SavePosition } from './local-copies';
 import { toLf } from './line-endings';
 import { textHash } from './text-hash';
 
@@ -67,6 +68,11 @@ export type SceneSaver = {
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
 	knows: (hash: string) => boolean;
+	// Where this editor's saves stand, for the copy kept on the device.
+	position: () => SavePosition;
+	// Carries on from a copy a page left on the device (see local-copies): its
+	// next save builds on what that page's saves were built on.
+	resume: (position: SavePosition) => void;
 };
 
 export { MAX_BASE_HASHES };
@@ -102,7 +108,7 @@ export function createSceneSaver(
 	let generation = 0;
 	// This editor's saves are numbered, so one sent as the page is left is not
 	// undone by an older one that reaches the server after it (see save-order).
-	const source = newSaveSource();
+	let source = newSaveSource();
 	let seq = 0;
 
 	return {
@@ -213,7 +219,18 @@ export function createSceneSaver(
 		titleEdited: (title) => storedTitle(title) !== (conflictSaved?.title ?? savedTitle),
 		// Line breaks compared as the editor shows them: a stored \r\n is one.
 		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
-		knows: bases.knows
+		knows: bases.knows,
+		position: () => ({
+			baseHashes: bases.current(),
+			titleHashes: titleBases?.current(),
+			order: { source, seq }
+		}),
+		resume(position) {
+			generation++;
+			bases.resume(position.baseHashes);
+			if (position.titleHashes) titleBases?.resume(position.titleHashes);
+			({ source, seq } = position.order);
+		}
 	};
 }
 

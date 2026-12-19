@@ -64,3 +64,13 @@ describe('fingerprints a request may carry', () => {
 		}
 	});
 });
+
+describe('resuming a list a page left behind', () => {
+	it('takes its base and unsettled saves', () => {
+		const bases = createSaveBases('server');
+		bases.resume([h('a'), h('b')]);
+		expect(bases.current()).toEqual([h('a'), h('b')]);
+		expect(bases.unsettled()).toBe(true);
+		expect(bases.knows(h('server'))).toBe(false);
+	});
+});

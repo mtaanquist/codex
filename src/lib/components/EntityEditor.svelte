@@ -17,7 +17,9 @@
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
 	import { createAutosave, worstSaveStatus } from '#lib/autosave';
-	import { createRecordSaver } from '#lib/record-saver';
+	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
+	import { page } from '$app/state';
+	import { localCopyKeeper } from '#lib/local-copies';
 	import {
 		entityFields,
 		entityFieldsText,
@@ -397,7 +399,16 @@
 	// one indicator.
 	let entryStatus: SaveStatus = 'idle';
 	let galleryStatus: SaveStatus = 'idle';
+	// Per story too: the "In this book" notes belong to the story it was opened in.
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<EntityFields>({
+		account: page.data.user?.id,
+		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}`,
+		snapshot: () =>
+			view ? { data: editorFields(view.state.doc.toString()), ...saver.position() } : null
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
@@ -645,6 +656,14 @@
 		// so nothing scheduled a save for it. The fields have autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (JSON.stringify(savePayload('')) !== storedPayload) scheduleSave();
+		void restoreLocalCopy({
+			local,
+			saver,
+			autosave,
+			text: entityFieldsText,
+			shown: () => (view ? editorFields(view.state.doc.toString()) : null),
+			show
+		});
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {

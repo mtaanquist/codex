@@ -21,10 +21,13 @@
 	} from '#lib/scene-saver';
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
+	import { page } from '$app/state';
+	import { localCopyKeeper } from '#lib/local-copies';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 	import {
 		proseExtensions,
+		changeTo,
 		commandMarkerExtensions,
 		nonPrintingFor,
 		showNewerText,
@@ -253,7 +256,17 @@
 	const saver = createSceneSaver(sceneId, body, (next) => (conflict = next), title ?? null);
 	// The check for newer text (see watchStoredScene), set on mount.
 	let checkStored = () => {};
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<{ bodyMd: string; title: string }>({
+		account: page.data.user?.id,
+		target: `scene:${sceneId}`,
+		snapshot: () =>
+			view
+				? { data: { bodyMd: storedText(view.state).text, title: titleValue }, ...saver.position() }
+				: null
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => conflict !== null,
@@ -295,6 +308,28 @@
 			unsaved.landed();
 		}
 	});
+
+	// Text this account left unsaved on this device (a reload or crash while
+	// offline) goes out again as an edit, built on what it was built on: a
+	// change made elsewhere since meets the conflict check.
+	// shortcut: skipped once the writer has typed here, which only a very fast
+	// first keystroke can do; then the new edits replace the old copy.
+	async function restoreLocalCopy() {
+		const copy = await local.read();
+		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
+		const { bodyMd, title: keptTitle } = copy.data;
+		if (typeof bodyMd !== 'string' || typeof keptTitle !== 'string') return;
+		saver.resume(copy);
+		if (bodyMd === storedText(view.state).text && keptTitle === titleValue) {
+			// The server already holds it (a page-hide save that landed).
+			saver.adopt(body, title ?? null);
+			local.clear();
+			return;
+		}
+		titleValue = keptTitle;
+		view.dispatch({ changes: changeTo(view.state, bodyMd) });
+		scheduleSave();
+	}
 
 	// Swap in the newer text. The edits made here are held, to put back; the
 	// server kept them when it refused them (refused-edits, shown in History).
@@ -930,6 +965,7 @@
 			}
 		});
 		checkStored = () => void watcher.check();
+		void restoreLocalCopy();
 		return () => {
 			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.

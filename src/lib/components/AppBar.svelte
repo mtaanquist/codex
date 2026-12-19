@@ -15,6 +15,7 @@
 	import { modLabel } from '#lib/keys';
 	import { onMount } from 'svelte';
 	import type { Crumb } from '#lib/chrome';
+	import type { SaveStatus } from '#lib/autosave';
 
 	// The one navigation bar: brand, path, tools, in that order, on every page.
 	// Four shells share it. A shell may drop a tool; none reorders one, and
@@ -36,7 +37,7 @@
 		shell?: 'author' | 'guest' | 'reader' | 'public';
 		crumbs?: Crumb[];
 		pathLabel?: string;
-		saveStatus?: 'idle' | 'saving' | 'saved' | 'error';
+		saveStatus?: SaveStatus;
 		// The help article this page is about; the tool opens it.
 		helpTopic?: string;
 		helpLabel?: string;
@@ -61,6 +62,7 @@
 		idle: '',
 		saving: 'Saving...',
 		saved: 'Saved just now',
+		offline: 'Offline, kept on this device',
 		error: 'Not saved. Retrying on your next change.'
 	} as const;
 

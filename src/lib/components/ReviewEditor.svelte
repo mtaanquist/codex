@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { localCopyKeeper } from '#lib/local-copies';
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
 	import ReviewSceneHead from './ReviewSceneHead.svelte';
@@ -10,6 +12,7 @@
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { ViewItem } from './ViewMenu.svelte';
 	import {
+		changeTo,
 		commandMarkerExtensions,
 		nonPrintingFor,
 		proseExtensions,
@@ -165,7 +168,17 @@
 		sentBodies.set(textHash(body), body);
 		if (sentBodies.size > MAX_BASE_HASHES) sentBodies.delete(sentBodies.keys().next().value!);
 	}
+	// The review centre's own copy, apart from the Write pane's, which also
+	// keeps the title.
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<{ bodyMd: string }>({
+		account: page.data.user?.id,
+		target: `review:${scene.id}`,
+		snapshot: () =>
+			view ? { data: { bodyMd: view.state.doc.toString() }, ...saver.position() } : null
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => conflict !== null,
@@ -196,6 +209,22 @@
 			settle(body);
 		}
 	});
+
+	// Text this account left unsaved on this device goes out again as an edit,
+	// built on what it was built on (see SceneEditor's restoreLocalCopy).
+	async function restoreLocalCopy() {
+		const copy = await local.read();
+		if (!copy || !view || paused || autosave.hasUnsaved()) return;
+		const { bodyMd } = copy.data;
+		if (typeof bodyMd !== 'string') return;
+		saver.resume(copy);
+		if (bodyMd === view.state.doc.toString()) {
+			saver.adopt(appliedBody);
+			local.clear();
+			return;
+		}
+		view.dispatch({ changes: changeTo(view.state, bodyMd) });
+	}
 
 	// The writer's own text, held after they loaded the newer version.
 	let kept = $state<string | null>(null);
@@ -660,6 +689,7 @@
 		});
 		rebuildMarks();
 		recomputeGeometry();
+		void restoreLocalCopy();
 		// Only while the trash notice shows (this page syncs newer text its own
 		// way): once the scene is back, the refused text goes out again.
 		const watcher = watchStoredScene(scene.id, {

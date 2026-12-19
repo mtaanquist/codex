@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { localCopyKeeper } from '#lib/local-copies';
 	import { EditorView } from '@codemirror/view';
 	import { EditorState } from '@codemirror/state';
 	import { proseExtensions } from '#lib/editor';
 	import { createAutosave, type SaveStatus } from '#lib/autosave';
-	import { createRecordSaver } from '#lib/record-saver';
+	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
@@ -39,7 +41,15 @@
 		text: noteFieldsText,
 		onConflict: (stored) => (flow.conflict = stored)
 	});
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<NoteFields>({
+		account: page.data.user?.id,
+		target: `note:${note.id}`,
+		snapshot: () =>
+			view ? { data: noteFields(title, view.state.doc.toString()), ...saver.position() } : null
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
@@ -80,6 +90,14 @@
 		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (title !== (note.title ?? '')) scheduleSave();
+		void restoreLocalCopy({
+			local,
+			saver,
+			autosave,
+			text: noteFieldsText,
+			shown: () => (view ? noteFields(title, view.state.doc.toString()) : null),
+			show
+		});
 		return () => {
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {

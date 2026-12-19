@@ -561,3 +561,70 @@ describe('worstSaveStatus', () => {
 		expect(worstSaveStatus('idle', 'idle')).toBe('idle');
 	});
 });
+
+describe('the copy kept on the device', () => {
+	function keeper(kept = true) {
+		return { write: vi.fn(), writeNow: vi.fn(), clear: vi.fn(), kept: () => kept };
+	}
+
+	it('is written on edits and as a save goes out, and cleared once it lands', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		expect(local.write).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(100);
+		await tick();
+		expect(local.writeNow).toHaveBeenCalledTimes(1);
+		calls[0].resolve();
+		await tick();
+		expect(local.clear).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows offline when the save never reached the server and the text is kept', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const autosave = createAutosave({
+			debounceMs: 100,
+			save,
+			local: keeper(),
+			onStatus: (status) => statuses.push(status)
+		});
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new TypeError('Failed to fetch'));
+		await tick();
+		expect(statuses.at(-1)).toBe('offline');
+	});
+
+	it('shows an error for a refusal, or when the copy could not be written', async () => {
+		for (const [err, kept] of [
+			[saveFailure(500), true],
+			[new TypeError('Failed to fetch'), false]
+		] as const) {
+			const { calls, save } = manualSave();
+			const statuses: SaveStatus[] = [];
+			const autosave = createAutosave({
+				debounceMs: 100,
+				save,
+				local: keeper(kept),
+				onStatus: (status) => statuses.push(status)
+			});
+			autosave.schedule();
+			vi.advanceTimersByTime(100);
+			await tick();
+			calls[0].reject(err);
+			await tick();
+			expect(statuses.at(-1)).toBe('error');
+		}
+	});
+
+	it('is cleared when the editor takes the server text', () => {
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save: async () => {}, local });
+		autosave.schedule();
+		autosave.discard();
+		expect(local.clear).toHaveBeenCalled();
+	});
+});
