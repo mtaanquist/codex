@@ -151,13 +151,12 @@ export function saveTimeoutMs(body: string): number {
 // on its way before counting it as unsaved.
 export const PAGE_HIDE_WAIT_MS = 5000;
 
-// A failed fetch (TypeError) or one aborted on the timeout never reached the
-// server, unlike a refusal (saveFailure).
+// A failed fetch (TypeError), or one that timed out with the browser
+// offline, never reached the server, unlike a refusal (saveFailure).
 function unreached(err: unknown): boolean {
 	return (
-		globalThis.navigator?.onLine === false ||
 		err instanceof TypeError ||
-		(err instanceof Error && err.name === 'AbortError')
+		(err instanceof Error && err.name === 'AbortError' && globalThis.navigator?.onLine === false)
 	);
 }
 
@@ -166,6 +165,12 @@ const RETRY_MAX_MS = 60_000;
 
 export function createAutosave(options: AutosaveOptions): Autosave {
 	const onStatus = options.onStatus ?? (() => {});
+	// Counts statuses shown, so a late "offline" does not replace a newer one.
+	let shownStatuses = 0;
+	const setStatus = (status: SaveStatus) => {
+		shownStatuses++;
+		onStatus(status);
+	};
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let dirty = false;
 	let inFlight = false;
@@ -183,8 +188,15 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let chain: Promise<void> = Promise.resolve();
 
 	const local = options.local;
-	const failedStatus = (err: unknown): SaveStatus =>
-		local?.kept() && unreached(err) ? 'offline' : 'error';
+	// Offline only once the latest copy is known to be on the device.
+	function showFailed(err: unknown) {
+		setStatus('error');
+		const shown = shownStatuses;
+		if (!local || !unreached(err)) return;
+		void local.kept().then((kept) => {
+			if (kept && shown === shownStatuses) setStatus('offline');
+		});
+	}
 	// Back online: a save waiting out its back-off goes now.
 	const retryNow = () => {
 		if (stopped || !dirty) return;
@@ -208,25 +220,26 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		if (!stopped && !forcing && options.held?.()) return;
 		dirty = false;
 		inFlight = true;
-		onStatus('saving');
+		setStatus('saving');
 		try {
 			const saving = options.save({ keepalive: false });
 			// After the save started, so the copy holds its fingerprint and number.
-			local?.writeNow();
+			const written = local?.writeNow();
 			await saving;
 			failures = 0;
 			lastError = null;
 			// A keystroke during the await re-dirtied the doc; another save is
 			// already scheduled, so keep showing "saving".
-			onStatus(dirty ? 'saving' : 'saved');
+			setStatus(dirty ? 'saving' : 'saved');
 			if (!dirty) {
-				local?.clear();
+				// Not if newer text was kept since (a page-hide save went out).
+				local?.clear(written);
 				options.onSettled?.();
 			}
 		} catch (err) {
 			dirty = true;
 			lastError = err;
-			onStatus(failedStatus(err));
+			showFailed(err);
 			retryLater(err);
 		} finally {
 			inFlight = false;
@@ -314,21 +327,21 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			// status and keep retrying as a regular save would.
 			const sent = options.save({ keepalive: true });
 			// The text stays on the device in case this save never arrives.
-			local?.writeNow();
+			const written = local?.writeNow();
 			sent.then(
 				() => {
 					if (!answer()) return;
 					failures = 0;
 					if (!dirty) {
-						local?.clear();
-						onStatus('saved');
+						local?.clear(written);
+						setStatus('saved');
 					}
 					options.onPageHideAnswered?.();
 				},
 				(err) => {
 					if (!answer()) return;
 					dirty = true;
-					onStatus(failedStatus(err));
+					showFailed(err);
 					retryLater(err);
 					options.onPageHideAnswered?.();
 				}
@@ -354,7 +367,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			local?.clear();
 			dirty = false;
 			failures = 0;
-			if (!inFlight) onStatus('saved');
+			if (!inFlight) setStatus('saved');
 		},
 		teardown() {
 			stopped = true;

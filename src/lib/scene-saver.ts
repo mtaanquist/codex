@@ -71,8 +71,10 @@ export type SceneSaver = {
 	// Where this editor's saves stand, for the copy kept on the device.
 	position: () => SavePosition;
 	// Carries on from a copy a page left on the device (see local-copies): its
-	// next save builds on what that page's saves were built on.
-	resume: (position: SavePosition) => void;
+	// next save builds on what that page's saves were built on. The save
+	// number stays this page's own, so a late save from that page is not
+	// dropped as older but meets the conflict check.
+	resume: (position: Omit<SavePosition, 'order'>) => void;
 };
 
 export { MAX_BASE_HASHES };
@@ -108,7 +110,7 @@ export function createSceneSaver(
 	let generation = 0;
 	// This editor's saves are numbered, so one sent as the page is left is not
 	// undone by an older one that reaches the server after it (see save-order).
-	let source = newSaveSource();
+	const source = newSaveSource();
 	let seq = 0;
 
 	return {
@@ -229,7 +231,6 @@ export function createSceneSaver(
 			generation++;
 			bases.resume(position.baseHashes);
 			if (position.titleHashes) titleBases?.resume(position.titleHashes);
-			({ source, seq } = position.order);
 		}
 	};
 }

@@ -42,7 +42,7 @@ export type RecordSaver<F> = {
 	// Where this editor's saves stand, and carrying on from a copy a page left
 	// on the device (see local-copies), as the scene saver does.
 	position: () => SavePosition;
-	resume: (position: SavePosition) => void;
+	resume: (position: Omit<SavePosition, 'order'>) => void;
 };
 
 export function createRecordSaver<F>(options: {
@@ -71,7 +71,7 @@ export function createRecordSaver<F>(options: {
 	}
 	// Numbered as the scene editor's are: a save aborted on the timeout may
 	// still reach the server after its retry (see save-order).
-	let source = newSaveSource();
+	const source = newSaveSource();
 	let seq = 0;
 
 	return {
@@ -169,7 +169,6 @@ export function createRecordSaver<F>(options: {
 		resume(position) {
 			generation++;
 			bases.resume(position.baseHashes);
-			({ source, seq } = position.order);
 		}
 	};
 }
@@ -177,7 +176,8 @@ export function createRecordSaver<F>(options: {
 // Puts back the fields this account left unsaved on this device (a reload or
 // crash while offline, see local-copies) and saves them as an edit, built on
 // what they were built on: a change made elsewhere since meets the conflict
-// check. Skipped once the writer has typed here; their edits replace the copy.
+// check. Skipped once the writer has typed here: the copy stays for the next
+// time the editor opens.
 export async function restoreLocalCopy<F>(editor: {
 	local: LocalKeeper<F>;
 	saver: RecordSaver<F>;
@@ -191,13 +191,12 @@ export async function restoreLocalCopy<F>(editor: {
 	const copy = await local.read();
 	const shown = editor.shown();
 	if (!copy || !shown || autosave.hasUnsaved()) return;
-	saver.resume(copy);
-	if (editor.text(copy.data) === editor.text(shown)) {
-		// The server already holds them (a page-hide save that landed).
-		saver.adopt(saver.saved());
-		local.clear();
-		return;
+	// Unless the server already holds them (a page-hide save that landed).
+	if (editor.text(copy.data) !== editor.text(shown)) {
+		saver.resume(copy);
+		editor.show(copy.data);
+		autosave.schedule();
+		local.writeNow();
 	}
-	editor.show(copy.data);
-	autosave.schedule();
+	local.drop(copy);
 }

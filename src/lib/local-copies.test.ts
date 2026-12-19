@@ -4,14 +4,12 @@ import { localCopyKeeper, parseLocalCopy, type LocalCopy, type LocalStore } from
 // The store as a Map, keyed the way the IndexedDB store is.
 function memoryStore() {
 	const rows = new Map<string, LocalCopy>();
-	const key = (account: string, target: string) => `${account}|${target}`;
+	const key = (account: string, target: string, source: string) => `${account}|${target}|${source}`;
 	const store: LocalStore = {
-		get: async (account, target) => rows.get(key(account, target)),
-		put: async (copy) => void rows.set(key(copy.account, copy.target), copy),
-		delete: async (account, target, source) => {
-			if (rows.get(key(account, target))?.order.source === source)
-				rows.delete(key(account, target));
-		}
+		getAll: async (account, target) =>
+			[...rows.values()].filter((row) => row.account === account && row.target === target),
+		put: async (copy) => void rows.set(key(copy.account, copy.target, copy.source), copy),
+		delete: async (account, target, source) => void rows.delete(key(account, target, source))
 	};
 	return { rows, store };
 }
@@ -45,9 +43,10 @@ describe('localCopyKeeper', () => {
 		expect([...rows.values()][0]).toMatchObject({
 			account: 'user-1',
 			target: 'scene:1',
+			source: 'sourceAAAA',
 			data: { bodyMd: 'two' }
 		});
-		expect(keeper.kept()).toBe(true);
+		expect(await keeper.kept()).toBe(true);
 	});
 
 	it('clears its own copy, and a pending write with it', async () => {
@@ -59,17 +58,63 @@ describe('localCopyKeeper', () => {
 		keeper.clear();
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(rows.size).toBe(0);
-		expect(keeper.kept()).toBe(false);
+		expect(await keeper.kept()).toBe(false);
 	});
 
-	it("does not clear another tab's copy of the same target", async () => {
+	it('does not clear for a save of older text than it kept since', async () => {
 		const { rows, store } = memoryStore();
-		const other = keeperFor(store, 'user-1', 'sourceBBBB');
-		other.keeper.writeNow();
+		const { keeper, type } = keeperFor(store, 'user-1');
+		const sentOlder = keeper.writeNow();
+		type('newer');
+		keeper.writeNow();
+		keeper.clear(sentOlder);
 		await flush();
-		keeperFor(store, 'user-1').keeper.clear();
+		expect([...rows.values()][0].data).toEqual({ bodyMd: 'newer' });
+	});
+
+	it('keeps a copy per tab, and reads the newest other copy', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await vi.advanceTimersByTimeAsync(10);
+		const newer = keeperFor(store, 'user-1', 'sourceCCCC');
+		newer.type('newer');
+		newer.keeper.writeNow();
+		await flush();
+		const mine = keeperFor(store, 'user-1');
+		mine.keeper.writeNow();
+		mine.keeper.clear();
+		await flush();
+		expect(rows.size).toBe(2);
+		expect(await mine.keeper.read()).toMatchObject({
+			source: 'sourceCCCC',
+			data: { bodyMd: 'newer' }
+		});
+	});
+
+	it('drops a copy it took once its own copy is written', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await flush();
+		const { keeper } = keeperFor(store, 'user-1');
+		const copy = (await keeper.read())!;
+		keeper.writeNow();
+		keeper.drop(copy);
+		await flush();
+		expect([...rows.values()].map((row) => row.source)).toEqual(['sourceAAAA']);
+	});
+
+	it('keeps the copy it took when its own write fails', async () => {
+		const { rows, store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await flush();
+		store.put = () => Promise.reject(new Error('quota'));
+		const { keeper } = keeperFor(store, 'user-1');
+		const copy = (await keeper.read())!;
+		keeper.writeNow();
+		keeper.drop(copy);
 		await flush();
 		expect(rows.size).toBe(1);
+		expect(await keeper.kept()).toBe(false);
 	});
 
 	it('keeps nothing without an account, and reads only its own account', async () => {
@@ -77,19 +122,10 @@ describe('localCopyKeeper', () => {
 		keeperFor(store, null).keeper.writeNow();
 		await flush();
 		expect(rows.size).toBe(0);
-		keeperFor(store, 'user-1').keeper.writeNow();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
 		await flush();
 		expect(await keeperFor(store, 'user-2').keeper.read()).toBeNull();
 		expect(await keeperFor(store, 'user-1').keeper.read()).toMatchObject({ account: 'user-1' });
-	});
-
-	it('does not count a failed write as kept', async () => {
-		const { store } = memoryStore();
-		store.put = () => Promise.reject(new Error('quota'));
-		const { keeper } = keeperFor(store, 'user-1');
-		keeper.writeNow();
-		await flush();
-		expect(keeper.kept()).toBe(false);
 	});
 });
 
@@ -97,6 +133,7 @@ describe('parseLocalCopy', () => {
 	const copy = {
 		account: 'u',
 		target: 't',
+		source: 'sourceAAAA',
 		data: { bodyMd: 'x' },
 		baseHashes: ['1f'],
 		order: { source: 'sourceAAAA', seq: 1 },
@@ -112,6 +149,7 @@ describe('parseLocalCopy', () => {
 		['bad fingerprints', { ...copy, baseHashes: ['not hex'] }],
 		['bad title fingerprints', { ...copy, titleHashes: [] }],
 		['a bad save number', { ...copy, order: { source: 'x', seq: 0 } }],
+		['a source that is not its own', { ...copy, source: 'sourceBBBB' }],
 		['no data', { ...copy, data: null }],
 		['nothing', undefined]
 	])('refuses %s', (_, value) => {

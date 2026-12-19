@@ -3,9 +3,9 @@ import { gotoReady } from './navigate';
 import { newStory } from './library';
 
 // Words typed while the connection is down are kept on the device (#2050): a
-// reload that finds no connection does not lose them, and once the
-// connection is back they are sent as usual.
-test('text typed offline survives a reload and lands on reconnect', async ({ page, context }) => {
+// tab closed or lost without a connection does not lose them, and once the
+// connection is back the next page to open the scene sends them as usual.
+test('text typed offline survives the tab and lands on reconnect', async ({ page, context }) => {
 	test.slow();
 	await newStory(page, `Offline ${Date.now()}`);
 	const sceneUrl = page.url();
@@ -22,18 +22,27 @@ test('text typed offline survives a reload and lands on reconnect', async ({ pag
 	await context.setOffline(true);
 	await page.keyboard.type(' Written offline.');
 	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
-	// No connection: the reload fails, and the page-hide save with it.
-	await page.reload().catch(() => {});
-
+	// The tab goes away without a word reaching the server (a crash, or a tab
+	// the browser discarded): no page-hide save.
+	await page.close({ runBeforeUnload: false });
 	await context.setOffline(false);
-	const replayed = page.waitForResponse(
-		(r) => r.url().includes(`/api/scenes/${sceneId}`) && r.request().method() === 'PUT' && r.ok()
-	);
-	await gotoReady(page, sceneUrl);
-	await expect(editor).toContainText('Written online. Written offline.');
-	await replayed;
-	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 
-	const stored = await page.request.get(`/api/scenes/${sceneId}`);
+	const next = await context.newPage();
+	const before = await next.request.get(`/api/scenes/${sceneId}`);
+	expect((await before.json()).bodyMd).toBe('Written online.');
+	const replayed = next.waitForResponse(
+		(r) =>
+			r.url().includes(`/api/scenes/${sceneId}`) &&
+			r.request().method() === 'PUT' &&
+			(r.request().postData() ?? '').includes('Written offline.')
+	);
+	await gotoReady(next, sceneUrl);
+	await expect(next.getByRole('textbox', { name: 'Scene text' })).toContainText(
+		'Written online. Written offline.'
+	);
+	expect((await replayed).ok()).toBe(true);
+	await expect(next.locator('.saved')).toHaveText(/Saved just now/);
+
+	const stored = await next.request.get(`/api/scenes/${sceneId}`);
 	expect((await stored.json()).bodyMd).toBe('Written online. Written offline.');
 });

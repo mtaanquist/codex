@@ -217,13 +217,12 @@
 		if (!copy || !view || paused || autosave.hasUnsaved()) return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;
-		saver.resume(copy);
-		if (bodyMd === view.state.doc.toString()) {
-			saver.adopt(appliedBody);
-			local.clear();
-			return;
+		if (bodyMd !== view.state.doc.toString()) {
+			saver.resume(copy);
+			view.dispatch({ changes: changeTo(view.state, bodyMd) });
+			local.writeNow();
 		}
-		view.dispatch({ changes: changeTo(view.state, bodyMd) });
+		local.drop(copy);
 	}
 
 	// The writer's own text, held after they loaded the newer version.

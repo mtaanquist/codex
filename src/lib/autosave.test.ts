@@ -564,7 +564,13 @@ describe('worstSaveStatus', () => {
 
 describe('the copy kept on the device', () => {
 	function keeper(kept = true) {
-		return { write: vi.fn(), writeNow: vi.fn(), clear: vi.fn(), kept: () => kept };
+		let written = 0;
+		return {
+			write: vi.fn(),
+			writeNow: vi.fn(() => ++written),
+			clear: vi.fn(),
+			kept: () => Promise.resolve(kept)
+		};
 	}
 
 	it('is written on edits and as a save goes out, and cleared once it lands', async () => {
@@ -578,7 +584,25 @@ describe('the copy kept on the device', () => {
 		expect(local.writeNow).toHaveBeenCalledTimes(1);
 		calls[0].resolve();
 		await tick();
-		expect(local.clear).toHaveBeenCalledTimes(1);
+		expect(local.clear).toHaveBeenCalledWith(1);
+	});
+
+	it('clears for the save it wrote with, not newer text kept on page-hide', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		calls[0].resolve();
+		await tick();
+		// The keeper ignores token 1: token 2 (the page-hide copy) is newer.
+		expect(local.clear).toHaveBeenCalledWith(1);
+		calls[1].resolve();
+		await tick();
+		expect(local.clear).toHaveBeenLastCalledWith(2);
 	});
 
 	it('shows offline when the save never reached the server and the text is kept', async () => {
@@ -594,6 +618,7 @@ describe('the copy kept on the device', () => {
 		vi.advanceTimersByTime(100);
 		await tick();
 		calls[0].reject(new TypeError('Failed to fetch'));
+		await tick();
 		await tick();
 		expect(statuses.at(-1)).toBe('offline');
 	});
@@ -615,6 +640,7 @@ describe('the copy kept on the device', () => {
 			vi.advanceTimersByTime(100);
 			await tick();
 			calls[0].reject(err);
+			await tick();
 			await tick();
 			expect(statuses.at(-1)).toBe('error');
 		}

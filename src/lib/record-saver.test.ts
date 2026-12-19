@@ -373,16 +373,14 @@ describe('restoreLocalCopy', () => {
 		let shown = noteFields('Plan', 'Old.');
 		const rows = new Map<string, unknown>();
 		const store: LocalStore = {
-			get: async () => rows.get('row'),
-			put: async (row) => void rows.set('row', row),
-			delete: async (_a, _t, source) => {
-				if ((rows.get('row') as { order: { source: string } }).order.source === source)
-					rows.delete('row');
-			}
+			getAll: async () => [...rows.values()],
+			put: async (row) => void rows.set(row.source, row),
+			delete: async (_a, _t, source) => void rows.delete(source)
 		};
-		rows.set('row', {
+		rows.set('leftBehind', {
 			account: 'u',
 			target: 'note:n',
+			source: 'leftBehind',
 			data: copy,
 			baseHashes,
 			order: { source: 'leftBehind', seq: 7 },
@@ -412,7 +410,7 @@ describe('restoreLocalCopy', () => {
 		return { rows, restore, shown: () => shown };
 	}
 
-	it('saves the copy on what it was built on, with its save numbers', async () => {
+	it('saves the copy on what it was built on, under its own save numbers', async () => {
 		const sent = mockFetch([ok]);
 		const copy = noteFields('Plan', 'Typed offline.');
 		const editor = editorWith(copy, [hashOf(noteFields('Plan', 'Old.'))]);
@@ -422,20 +420,25 @@ describe('restoreLocalCopy', () => {
 		expect(sent[0]).toMatchObject({
 			bodyMd: 'Typed offline.',
 			baseHashes: [hashOf(noteFields('Plan', 'Old.'))],
-			order: { source: 'leftBehind', seq: 8 }
+			order: { seq: 1 }
 		});
+		expect(sent[0].order.source).not.toBe('leftBehind');
 		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
 	});
 
-	it('keeps the copy when the server refuses it as changed elsewhere', async () => {
+	it('keeps the text on the device when the server refuses it as changed elsewhere', async () => {
 		const sent = mockFetch([changed(noteFields('Plan', 'Old.'))]);
 		const editor = editorWith(noteFields('Plan', 'Typed offline.'), [
 			hashOf(noteFields('Plan', 'Older.'))
 		]);
 		await editor.restore();
 		await vi.waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0].baseHashes).toEqual([hashOf(noteFields('Plan', 'Older.'))]);
 		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(editor.rows.size).toBe(1);
+		// Taken over by this page's own copy.
+		expect([...editor.rows.values()].map((row) => (row as { data: unknown }).data)).toEqual([
+			noteFields('Plan', 'Typed offline.')
+		]);
 	});
 
 	it('drops a copy the server already holds, sending nothing', async () => {

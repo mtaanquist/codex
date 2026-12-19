@@ -312,23 +312,21 @@
 	// Text this account left unsaved on this device (a reload or crash while
 	// offline) goes out again as an edit, built on what it was built on: a
 	// change made elsewhere since meets the conflict check.
-	// shortcut: skipped once the writer has typed here, which only a very fast
-	// first keystroke can do; then the new edits replace the old copy.
+	// Skipped once the writer has typed here: the copy stays for the next open.
 	async function restoreLocalCopy() {
 		const copy = await local.read();
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
 		const { bodyMd, title: keptTitle } = copy.data;
 		if (typeof bodyMd !== 'string' || typeof keptTitle !== 'string') return;
-		saver.resume(copy);
-		if (bodyMd === storedText(view.state).text && keptTitle === titleValue) {
-			// The server already holds it (a page-hide save that landed).
-			saver.adopt(body, title ?? null);
-			local.clear();
-			return;
+		// Unless the server already holds it (a page-hide save that landed).
+		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
+			saver.resume(copy);
+			titleValue = keptTitle;
+			view.dispatch({ changes: changeTo(view.state, bodyMd) });
+			scheduleSave();
+			local.writeNow();
 		}
-		titleValue = keptTitle;
-		view.dispatch({ changes: changeTo(view.state, bodyMd) });
-		scheduleSave();
+		local.drop(copy);
 	}
 
 	// Swap in the newer text. The edits made here are held, to put back; the
