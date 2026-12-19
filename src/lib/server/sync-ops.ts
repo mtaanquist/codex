@@ -21,6 +21,7 @@ import { storyIsLive } from './universe-scope.ts';
 import { queueSceneMentions } from './jobs.ts';
 import { notifySuggestionDiscussion, notifyThreadReviewers } from './notify.ts';
 import { errorFields, logEvent } from './log.ts';
+import { isTransientDbError } from './db-errors.ts';
 import { teaser } from '../notifications.ts';
 import { textHash } from '../text-hash.ts';
 import { isUuid } from '../slug.ts';
@@ -64,11 +65,18 @@ export type SyncOp = OpBase &
 
 export type OpResult = {
 	id: string;
-	// applied: as asked. changed: done, but not quite as asked, because of a
-	// change made elsewhere. skipped: not done, because of a change made
-	// elsewhere. refused: not done, and never will be (not the writer's, the
-	// story is gone or in the trash). Everything but applied has a message.
-	status: 'applied' | 'changed' | 'skipped' | 'refused';
+	// Everything but applied has a message for "Changed elsewhere", and the
+	// device keeps the words of any op not applied (body, title, and for
+	// scene.create and scene.keep the scene's offline text).
+	// applied: as asked; the device drops the op.
+	// changed: done, but not quite as asked, because of a change made
+	// elsewhere; the device drops the op and shows the message.
+	// skipped: not done, because of a change made elsewhere; the same.
+	// refused: not done, and never will be (not the writer's, invalid, the
+	// story is gone or in the trash); the same.
+	// failed: not done because of an error on the server, and not recorded;
+	// the device keeps the op and sends it again later.
+	status: 'applied' | 'changed' | 'skipped' | 'refused' | 'failed';
 	message?: string;
 	// scene.keep that made the scene again: send its text with
 	// baseHashes [textHash('')].
@@ -77,8 +85,9 @@ export type OpResult = {
 	bodyHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
-	// A reply not applied: its words, whole, so the device can keep them.
+	// A reply, rename or new chapter not applied: its words, whole.
 	body?: string;
+	title?: string;
 	// suggestion.accept skipped: the scene whose offline text holds the
 	// accept. Send that text with baseHashes [textHash(that text)]: the save
 	// keeps it as a conflict copy unless the server already holds it.
@@ -136,8 +145,9 @@ const outcome = (status: OpResult['status'], message: string, extra = {}): Outco
 });
 
 /** Applies the ops in order. Stops at an op that failed for a reason that may
- * pass (a lost connection, a bug): the answers stop there, and the device
- * sends the rest again later. */
+ * pass at once (the connection, a lock): the answers stop there, and the
+ * device sends the rest again later. An op that failed otherwise is answered
+ * failed, not recorded, and the rest go on. */
 export async function applyOps(
 	db: Database,
 	writer: Writer,
@@ -167,22 +177,16 @@ export async function applyOps(
 			results.push(result);
 		} catch (err) {
 			logEvent('error', 'sync_op_failed', { type: op.type, ...errorFields(err) });
-			if (passes(err)) break;
-			// The same op would fail the same way every time: answered, so the
-			// rest of the queue is not held up behind it.
-			const result = answer(op, {
-				status: 'refused',
-				message: 'A change made offline could not be applied, because of an error on the server.'
-			});
-			try {
-				await db
-					.insert(syncOps)
-					.values({ ownerId: writer.id, opId: op.id, result })
-					.onConflictDoNothing();
-			} catch {
-				break;
-			}
-			results.push(result);
+			if (isTransientDbError(err)) break;
+			// Its transaction rolled back, so nothing is recorded: sent again
+			// once the cause is fixed, it applies. The rest go on meanwhile.
+			results.push(
+				answer(op, {
+					status: 'failed',
+					message:
+						'A change made offline could not be applied right now. It is kept on this device and tried again later.'
+				})
+			);
 			continue;
 		}
 		// After the commit: a mention rebuild or an email for a change that
@@ -194,23 +198,12 @@ export async function applyOps(
 	return { results };
 }
 
+// An op not applied gives back the words it carried, so the device keeps them.
 function answer(op: SyncOp, result: Omit<OpResult, 'id'>): OpResult {
-	const body = 'body' in op && result.status !== 'applied' ? { body: op.body } : {};
-	return { id: op.id, ...result, ...body };
-}
-
-// Whether an op that threw may go through when sent again: the connection,
-// the server's resources, or a clash with another transaction, rather than
-// the op itself.
-function passes(err: unknown): boolean {
-	const cause = (err as { cause?: unknown })?.cause ?? err;
-	const code = (cause as { code?: unknown })?.code;
-	if (typeof code === 'string') {
-		// SQLSTATE classes 08, 40, 53, 57, and 55P03 (lock not available); a
-		// code that is not a SQLSTATE is the driver's (ECONNRESET and the like).
-		return !/^[0-9A-Z]{5}$/.test(code) || /^(08|40|53|57)/.test(code) || code === '55P03';
-	}
-	return /connection|timeout|terminated/i.test(String((cause as Error)?.message ?? cause));
+	if (result.status === 'applied') return { id: op.id, ...result };
+	const body = 'body' in op ? { body: op.body } : {};
+	const title = 'title' in op && op.title !== undefined ? { title: op.title } : {};
+	return { id: op.id, ...result, ...body, ...title };
 }
 
 // A scene by id: where it is and whether it is in the trash. other: the id is

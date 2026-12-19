@@ -333,7 +333,9 @@ describe('sync ops: a failing op', () => {
 		null;
 
 	it('stops the batch on a failure that may pass, and applies it when sent again', async () => {
-		failNext.error = Object.assign(new Error('Failed query'), { cause: { code: '40001' } });
+		failNext.error = Object.assign(new Error('Failed query'), {
+			cause: { severity: 'ERROR', code: '40001' }
+		});
 		const ops = [op('scene.trash', { sceneId: s1 }), op('scene.trash', { sceneId: s2 })];
 		expect((await send(ops)).results).toEqual([]);
 		expect([await trashed(s1), await trashed(s2)]).toEqual([false, false]);
@@ -341,13 +343,23 @@ describe('sync ops: a failing op', () => {
 		expect(results.map((r) => r.status)).toEqual(['applied', 'applied']);
 	});
 
-	it('answers an op that fails the same way every time, and goes on with the rest', async () => {
-		failNext.error = new TypeError('a bug');
-		const ops = [op('scene.trash', { sceneId: s1 }), op('scene.trash', { sceneId: s2 })];
+	it('answers an op that failed on an error as failed, records nothing, and goes on', async () => {
+		failNext.error = Object.assign(new Error('Failed query'), {
+			cause: { severity: 'ERROR', code: '23505' }
+		});
+		const ops = [
+			op('scene.trash', { sceneId: s1 }),
+			op('scene.trash', { sceneId: s2 }),
+			op('chapter.rename', { chapterId: crypto.randomUUID(), title: 'Kept words' })
+		];
 		const first = await send(ops);
-		expect(first.results.map((r) => r.status)).toEqual(['refused', 'applied']);
+		expect(first.results.map((r) => r.status)).toEqual(['failed', 'applied', 'skipped']);
+		expect(first.results[2].title).toBe('Kept words');
 		expect([await trashed(s1), await trashed(s2)]).toEqual([false, true]);
-		expect((await send(ops)).results).toEqual(first.results);
+		// The cause gone, the failed op applies when sent again.
+		const again = await send(ops);
+		expect(again.results.map((r) => r.status)).toEqual(['applied', 'applied', 'skipped']);
+		expect(await trashed(s1)).toBe(true);
 	});
 });
 
