@@ -39,15 +39,14 @@ insert into scenes (id, story_id, chapter_id, position_in_chapter, global_positi
 	('00000000-0000-4000-8000-0000000000e6', '00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000d3', 1, 5, 'The mole', 'The storm broke the mole.', 5, 'My storm summary.', null, now() - interval '3 days', now() - interval '3 days');
 
 -- What the Assistant read, as this release stored it: the time of the read
--- with a fingerprint of the request (the enrich one covers the entry's aliases
--- and details), and a time fifty years back once something the read drew on
--- had changed. The fingerprints are of the requests this release built from
--- the rows in this file.
--- Mara: arc and read both current. Tam: both out of date. The Quay: read by a
--- release from before fingerprints, and nothing that mentions it has changed.
--- Each arc lists the stories it read.
+-- with a fingerprint of the request, and a time fifty years back once
+-- something the read drew on had changed. The fingerprints are of the requests
+-- this release built from the rows in this file.
+-- Mara: arc and read both current. Tam: both out of date. Each arc lists the
+-- stories it read. The Quay: read by a release from before fingerprints and
+-- carried over unread since; v5.0.0 reads it once (#2538).
 insert into characters (id, universe_id, owner_id, name, aliases, details, body_md, arc_summary_md, arc_summary_at, arc_summary_input, arc_summary_stories, assistant_enriched_at, assistant_enriched_input) values
-	('00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000a1', 'Mara', '{"The Sailor"}', '[{"label":"Trade","value":"fishing"}]', 'A sailor.', 'Mara gives up the sea.', now() - interval '1 hour', 'c3ab852a2e2f47f1e103a4e98ccaa30dec3f43132e40cb695b5e5e52badd087c', '{00000000-0000-4000-8000-0000000000c1}', now() - interval '1 hour', 'd23cd1eaa1e9dc92f834b585d5466342ab5cd42858a91216aa94fdd73be27606'),
+	('00000000-0000-4000-8000-0000000000f1', '00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000a1', 'Mara', '{"The Sailor"}', '[{"label":"Trade","value":"fishing"}]', 'A sailor.', 'Mara gives up the sea.', now() - interval '1 hour', 'c3ab852a2e2f47f1e103a4e98ccaa30dec3f43132e40cb695b5e5e52badd087c', '{00000000-0000-4000-8000-0000000000c1}', now() - interval '1 hour', '3fafdbf29be993589d7706b549af37251d8da0ee8a9a5db49e32fce9548611cb'),
 	('00000000-0000-4000-8000-0000000000f2', '00000000-0000-4000-8000-0000000000b1', '00000000-0000-4000-8000-0000000000a1', 'Tam', '{}', '[]', 'A buyer.', 'Tam wants a boat.', now() - interval '50 years', repeat('a', 64), '{00000000-0000-4000-8000-0000000000c1}', now() - interval '50 years', repeat('b', 64));
 
 insert into places (id, universe_id, owner_id, name, assistant_enriched_at) values

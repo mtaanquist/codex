@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, getTableName, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { entityMentions, revisions, scenes, stories } from '../db/schema.ts';
+import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { errorFields, logEvent } from '../log.ts';
 import {
 	AssistantDisabledError,
@@ -555,9 +555,6 @@ type EnrichFingerprint = {
 	// The scenes the snippets are from.
 	sceneIds: string[];
 	input: string;
-	// The same request's fingerprint as releases up to 3.21.4 stored it, with
-	// the entry's aliases and details as they are now, or as given.
-	inputAsOf3_21: (known?: Pick<EnrichFields, 'aliases' | 'details'>) => string;
 	// What is stored with the entry's last read: a fingerprint, an
 	// unusableReplyMark, or null.
 	lastInput: string | null;
@@ -623,7 +620,6 @@ async function enrichFingerprint(
 		snippets,
 		sceneIds: [...new Set(picked.map((a) => a.sceneId))],
 		input,
-		inputAsOf3_21: (known) => enrichInputAsOf3_21({ ...fields, ...known }, snippets),
 		lastInput: entity.lastInput
 	};
 }
@@ -646,50 +642,6 @@ async function enrichMessages(
 			content: buildEnrichMessage({ ...fingerprint.fields, hasSummary }, fingerprint.snippets)
 		}
 	];
-}
-
-// The enrich fingerprint as releases 3.21.3 and 3.21.4 stored it: the entry's
-// aliases and details were part of it. A read stored by one of them is
-// recognised by this on the first pass after the upgrade and kept without a
-// call. Delete it, inputAsOf3_21 and readAsOf3_21InHistory once upgrades
-// straight from those releases no longer matter.
-function enrichInputAsOf3_21(fields: EnrichFields, snippets: string[]): string {
-	return requestHash([
-		{ role: 'user', content: buildEnrichMessage({ ...fields, hasSummary: false }, snippets) }
-	]);
-}
-
-// Whether a read stored under the 3.21.4 fingerprint, with the entry's aliases
-// or details edited since, read the request that would be sent now: it
-// matches with the aliases and details of a version in the entry's history.
-// A match means the name and passages are the ones read, which is all
-// today's fingerprint covers.
-const HISTORY_VERSIONS_CHECKED = 50;
-async function readAsOf3_21InHistory(
-	db: Database,
-	type: EntityType,
-	fingerprint: EnrichFingerprint
-): Promise<boolean> {
-	const rows = await db
-		.select({ snapshot: revisions.snapshot })
-		.from(revisions)
-		.where(
-			and(
-				eq(revisions.entityType, type),
-				eq(revisions.entityId, fingerprint.entityId),
-				isNotNull(revisions.snapshot)
-			)
-		)
-		.orderBy(desc(revisions.createdAt))
-		.limit(HISTORY_VERSIONS_CHECKED);
-	return rows.some(
-		({ snapshot }) =>
-			!!snapshot &&
-			fingerprint.inputAsOf3_21({
-				aliases: (type === 'lore_entry' ? snapshot.keywords : snapshot.aliases) ?? [],
-				details: snapshot.details ?? []
-			}) === fingerprint.lastInput
-	);
 }
 
 // Sends the request a fingerprint stands for and stages what comes back.
@@ -799,36 +751,6 @@ async function entitiesToEnrich(db: Database, userId: string, universeId: string
 	return out;
 }
 
-// A watermark before this is a mark an earlier release set to say "read this
-// again", not the time of a read. Only read for entities with no fingerprint.
-const LEGACY_MARK_BEFORE = '2000-01-01T00:00:00Z';
-
-// Whether a read stored before fingerprints were (a time, no request hash) is
-// still good by the rule of the release that stored it: the time is a real one
-// and no live scene that mentions the entity has changed since. Such a read is
-// given its fingerprint without paying for it again; any other is read.
-async function readBeforeFingerprintsIsCurrent(
-	db: Database,
-	entity: { id: string; type: (typeof ENTITY_TYPES)[number] },
-	universeId: string
-): Promise<boolean> {
-	const table = sql.identifier(getTableName(entityTable(entity.type)));
-	const { rows } = await db.execute<{ current: boolean | null }>(sql`
-		select e.assistant_enriched_at >= ${LEGACY_MARK_BEFORE}::timestamptz and not exists (
-			select 1 from entity_mentions m
-			join scenes s on s.id = m.source_id
-			join stories on stories.id = s.story_id
-			where m.source_type = 'scene' and m.target_type = ${entity.type} and m.target_id = e.id
-				and stories.universe_id = ${universeId}
-				and stories.deleted_at is null and s.deleted_at is null
-				and ${storyAssistantOn()}
-				and s.updated_at > e.assistant_enriched_at
-		) as current
-		from ${table} e where e.id = ${entity.id}
-	`);
-	return rows[0]?.current === true;
-}
-
 // The background pass: enrich every entity whose request fingerprint differs from the
 // one stored with its last read (assistant_enriched_input), staging suggestions as the
 // button does. A read stores the fingerprint it sent, so edits made meanwhile are picked
@@ -897,23 +819,6 @@ export async function enrichUniverse(
 				failed += 1;
 				cutOff = CUT_OFF_ADVICE;
 				cutOffs += 1;
-				continue;
-			}
-			// A read an earlier release stored: the same request under that
-			// release's fingerprint (with the aliases and details the entry had
-			// then, from its history), or from before fingerprints and nothing it
-			// read has changed. Kept under today's fingerprint, with no call.
-			if (
-				(last !== null &&
-					(last === request.inputAsOf3_21() ||
-						(await readAsOf3_21InHistory(db, entity.type, request)))) ||
-				(last === null && (await readBeforeFingerprintsIsCurrent(db, entity, universeId)))
-			) {
-				await db
-					.update(table)
-					.set({ assistantEnrichedInput: request.input, updatedAt: sql`${table.updatedAt}` })
-					.where(eq(table.id, entity.id));
-				unchanged += 1;
 				continue;
 			}
 			const suggestions = await sendEnrichRequest(
