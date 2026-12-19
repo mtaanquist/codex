@@ -13,7 +13,8 @@
 		id,
 		onKeepCopy,
 		onKeepScene,
-		onClose
+		onClose,
+		beforeLoad
 	}: {
 		id: string;
 		// Each resolves to an error message, or null once the choice is made.
@@ -26,6 +27,7 @@
 		}) => Promise<string | null>;
 		onKeepScene: (id: string) => Promise<string | null>;
 		onClose: () => void;
+		beforeLoad: () => Promise<unknown>;
 	} = $props();
 
 	type Copy = {
@@ -44,12 +46,17 @@
 		try {
 			const response = await fetch(`/api/refused-edits/${id}`);
 			if (response.ok) copy = (await response.json()) as Copy;
-			else note = 'This version is no longer kept, or its scene is in the trash.';
+			// A refused choice's own reason stays over a failed reload's.
+			else note ??= 'This version is no longer kept, or its scene is in the trash.';
 		} catch {
-			note = 'Could not load the two versions. Check your connection and try again.';
+			note ??= 'Could not load the two versions. Check your connection and try again.';
 		}
 	}
-	onMount(load);
+	// This tab's own typing lands first, so the comparison is with what is stored.
+	onMount(async () => {
+		await beforeLoad();
+		await load();
+	});
 
 	// null: the copy left the title as it was.
 	const copyTitle = $derived(copy && copy.title !== null ? copy.title : copy?.current.title);

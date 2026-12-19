@@ -21,6 +21,10 @@ export const REFUSED_EDIT_DAYS = 90;
 // The most kept, and shown in History, for one item, of every kind (a
 // conflict, a save into a scene in the trash): past it the oldest go.
 export const REFUSED_EDITS_PER_ITEM = 40;
+// The most conflict copies one scene keeps waiting for a choice (a stale
+// offline replayer could add any number): past it the oldest are settled
+// into History, where the count and age limits above apply.
+export const WAITING_COPIES_PER_SCENE = 200;
 
 // A scene's conflict copy the writer has not chosen on yet.
 const waiting = () =>
@@ -83,7 +87,8 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 
 /**
  * Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits, besides
- * conflict copies still waiting for the writer's choice, which are never dropped.
+ * conflict copies still waiting for the writer's choice, which are never
+ * dropped: past WAITING_COPIES_PER_SCENE the oldest stop waiting and stay in History.
  */
 export async function pruneRefusedEdits(
 	db: Database,
@@ -96,6 +101,14 @@ export async function pruneRefusedEdits(
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
 			order by created_at desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
+		)
+	`);
+	await db.execute(sql`
+		update refused_edits set settled_at = clock_timestamp() where id in (
+			select id from refused_edits
+			where entity_type = ${entityType} and entity_id = ${entityId} and ${waiting()}
+			order by created_at desc, id desc
+			offset ${WAITING_COPIES_PER_SCENE}
 		)
 	`);
 }

@@ -13,7 +13,8 @@ import {
 	recordRefusedEdit,
 	REFUSED_EDIT_DAYS,
 	REFUSED_EDITS_PER_ITEM,
-	settleRefusedEdit
+	settleRefusedEdit,
+	WAITING_COPIES_PER_SCENE
 } from '../../src/lib/server/refused-edits';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -110,6 +111,23 @@ describe('refused edits per item', () => {
 		const ids = (await db.select().from(refusedEdits)).map((row) => row.id);
 		expect(ids).toContain(first);
 		expect(ids).not.toContain(settled);
+	});
+
+	it('settles the oldest waiting copies past the cap into History, deleting none', async () => {
+		await db.insert(refusedEdits).values(
+			Array.from({ length: WAITING_COPIES_PER_SCENE + 2 }, (_, i) => ({
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: `Copy ${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+			}))
+		);
+		await pruneRefusedEdits(db, 'scene', entityId);
+		const rows = await db.select().from(refusedEdits);
+		expect(rows).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
+		const settledBodies = rows.filter((row) => row.settledAt !== null).map((row) => row.bodyMd);
+		expect(settledBodies.sort()).toEqual(['Copy 0', 'Copy 1']);
 	});
 });
 
