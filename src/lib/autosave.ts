@@ -99,8 +99,17 @@ export type Autosave = {
 export class UnretryableSaveError extends Error {}
 
 // A save refused because what it edits changed somewhere else (409). The
-// server keeps the refused text (refused-edits), so it is not lost.
-export class ConflictSaveError extends UnretryableSaveError {}
+// server keeps the refused text (refused-edits), so it is not lost. kept: the
+// server keeps it until the writer chooses (a scene's conflict copy); other
+// refused edits can be pruned, so the device copy stays too.
+export class ConflictSaveError extends UnretryableSaveError {
+	constructor(
+		message: string,
+		readonly kept = false
+	) {
+		super(message);
+	}
+}
 
 // A 409 the editor cannot act on: no stored version came back, or the editor
 // moved to a new base while the save was out. Retried, and the next save
@@ -251,7 +260,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			lastError = err;
 			// The server kept this text as a conflict copy, the durable record now;
 			// replaying it on the next open would only bring a settled copy back.
-			if (err instanceof ConflictSaveError && edits === sentEdits) local?.clear(written);
+			if (err instanceof ConflictSaveError && err.kept && edits === sentEdits) {
+				local?.clear(written);
+			}
 			showFailed(err);
 			retryLater(err);
 		} finally {

@@ -166,17 +166,30 @@ export const lockName = (source: string) => `codex-local:${source}`;
 export async function heldLocks(): Promise<Set<string>> {
 	const locks = globalThis.navigator?.locks;
 	if (!locks) return new Set();
-	const { held = [] } = await locks.query().catch(() => ({ held: [] }));
-	return new Set(held.map((lock) => lock.name ?? ''));
+	// Pending too: an editor whose lock is still on its way is just as open.
+	const { held = [], pending = [] } = await locks.query().catch(() => ({ held: [], pending: [] }));
+	return new Set([...held, ...pending].map((lock) => lock.name ?? ''));
 }
+
+// This tab's editors' locks, until let go: an editor reopened in the same tab
+// waits for the one it replaces (its save may still be out) before reading.
+const closing = new Map<string, Promise<unknown>>();
+const WAIT_FOR_RELEASE_MS = 3000;
 
 const WRITE_AFTER_MS = 300;
 
 // Set when the writer signs out and agreed to drop what is only on this
-// device: editors flushing as the page goes must not write it back.
+// device: editors flushing as the page goes must not write it back, in this
+// tab or any other open on the app (told through the channel).
 let keeping = true;
+const tabs =
+	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
+		? new BroadcastChannel('codex-local-keeping')
+		: null;
+tabs?.addEventListener('message', (event) => (keeping = event.data !== 'stop'));
 export function stopKeeping(stop = true): void {
 	keeping = !stop;
+	tabs?.postMessage(stop ? 'stop' : 'keep');
 }
 
 /**
@@ -206,7 +219,11 @@ export function localCopyKeeper<T>(opts: {
 		const locks = globalThis.navigator?.locks;
 		if (!locks || unlock) return;
 		const held = new Promise<void>((resolve) => (unlock = resolve));
-		locks.request(name, () => held).catch(() => {});
+		const gone = locks
+			.request(name, () => held)
+			.catch(() => {})
+			.finally(() => closing.delete(name));
+		closing.set(name, gone);
 	}
 
 	function writeNow() {
@@ -242,9 +259,25 @@ export function localCopyKeeper<T>(opts: {
 		},
 		async read() {
 			if (!account) return null;
-			const values = await store.getAll(account, target).catch(() => []);
-			const live = await heldLocks();
 			const mine = source();
+			const all = () => store.getAll(account, target).catch(() => []);
+			let values = await all();
+			const waits = values.flatMap((value) => {
+				const other = (value as { source?: unknown }).source;
+				const gone = typeof other === 'string' && other !== mine && closing.get(lockName(other));
+				return gone ? [gone] : [];
+			});
+			if (waits.length > 0) {
+				let timer: ReturnType<typeof setTimeout> | undefined;
+				await Promise.race([
+					Promise.all(waits),
+					new Promise((resolve) => (timer = setTimeout(resolve, WAIT_FOR_RELEASE_MS)))
+				]);
+				clearTimeout(timer);
+				// Its save may have landed meanwhile, and its copy gone with it.
+				values = await all();
+			}
+			const live = await heldLocks();
 			// shortcut: only the newest copy left behind is restored per open; older
 			// ones wait for later opens. Restore them all, oldest first, if writers
 			// often edit one scene in several tabs offline.
