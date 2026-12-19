@@ -1,1 +1,0 @@
-ALTER TABLE "user_totp" ADD COLUMN "last_used_step" bigint;

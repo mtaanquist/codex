@@ -1,1 +1,0 @@
-ALTER TABLE "oauth_grants" ADD COLUMN "redirect_host" text;

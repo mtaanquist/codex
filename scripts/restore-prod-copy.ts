@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import pg from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { runMigrations } from '../src/lib/server/db/migrate.ts';
 
 // Restores an off-site backup into a local throwaway database for development,
 // then makes it safe to run against. Usage:
@@ -60,8 +59,9 @@ console.log(
 		: 'No service settings to clear.'
 );
 
-await migrate(drizzle(pool), { migrationsFolder: 'drizzle' });
 await pool.end();
+// The app's migrator, so a backup from before 4.4.0 is refused rather than skipped.
+await runMigrations(target);
 console.log('Migrations applied.');
 console.log(`\nDone. Point the app and the worker at it together:\n  DATABASE_URL=${target}`);
 

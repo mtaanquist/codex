@@ -19,7 +19,8 @@ import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { saveAccountLlmConfig } from './llm-seed';
 
 // The previous release's data, upgraded. A database of its own is migrated to
-// where the last release left it (upgrade/previous-release.json), seeded with
+// where the last release left it (upgrade/previous-release.json, counted in
+// entries of today's journal: 4.4.0's schema is the baseline alone), seeded with
 // that release's row shapes (upgrade/seed.sql), migrated to head, and then put
 // through what a writer does first after an upgrade: open, summarise, enrich,
 // continue a capped review, export, save, restore from the trash. Nothing may
@@ -110,8 +111,7 @@ async function resetDatabase() {
 }
 
 let before: Record<string, unknown>;
-// The picks and profiles as migrations 0158 to 0160 left them, before the
-// save below.
+// The picks and profiles after the migrations, before the save below.
 let migrated: Record<string, unknown>;
 
 beforeAll(async () => {
@@ -174,7 +174,14 @@ describe('upgrading from the previous release', () => {
 		expect(await writing()).toEqual(before);
 	});
 
-	it('turns each connection into a profile the use points at, key kept', async () => {
+	it('settles the conflict copy kept before the upgrade, so it waits in no list', async () => {
+		const { rows } = await pool.query(
+			'select settled_at = created_at as settled from refused_edits'
+		);
+		expect(rows).toEqual([{ settled: true }]);
+	});
+
+	it('keeps each connection profile the use points at, key kept', async () => {
 		const views = await listProfiles(db, USER);
 		expect(views.map((view) => [view.type, view.name, view.hasKey, view.inUse])).toEqual([
 			['assistant', 'Assistant - Custom endpoint', true, true],
@@ -183,7 +190,7 @@ describe('upgrading from the previous release', () => {
 		]);
 	});
 
-	it('carries the picks, prices and settings of each connection onto its profile (0158 to 0160)', () => {
+	it('keeps the picks, prices and settings of each profile', () => {
 		expect(migrated).toEqual({
 			assistant: {
 				models: { reviewer: 'review-model' },
