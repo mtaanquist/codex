@@ -13,6 +13,8 @@ import {
 	reviewers,
 	sceneAudioChunks,
 	sessions,
+	syncDeletions,
+	syncOps,
 	totpRecoveryCodes,
 	universes,
 	userTotp,
@@ -208,6 +210,9 @@ export async function purgeAccount(
 			await tx.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, userId));
 			await tx.delete(notifications).where(eq(notifications.userId, userId));
 			await tx.delete(sessions).where(eq(sessions.userId, userId));
+			// After the purges above, which record their deletions here.
+			await tx.delete(syncDeletions).where(eq(syncDeletions.ownerId, userId));
+			await tx.delete(syncOps).where(eq(syncOps.ownerId, userId));
 			await tx.delete(users).where(eq(users.id, userId));
 			return keys;
 		});

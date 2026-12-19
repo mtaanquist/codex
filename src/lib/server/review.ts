@@ -528,11 +528,15 @@ export async function listSuggestions(
 	storyId: string,
 	viewer?: ReviewViewer,
 	mapper: AnchorMapper = createAnchorMapper(WRITER_DIFF_BUDGET),
-	// Only this suggestion, only the edits of this pattern note, or only the
-	// edits staged for these writer comments. Placing a suggestion in the
-	// scene as it now reads is the costly part, so a caller that wants a few
-	// should not pay for the whole story's.
-	only?: { id: string } | { patternThreadId: string } | { stagedForCommentIds: string[] }
+	// Only this suggestion, only the edits of this pattern note, only the
+	// edits staged for these writer comments, or only these scenes' edits.
+	// Placing a suggestion in the scene as it now reads is the costly part, so
+	// a caller that wants a few should not pay for the whole story's.
+	only?:
+		| { id: string }
+		| { patternThreadId: string }
+		| { stagedForCommentIds: string[] }
+		| { sceneIds: string[] }
 ): Promise<SuggestionView[]> {
 	const applied = alias(revisions, 'applied_revision');
 	const followed = alias(reviewSuggestions, 'followed_suggestion');
@@ -568,7 +572,9 @@ export async function listSuggestions(
 						? eq(reviewSuggestions.id, only.id)
 						: 'patternThreadId' in only
 							? eq(reviewSuggestions.patternThreadId, only.patternThreadId)
-							: inArray(reviewSuggestions.stagedForCommentId, only.stagedForCommentIds))
+							: 'sceneIds' in only
+								? inArray(reviewSuggestions.sceneId, only.sceneIds)
+								: inArray(reviewSuggestions.stagedForCommentId, only.stagedForCommentIds))
 			)
 		)
 		.orderBy(asc(reviewSuggestions.createdAt));
