@@ -405,7 +405,13 @@
 		account: page.data.user?.id,
 		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}`,
 		snapshot: () =>
-			view ? { data: editorFields(view.state.doc.toString()), ...saver.position() } : null
+			view
+				? {
+						data: editorFields(view.state.doc.toString()),
+						base: saver.saved(),
+						...saver.position()
+					}
+				: null
 	});
 	const autosave = createAutosave({
 		local,

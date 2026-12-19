@@ -3,6 +3,7 @@ import {
 	editedFields,
 	localCopyKeeper,
 	parseLocalCopy,
+	unedited,
 	type LocalCopy,
 	type LocalStore
 } from './local-copies';
@@ -62,6 +63,18 @@ describe('localCopyKeeper', () => {
 			data: { bodyMd: 'two' }
 		});
 		expect(await keeper.kept()).toBe(true);
+	});
+
+	it('writes at least every two seconds while the writer keeps typing', async () => {
+		const { rows, store } = memoryStore();
+		const { keeper, type } = keeperFor(store, 'user-1');
+		for (let i = 0; i < 9; i++) {
+			type(`text ${i}`);
+			keeper.write();
+			await vi.advanceTimersByTimeAsync(250);
+		}
+		// 2250 ms of typing, never pausing 300 ms: written once, at 2 s.
+		expect([...rows.values()][0]?.data).toEqual({ bodyMd: 'text 7' });
 	});
 
 	it('clears its own copy, and a pending write with it', async () => {
@@ -293,6 +306,17 @@ describe('editedFields', () => {
 			bodyMd: 'Base.',
 			title: 'Old'
 		});
+	});
+});
+
+describe('unedited', () => {
+	// The review centre's rule for its copy, which has no title.
+	it('tells a copy that changed nothing from one the writer typed in', () => {
+		const base = [textHash('Before.')];
+		expect(unedited(base, 'Before.', 'Newer elsewhere.')).toBe(true);
+		expect(unedited(base, 'Typed.', 'Newer elsewhere.')).toBe(false);
+		// The server holds a save the copy typed back over: the copy counts.
+		expect(unedited([...base, textHash('Sent.')], 'Before.', 'Sent.')).toBe(false);
 	});
 });
 

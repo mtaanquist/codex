@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { localCopyKeeper } from '#lib/local-copies';
+	import { localCopyKeeper, unedited } from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
@@ -225,7 +225,9 @@
 		if (!copy || !view || paused || autosave.hasUnsaved()) return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;
-		if (bodyMd !== view.state.doc.toString()) {
+		// A copy that changed nothing would only meet a newer text as a conflict.
+		const now = view.state.doc.toString();
+		if (bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now)) {
 			saver.resume(copy);
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			local.writeNow();
