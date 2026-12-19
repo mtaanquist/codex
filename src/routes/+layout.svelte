@@ -35,6 +35,7 @@
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
+	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -153,6 +154,7 @@
 <a class="skip-link" href="#main" onclick={skipToMain}>Skip to content</a>
 {@render children()}
 <ConfirmDialog />
+<UpdatePrompt />
 {#if data.user}
 	<CommandPalette />
 	<ActivityCenter />

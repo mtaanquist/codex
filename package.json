@@ -22,7 +22,7 @@
 		"backup": "node scripts/run-backup.ts",
 		"restore:backup": "node scripts/restore-backup.ts",
 		"prepare": "svelte-kit sync || echo ''",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p src/service-worker",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "npm run test:unit -- --run && npm run test:e2e",
 		"test:unit": "vitest",

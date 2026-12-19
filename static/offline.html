@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>No connection - Codex</title>
+		<!-- Shown by the service worker (src/service-worker) when a page cannot
+		     load for want of a connection. Static, so it holds no one's data,
+		     and it carries its own styles like src/error.html. -->
+		<style>
+			body {
+				margin: 0;
+				font-family: system-ui, sans-serif;
+				background: #f7f7f5;
+				color: #1c1c22;
+			}
+			main {
+				max-width: 32rem;
+				margin: 20vh auto 0;
+				padding: 0 24px;
+			}
+			h1 {
+				font-size: 24px;
+				margin: 0 0 12px;
+			}
+			p {
+				color: #55555e;
+				line-height: 1.5;
+			}
+			a {
+				color: inherit;
+			}
+			@media (prefers-color-scheme: dark) {
+				body {
+					background: #0d0d10;
+					color: #e9e9ec;
+				}
+				p {
+					color: #a0a0a8;
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<main>
+			<h1>No connection</h1>
+			<p>
+				Codex cannot reach its server, so this page cannot open right now. Check your internet
+				connection, then try again.
+			</p>
+			<p><a href="">Try again</a> · <a href="/">Go to Codex</a></p>
+		</main>
+	</body>
+</html>
