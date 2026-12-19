@@ -192,9 +192,13 @@ export async function runMigrations(
 		// The first entry is the baseline of every migration up to 4.4.0, under
 		// the time of the last of them: drizzle would skip it on a database that
 		// stopped earlier, and apply the later ones to a schema they do not fit.
-		if (applied !== null && entries.length > 0 && applied < entries[0].when) {
-			throw new Error(TOO_OLD_MESSAGE);
-		}
+		// With no ledger, app tables mean the same: the baseline would fail on them.
+		const tooOld =
+			applied === null
+				? (await client.query(`select to_regclass('public.users') is not null as found`)).rows[0]
+						.found
+				: entries.length > 0 && applied < entries[0].when;
+		if (tooOld) throw new Error(TOO_OLD_MESSAGE);
 		if (entries.length > 0 && entries[entries.length - 1].when > (applied ?? -Infinity)) {
 			// Checked first so a server without it stops with directions instead
 			// of postgres's bare "extension is not available".

@@ -4,11 +4,11 @@
 -- migrated by a release older than 4.4.0 is refused by the migrator
 -- (src/lib/server/db/migrate.ts). Never edit it: add a new migration.
 
-CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS citext;
 
-CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
-CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE FUNCTION public.clear_asset_marks() RETURNS trigger
     LANGUAGE plpgsql
@@ -740,7 +740,7 @@ CREATE TABLE public.scene_chunks (
     content_hash text NOT NULL,
     model text NOT NULL,
     dimensions integer NOT NULL,
-    embedding public.vector NOT NULL,
+    embedding vector NOT NULL,
     scene_updated_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     server text NOT NULL
@@ -989,7 +989,7 @@ CREATE TABLE public.users (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     email text NOT NULL,
     display_name text NOT NULL,
-    handle public.citext,
+    handle citext,
     bio_md text,
     profile_public boolean DEFAULT false NOT NULL,
     public_archive_enabled boolean DEFAULT false NOT NULL,
@@ -1382,7 +1382,7 @@ CREATE INDEX character_story_memberships_story_idx ON public.character_story_mem
 
 CREATE INDEX characters_badge_asset_idx ON public.characters USING btree (badge_asset_id) WHERE (badge_asset_id IS NOT NULL);
 
-CREATE INDEX characters_name_trgm_idx ON public.characters USING gin (name public.gin_trgm_ops);
+CREATE INDEX characters_name_trgm_idx ON public.characters USING gin (name gin_trgm_ops);
 
 CREATE INDEX characters_owner_idx ON public.characters USING btree (owner_id);
 
@@ -1418,7 +1418,7 @@ CREATE INDEX lore_entries_badge_asset_idx ON public.lore_entries USING btree (ba
 
 CREATE INDEX lore_entries_owner_idx ON public.lore_entries USING btree (owner_id);
 
-CREATE INDEX lore_entries_title_trgm_idx ON public.lore_entries USING gin (title public.gin_trgm_ops);
+CREATE INDEX lore_entries_title_trgm_idx ON public.lore_entries USING gin (title gin_trgm_ops);
 
 CREATE INDEX lore_entries_universe_idx ON public.lore_entries USING btree (universe_id);
 
@@ -1444,7 +1444,7 @@ CREATE INDEX place_story_memberships_story_idx ON public.place_story_memberships
 
 CREATE INDEX places_badge_asset_idx ON public.places USING btree (badge_asset_id) WHERE (badge_asset_id IS NOT NULL);
 
-CREATE INDEX places_name_trgm_idx ON public.places USING gin (name public.gin_trgm_ops);
+CREATE INDEX places_name_trgm_idx ON public.places USING gin (name gin_trgm_ops);
 
 CREATE INDEX places_owner_idx ON public.places USING btree (owner_id);
 
@@ -1516,7 +1516,7 @@ CREATE INDEX scene_split_proposals_scene_idx ON public.scene_split_proposals USI
 
 CREATE INDEX scene_split_proposals_story_idx ON public.scene_split_proposals USING btree (story_id, status);
 
-CREATE INDEX scenes_body_trgm_idx ON public.scenes USING gin (body_md public.gin_trgm_ops);
+CREATE INDEX scenes_body_trgm_idx ON public.scenes USING gin (body_md gin_trgm_ops);
 
 CREATE INDEX scenes_chapter_idx ON public.scenes USING btree (chapter_id);
 
