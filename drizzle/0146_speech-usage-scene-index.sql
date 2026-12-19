@@ -1,1 +1,0 @@
-CREATE INDEX "speech_usage_scene_idx" ON "speech_usage" USING btree ("scene_id");

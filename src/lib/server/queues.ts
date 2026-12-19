@@ -23,10 +23,6 @@ export const USER_EXPORT_QUEUE = 'user-export';
 export const DIGEST_QUEUE_OPTIONS = { policy: 'short' } as const;
 export const NOTIFICATION_DIGEST_QUEUE = 'notification-digest-v2';
 export const REVIEWER_DIGEST_QUEUE = 'reviewer-digest-v2';
-// LEGACY, remove in a later release: the default-policy digest queues, still
-// worked so digests queued before the upgrade go out.
-export const LEGACY_NOTIFICATION_DIGEST_QUEUE = 'notification-digest';
-export const LEGACY_REVIEWER_DIGEST_QUEUE = 'reviewer-digest';
 export const PURGE_ACCOUNTS_QUEUE = 'purge-accounts';
 export const PURGE_UNIVERSES_QUEUE = 'purge-universes';
 // Removes bucket objects whose rows were deleted longer ago than the backup
