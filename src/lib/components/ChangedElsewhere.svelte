@@ -20,7 +20,7 @@
 	<div class="revision-banner-main">
 		<!-- Takes focus after a choice in the compare dialog, whose opener is gone. -->
 		<h2 class="revision-banner-title" id="changed-elsewhere-title" tabindex="-1">
-			Changed elsewhere
+			Scenes with two versions
 		</h2>
 		<div class="revision-banner-sub">
 			{copies.length === 1 ? 'This scene was' : 'These scenes were'} changed in two places, so Codex kept
