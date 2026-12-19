@@ -187,7 +187,8 @@ export async function applyOps(
 					.returning({ opId: syncOps.opId });
 				if (!claimed) {
 					const [done] = await tx.select({ result: syncOps.result }).from(syncOps).where(key);
-					return done.result as OpResult;
+					// Its answer was cleared with age (purgeSyncRecords); it was applied once.
+					return (done.result as OpResult | null) ?? answer(op, applied.result);
 				}
 				const done = await applyOp(tx, db, writer, op);
 				after = done.after;

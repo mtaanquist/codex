@@ -128,6 +128,12 @@ describe('refused edits per item', () => {
 		expect(rows).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
 		const settledBodies = rows.filter((row) => row.settledAt !== null).map((row) => row.bodyMd);
 		expect(settledBodies.sort()).toEqual(['Copy 0', 'Copy 1']);
+		// Kept in History like a new one: listed, and not purged for its age.
+		const listed = (await listRefusedEdits(db, ownerId, 'scene', entityId)).map((row) => row.id);
+		const settledIds = rows.filter((row) => row.settledAt !== null).map((row) => row.id);
+		expect(listed.slice(0, 2).sort()).toEqual(settledIds.sort());
+		await purgeRefusedEdits(db);
+		expect(await db.select().from(refusedEdits)).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
 	});
 });
 
@@ -158,7 +164,11 @@ describe('purgeRefusedEdits', () => {
 		await recordRefusedEdit(db, { ...edit, bodyMd: 'old, waiting' });
 		await db
 			.update(refusedEdits)
-			.set({ createdAt: sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS + 1})` })
+			.set({
+				createdAt: sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS + 2})`,
+				// Settled ones age from when they were settled.
+				settledAt: sql`case when ${refusedEdits.settledAt} is null then null else now() - make_interval(days => ${REFUSED_EDIT_DAYS + 1}) end`
+			})
 			.where(sql`${refusedEdits.bodyMd} like 'old%'`);
 		expect(await purgeRefusedEdits(db)).toBe(1);
 		expect((await db.select().from(refusedEdits)).map((row) => row.bodyMd).sort()).toEqual([

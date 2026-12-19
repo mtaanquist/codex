@@ -52,7 +52,7 @@
 	import RevisionHistory from '#lib/components/RevisionHistory.svelte';
 	import RevisionPreview from '#lib/components/RevisionPreview.svelte';
 	import ChangedElsewhere from '#lib/components/ChangedElsewhere.svelte';
-	import ConflictCopyDialog from '#lib/components/ConflictCopyDialog.svelte';
+	import ConflictCopyDialog, { type Refusal } from '#lib/components/ConflictCopyDialog.svelte';
 	import SceneEditor, { type SaveStatus } from '#lib/components/SceneEditor.svelte';
 	import type { EditorView } from '@codemirror/view';
 	import AssistantPanel from '#lib/components/AssistantPanel.svelte';
@@ -538,14 +538,14 @@
 		id: string;
 		sceneId: string;
 		current: { title: string | null; bodyMd: string };
-	}): Promise<string | null> {
-		if (typingPaused) return BUSY;
-		if (uploading()) return WAIT_UPLOADING;
+	}): Promise<Refusal | null> {
+		if (typingPaused) return { message: BUSY };
+		if (uploading()) return { message: WAIT_UPLOADING };
 		return await pauseTypingWhile(async () => {
 			await flushEditors();
 			// Never remount over held edits that did not reach the server.
 			const held = await sendHeldEdits(openEditors());
-			if (!held || unsavedOnLeave(openEditors())) return SAVE_FAILED;
+			if (!held || unsavedOnLeave(openEditors())) return { message: SAVE_FAILED };
 			const result = await post(
 				`/api/refused-edits/${copy.id}/restore`,
 				{
@@ -554,7 +554,7 @@
 				},
 				'Could not keep this version.'
 			);
-			if (!result.ok) return result.message;
+			if (!result.ok) return { message: result.message, reload: true };
 			// A held editor's guard would ask to leave edits already in History:
 			// remount it in place on the stored text before moving.
 			if (held.length > 0) {
@@ -567,13 +567,13 @@
 			return null;
 		});
 	}
-	async function keepSceneVersion(id: string): Promise<string | null> {
+	async function keepSceneVersion(id: string): Promise<Refusal | null> {
 		const result = await post(
 			`/api/refused-edits/${id}/settle`,
 			{},
 			'Could not keep this version.'
 		);
-		if (!result.ok) return result.message;
+		if (!result.ok) return { message: result.message };
 		await refreshStoryLive();
 		await closeComparing();
 		return null;

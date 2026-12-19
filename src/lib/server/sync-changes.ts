@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import {
 	chapters,
@@ -562,17 +562,20 @@ export async function readChanges(
 	};
 }
 
-/** Drops deletions and op answers older than SYNC_KEEP_DAYS: a device that
- * has not synced since starts a first fill (see decodeCursor). */
+/** Drops deletions older than SYNC_KEEP_DAYS (a device that has not synced
+ * since starts a first fill, see decodeCursor) and clears the stored answers of
+ * ops that old. An op's key row stays for good, so an op sent again never
+ * applies twice (sync-ops.ts). */
 export async function purgeSyncRecords(db: Database): Promise<number> {
 	const cutoff = sql`now() - make_interval(days => ${SYNC_KEEP_DAYS})`;
 	const deletions = await db
 		.delete(syncDeletions)
 		.where(lt(syncDeletions.createdAt, cutoff))
 		.returning({ id: syncDeletions.id });
-	const ops = await db
-		.delete(syncOps)
-		.where(lt(syncOps.createdAt, cutoff))
+	const answers = await db
+		.update(syncOps)
+		.set({ result: null })
+		.where(and(lt(syncOps.createdAt, cutoff), isNotNull(syncOps.result)))
 		.returning({ opId: syncOps.opId });
-	return deletions.length + ops.length;
+	return deletions.length + answers.length;
 }

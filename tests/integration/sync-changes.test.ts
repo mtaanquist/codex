@@ -182,19 +182,22 @@ describe('changes endpoint', () => {
 		expect(old.scenes.map((row) => row.id)).toContain(sceneId);
 	});
 
-	it(`purges deletions and op answers older than ${SYNC_KEEP_DAYS} days`, async () => {
+	it(`purges deletions, and clears op answers, older than ${SYNC_KEEP_DAYS} days`, async () => {
 		const longAgo = sql`now() - make_interval(days => ${SYNC_KEEP_DAYS + 1})`;
 		await db.insert(syncDeletions).values([
 			{ ownerId, kind: 'scene', rowId: crypto.randomUUID(), createdAt: longAgo },
 			{ ownerId, kind: 'scene', rowId: crypto.randomUUID() }
 		]);
+		const answer = { id: 'x', status: 'applied' };
 		await db.insert(syncOps).values([
-			{ ownerId, opId: crypto.randomUUID(), createdAt: longAgo },
-			{ ownerId, opId: crypto.randomUUID() }
+			{ ownerId, opId: crypto.randomUUID(), result: answer, createdAt: longAgo },
+			{ ownerId, opId: crypto.randomUUID(), result: answer }
 		]);
 		expect(await purgeSyncRecords(db)).toBe(2);
 		expect(await db.select().from(syncDeletions)).toHaveLength(1);
-		expect(await db.select().from(syncOps)).toHaveLength(1);
+		// The key rows stay, so neither op can apply twice.
+		const ops = await db.select().from(syncOps);
+		expect(ops.map((row) => row.result).sort()).toEqual([answer, null]);
 	});
 
 	it('pages a large fill without losing or repeating rows', async () => {

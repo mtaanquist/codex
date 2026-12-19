@@ -2903,7 +2903,8 @@ export const syncDeletions = pgTable(
 
 // A device's queued changes applied while it was offline, by the id the device
 // gave each, so one sent again returns the answer it got the first time and is
-// not applied twice (see sync-ops.ts). No foreign key to the owner, as above.
+// not applied twice (see sync-ops.ts). result is cleared after SYNC_KEEP_DAYS;
+// the row stays. No foreign key to the owner, as above.
 export const syncOps = pgTable(
 	'sync_ops',
 	{

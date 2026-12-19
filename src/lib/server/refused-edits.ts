@@ -30,6 +30,11 @@ export const WAITING_COPIES_PER_SCENE = 200;
 const waiting = () =>
 	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
 
+// When a refused edit came to rest in History, for its order there and its
+// age: a copy that waited counts from when it was settled, so one settled by
+// the cap is kept like a new one. createdAt still says when it was typed.
+const inHistorySince = () => sql`coalesce(${refusedEdits.settledAt}, ${refusedEdits.createdAt})`;
+
 export type RefusedEdit = {
 	ownerId: string;
 	entityType: RefusedEntityType;
@@ -99,7 +104,7 @@ export async function pruneRefusedEdits(
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
-			order by created_at desc, id desc
+			order by ${inHistorySince()} desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
 	`);
@@ -143,7 +148,7 @@ export async function listRefusedEdits(
 				eq(refusedEdits.entityId, entityId)
 			)
 		)
-		.orderBy(desc(refusedEdits.createdAt))
+		.orderBy(desc(inHistorySince()))
 		.limit(REFUSED_EDITS_PER_ITEM);
 }
 
@@ -227,13 +232,13 @@ export async function deleteRefusedEdits(db: Database, entityIds: string[]): Pro
 	await db.delete(refusedEdits).where(inArray(refusedEdits.entityId, entityIds));
 }
 
-/** Drops refused edits older than REFUSED_EDIT_DAYS, except copies still waiting. */
+/** Drops refused edits in History longer than REFUSED_EDIT_DAYS, except copies still waiting. */
 export async function purgeRefusedEdits(db: Database): Promise<number> {
 	const removed = await db
 		.delete(refusedEdits)
 		.where(
 			and(
-				lt(refusedEdits.createdAt, sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS})`),
+				lt(inHistorySince(), sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS})`),
 				sql`not ${waiting()}`
 			)
 		)

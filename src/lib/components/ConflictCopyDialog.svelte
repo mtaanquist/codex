@@ -1,3 +1,9 @@
+<script lang="ts" module>
+	// reload: the server refused, as when the scene changed again since the
+	// comparison loaded, so the dialog shows the latest text.
+	export type Refusal = { message: string; reload?: boolean };
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -17,15 +23,15 @@
 		beforeLoad
 	}: {
 		id: string;
-		// Each resolves to an error message, or null once the choice is made.
+		// Each resolves to why the choice was not made, or null once it is.
 		// current: the scene's text the copy was compared with, so a scene changed
 		// since is not overwritten.
 		onKeepCopy: (copy: {
 			id: string;
 			sceneId: string;
 			current: { title: string | null; bodyMd: string };
-		}) => Promise<string | null>;
-		onKeepScene: (id: string) => Promise<string | null>;
+		}) => Promise<Refusal | null>;
+		onKeepScene: (id: string) => Promise<Refusal | null>;
 		onClose: () => void;
 		beforeLoad: () => Promise<unknown>;
 	} = $props();
@@ -62,13 +68,13 @@
 	const copyTitle = $derived(copy && copy.title !== null ? copy.title : copy?.current.title);
 	const titlesDiffer = $derived(copy !== null && (copyTitle ?? '') !== (copy.current.title ?? ''));
 
-	async function choose(choice: () => Promise<string | null>) {
+	async function choose(choice: () => Promise<Refusal | null>) {
 		busy = true;
 		note = null;
 		try {
-			note = await choice();
-			// Refused (the scene changed again, say): show the latest text.
-			if (note) await load();
+			const refusal = await choice();
+			note = refusal?.message ?? null;
+			if (refusal?.reload) await load();
 		} finally {
 			busy = false;
 		}
