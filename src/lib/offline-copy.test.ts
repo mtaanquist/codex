@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	goneEntryNotice,
 	pageWrite,
 	signedOut,
 	SignedOutError,
@@ -152,5 +153,25 @@ describe('syncDown', () => {
 		expect(signedOut(login)).toBe(true);
 		const fetcher = (async () => login) as unknown as typeof fetch;
 		await expect(syncDown('a', store, fetcher)).rejects.toBeInstanceOf(SignedOutError);
+	});
+});
+
+describe('goneEntryNotice', () => {
+	it('keeps the words of an entry deleted elsewhere', () => {
+		const notice = goneEntryNotice({
+			target: 'characters:c1:s1',
+			savedAt: 5,
+			data: {
+				name: 'Ada',
+				tags: ['x'],
+				summaryMd: null,
+				bodyMd: 'Rows the ferry.',
+				details: [{ label: 'Age', value: '40' }],
+				storyNotesMd: ''
+			}
+		});
+		expect(notice.message).toMatch(/^“Ada” was deleted elsewhere/);
+		expect(notice.text).toBe('Ada\n\nAge: 40\n\nRows the ferry.');
+		expect(notice.id).toBe('gone:characters:c1:s1:5');
 	});
 });

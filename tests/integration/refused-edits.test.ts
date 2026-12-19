@@ -13,7 +13,8 @@ import {
 	recordRefusedEdit,
 	REFUSED_EDIT_DAYS,
 	REFUSED_EDITS_PER_ITEM,
-	settleRefusedEdit
+	settleRefusedEdit,
+	WAITING_COPIES_PER_SCENE
 } from '../../src/lib/server/refused-edits';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -111,6 +112,60 @@ describe('refused edits per item', () => {
 		expect(ids).toContain(first);
 		expect(ids).not.toContain(settled);
 	});
+
+	it('settles the oldest waiting copies past the cap into History, deleting none', async () => {
+		await db.insert(refusedEdits).values(
+			Array.from({ length: WAITING_COPIES_PER_SCENE + 2 }, (_, i) => ({
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: `Copy ${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+			}))
+		);
+		await pruneRefusedEdits(db, 'scene', entityId);
+		const rows = await db.select().from(refusedEdits);
+		expect(rows).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
+		const settledBodies = rows.filter((row) => row.settledAt !== null).map((row) => row.bodyMd);
+		expect(settledBodies.sort()).toEqual(['Copy 0', 'Copy 1']);
+		// Kept in History like a new one: listed with the time it was settled,
+		// and not purged for its age.
+		const listed = await listRefusedEdits(db, ownerId, 'scene', entityId);
+		const settled = rows.filter((row) => row.settledAt !== null);
+		expect(
+			listed
+				.slice(0, 2)
+				.map((row) => row.id)
+				.sort()
+		).toEqual(settled.map((row) => row.id).sort());
+		expect(listed[0].createdAt.getTime()).toBe(settled[0].settledAt!.getTime());
+		await purgeRefusedEdits(db);
+		expect(await db.select().from(refusedEdits)).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
+	});
+
+	it('keeps a save into the trash through a flood of copies settled by the cap', async () => {
+		const flood = WAITING_COPIES_PER_SCENE + REFUSED_EDITS_PER_ITEM + 5;
+		await db.insert(refusedEdits).values([
+			...Array.from({ length: flood }, (_, i) => ({
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: `Copy ${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+			})),
+			{
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: 'Typed into the trash.',
+				saveSource: 'copy-a',
+				createdAt: new Date(Date.UTC(2026, 1, 1))
+			}
+		]);
+		await pruneRefusedEdits(db, 'scene', entityId);
+		const bodies = (await db.select().from(refusedEdits)).map((row) => row.bodyMd);
+		expect(bodies).toContain('Typed into the trash.');
+	});
 });
 
 describe('listRefusedEdits', () => {
@@ -140,7 +195,11 @@ describe('purgeRefusedEdits', () => {
 		await recordRefusedEdit(db, { ...edit, bodyMd: 'old, waiting' });
 		await db
 			.update(refusedEdits)
-			.set({ createdAt: sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS + 1})` })
+			.set({
+				createdAt: sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS + 2})`,
+				// Settled ones age from when they were settled.
+				settledAt: sql`case when ${refusedEdits.settledAt} is null then null else now() - make_interval(days => ${REFUSED_EDIT_DAYS + 1}) end`
+			})
 			.where(sql`${refusedEdits.bodyMd} like 'old%'`);
 		expect(await purgeRefusedEdits(db)).toBe(1);
 		expect((await db.select().from(refusedEdits)).map((row) => row.bodyMd).sort()).toEqual([

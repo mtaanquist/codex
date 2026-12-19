@@ -132,7 +132,25 @@ describe('localCopyKeeper', () => {
 		expect(await keeper.kept()).toBe(false);
 	});
 
-	it('skips the copy of an editor still open in another tab, and frees its own on release', async () => {
+	it('skips the copy of an editor still open in another tab, or about to be', async () => {
+		const { store } = memoryStore();
+		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
+		await flush();
+		// That tab's editor holds the lock, or has asked for it.
+		let locks: { held: { name: string }[]; pending: { name: string }[] } = {
+			held: [],
+			pending: [{ name: 'codex-local:sourceBBBB' }]
+		};
+		vi.stubGlobal('navigator', { locks: { query: async () => locks } });
+		const mine = keeperFor(store, 'user-1');
+		expect(await mine.keeper.read()).toBeNull();
+		locks = { held: [{ name: 'codex-local:sourceBBBB' }], pending: [] };
+		expect(await mine.keeper.read()).toBeNull();
+		locks = { held: [], pending: [] };
+		expect(await mine.keeper.read()).toMatchObject({ source: 'sourceBBBB' });
+	});
+
+	it('waits for an editor of this tab to let go of its copy, and frees its own on release', async () => {
 		const held = new Set<string>();
 		vi.stubGlobal('navigator', {
 			locks: {
@@ -144,14 +162,41 @@ describe('localCopyKeeper', () => {
 			}
 		});
 		const { store } = memoryStore();
-		const open = keeperFor(store, 'user-1', 'sourceBBBB');
-		open.keeper.writeNow();
+		// The editor just left, its save still out; the scene opens again.
+		const left = keeperFor(store, 'user-1', 'sourceBBBB');
+		left.keeper.writeNow();
 		await flush();
-		const mine = keeperFor(store, 'user-1');
-		expect(await mine.keeper.read()).toBeNull();
-		open.keeper.release();
+		const reading = keeperFor(store, 'user-1').keeper.read();
+		await vi.advanceTimersByTimeAsync(100);
+		left.keeper.release();
 		await flush();
-		expect(await mine.keeper.read()).toMatchObject({ source: 'sourceBBBB' });
+		expect(await reading).toMatchObject({ source: 'sourceBBBB' });
+	});
+
+	it('reads again once an editor of this tab that held on past the wait lets go', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				},
+				query: async () => ({ held: [...held].map((name) => ({ name })) })
+			}
+		});
+		const { store } = memoryStore();
+		const left = keeperFor(store, 'user-1', 'sourceBBBB');
+		left.keeper.writeNow();
+		await flush();
+		const later = vi.fn();
+		const reading = keeperFor(store, 'user-1').keeper.read(later);
+		await vi.advanceTimersByTimeAsync(3000);
+		// Its save is still out: nothing to put back yet.
+		expect(await reading).toBeNull();
+		expect(later).not.toHaveBeenCalled();
+		left.keeper.release();
+		await flush();
+		expect(later).toHaveBeenCalledTimes(1);
 	});
 
 	it('keeps nothing without an account, and reads only its own account', async () => {
@@ -248,5 +293,39 @@ describe('editedFields', () => {
 			bodyMd: 'Base.',
 			title: 'Old'
 		});
+	});
+});
+
+describe('stopKeeping', () => {
+	it('stops every tab keeping copies, and lets them keep again', async () => {
+		vi.useRealTimers();
+		vi.stubGlobal('window', {});
+		// Two tabs: the module loaded twice.
+		vi.resetModules();
+		const signingOut = await import('./local-copies');
+		vi.resetModules();
+		const other = await import('./local-copies');
+		const { rows, store } = memoryStore();
+		const keeper = other.localCopyKeeper<{ bodyMd: string }>({
+			account: 'user-1',
+			target: 'scene:1',
+			store,
+			snapshot: () => ({
+				data: { bodyMd: 'x' },
+				baseHashes: ['abc'],
+				order: { source: 's', seq: 1 }
+			})
+		});
+		const told = () => new Promise((resolve) => setTimeout(resolve, 20));
+		signingOut.stopKeeping();
+		await told();
+		keeper.writeNow();
+		await keeper.kept();
+		expect(rows.size).toBe(0);
+		signingOut.stopKeeping(false);
+		await told();
+		keeper.writeNow();
+		expect(await keeper.kept()).toBe(true);
+		expect(rows.size).toBe(1);
 	});
 });

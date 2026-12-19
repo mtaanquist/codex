@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -129,29 +129,23 @@
 		if (navigator.onLine) void back();
 	}
 
-	// shortcut: prompt() for a chapter's name, until the page has a dialog of its own.
-	function askChapterName(question: string, current = ''): string | null {
-		const name = prompt(`${question} (at most ${MAX_CHAPTER_NAME} characters)`, current);
-		if (name === null || name.trim().length <= MAX_CHAPTER_NAME) return name;
-		alert(`A chapter's name can be at most ${MAX_CHAPTER_NAME} characters.`);
-		return null;
-	}
-
 	async function newScene(chapterId: string | null) {
 		const sceneId = newId();
 		await queue({ type: 'scene.create', sceneId, chapterId });
 		await goto(here({ story: story!.id, scene: sceneId }));
 	}
 
-	async function newChapter() {
-		const title = askChapterName('Name of the new chapter (optional)');
-		if (title === null) return;
-		await queue({ type: 'chapter.create', chapterId: newId(), title: title.trim() || undefined });
-	}
+	// As in the story outline: a new chapter is untitled, and is renamed in place.
+	const newChapter = () => queue({ type: 'chapter.create', chapterId: newId() });
 
-	async function renameChapter(chapterId: string, current: string | null) {
-		const title = askChapterName('Rename the chapter', current ?? '')?.trim();
-		if (title) await queue({ type: 'chapter.rename', chapterId, title });
+	// The chapter whose name field shows.
+	let renaming = $state<string | null>(null);
+	async function renameChapter(chapterId: string, title: string) {
+		if (title.trim()) await queue({ type: 'chapter.rename', chapterId, title: title.trim() });
+		renaming = null;
+		// Back to the button that opened the field.
+		await tick();
+		document.getElementById(`rename-${chapterId}`)?.focus();
 	}
 
 	function moveChapter(index: number, direction: -1 | 1) {
@@ -200,6 +194,8 @@
 				'Back online, but your text could not be kept on this device, so this page stays open. Copy your text before you leave.';
 			return;
 		}
+		// A full page load follows: the new page takes focus from the top, as any load.
+		news = 'Back online. Opening the page...';
 		location.assign(
 			at.from ??
 				(at.story && story
@@ -303,11 +299,38 @@
 									</h2>
 									{#if chapter && pane === 'write'}
 										{@const name = chapter.title || `Chapter ${index + 1}`}
+										{#if renaming === chapter.id}
+											<form
+												class="offline-actions"
+												onsubmit={(event) => {
+													event.preventDefault();
+													const field = new FormData(event.currentTarget).get('title');
+													void renameChapter(chapter.id, String(field ?? ''));
+												}}
+											>
+												<label class="visually-hidden" for="chapter-name">Name of {name}</label>
+												<!-- svelte-ignore a11y_autofocus (the field only appears on the rename click) -->
+												<input
+													id="chapter-name"
+													class="input"
+													name="title"
+													value={chapter.title ?? ''}
+													placeholder={name}
+													maxlength={MAX_CHAPTER_NAME}
+													autofocus
+													onkeydown={(e) => {
+														if (e.key === 'Escape') void renameChapter(chapter.id, '');
+													}}
+												/>
+												<button class="btn btn-sm btn-secondary" type="submit">Save</button>
+											</form>
+										{/if}
 										<div class="offline-actions">
 											<button
+												id="rename-{chapter.id}"
 												type="button"
 												class="btn btn-sm btn-ghost"
-												onclick={() => renameChapter(chapter.id, chapter.title)}
+												onclick={() => (renaming = chapter.id)}
 											>
 												Rename<span class="visually-hidden"> {name}</span>
 											</button>

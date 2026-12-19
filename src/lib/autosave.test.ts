@@ -588,9 +588,21 @@ describe('the copy kept on the device', () => {
 		autosave.schedule();
 		vi.advanceTimersByTime(100);
 		await tick();
-		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
 		await tick();
 		expect(local.clear).toHaveBeenCalledWith(1);
+	});
+
+	it('is kept after a conflict whose refused text the server may prune', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		await tick();
+		expect(local.clear).not.toHaveBeenCalled();
 	});
 
 	it('is kept after a conflict when the writer typed while the save was out', async () => {
@@ -601,7 +613,7 @@ describe('the copy kept on the device', () => {
 		vi.advanceTimersByTime(100);
 		await tick();
 		autosave.schedule();
-		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
 		await tick();
 		expect(local.clear).not.toHaveBeenCalled();
 	});

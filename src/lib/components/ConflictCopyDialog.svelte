@@ -1,3 +1,9 @@
+<script lang="ts" module>
+	// reload: the server refused, as when the scene changed again since the
+	// comparison loaded, so the dialog shows the latest text.
+	export type Refusal = { message: string; reload?: boolean };
+</script>
+
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
@@ -13,19 +19,21 @@
 		id,
 		onKeepCopy,
 		onKeepScene,
-		onClose
+		onClose,
+		beforeLoad
 	}: {
 		id: string;
-		// Each resolves to an error message, or null once the choice is made.
+		// Each resolves to why the choice was not made, or null once it is.
 		// current: the scene's text the copy was compared with, so a scene changed
 		// since is not overwritten.
 		onKeepCopy: (copy: {
 			id: string;
 			sceneId: string;
 			current: { title: string | null; bodyMd: string };
-		}) => Promise<string | null>;
-		onKeepScene: (id: string) => Promise<string | null>;
+		}) => Promise<Refusal | null>;
+		onKeepScene: (id: string) => Promise<Refusal | null>;
 		onClose: () => void;
+		beforeLoad: () => Promise<unknown>;
 	} = $props();
 
 	type Copy = {
@@ -44,24 +52,29 @@
 		try {
 			const response = await fetch(`/api/refused-edits/${id}`);
 			if (response.ok) copy = (await response.json()) as Copy;
-			else note = 'This version is no longer kept, or its scene is in the trash.';
+			// A refused choice's own reason stays over a failed reload's.
+			else note ??= 'This version is no longer kept, or its scene is in the trash.';
 		} catch {
-			note = 'Could not load the two versions. Check your connection and try again.';
+			note ??= 'Could not load the two versions. Check your connection and try again.';
 		}
 	}
-	onMount(load);
+	// This tab's own typing lands first, so the comparison is with what is stored.
+	onMount(async () => {
+		await beforeLoad();
+		await load();
+	});
 
 	// null: the copy left the title as it was.
 	const copyTitle = $derived(copy && copy.title !== null ? copy.title : copy?.current.title);
 	const titlesDiffer = $derived(copy !== null && (copyTitle ?? '') !== (copy.current.title ?? ''));
 
-	async function choose(choice: () => Promise<string | null>) {
+	async function choose(choice: () => Promise<Refusal | null>) {
 		busy = true;
 		note = null;
 		try {
-			note = await choice();
-			// Refused (the scene changed again, say): show the latest text.
-			if (note) await load();
+			const refusal = await choice();
+			note = refusal?.message ?? null;
+			if (refusal?.reload) await load();
 		} finally {
 			busy = false;
 		}

@@ -327,7 +327,7 @@
 	// change made elsewhere since meets the conflict check.
 	// Skipped once the writer has typed here: the copy stays for the next open.
 	async function restoreLocalCopy() {
-		const copy = await local.read();
+		const copy = await local.read(() => void restoreLocalCopy());
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const { bodyMd, title: keptTitle } = editedFields(copy, {
@@ -642,8 +642,12 @@
 
 	// Sends edits held on a conflict, so the server keeps them as a conflict
 	// copy before the page remounts this editor; false when they could not be sent.
-	export function sendHeld(): Promise<boolean> {
-		return conflict ? autosave.settle() : Promise.resolve(true);
+	export async function sendHeld(): Promise<boolean> {
+		if (!conflict) return true;
+		const delivered = await autosave.settle();
+		// The page's message names no scene: this banner says whose edits were not sent.
+		if (!delivered && conflict) notSent = autosave.notSentReason();
+		return delivered;
 	}
 
 	export function keptInTrash(): boolean {

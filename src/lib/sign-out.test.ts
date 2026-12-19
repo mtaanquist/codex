@@ -2,17 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox } from './outbox';
+import { idbOutbox, openedOnly } from './outbox';
 import { signOutSubmit } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({ openLocalDb: vi.fn(), stopKeeping: vi.fn() }));
-vi.mock('./offline-copy', () => ({ dropAppShell: vi.fn(async () => {}), wipeAccount: vi.fn() }));
-vi.mock('./outbox', () => ({
+vi.mock('./offline-copy', () => ({
+	dropAppShell: vi.fn(async () => {}),
+	wipeAccount: vi.fn(),
+	keepSavedScene: vi.fn(),
+	signedOut: vi.fn()
+}));
+vi.mock('./outbox', async (actual) => ({
+	...(await actual<typeof import('./outbox')>()),
 	idbOutbox: { ops: vi.fn(async () => []), copies: vi.fn(async () => []) },
 	notices: vi.fn(async () => []),
-	replayNow: vi.fn(async () => 'done'),
-	waiting: () => ({ scenes: 0, other: 0 })
+	openedOnly: vi.fn(async () => []),
+	replayNow: vi.fn(async () => 'done')
 }));
 
 function submit() {
@@ -24,8 +31,24 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('signOutSubmit', () => {
 	beforeEach(() => {
+		vi.clearAllMocks();
 		confirmPrompt.pending = null;
 		vi.stubGlobal('navigator', { onLine: false });
+		vi.stubGlobal('fetch', async () => new Response('ok'));
+	});
+
+	it('does not sign out, nor touch the device, while the server cannot be reached', async () => {
+		vi.stubGlobal('fetch', async () => {
+			throw new TypeError('offline');
+		});
+		const sent = submit();
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe('Signing out needs a connection');
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(stopKeeping).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
 	it('signs out when the browser has no device database', async () => {
@@ -34,6 +57,21 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(sent).toHaveBeenCalled();
 		expect(confirmPrompt.pending).toBeNull();
+	});
+
+	it('asks before removing a note or entry kept only on this device, naming it', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1', 'characters:c1:s1', 'characters:c1:']);
+		const sent = submit();
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(confirmPrompt.pending?.body).toMatch(
+			/^1 note and 1 character, place or lore entry: changes only on this device/
+		);
+		confirmPrompt.pending?.answer(false);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
 	it('asks before signing out when the device data could not be removed', async () => {

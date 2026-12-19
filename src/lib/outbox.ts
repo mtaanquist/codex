@@ -48,7 +48,7 @@ export type OutboxStore = {
 	scene: (
 		account: string,
 		sceneId: string
-	) => Promise<{ storyId: string; chapterId: string | null } | null>;
+	) => Promise<{ storyId: string; chapterId: string | null; title?: string } | null>;
 	notice: (account: string, notice: Notice) => Promise<void>;
 	// The text landed: the offline copy holds it now (see keepSavedScene).
 	saved: (account: string, sceneId: string, fields: SavedScene) => Promise<void>;
@@ -75,7 +75,9 @@ export function newId(): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-const sceneOf = (copy: SceneCopy) => copy.target.slice('scene:'.length);
+// A scene's text, from its Write pane ("scene:<id>") or the review centre ("review:<id>").
+const SCENE_TEXT = /^(scene|review):(.+)$/;
+const sceneOf = (copy: SceneCopy) => copy.target.replace(SCENE_TEXT, '$2');
 const notice = (message: string, text?: string): Notice => ({
 	id: newId(),
 	at: Date.now(),
@@ -110,11 +112,23 @@ export async function replayOutbox(
 		queued.flatMap(({ op }) => (op.type === 'scene.create' ? [op.sceneId] : []))
 	);
 	const keeps: SyncOp[] = [];
+	// Scene titles from the offline copy, for notices about a review edit (whose
+	// copy has no title).
+	const names = new Map<string, string>();
 	for (const sceneId of new Set(copies.map(sceneOf))) {
-		if (made.has(sceneId)) continue;
 		const where = await store.scene(account, sceneId);
-		if (where) keeps.push({ id: newId(), type: 'scene.keep', sceneId, ...where });
+		if (where?.title) names.set(sceneId, where.title);
+		if (made.has(sceneId) || !where) continue;
+		keeps.push({
+			id: newId(),
+			type: 'scene.keep',
+			sceneId,
+			storyId: where.storyId,
+			chapterId: where.chapterId
+		});
 	}
+	const titled = (copy: SceneCopy) =>
+		`“${copy.data.title?.trim() || names.get(sceneOf(copy)) || 'Untitled scene'}”`;
 
 	const ops = [...queued.map((q) => q.op), ...keeps];
 	const results = new Map<string, OpResult>();
@@ -228,7 +242,7 @@ export async function replayOutbox(
 		}
 		if (outcome !== 'saved') {
 			const kept = outcome === 'gone' || outcome === 'refused' ? words(copy) : undefined;
-			await store.notice(account, notice(TEXT_NOTICE[outcome](copy), kept));
+			await store.notice(account, notice(TEXT_NOTICE[outcome](titled(copy)), kept));
 		}
 		await store.dropCopy(copy);
 	}
@@ -237,16 +251,15 @@ export async function replayOutbox(
 
 const stuckNotice = (what: string, why: string) =>
 	notice(`Could not send ${what} (${why}). It stays on this device and will be tried again.`);
-const titled = (copy: SceneCopy) => `“${copy.data.title?.trim() || 'Untitled scene'}”`;
 const TEXT_NOTICE = {
-	conflict: (copy: SceneCopy) =>
-		`${titled(copy)} was also changed elsewhere while you were offline. Both versions are kept: open the story to compare them and choose.`,
-	trash: (copy: SceneCopy) =>
-		`${titled(copy)} is in the trash, or its story is. Your offline text is kept in the scene’s History.`,
-	refused: (copy: SceneCopy) =>
-		`${titled(copy)}: your offline text could not be saved, the server did not accept it (it may be too long). It is kept here: copy it into the scene.`,
-	gone: (copy: SceneCopy) =>
-		`${titled(copy)} was deleted for good, so your offline text could not be saved to it. It is kept here: copy it into a scene.`
+	conflict: (titled: string) =>
+		`${titled} was also changed elsewhere while you were offline. Both versions are kept: open the story to compare them and choose.`,
+	trash: (titled: string) =>
+		`${titled} is in the trash, or its story is. Your offline text is kept in the scene’s History.`,
+	refused: (titled: string) =>
+		`${titled}: your offline text could not be saved, the server did not accept it (it may be too long). It is kept here: copy it into the scene.`,
+	gone: (titled: string) =>
+		`${titled} was deleted for good, so your offline text could not be saved to it. It is kept here: copy it into a scene.`
 };
 
 // One scene's text through the scene save, built on what it was built on
@@ -356,18 +369,42 @@ function invalidResult(op: SyncOp): OpResult {
 }
 
 /** How much waits on this device: scenes with unsent text or queued changes,
- * and other changes. */
+ * other changes, and the notes and entries (characters, places, lore) whose
+ * text is sent when they are opened again (opened: their copies' targets). */
 export function waiting(
 	queued: QueuedOp[],
-	copies: SceneCopy[]
-): { scenes: number; other: number } {
+	copies: SceneCopy[],
+	opened: string[] = []
+): { scenes: number; other: number; notes: number; entries: number } {
 	const scenes = new Set(copies.map(sceneOf));
 	let other = 0;
 	for (const { op } of queued) {
 		if ('sceneId' in op) scenes.add(op.sceneId);
 		else other++;
 	}
-	return { scenes: scenes.size, other };
+	const notes = new Set(opened.filter((target) => target.startsWith('note:'))).size;
+	// An entry's copy is kept per story it was opened in: count the entry once.
+	const entries = new Set(
+		opened.filter((target) => !target.startsWith('note:')).map((t) => t.split(':', 2).join(':'))
+	).size;
+	return { scenes: scenes.size, other, notes, entries };
+}
+
+// The words for notes and entries kept on the device, the same everywhere.
+export const NOTE_WORDS: [string, string] = ['note', 'notes'];
+export const ENTRY_WORDS: [string, string] = [
+	'character, place or lore entry',
+	'characters, places or lore entries'
+];
+
+/** Names counts in words: "2 scenes, 1 note and 1 entry". */
+export function inWords(counts: [number, string, string][]): string {
+	const parts = counts
+		.filter(([n]) => n > 0)
+		.map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+	return parts.length < 2
+		? (parts[0] ?? '')
+		: `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
 // Every key of one account (see offline-copy.ts).
@@ -384,6 +421,26 @@ async function run<T>(
 		const request = fn(tx);
 		tx.oncomplete = () => resolve(request ? request.result : (undefined as T));
 		tx.onerror = tx.onabort = () => reject(tx.error);
+	});
+}
+
+// Every unsaved copy this account left on the device.
+const unsaved = (account: string) =>
+	run<unknown[]>([UNSAVED_STORE], 'readonly', (tx) =>
+		tx.objectStore(UNSAVED_STORE).getAll(range(account))
+	);
+
+/** The targets of copies only their own editor sends, once opened again
+ * (notes, entries): their saves need the editor's fields and checks. */
+export async function openedOnly(
+	account: string,
+	// Lock names of editors open now, whose copies are theirs to send.
+	live: Set<string> = new Set()
+): Promise<string[]> {
+	return (await unsaved(account)).flatMap((value) => {
+		const { target, source } = value as { target?: unknown; source?: unknown };
+		if (typeof target !== 'string' || SCENE_TEXT.test(target)) return [];
+		return typeof source === 'string' && live.has(lockName(source)) ? [] : [target];
 	});
 }
 
@@ -408,19 +465,13 @@ export const idbOutbox: OutboxStore = {
 	dropOp: (account, seq) =>
 		run([OPS_STORE], 'readwrite', (tx) => void tx.objectStore(OPS_STORE).delete([account, seq])),
 	copies: async (account) =>
-		(
-			await run<unknown[]>([UNSAVED_STORE], 'readonly', (tx) =>
-				// Every target starting "scene:" (';' follows ':').
-				tx
-					.objectStore(UNSAVED_STORE)
-					.getAll(IDBKeyRange.bound([account, 'scene:'], [account, 'scene;']))
-			)
-		).flatMap((value) => {
+		(await unsaved(account)).flatMap((value) => {
 			const target = (value as { target?: unknown }).target;
-			if (typeof target !== 'string' || !target.startsWith('scene:')) return [];
+			if (typeof target !== 'string' || !SCENE_TEXT.test(target)) return [];
 			const copy = parseLocalCopy<SceneFields>(value, account, target);
 			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
 		}),
+
 	dropCopy: (copy) =>
 		run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);
@@ -440,7 +491,8 @@ export const idbOutbox: OutboxStore = {
 		const chapterId = row.value.chapterId;
 		return {
 			storyId: row.value.storyId,
-			chapterId: typeof chapterId === 'string' ? chapterId : null
+			chapterId: typeof chapterId === 'string' ? chapterId : null,
+			...(typeof row.value.title === 'string' ? { title: row.value.title } : {})
 		};
 	},
 	saved: keepSavedScene,

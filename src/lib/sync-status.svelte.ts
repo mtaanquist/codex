@@ -1,4 +1,13 @@
-import { idbOutbox, notices, replayNow, waiting, type Notice, type ReplayResult } from './outbox';
+import { heldLocks } from './local-copies';
+import {
+	idbOutbox,
+	notices,
+	openedOnly,
+	replayNow,
+	waiting,
+	type Notice,
+	type ReplayResult
+} from './outbox';
 
 // The one plain indicator of what this device still holds for the server
 // (SyncStatus.svelte in the app bar): changes waiting, notices about changes
@@ -6,6 +15,9 @@ import { idbOutbox, notices, replayNow, waiting, type Notice, type ReplayResult 
 export const syncStatus = $state({
 	scenes: 0,
 	other: 0,
+	// Notes and entries whose text is sent once they are opened again.
+	notes: 0,
+	entries: 0,
 	notices: [] as Notice[],
 	online: true,
 	signedOut: false,
@@ -19,12 +31,13 @@ let savedTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts again what waits on this device for account. */
 export async function refreshSyncStatus(account: string): Promise<void> {
 	try {
-		const [queued, copies, list] = await Promise.all([
+		const [queued, copies, list, opened] = await Promise.all([
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
-			notices(account)
+			notices(account),
+			heldLocks().then((live) => openedOnly(account, live))
 		]);
-		Object.assign(syncStatus, waiting(queued, copies), { notices: list });
+		Object.assign(syncStatus, waiting(queued, copies, opened), { notices: list });
 	} catch {
 		// No device database (a private window): nothing is kept, nothing waits.
 	}
