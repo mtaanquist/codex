@@ -228,6 +228,27 @@ describe('sync ops: order and retries', () => {
 			.where(eq(reviewComments.threadId, created.threadId));
 		expect(comments.map((c) => c.bodyMd)).toEqual(['Note', 'Offline answer']);
 	});
+
+	it('keeps an old answer that gives back the writer’s words', async () => {
+		const created = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { userId: writer.id },
+			body: 'Note'
+		});
+		if (!created.ok) throw new Error(created.reason);
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, storyId));
+		const body = 'A reply to a story in the trash.';
+		const reply = op('thread.reply', { threadId: created.threadId, body });
+		const first = await send([reply]);
+		expect(first.results[0]).toMatchObject({ status: 'refused', body });
+		await db
+			.update(syncOps)
+			.set({ createdAt: sql`now() - make_interval(days => ${SYNC_KEEP_DAYS + 1})` });
+		expect(await purgeSyncRecords(db)).toBe(0);
+		expect((await send([reply])).results).toEqual(first.results);
+	});
 });
 
 describe('sync ops: whose rows', () => {

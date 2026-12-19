@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lt, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import {
 	chapters,
@@ -564,7 +564,7 @@ export async function readChanges(
 
 /** Drops deletions older than SYNC_KEEP_DAYS (a device that has not synced
  * since starts a first fill, see decodeCursor) and clears the stored answers of
- * ops that old. An op's key row stays for good, so an op sent again never
+ * ops applied that long ago. An op's key row stays for good, so an op sent again never
  * applies twice (sync-ops.ts). */
 export async function purgeSyncRecords(db: Database): Promise<number> {
 	const cutoff = sql`now() - make_interval(days => ${SYNC_KEEP_DAYS})`;
@@ -575,7 +575,8 @@ export async function purgeSyncRecords(db: Database): Promise<number> {
 	const answers = await db
 		.update(syncOps)
 		.set({ result: null })
-		.where(and(lt(syncOps.createdAt, cutoff), isNotNull(syncOps.result)))
+		// Only applied answers: the others carry the writer's words back to the device.
+		.where(and(lt(syncOps.createdAt, cutoff), sql`${syncOps.result}->>'status' = 'applied'`))
 		.returning({ opId: syncOps.opId });
 	return deletions.length + answers.length;
 }

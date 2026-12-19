@@ -32,8 +32,10 @@ const waiting = () =>
 
 // When a refused edit came to rest in History, for its order there and its
 // age: a copy that waited counts from when it was settled, so one settled by
-// the cap is kept like a new one. createdAt still says when it was typed.
-const inHistorySince = () => sql`coalesce(${refusedEdits.settledAt}, ${refusedEdits.createdAt})`;
+// the cap is kept like a new one. The count prune ranks by when each was
+// typed instead, so a flood of settled copies never pushes out a save into the trash.
+const inHistorySince = () =>
+	sql<Date>`coalesce(${refusedEdits.settledAt}, ${refusedEdits.createdAt})`;
 
 export type RefusedEdit = {
 	ownerId: string;
@@ -93,7 +95,8 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 /**
  * Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits, besides
  * conflict copies still waiting for the writer's choice, which are never
- * dropped: past WAITING_COPIES_PER_SCENE the oldest stop waiting and stay in History.
+ * dropped: past WAITING_COPIES_PER_SCENE the oldest stop waiting and join History,
+ * ranked by when they were typed.
  */
 export async function pruneRefusedEdits(
 	db: Database,
@@ -104,7 +107,7 @@ export async function pruneRefusedEdits(
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
-			order by ${inHistorySince()} desc, id desc
+			order by created_at desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
 	`);
@@ -137,7 +140,8 @@ export async function listRefusedEdits(
 		.select({
 			id: refusedEdits.id,
 			title: refusedEdits.title,
-			createdAt: refusedEdits.createdAt,
+			// When it came to rest in History, as History orders it.
+			createdAt: inHistorySince().mapWith(refusedEdits.createdAt),
 			waiting: waiting()
 		})
 		.from(refusedEdits)
