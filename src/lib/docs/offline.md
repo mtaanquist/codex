@@ -1,6 +1,6 @@
 # Writing offline
 
-Codex keeps a copy of your stories in your browser, so you can keep writing when the internet goes away: in a park, on a train, or when the Wi-Fi drops. What you write is kept on your device. Scene text and changes made offline are sent to Codex on their own once the connection comes back; unsaved words in a note, character, place, lore entry or review edit are sent when you next open it. There is nothing to turn on.
+Codex keeps a copy of your stories in your browser, so you can keep writing when the internet goes away: in a park, on a train, or when the Wi-Fi drops. What you write is kept on your device. Scene text, review edits and changes made offline are sent to Codex on their own once the connection comes back; unsaved words in a note, character, place or lore entry are sent when you next open it. There is nothing to turn on.
 
 ## What is kept on your device
 
@@ -8,7 +8,7 @@ When you sign in, Codex fills a copy of every story you own in this browser, and
 
 Your browser may ask whether Codex can store data on your device. Say yes, so the browser does not clear the copy when it runs short of space.
 
-Separately, the editors for scenes, review edits, notes, characters, places and lore keep your latest unsaved words on the device as you type, until the server has them. If the page reloads, the tab is closed, or the browser crashes while you are offline, your words come back the next time you open that scene or entry. A scene's text is also sent on its own once the connection is back; the others are sent when you open them again.
+Separately, the editors for scenes, review edits, notes, characters, places and lore keep your latest unsaved words on the device as you type, until the server has them. If the page reloads, the tab is closed, or the browser crashes while you are offline, your words come back the next time you open that scene or entry. Scene text and review edits are also sent on their own once the connection is back. Notes, characters, places and lore are sent when you open them again; until then the status at the top says so, for example "1 note kept on this device, sent when you open it". If a character, place or lore entry was deleted elsewhere meanwhile, your words for it are shown under "Changed elsewhere" so you can copy them.
 
 ## Writing with no connection
 
@@ -16,7 +16,7 @@ If the connection drops while a scene is open, keep typing. The save status near
 
 If you open your library or a story with no connection, Codex shows them from the copy on your device. You can:
 
-- **Write:** edit the text and title of any scene, add scenes and chapters, rename chapters, move scenes and chapters up and down, and move scenes to the trash or back out of it.
+- **Write:** edit the text and title of any scene, add scenes and chapters (a new chapter starts untitled; select Rename to name it), rename chapters, move scenes and chapters up and down, and move scenes to the trash or back out of it.
 - **Review:** reply to comments and suggested edits, resolve or reopen comments, and accept (where offered) or reject suggested edits.
 - **Plan:** read the scenes' titles, status and summaries. The plan cannot be changed offline.
 
@@ -26,7 +26,7 @@ The status at the top says how many changes are waiting, for example "Offline, 3
 
 ## When the connection comes back
 
-Codex notices on its own and sends your scene text and the changes you made offline, in the order you made them. The offline page then opens the normal page for the story you were on. Your text goes with it. If you are halfway through a reply, the page waits until you post or clear it.
+Codex notices on its own and sends your scene text, review edits and the changes you made offline, in the order you made them. The offline page then opens the normal page for the story you were on. Your text goes with it. If you are halfway through a reply, the page waits until you post or clear it.
 
 If the server answers but does not take something, it stays on your device and Codex tries again later. After three such tries a note says it is stuck, under the "Changed elsewhere" status at the top; it is still kept and still tried. Tries that found no connection do not count.
 
@@ -40,7 +40,7 @@ Other changes can also meet a story that moved on. A scene you edited offline th
 
 Writing offline does not need your session. If it ends while you are away, your changes wait on the device; the status says, for example, "Signed out, 2 scenes waiting" with a "Sign in to send them" link, and they are sent once you sign in again as the same person. Changes are kept per account: someone else signing in on the same browser never sees or sends them.
 
-When you sign out, Codex first sends your scene text and changes made offline. Codex asks first if anything you wrote is still only on this device, because signing out removes your stories and anything unsent from the browser. To keep it, cancel, connect to the internet and wait until it is sent (open a note or entry again to send its words), or copy your text first.
+Signing out needs a connection. If Codex cannot reach its server, it says so: you stay signed in and nothing is removed. Otherwise Codex first sends your scene text, review edits and changes made offline. If anything you wrote is still only on this device, it asks first and says what (for example "1 scene and 2 notes"), because signing out removes your stories and anything unsent from the browser. To keep it, cancel and open what you changed until it is saved, or copy your text first.
 
 ## Shared computers
 
