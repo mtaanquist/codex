@@ -37,6 +37,8 @@
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
+	import { dropCopy, keepCopyCurrent } from '#lib/offline-copy';
+	import { isSharedComputer } from '#lib/shared-computer';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
@@ -132,6 +134,15 @@
 	const signedIn = $derived(Boolean(data.user));
 	$effect(() => {
 		if (signedIn) return watchRunningJobs();
+	});
+
+	// Keep the offline copy of the writer's stories current, unless they
+	// signed in on a shared computer, which keeps none.
+	const account = $derived(data.user?.id);
+	$effect(() => {
+		if (!account) return;
+		if (!isSharedComputer()) return keepCopyCurrent(account);
+		void dropCopy(account).catch(() => {});
 	});
 
 	// Apply the signed-in user's saved theme and accent, syncing the pre-paint

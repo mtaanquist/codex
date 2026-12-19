@@ -40,22 +40,33 @@ export type LocalStore = {
 };
 
 const DB_NAME = 'codex-local';
-const DB_VERSION = 1;
-const UNSAVED_STORE = 'unsaved';
+const DB_VERSION = 2;
+export const UNSAVED_STORE = 'unsaved';
+// The offline copy of the account's stories and its queued changes (offline-copy.ts).
+export const ROWS_STORE = 'rows';
+export const META_STORE = 'meta';
+export const OPS_STORE = 'ops';
 
 let opening: Promise<IDBDatabase> | null = null;
 
-// The device database, opened once per page. Later lanes add object stores by
-// raising DB_VERSION and creating them in upgradeneeded.
-function openLocalDb(): Promise<IDBDatabase> {
+// The device database, opened once per page. Every store is keyed by account
+// first, so one range finds (and sign-out wipes) everything of one account.
+export function openLocalDb(): Promise<IDBDatabase> {
 	opening ??= new Promise<IDBDatabase>((resolve, reject) => {
 		if (typeof indexedDB === 'undefined') return reject(new Error('no IndexedDB'));
 		const request = indexedDB.open(DB_NAME, DB_VERSION);
 		request.onupgradeneeded = () => {
-			if (!request.result.objectStoreNames.contains(UNSAVED_STORE))
-				request.result.createObjectStore(UNSAVED_STORE, {
-					keyPath: ['account', 'target', 'source']
-				});
+			const db = request.result;
+			const has = (name: string) => db.objectStoreNames.contains(name);
+			if (!has(UNSAVED_STORE))
+				db.createObjectStore(UNSAVED_STORE, { keyPath: ['account', 'target', 'source'] });
+			if (!has(ROWS_STORE))
+				db.createObjectStore(ROWS_STORE, { keyPath: ['account', 'kind', 'id'] }).createIndex(
+					'story',
+					['account', 'storyId']
+				);
+			if (!has(META_STORE)) db.createObjectStore(META_STORE, { keyPath: ['account', 'key'] });
+			if (!has(OPS_STORE)) db.createObjectStore(OPS_STORE, { keyPath: ['account', 'seq'] });
 		};
 		// An older tab holds the database open: keeping fails, the pill says so.
 		request.onblocked = () => reject(new Error('local database blocked'));

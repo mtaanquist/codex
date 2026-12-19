@@ -1,0 +1,156 @@
+import { describe, it, expect } from 'vitest';
+import {
+	pageWrite,
+	signedOut,
+	SignedOutError,
+	syncDown,
+	type ChangesPage,
+	type CopyRow,
+	type CopyStore
+} from './offline-copy';
+
+// The device database as Maps, with the same all-or-nothing page write.
+function memoryStore() {
+	const rows = new Map<string, CopyRow>();
+	const cursors = new Map<string, string>();
+	const key = (account: string, kind: string, id: string) => `${account}|${kind}|${id}`;
+	const store: CopyStore = {
+		cursor: async (account) => cursors.get(account) ?? null,
+		apply: async (account, write) => {
+			const mine = () => [...rows.entries()].filter(([, row]) => row.account === account);
+			if (write.clear) for (const [k] of mine()) rows.delete(k);
+			for (const row of write.put) rows.set(key(account, row.kind, row.id), row);
+			for (const { kind, id } of write.drop) rows.delete(key(account, kind, id));
+			for (const storyId of write.dropStories)
+				for (const [k, row] of mine()) if (row.storyId === storyId) rows.delete(k);
+			cursors.set(account, write.cursor);
+		},
+		list: async (account, kind) =>
+			[...rows.values()].filter((row) => row.account === account && row.kind === kind),
+		story: async (account, storyId) =>
+			[...rows.values()].filter((row) => row.account === account && row.storyId === storyId)
+	};
+	return { rows, cursors, store };
+}
+
+const page = (extra: Partial<ChangesPage>): ChangesPage => ({
+	cursor: 'c',
+	more: false,
+	reset: false,
+	deleted: [],
+	...extra
+});
+
+// A fetch that answers each call with the next page, recording the URLs.
+function server(pages: ChangesPage[]) {
+	const urls: string[] = [];
+	const fetcher = (async (url: string) => {
+		urls.push(url);
+		return Response.json(pages.shift());
+	}) as unknown as typeof fetch;
+	return { urls, fetcher };
+}
+
+describe('pageWrite', () => {
+	it('keys rows by kind and id, and a story by its own id', () => {
+		const write = pageWrite(
+			'a',
+			page({
+				stories: [{ id: 's1', title: 'One' }],
+				scenes: [{ id: 'x1', storyId: 's1', bodyMd: 'Hi' }],
+				reviews: [{ sceneId: 'x1', storyId: 's1', threads: [] }],
+				characters: [{ id: 'c1', name: 'Ann' }]
+			}),
+			false
+		);
+		expect(write.put.map((row) => [row.kind, row.id, row.storyId])).toEqual([
+			['stories', 's1', 's1'],
+			['scenes', 'x1', 's1'],
+			['reviews', 'x1', 's1'],
+			['characters', 'c1', '']
+		]);
+		expect(write.clear).toBe(false);
+	});
+
+	it('drops a deleted scene with its notes, and a story with everything in it', () => {
+		const write = pageWrite(
+			'a',
+			page({
+				deleted: [
+					{ kind: 'scene', id: 'x1' },
+					{ kind: 'story', id: 's2' },
+					{ kind: 'something-new', id: 'z' }
+				]
+			}),
+			false
+		);
+		expect(write.drop).toEqual([
+			{ kind: 'scenes', id: 'x1' },
+			{ kind: 'reviews', id: 'x1' },
+			{ kind: 'stories', id: 's2' }
+		]);
+		expect(write.dropStories).toEqual(['s2']);
+	});
+
+	it('clears the copy on a first fill and on a reset', () => {
+		expect(pageWrite('a', page({}), true).clear).toBe(true);
+		expect(pageWrite('a', page({ reset: true }), false).clear).toBe(true);
+	});
+});
+
+describe('syncDown', () => {
+	it('fills in pages, keeping the cursor of each, and asks from it next time', async () => {
+		const { store, rows, cursors } = memoryStore();
+		const first = server([
+			page({ cursor: 'p1', more: true, stories: [{ id: 's1' }] }),
+			page({ cursor: 'done1', scenes: [{ id: 'x1', storyId: 's1', bodyMd: 'A' }] })
+		]);
+		await syncDown('a', store, first.fetcher);
+		expect(first.urls).toEqual(['/api/sync/changes', '/api/sync/changes?cursor=p1']);
+		expect(cursors.get('a')).toBe('done1');
+		expect(rows.size).toBe(2);
+
+		const next = server([
+			page({
+				cursor: 'done2',
+				scenes: [{ id: 'x1', storyId: 's1', bodyMd: 'B' }],
+				deleted: [{ kind: 'story', id: 's1' }]
+			})
+		]);
+		await syncDown('a', store, next.fetcher);
+		expect(next.urls).toEqual(['/api/sync/changes?cursor=done1']);
+		// The story went, and its scene with it.
+		expect(rows.size).toBe(0);
+	});
+
+	it('replaces the copy on a reset, and leaves other accounts alone', async () => {
+		const { store, rows } = memoryStore();
+		await syncDown('b', store, server([page({ stories: [{ id: 'theirs' }] })]).fetcher);
+		await syncDown('a', store, server([page({ stories: [{ id: 'old' }] })]).fetcher);
+		await syncDown('a', store, server([page({ reset: true, stories: [{ id: 'new' }] })]).fetcher);
+		expect([...rows.values()].map((row) => `${row.account}:${row.id}`).sort()).toEqual([
+			'a:new',
+			'b:theirs'
+		]);
+	});
+
+	it('keeps the pages it got when a later one fails, and goes on from there', async () => {
+		const { store, cursors } = memoryStore();
+		const fetcher = (async (url: string) =>
+			url.includes('p1')
+				? new Response('down', { status: 503 })
+				: Response.json(page({ cursor: 'p1', more: true }))) as unknown as typeof fetch;
+		await expect(syncDown('a', store, fetcher)).rejects.toThrow('503');
+		expect(cursors.get('a')).toBe('p1');
+	});
+
+	it('stops at the sign-in page', async () => {
+		const { store } = memoryStore();
+		const login = new Response('<html>', { status: 200 });
+		Object.defineProperty(login, 'redirected', { value: true });
+		Object.defineProperty(login, 'url', { value: 'http://x/login' });
+		expect(signedOut(login)).toBe(true);
+		const fetcher = (async () => login) as unknown as typeof fetch;
+		await expect(syncDown('a', store, fetcher)).rejects.toBeInstanceOf(SignedOutError);
+	});
+});

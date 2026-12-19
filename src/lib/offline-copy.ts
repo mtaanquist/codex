@@ -1,0 +1,262 @@
+import { META_STORE, openLocalDb, OPS_STORE, ROWS_STORE, UNSAVED_STORE } from './local-copies';
+
+// The offline copy of every story the signed-in writer owns (#2053, #2054):
+// what GET /api/sync/changes sends (see src/lib/server/sync-changes.ts), kept
+// in the device database a page at a time with the cursor for the next sync.
+// It holds what the server holds and nothing else: text typed on this device
+// lives in the unsaved copies (local-copies.ts) and queued changes in the
+// outbox, so a refresh never overwrites a writer's unsent words.
+
+export const SYNC_KINDS = [
+	'universes',
+	'stories',
+	'chapters',
+	'scenes',
+	'reviews',
+	'categories',
+	'characters',
+	'places',
+	'lore',
+	'characterNotes',
+	'placeNotes',
+	'loreNotes',
+	'relationships'
+] as const;
+export type SyncKind = (typeof SYNC_KINDS)[number];
+
+export type ChangesPage = {
+	cursor: string;
+	more: boolean;
+	reset: boolean;
+	deleted: { kind: string; id: string }[];
+} & Partial<Record<SyncKind, Record<string, unknown>[]>>;
+
+// One stored row. storyId: the story it belongs to ('' for none), so a story
+// deleted for good takes its chapters, scenes and notes with it.
+export type CopyRow = {
+	account: string;
+	kind: SyncKind;
+	id: string;
+	storyId: string;
+	value: Record<string, unknown>;
+};
+
+export type PageWrite = {
+	// Drop the account's whole copy first (a first fill, or a reset).
+	clear: boolean;
+	put: CopyRow[];
+	drop: { kind: SyncKind; id: string }[];
+	dropStories: string[];
+	cursor: string;
+};
+
+// What the sync needs of the device database, so tests can use a Map.
+export type CopyStore = {
+	cursor: (account: string) => Promise<string | null>;
+	// One page, all or nothing, with its cursor.
+	apply: (account: string, write: PageWrite) => Promise<void>;
+	list: (account: string, kind: SyncKind) => Promise<CopyRow[]>;
+	story: (account: string, storyId: string) => Promise<CopyRow[]>;
+};
+
+// The kind a deletion names, as the copy stores it.
+const DELETED: Record<string, SyncKind> = {
+	universe: 'universes',
+	story: 'stories',
+	chapter: 'chapters',
+	scene: 'scenes',
+	category: 'categories',
+	character: 'characters',
+	place: 'places',
+	lore: 'lore',
+	character_note: 'characterNotes',
+	place_note: 'placeNotes',
+	lore_note: 'loreNotes',
+	relationship: 'relationships'
+};
+
+const rowId = (kind: SyncKind, value: Record<string, unknown>) =>
+	String(kind === 'reviews' ? value.sceneId : value.id);
+const rowStory = (kind: SyncKind, value: Record<string, unknown>) =>
+	kind === 'stories' ? String(value.id) : typeof value.storyId === 'string' ? value.storyId : '';
+
+/** One page of changes as the writes the device makes. */
+export function pageWrite(account: string, page: ChangesPage, first: boolean): PageWrite {
+	const put: CopyRow[] = [];
+	for (const kind of SYNC_KINDS) {
+		for (const value of page[kind] ?? []) {
+			put.push({ account, kind, id: rowId(kind, value), storyId: rowStory(kind, value), value });
+		}
+	}
+	const drop: PageWrite['drop'] = [];
+	const dropStories: string[] = [];
+	for (const { kind, id } of page.deleted ?? []) {
+		const as = DELETED[kind];
+		if (!as) continue;
+		drop.push({ kind: as, id });
+		// A scene's review notes go with it; a story's rows record no deletion
+		// of their own once the story is gone.
+		if (as === 'scenes') drop.push({ kind: 'reviews', id });
+		if (as === 'stories') dropStories.push(id);
+	}
+	return { clear: first || page.reset, put, drop, dropStories, cursor: page.cursor };
+}
+
+// The session ended: the server sent the sign-in page instead of an answer.
+export class SignedOutError extends Error {}
+
+export function signedOut(response: Response): boolean {
+	return (
+		response.status === 401 ||
+		(response.redirected && new URL(response.url).pathname.startsWith('/login'))
+	);
+}
+
+/** Brings the copy up to date, a page at a time; each page lands with its
+ * cursor, so a sync cut short goes on from there next time. */
+export async function syncDown(
+	account: string,
+	store: CopyStore,
+	fetcher: typeof fetch = fetch
+): Promise<void> {
+	let cursor = await store.cursor(account);
+	for (;;) {
+		const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+		const response = await fetcher(`/api/sync/changes${query}`);
+		if (signedOut(response)) throw new SignedOutError('signed out');
+		if (!response.ok) throw new Error(`sync failed: ${response.status}`);
+		const page = (await response.json()) as ChangesPage;
+		if (typeof page.cursor !== 'string') throw new Error('sync answer without a cursor');
+		await store.apply(account, pageWrite(account, page, cursor === null));
+		cursor = page.cursor;
+		if (!page.more) return;
+	}
+}
+
+// Every key of one account: arrays sort after strings, so [account, []]
+// is past them all.
+const accountRange = (account: string) => IDBKeyRange.bound([account], [account, []]);
+
+function request<T>(req: IDBRequest<T>): Promise<T> {
+	return new Promise((resolve, reject) => {
+		req.onsuccess = () => resolve(req.result);
+		req.onerror = () => reject(req.error);
+	});
+}
+
+function done(tx: IDBTransaction): Promise<void> {
+	return new Promise((resolve, reject) => {
+		tx.oncomplete = () => resolve();
+		tx.onerror = tx.onabort = () => reject(tx.error);
+	});
+}
+
+export const idbCopyStore: CopyStore = {
+	async cursor(account) {
+		const db = await openLocalDb();
+		const row = await request(
+			db.transaction(META_STORE).objectStore(META_STORE).get([account, 'cursor'])
+		);
+		return (row as { value?: string } | undefined)?.value ?? null;
+	},
+	async apply(account, write) {
+		const db = await openLocalDb();
+		const tx = db.transaction([ROWS_STORE, META_STORE], 'readwrite');
+		const rows = tx.objectStore(ROWS_STORE);
+		if (write.clear) rows.delete(accountRange(account));
+		// Drops after puts: the server leaves out a deletion whose id is back in use.
+		for (const row of write.put) rows.put(row);
+		for (const { kind, id } of write.drop) rows.delete([account, kind, id]);
+		for (const storyId of write.dropStories) {
+			const index = rows.index('story');
+			index.getAllKeys(IDBKeyRange.only([account, storyId])).onsuccess = (event) => {
+				for (const key of (event.target as IDBRequest<IDBValidKey[]>).result) rows.delete(key);
+			};
+		}
+		tx.objectStore(META_STORE).put({ account, key: 'cursor', value: write.cursor });
+		await done(tx);
+	},
+	async list(account, kind) {
+		const db = await openLocalDb();
+		return request(
+			db
+				.transaction(ROWS_STORE)
+				.objectStore(ROWS_STORE)
+				.getAll(IDBKeyRange.bound([account, kind], [account, kind, []]))
+		);
+	},
+	async story(account, storyId) {
+		const db = await openLocalDb();
+		return request(
+			db
+				.transaction(ROWS_STORE)
+				.objectStore(ROWS_STORE)
+				.index('story')
+				.getAll(IDBKeyRange.only([account, storyId]))
+		);
+	}
+};
+
+/** Drops the offline copy of the account (not its unsent text or changes):
+ * a shared computer keeps none. */
+export async function dropCopy(account: string): Promise<void> {
+	const db = await openLocalDb();
+	const tx = db.transaction([ROWS_STORE, META_STORE], 'readwrite');
+	tx.objectStore(ROWS_STORE).delete(accountRange(account));
+	tx.objectStore(META_STORE).delete(accountRange(account));
+	await done(tx);
+}
+
+/** Everything this account keeps on the device, unsent text included: for
+ * signing out, once the writer agreed. */
+export async function wipeAccount(account: string): Promise<void> {
+	const db = await openLocalDb();
+	const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
+	const tx = db.transaction(stores, 'readwrite');
+	for (const name of stores) tx.objectStore(name).delete(accountRange(account));
+	await done(tx);
+}
+
+const SYNC_EVERY_MS = 5 * 60_000;
+
+/** Keeps the copy current while the page is open: now, when the connection
+ * comes back, and every few minutes. One tab syncs at a time (a Web Lock);
+ * the others find the copy already current. Returns stop. */
+export function keepCopyCurrent(
+	account: string,
+	opts: { before?: () => Promise<void>; onSignedOut?: () => void } = {}
+): () => void {
+	let stopped = false;
+	const run = async () => {
+		if (stopped || globalThis.navigator?.onLine === false) return;
+		const work = async () => {
+			try {
+				await opts.before?.();
+				await syncDown(account, idbCopyStore);
+				void navigator.storage?.persist?.().catch(() => {});
+			} catch (err) {
+				if (err instanceof SignedOutError) opts.onSignedOut?.();
+				// Otherwise offline or a server error: the next run tries again.
+			}
+		};
+		const locks = globalThis.navigator?.locks;
+		if (!locks) return work();
+		await locks.request(`codex-sync:${account}`, { ifAvailable: true }, (lock) =>
+			lock ? work() : undefined
+		);
+	};
+	void run();
+	window.addEventListener('online', run);
+	const timer = setInterval(run, SYNC_EVERY_MS);
+	return () => {
+		stopped = true;
+		window.removeEventListener('online', run);
+		clearInterval(timer);
+	};
+}
+
+/** Bytes this site stores on the device, when the browser says. */
+export async function storageUsed(): Promise<number | null> {
+	const estimate = await globalThis.navigator?.storage?.estimate?.().catch(() => null);
+	return estimate?.usage ?? null;
+}
