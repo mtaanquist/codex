@@ -261,7 +261,11 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 		.from(stories)
 		.where(and(eq(stories.id, op.storyId), eq(stories.ownerId, writer.id)));
 	if (!story) {
-		return outcome('refused', 'This story was deleted, so a change made offline was not applied.');
+		// Deleted for good, or another account's: the words fit both.
+		return outcome(
+			'refused',
+			'This story was deleted, or is not yours to change, so a change made offline was not applied.'
+		);
 	}
 	if (!story.live) {
 		return outcome(

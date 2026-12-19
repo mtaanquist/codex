@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import {
 	chapters,
@@ -14,6 +14,7 @@ import {
 	scenes,
 	stories,
 	syncDeletions,
+	syncOps,
 	universes
 } from './db/schema.ts';
 import { listSuggestions, listThreads } from './review.ts';
@@ -29,18 +30,32 @@ import { isUuid } from '../slug.ts';
 // next sync asks for rows stamped at or past it. Some rows come twice; none is
 // missed. A first fill (no cursor) reads everything and is paged like any other
 // sync, the pages keyed by kind and id.
+// shortcut: each page re-runs its kind's id query from the start, sync_xid has
+// no index (an incremental sync reads the account's rows in every table), and
+// the sync_deleted trigger loads whole rows (to_jsonb(OLD)) on bulk purges.
+// Fine at current sizes; index (owner or story, sync_xid) and keep a page's id
+// list between pages once a large account's sync is slow.
 
 // A page stops at whichever comes first.
 const PAGE_ROWS = 500;
 const PAGE_CHARS = 2_000_000;
 const QUERY_ROWS = 100;
-const CURSOR_VERSION = 1;
+const CURSOR_VERSION = 2;
+// Deletions and op answers are kept this long (purgeSyncRecords). A cursor
+// from before then may have missed a deletion, so it starts a first fill; a
+// day early, for a transaction still running when its snapshot was taken.
+export const SYNC_KEEP_DAYS = 56;
+const DAY_MS = 86_400_000;
+const CURSOR_DAYS = SYNC_KEEP_DAYS - 1;
 
 type Cursor = {
 	// Rows stamped at or past this xid are sent; null sends everything.
 	since: string | null;
+	// When since and upTo were taken (epoch ms).
+	sinceAt: number | null;
 	// The xmin taken when this sync began: the next sync's since.
 	upTo: string;
+	upToAt: number;
 	// Where the pages got to: the kind's index and the last id sent.
 	kind: number;
 	after: string | null;
@@ -55,15 +70,20 @@ const isXid = (value: unknown): value is string =>
 // start again in another, as after a restore from a dump), so one from another
 // account or cluster is no use here: it starts a first fill instead. bound is
 // both, as boundTo gives them.
-function encodeCursor(owner: string, cursor: Cursor | { since: string }): string {
+type Since = { since: string; sinceAt: number };
+
+function encodeCursor(owner: string, cursor: Cursor | Since): string {
 	const state =
 		'upTo' in cursor
 			? { v: CURSOR_VERSION, a: owner, ...cursor }
-			: { v: CURSOR_VERSION, a: owner, since: cursor.since };
+			: { v: CURSOR_VERSION, a: owner, since: cursor.since, sinceAt: cursor.sinceAt };
 	return Buffer.from(JSON.stringify(state)).toString('base64url');
 }
 
-function decodeCursor(owner: string, raw: string): Cursor | { since: string } | null {
+const isTime = (value: unknown): value is number =>
+	typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+function decodeCursor(owner: string, raw: string): Cursor | Since | null {
 	let state: Record<string, unknown>;
 	try {
 		state = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
@@ -72,17 +92,27 @@ function decodeCursor(owner: string, raw: string): Cursor | { since: string } | 
 	}
 	if (typeof state !== 'object' || state === null) return null;
 	if (state.v !== CURSOR_VERSION || state.a !== owner) return null;
-	const { since, upTo, kind, after } = state;
+	const { since, sinceAt, upTo, upToAt, kind, after } = state;
+	// Too old to trust: deletions it needs may be gone (SYNC_KEEP_DAYS).
+	const at = isTime(sinceAt) && Date.now() - sinceAt < CURSOR_DAYS * DAY_MS ? sinceAt : null;
+	if (since !== null && at === null) return null;
 	if (upTo === undefined) {
-		return isXid(since) ? { since } : null;
+		return isXid(since) && at !== null ? { since, sinceAt: at } : null;
 	}
 	if (since !== null && !isXid(since)) return null;
-	if (!isXid(upTo)) return null;
+	if (!isXid(upTo) || !isTime(upToAt)) return null;
 	if (!Number.isInteger(kind) || (kind as number) < 0 || (kind as number) >= KINDS.length) {
 		return null;
 	}
 	if (after !== null && !(typeof after === 'string' && isUuid(after))) return null;
-	return { since, upTo, kind: kind as number, after };
+	return {
+		since,
+		sinceAt: since === null ? null : at,
+		upTo,
+		upToAt,
+		kind: kind as number,
+		after
+	};
 }
 
 const changed = (column: SQL, since: string | null) =>
@@ -430,9 +460,9 @@ export type SyncChanges = {
 	cursor: string;
 	// More pages wait: call again at once with cursor.
 	more: boolean;
-	// The cursor sent was not one for this account (or is no longer
-	// understood): this answer starts a first fill, and the device replaces
-	// its copy with what the pages bring.
+	// The cursor sent was not one for this account, is no longer understood,
+	// or is older than SYNC_KEEP_DAYS: this answer starts a first fill, and the
+	// device replaces its copy with what the pages bring.
 	reset: boolean;
 	universes: Rows<typeof loadUniverses>;
 	stories: Rows<typeof loadStories>;
@@ -478,7 +508,14 @@ export async function readChanges(
 	const cursor: Cursor =
 		decoded && 'upTo' in decoded
 			? decoded
-			: { since: decoded?.since ?? null, upTo: await snapshotXmin(db), kind: 0, after: null };
+			: {
+					since: decoded?.since ?? null,
+					sinceAt: decoded?.sinceAt ?? null,
+					upTo: await snapshotXmin(db),
+					upToAt: Date.now(),
+					kind: 0,
+					after: null
+				};
 
 	const page = Object.fromEntries(KINDS.map((kind) => [kind.key, [] as unknown[]])) as Record<
 		Kind['key'],
@@ -519,8 +556,23 @@ export async function readChanges(
 	}
 	return {
 		...(page as unknown as SyncChanges),
-		cursor: encodeCursor(bound, { since: cursor.upTo }),
+		cursor: encodeCursor(bound, { since: cursor.upTo, sinceAt: cursor.upToAt }),
 		more: false,
 		reset
 	};
+}
+
+/** Drops deletions and op answers older than SYNC_KEEP_DAYS: a device that
+ * has not synced since starts a first fill (see decodeCursor). */
+export async function purgeSyncRecords(db: Database): Promise<number> {
+	const cutoff = sql`now() - make_interval(days => ${SYNC_KEEP_DAYS})`;
+	const deletions = await db
+		.delete(syncDeletions)
+		.where(lt(syncDeletions.createdAt, cutoff))
+		.returning({ id: syncDeletions.id });
+	const ops = await db
+		.delete(syncOps)
+		.where(lt(syncOps.createdAt, cutoff))
+		.returning({ opId: syncOps.opId });
+	return deletions.length + ops.length;
 }

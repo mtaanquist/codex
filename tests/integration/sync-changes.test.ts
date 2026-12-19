@@ -1,10 +1,16 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { chapters, characters, scenes } from '../../src/lib/server/db/schema';
+import {
+	chapters,
+	characters,
+	scenes,
+	syncDeletions,
+	syncOps
+} from '../../src/lib/server/db/schema';
 import {
 	deleteChapter,
 	destroyScene,
@@ -12,7 +18,12 @@ import {
 	trashScene
 } from '../../src/lib/server/scene-lifecycle';
 import { addComment, createThread, deleteComment } from '../../src/lib/server/review';
-import { readChanges, type SyncChanges } from '../../src/lib/server/sync-changes';
+import {
+	purgeSyncRecords,
+	readChanges,
+	SYNC_KEEP_DAYS,
+	type SyncChanges
+} from '../../src/lib/server/sync-changes';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -36,7 +47,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table review_comments, review_threads, review_suggestions, revisions, scenes, chapters, characters, stories, universes, sync_deletions, users cascade'
+		'truncate table review_comments, review_threads, review_suggestions, revisions, scenes, chapters, characters, stories, universes, sync_deletions, sync_ops, users cascade'
 	);
 	ownerId = (await seedUser(db)).id;
 	otherId = (await seedUser(db)).id;
@@ -156,6 +167,34 @@ describe('changes endpoint', () => {
 		expect((await readChanges(db, ownerId, forged({ a: `${ownerId}@1` }))).reset).toBe(true);
 		const tooBig = (2n ** 64n).toString();
 		expect((await readChanges(db, ownerId, forged({ since: tooBig }))).reset).toBe(true);
+	});
+
+	it(`starts again from a cursor older than ${SYNC_KEEP_DAYS} days, whose deletions are gone`, async () => {
+		const { cursor } = await syncAll(ownerId, null);
+		const state = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+		const aged = (days: number) =>
+			Buffer.from(
+				JSON.stringify({ ...state, sinceAt: state.sinceAt - days * 86_400_000 })
+			).toString('base64url');
+		expect((await readChanges(db, ownerId, aged(SYNC_KEEP_DAYS - 2))).reset).toBe(false);
+		const old = await readChanges(db, ownerId, aged(SYNC_KEEP_DAYS));
+		expect(old.reset).toBe(true);
+		expect(old.scenes.map((row) => row.id)).toContain(sceneId);
+	});
+
+	it(`purges deletions and op answers older than ${SYNC_KEEP_DAYS} days`, async () => {
+		const longAgo = sql`now() - make_interval(days => ${SYNC_KEEP_DAYS + 1})`;
+		await db.insert(syncDeletions).values([
+			{ ownerId, kind: 'scene', rowId: crypto.randomUUID(), createdAt: longAgo },
+			{ ownerId, kind: 'scene', rowId: crypto.randomUUID() }
+		]);
+		await db.insert(syncOps).values([
+			{ ownerId, opId: crypto.randomUUID(), createdAt: longAgo },
+			{ ownerId, opId: crypto.randomUUID() }
+		]);
+		expect(await purgeSyncRecords(db)).toBe(2);
+		expect(await db.select().from(syncDeletions)).toHaveLength(1);
+		expect(await db.select().from(syncOps)).toHaveLength(1);
 	});
 
 	it('pages a large fill without losing or repeating rows', async () => {

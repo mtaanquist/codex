@@ -777,7 +777,7 @@ refused_edits (
 -- indexes on (entity_type, entity_id, created_at desc), owner_id, created_at
 ```
 
-Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. A save into a scene purged from the trash has no row to keep it on: the endpoint answers 404 (as it does for a scene of another account) and the editor shows a notice that stays, telling the writer the text is saved nowhere and to copy it out (#2557). At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists all of them; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
+Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. A save into a scene purged from the trash has no row to keep it on: the endpoint answers 404 (as it does for a scene of another account) and the editor shows a notice that stays, telling the writer the text is saved nowhere and to copy it out (#2557). At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists all of them; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. A scene's conflict copy still waiting for the writer's choice is kept past both limits, up to 200 per scene (`WAITING_COPIES_PER_SCENE`): past that the oldest are settled into History, never deleted outright. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
 
 ### Activity events
 
@@ -830,7 +830,7 @@ sync_ops (
 )
 ```
 
-`POST /api/sync/ops` (`src/lib/server/sync-ops.ts`) applies a device's queued changes, each in a transaction with its `sync_ops` row, so each applies at most once. Account deletion clears both tables.
+`POST /api/sync/ops` (`src/lib/server/sync-ops.ts`) applies a device's queued changes, each in a transaction with its `sync_ops` row, so each applies at most once. Account deletion clears both tables. Rows of both older than 8 weeks (`SYNC_KEEP_DAYS`) go in the daily `purgeReviewRuns` sweep, and a changes cursor taken before then (a day early, for a transaction still running) is answered `reset: true`, starting a first fill.
 
 ---
 
