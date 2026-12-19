@@ -96,6 +96,7 @@
 		onToggleNonPrinting,
 		onToggleCommandMarkers,
 		onStatus,
+		onConflict,
 		widerSearch,
 		leaving = false,
 		offline = false
@@ -179,6 +180,8 @@
 		onToggleNonPrinting?: () => void;
 		onToggleCommandMarkers?: () => void;
 		onStatus: (status: SaveStatus) => void;
+		// A save was refused as a conflict: the server keeps a conflict copy.
+		onConflict?: () => void;
 	} = $props();
 
 	// Autosave fires on a pause, not on every keystroke; the revision history
@@ -261,7 +264,10 @@
 	const saver = createSceneSaver(
 		sceneId,
 		body,
-		(next) => (conflict = next),
+		(next) => {
+			conflict = next;
+			if (next) onConflict?.();
+		},
 		title ?? null,
 		// The offline copy follows what landed (offline-copy.ts).
 		(fields) => void keepSavedScene(page.data.user?.id, sceneId, fields).catch(() => {})
@@ -648,6 +654,21 @@
 		// The page's message names no scene: this banner says whose edits were not sent.
 		if (!delivered && conflict) notSent = autosave.notSentReason();
 		return delivered;
+	}
+
+	// The conflict copies that hold this editor's held edits, the newest
+	// (holding them as sendHeld last sent them) last; none when none is held.
+	export function heldCopies(): string[] {
+		return conflict ? saver.copies() : [];
+	}
+
+	// The writer kept the scene's version over the copies that hold these
+	// edits (sent with sendHeld): the editor takes the scene's text, which
+	// settles them, and does not send its edits again as it closes, which
+	// would make a copy wait for a choice again.
+	export function dropHeld() {
+		if (view && conflict) showServerText(view, conflict);
+		kept = null;
 	}
 
 	export function keptInTrash(): boolean {
