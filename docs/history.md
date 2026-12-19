@@ -15,7 +15,8 @@ Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
 alternative to a desktop local store; the desktop app (#850) moved to v6.0.0
 to build on it. Decisions on #2049: every story is copied to the device with
 no per-story step (the writers are not technical), so a "This is a shared
-computer" box on sign-in turns it off and sign-out always wipes it; no
+computer" box on sign-in turns it off and sign-out always wipes it, asking
+first if anything written is still only on the device; no
 passphrase encryption, since the key would live in the same profile; Write and
 Review work offline, including new scenes and chapters with device-made ids,
 and Plan is read only; no automatic merging, a conflict copy and a plain
@@ -26,8 +27,8 @@ outbox, synced down and reloaded itself (#2678); once the server answers it
 now writes the editor's text to the device and opens the real page with a full
 load, whose editor and layout send everything as on any page. A stuck op held up every
 scene text behind it; scene keeps now go on their own, a scene text answered
-without being taken waits alone, and the third failed send adds a notice while
-the item stays. Only the app's own JSON 400/413/422 counts as a refusal that
+without being taken waits alone, and the third answered send that did not take it
+adds a notice while the item stays (sends with no connection do not count). Only the app's own JSON 400/413/422 counts as a refusal that
 drops an op; a proxy's 4xx keeps everything. A copy left after its save landed
 put older text back on open; only what it changed from its base is restored
 now. Left open (#2672): a pending Web Lock is not checked, so another tab can

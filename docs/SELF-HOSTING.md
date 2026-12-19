@@ -213,8 +213,8 @@ Opening Codex with no connection needs HTTPS: browsers only run the app's
 service worker on `https://` addresses (and on `localhost`). On plain HTTP
 everything else works the same, but with no connection the browser shows its
 own error page instead of Codex, and writers cannot open their stories
-offline. Unsaved text is still kept in the browser and sent when the connection
-is back. Plain HTTP also lacks Web Locks, which keep one tab from sending
+offline. Unsaved text is still kept in the browser: a scene's is sent once the
+connection is back, a note's or entry's when it is next opened. Plain HTTP also lacks Web Locks, which keep one tab from sending
 another open tab's unsaved text, so two tabs can send the same text twice
 (nothing is lost; the scene may show a matching conflict copy). Nothing needs
 configuring either way.
