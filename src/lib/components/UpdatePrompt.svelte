@@ -15,7 +15,7 @@
 </script>
 
 <!-- The live region is always there, so screen readers announce text added to it. -->
-<div role="status">
+<div aria-live="polite">
 	{#if updated.current}
 		<div class="update-prompt">
 			<span>A new version of Codex is ready.</span>
