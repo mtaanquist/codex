@@ -578,6 +578,7 @@
 	// its copies, and remounts.
 	async function keepSceneVersion(copy: { id: string; sceneId: string }): Promise<Refusal | null> {
 		if (typingPaused) return { message: BUSY };
+		if (uploading()) return { message: WAIT_UPLOADING };
 		return await pauseTypingWhile(async () => {
 			const held = await sendHeldEdits(editorsOf(copy.sceneId));
 			if (!held) return { message: SAVE_FAILED };

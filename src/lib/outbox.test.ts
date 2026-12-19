@@ -115,6 +115,24 @@ describe('replayOutbox', () => {
 		]);
 	});
 
+	it('still sends no scene.keep on the next replay when the text did not go the first time', async () => {
+		const trash = queued({ type: 'scene.trash', sceneId: S1 });
+		const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')], [S1]);
+		let status = 503;
+		const { calls, fetcher } = server(applied, () => new Response('down', { status }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		// The trash applied, but stays queued while the scene's text waits.
+		expect(kept.ops).toHaveLength(1);
+		expect(kept.copies).toHaveLength(1);
+		status = 200;
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		const types = calls
+			.filter((call) => call.url === '/api/sync/ops')
+			.flatMap((call) => (call.body.ops as SyncOp[]).map((op) => op.type));
+		expect(types).not.toContain('scene.keep');
+		expect(kept).toMatchObject({ ops: [], copies: [] });
+	});
+
 	it('sends no scene.keep for a scene trashed on this device, so it stays trashed', async () => {
 		const trash = queued({ type: 'scene.trash', sceneId: S1 });
 		const restore = queued({ type: 'scene.restore', sceneId: S2 });

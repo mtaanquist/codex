@@ -112,7 +112,9 @@ export async function replayOutbox(
 		queued.flatMap(({ op }) => (op.type === 'scene.create' ? [op.sceneId] : []))
 	);
 	// Scenes this device left in the trash: a scene.keep would bring them back.
-	// Their text still goes, into the trashed scene's History.
+	// Their text still goes, into the trashed scene's History. The trash op
+	// stays queued until that text is through (sent again, it is answered as
+	// before), so a later replay still knows not to keep the scene.
 	const trashed = new Set<string>();
 	for (const { op } of queued) {
 		if (op.type === 'scene.trash') trashed.add(op.sceneId);
@@ -190,6 +192,10 @@ export async function replayOutbox(
 	const lost = new Map<string, string>();
 	const recreated = new Set<string>();
 	let kept = false;
+	const texts = new Set(copies.map(sceneOf));
+	// Applied trash ops whose scene's text is still to go, and scenes whose text stays.
+	const trashWaits: { seq: number; sceneId: string }[] = [];
+	const textLeft = new Set<string>();
 	for (const { seq, op } of queued) {
 		const result = results.get(op.id);
 		if (!result || result.status === 'failed') {
@@ -205,6 +211,10 @@ export async function replayOutbox(
 			const words = result.body ?? result.title;
 			await store.notice(account, notice(result.message ?? 'A change was not applied.', words));
 			if (op.type === 'scene.create' && result.status !== 'changed') lost.set(op.sceneId, '');
+		}
+		if (op.type === 'scene.trash' && trashed.has(op.sceneId) && texts.has(op.sceneId)) {
+			trashWaits.push({ seq, sceneId: op.sceneId });
+			continue;
 		}
 		await store.dropOp(account, seq);
 	}
@@ -222,7 +232,10 @@ export async function replayOutbox(
 
 	for (const copy of copies) {
 		const sceneId = sceneOf(copy);
-		if (held.has(sceneId)) continue;
+		if (held.has(sceneId)) {
+			textLeft.add(sceneId);
+			continue;
+		}
 		const why = lost.get(sceneId);
 		if (why !== undefined) {
 			await store.notice(
@@ -245,6 +258,7 @@ export async function replayOutbox(
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
 			}
 			kept = true;
+			textLeft.add(sceneId);
 			continue;
 		}
 		if (outcome !== 'saved') {
@@ -252,6 +266,10 @@ export async function replayOutbox(
 			await store.notice(account, notice(TEXT_NOTICE[outcome](titled(copy)), kept));
 		}
 		await store.dropCopy(copy);
+	}
+	for (const { seq, sceneId } of trashWaits) {
+		if (textLeft.has(sceneId)) kept = true;
+		else await store.dropOp(account, seq);
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }

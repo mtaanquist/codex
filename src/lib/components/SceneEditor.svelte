@@ -664,11 +664,10 @@
 
 	// The writer kept the scene's version over the copies that hold these
 	// edits (sent with sendHeld): the editor takes the scene's text, which
-	// settles them, and does not send its edits again as it closes, which
-	// would make a copy wait for a choice again.
+	// settles them and ends the conflict, and does not send its edits again
+	// as it closes, which would make a copy wait for a choice again.
 	export function dropHeld() {
 		if (view && conflict) showServerText(view, conflict);
-		kept = null;
 	}
 
 	export function keptInTrash(): boolean {
