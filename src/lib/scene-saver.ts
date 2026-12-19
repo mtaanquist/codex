@@ -94,6 +94,9 @@ export function createSceneSaver(
 	let conflictSaved: { body: string; title: string } | null = null;
 	// The conflict copies the server kept of this editor's refused saves.
 	let keptIds: string[] = [];
+	// Those the writer chose to keep their own text over: settled once that
+	// text lands, since a refusal on the way makes them wait again.
+	let settleOnLand: string[] = [];
 	function report(conflict: SceneConflict | null) {
 		if (!conflict) {
 			conflictSaved = null;
@@ -184,6 +187,8 @@ export function createSceneSaver(
 					savedTitle = storedTitle(title ?? null);
 				}
 				overwrite = false;
+				settleOnLand.forEach(settleCopy);
+				settleOnLand = [];
 				// A save sent while a conflict showed (the edits sent before
 				// loading the newer version) was taken: the server holds this
 				// editor's text, so nothing is in conflict any more.
@@ -212,6 +217,8 @@ export function createSceneSaver(
 				savedTitle = storedTitle(serverTitle);
 			}
 			overwrite = true;
+			settleOnLand.push(...keptIds);
+			keptIds = [];
 			report(null);
 		},
 		rebase(bodyMd, fromHash) {

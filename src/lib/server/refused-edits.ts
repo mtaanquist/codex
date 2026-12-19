@@ -22,6 +22,10 @@ export const REFUSED_EDIT_DAYS = 90;
 // conflict, a save into a scene in the trash): past it the oldest go.
 export const REFUSED_EDITS_PER_ITEM = 40;
 
+// A scene's conflict copy the writer has not chosen on yet.
+const waiting = () =>
+	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
+
 export type RefusedEdit = {
 	ownerId: string;
 	entityType: RefusedEntityType;
@@ -77,7 +81,10 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 	return row.id;
 }
 
-/** Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits. */
+/**
+ * Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits, besides
+ * conflict copies still waiting for the writer's choice, which are never dropped.
+ */
 export async function pruneRefusedEdits(
 	db: Database,
 	entityType: RefusedEntityType,
@@ -86,7 +93,7 @@ export async function pruneRefusedEdits(
 	await db.execute(sql`
 		delete from refused_edits where id in (
 			select id from refused_edits
-			where entity_type = ${entityType} and entity_id = ${entityId}
+			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
 			order by created_at desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
@@ -126,9 +133,6 @@ export async function listRefusedEdits(
 		.orderBy(desc(refusedEdits.createdAt))
 		.limit(REFUSED_EDITS_PER_ITEM);
 }
-
-const waiting = () =>
-	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
 
 export type ChangedElsewhereRow = {
 	id: string;
@@ -210,11 +214,16 @@ export async function deleteRefusedEdits(db: Database, entityIds: string[]): Pro
 	await db.delete(refusedEdits).where(inArray(refusedEdits.entityId, entityIds));
 }
 
-/** Drops refused edits older than REFUSED_EDIT_DAYS. */
+/** Drops refused edits older than REFUSED_EDIT_DAYS, except copies still waiting. */
 export async function purgeRefusedEdits(db: Database): Promise<number> {
 	const removed = await db
 		.delete(refusedEdits)
-		.where(lt(refusedEdits.createdAt, sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS})`))
+		.where(
+			and(
+				lt(refusedEdits.createdAt, sql`now() - make_interval(days => ${REFUSED_EDIT_DAYS})`),
+				sql`not ${waiting()}`
+			)
+		)
 		.returning({ id: refusedEdits.id });
 	return removed.length;
 }

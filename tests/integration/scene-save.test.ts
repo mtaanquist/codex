@@ -466,8 +466,6 @@ describe('saveSceneBody', () => {
 	});
 });
 
-// #1139, #1194: stored stamps come from the database clock, so an app server
-// whose clock runs ahead (or behind) cannot order two writes the wrong way.
 describe('conflict copies (#2051)', () => {
 	// A save refused because another device or tab changed the scene, as an
 	// offline replay with no editor open would send it.
@@ -512,6 +510,27 @@ describe('conflict copies (#2051)', () => {
 		expect(await waiting()).toEqual([]);
 	});
 
+	it('keeps the copy only over the text the writer compared it with', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		const seen = { baseHashes: [textHash('Typed on the laptop.')], titleHashes: [textHash('')] };
+		// Changed again after the dialog opened: nothing is overwritten.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Laptop, later.', baseHashes: [textHash('Typed on the laptop.')] })
+		);
+		expect(await restoreRefusedEdit(db, ownerId, id, seen)).toMatchObject({
+			ok: false,
+			code: 'conflict'
+		});
+		expect((await stored()).bodyMd).toBe('Laptop, later.');
+		expect(await waiting()).toEqual([id]);
+		const now = { baseHashes: [textHash('Laptop, later.')], titleHashes: [textHash('')] };
+		expect(await restoreRefusedEdit(db, ownerId, id, now)).toMatchObject({ ok: true });
+		expect((await stored()).bodyMd).toBe('Typed offline on the phone.');
+	});
+
 	it("lists only the writer's own copies of live scenes, and no save into the trash", async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
 		const id = await refused('Typed offline on the phone.');
@@ -529,6 +548,8 @@ describe('conflict copies (#2051)', () => {
 	});
 });
 
+// #1139, #1194: stored stamps come from the database clock, so an app server
+// whose clock runs ahead (or behind) cannot order two writes the wrong way.
 describe('saves stamp the database clock', () => {
 	const dbTime = async () =>
 		new Date((await pool.query<{ at: string }>('select clock_timestamp() as at')).rows[0].at);
@@ -672,6 +693,8 @@ describe('a save to a scene in the trash', () => {
 				save({ bodyMd: `Conflict ${i}.`, baseHashes: ['x'.repeat(32)] })
 			);
 		}
+		// Chosen on, so they count toward the cap (a waiting copy never goes).
+		await db.update(refusedEdits).set({ settledAt: sql`now()` });
 		for (let spell = 0; spell < 3; spell++) {
 			await db
 				.update(scenes)

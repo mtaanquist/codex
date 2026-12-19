@@ -64,6 +64,7 @@
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
 	import { post } from '#lib/api';
+	import { textHash } from '#lib/text-hash';
 	import { createPlaceTracker } from '#lib/last-place';
 	import {
 		toggleCommandMarkers as toggleCommandMarkersView,
@@ -517,21 +518,37 @@
 
 	// The conflict copy open in the compare dialog (see ConflictCopyDialog).
 	let comparing = $state<string | null>(null);
+	// The dialog's opener may be gone with the choice: focus the list, or the pane.
+	async function closeComparing() {
+		comparing = null;
+		await tick();
+		(document.getElementById('changed-elsewhere-title') ?? paneEls.read)?.focus();
+	}
 	// Keeping the copy replaces the scene's text, so pending saves land first
-	// and the open editors remount on it, as after a merge.
-	async function keepConflictCopy(copy: { id: string; sceneId: string }): Promise<string | null> {
+	// and the open editors remount on it, as after a merge. An editor held on a
+	// conflict does not block it: it sends its edits as it remounts, and the
+	// server keeps them as a conflict copy of their own.
+	async function keepConflictCopy(copy: {
+		id: string;
+		sceneId: string;
+		current: { title: string | null; bodyMd: string };
+	}): Promise<string | null> {
 		if (typingPaused) return BUSY;
 		if (uploading()) return WAIT_UPLOADING;
 		return await pauseTypingWhile(async () => {
-			if (!(await flushEditors())) return SAVE_FAILED;
+			await flushEditors();
+			if (unsavedOnLeave(openEditors())) return SAVE_FAILED;
 			const result = await post(
 				`/api/refused-edits/${copy.id}/restore`,
-				{},
+				{
+					baseHashes: [textHash(copy.current.bodyMd)],
+					titleHashes: [textHash(copy.current.title ?? '')]
+				},
 				'Could not keep this version.'
 			);
 			if (!result.ok) return result.message;
-			comparing = null;
 			await openChangedScene(copy.sceneId);
+			await closeComparing();
 			return null;
 		});
 	}
@@ -542,8 +559,8 @@
 			'Could not keep this version.'
 		);
 		if (!result.ok) return result.message;
-		comparing = null;
 		await refreshStoryLive();
+		await closeComparing();
 		return null;
 	}
 

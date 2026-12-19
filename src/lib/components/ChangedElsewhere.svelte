@@ -18,7 +18,10 @@
 <section class="revision-banner ce" aria-labelledby="changed-elsewhere-title">
 	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
 	<div class="revision-banner-main">
-		<h2 class="revision-banner-title" id="changed-elsewhere-title">Changed elsewhere</h2>
+		<!-- Takes focus after a choice in the compare dialog, whose opener is gone. -->
+		<h2 class="revision-banner-title" id="changed-elsewhere-title" tabindex="-1">
+			Changed elsewhere
+		</h2>
 		<div class="revision-banner-sub">
 			{copies.length === 1 ? 'This scene was' : 'These scenes were'} changed in two places, so Codex kept
 			both versions. Nothing is lost: compare them and choose the one to keep.
@@ -29,7 +32,9 @@
 					<span class="ce-name">{copy.sceneTitle || 'Untitled scene'}</span>
 					<span class="ce-when">{relativeShort(copy.createdAt, page.data.timeZone, now())}</span>
 					<button class="btn btn-sm btn-secondary" type="button" onclick={() => onCompare(copy.id)}>
-						Compare and choose
+						Compare and choose<span class="visually-hidden">
+							: {copy.sceneTitle || 'Untitled scene'}
+						</span>
 					</button>
 				</li>
 			{/each}
@@ -63,7 +68,7 @@
 		white-space: nowrap;
 	}
 	.ce-when {
-		color: var(--text-faint);
+		color: var(--text-muted);
 		font-size: 12px;
 		margin-right: auto;
 	}

@@ -121,6 +121,16 @@ describe('createSceneSaver', () => {
 		await expect(saver.save(save('abc'))).rejects.toThrow();
 		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
 		saver.keepMine('newer');
+		// Keep mine: only once the writer's text has landed.
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				return ok();
+			})
+		);
+		await saver.save(save('abc'));
 		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([
 			'/api/refused-edits/k1/settle',
 			'/api/refused-edits/k2/settle'

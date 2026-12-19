@@ -17,7 +17,13 @@
 	}: {
 		id: string;
 		// Each resolves to an error message, or null once the choice is made.
-		onKeepCopy: (copy: { id: string; sceneId: string }) => Promise<string | null>;
+		// current: the scene's text the copy was compared with, so a scene changed
+		// since is not overwritten.
+		onKeepCopy: (copy: {
+			id: string;
+			sceneId: string;
+			current: { title: string | null; bodyMd: string };
+		}) => Promise<string | null>;
 		onKeepScene: (id: string) => Promise<string | null>;
 		onClose: () => void;
 	} = $props();
@@ -34,7 +40,7 @@
 	let note = $state<string | null>(null);
 	let busy = $state(false);
 
-	onMount(async () => {
+	async function load() {
 		try {
 			const response = await fetch(`/api/refused-edits/${id}`);
 			if (response.ok) copy = (await response.json()) as Copy;
@@ -42,7 +48,8 @@
 		} catch {
 			note = 'Could not load the two versions. Check your connection and try again.';
 		}
-	});
+	}
+	onMount(load);
 
 	// null: the copy left the title as it was.
 	const copyTitle = $derived(copy && copy.title !== null ? copy.title : copy?.current.title);
@@ -53,6 +60,8 @@
 		note = null;
 		try {
 			note = await choice();
+			// Refused (the scene changed again, say): show the latest text.
+			if (note) await load();
 		} finally {
 			busy = false;
 		}
@@ -115,7 +124,7 @@
 								disabled={busy}
 								onclick={() => choose(() => onKeepScene(copy!.id))}
 							>
-								Keep this version
+								Keep the scene's version
 							</button>
 						</div>
 						{#if titlesDiffer}
@@ -137,9 +146,12 @@
 								class="btn btn-sm btn-secondary"
 								type="button"
 								disabled={busy}
-								onclick={() => choose(() => onKeepCopy({ id: copy!.id, sceneId: copy!.sceneId }))}
+								onclick={() =>
+									choose(() =>
+										onKeepCopy({ id: copy!.id, sceneId: copy!.sceneId, current: copy!.current })
+									)}
 							>
-								Keep this version
+								Keep the kept copy
 							</button>
 						</div>
 						{#if titlesDiffer}

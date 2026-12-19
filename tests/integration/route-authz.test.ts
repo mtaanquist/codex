@@ -567,9 +567,12 @@ describe('revision routes refuse another user', () => {
 				{ ownerId: B.id, entityType: 'scene', entityId: s.sceneA1.id, bodyMd: 'Planted.' }
 			])
 			.returning();
-		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: kept.id } }));
-		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: planted.id } }));
-		await expectAllowed(refusedRestoreRoute.POST, event(A, { params: { id: kept.id } }));
+		await expectRefused(refusedRestoreRoute.POST, event(B, { params: { id: kept.id }, body: {} }));
+		await expectRefused(
+			refusedRestoreRoute.POST,
+			event(B, { params: { id: planted.id }, body: {} })
+		);
+		await expectAllowed(refusedRestoreRoute.POST, event(A, { params: { id: kept.id }, body: {} }));
 	});
 
 	it('GET /api/refused-edits/[id] and POST .../settle', async () => {
