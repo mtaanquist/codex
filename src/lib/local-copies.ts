@@ -197,12 +197,18 @@ const WRITE_AT_LEAST_EVERY_MS = 2000;
 // are told only once the sign-out has landed (signOutLanded), so one that
 // failed leaves them signed in and keeping.
 let keeping = true;
+// Accounts another tab's sign-out landed for: this tab (same cookies) keeps
+// nothing for them until a page signed in to that account loads in some tab.
+const stopped = new Set<string>();
 const tabs =
 	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
 		? new BroadcastChannel('codex-local-keeping')
 		: null;
-tabs?.addEventListener('message', (event) => {
-	if (event.data === 'stop') keeping = false;
+tabs?.addEventListener('message', ({ data }) => {
+	// A tab of the previous build names no account.
+	if (data === 'stop') keeping = false;
+	else if (typeof data?.stop === 'string') stopped.add(data.stop);
+	else if (typeof data?.keep === 'string') stopped.delete(data.keep);
 });
 // This tab's sign-out (or account deletion): the account and a one-time token
 // the form sends, which the server puts in the address of the page it lands on
@@ -264,12 +270,15 @@ export function stopKeeping(account: string | false, token?: string): void {
 	}
 }
 
-/** Each page load: the page this tab's sign-out landed on (signed out, its
- * token in the address, token) means every other tab (same cookies, so signed
- * out too) stops keeping. Returns the account signed out of, whose data the
- * caller wipes again: another tab may have kept a copy after the first wipe.
- * Any other load drops this tab's sign-out. */
-export function signOutLanded(signedIn: boolean, token: string | null): string | null {
+/** Each page load, with the account signed in (signedIn) if any: the page
+ * this tab's sign-out landed on (signed out, its token in the address, token)
+ * means every other tab (same cookies, so signed out too) stops keeping for
+ * that account; a signed-in page has them keep for its account again. Returns
+ * the account signed out of, whose data the caller wipes again: another tab
+ * may have kept a copy after the first wipe. Any other load drops this tab's
+ * sign-out. */
+export function signOutLanded(signedIn: string | false, token: string | null): string | null {
+	if (signedIn) tabs?.postMessage({ keep: signedIn });
 	let mine: { account?: unknown; token?: unknown } | null;
 	try {
 		mine = JSON.parse(sessionStorage.getItem(SIGNING_OUT) ?? 'null');
@@ -278,7 +287,7 @@ export function signOutLanded(signedIn: boolean, token: string | null): string |
 		return null;
 	}
 	if (signedIn || !token || mine?.token !== token || typeof mine.account !== 'string') return null;
-	tabs?.postMessage('stop');
+	tabs?.postMessage({ stop: mine.account });
 	return mine.account;
 }
 
@@ -329,7 +338,7 @@ export function localCopyKeeper<T>(opts: {
 		clearTimeout(timer);
 		dirtySince = null;
 		const mine = ++generation;
-		const now = account && keeping ? opts.snapshot() : null;
+		const now = account && keeping && !stopped.has(account) ? opts.snapshot() : null;
 		if (!account || !now) {
 			// Nothing written: an earlier put does not hold this text.
 			latest = Promise.resolve(false);

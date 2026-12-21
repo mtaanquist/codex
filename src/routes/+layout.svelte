@@ -167,7 +167,7 @@
 	$effect(() => {
 		// Untracked: its address update must not re-run this effect, whose
 		// cleanup stops the landing wipe.
-		const signedIn = Boolean(account);
+		const signedIn = account ?? false;
 		untrack(() => void landAfterSignOut(signedIn));
 		if (!account) {
 			dropOffline();

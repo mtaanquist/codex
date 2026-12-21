@@ -1,6 +1,7 @@
 import { resolve } from '$app/paths';
 import { page } from '$app/state';
 import { askConfirm, type ConfirmOptions } from './confirm.svelte';
+import { flushOpenEditors } from './autosave';
 import { dropAllDraftForms } from './draft-forms';
 import { replaceState } from '$app/navigation';
 import { untrack } from 'svelte';
@@ -125,6 +126,9 @@ async function mayDropDeviceCopy(
 	if (typeof indexedDB === 'undefined') return true;
 	try {
 		await openLocalDb();
+		// This page's editors first: a last edit still in its pause, or a save on
+		// its way, is then either on the server or counted below.
+		await within(flushOpenEditors(), SEND_TIMEOUT_MS);
 		let sent: string | undefined;
 		let late = false;
 		if (navigator.onLine) {
@@ -215,7 +219,7 @@ const stopLanding = new AbortController();
  * it): on the page this tab's sign-out or account deletion landed on, wipes
  * the account's device data again, in the time sign-out gives its own wipe,
  * and tells the writer when it could not. */
-export function landAfterSignOut(signedIn: boolean): Promise<void> {
+export function landAfterSignOut(signedIn: string | false): Promise<void> {
 	landing ??= (async () => {
 		const url = new URL(location.href);
 		const token = url.searchParams.get(LANDING_PARAM);
