@@ -29,6 +29,8 @@ export type RefusedPreview = {
 	bodyMd: string;
 	snapshot: EntitySnapshot | null;
 	refused: true;
+	// Holds only part of a scene: copied from, never restored over it.
+	partial: boolean;
 };
 
 async function getRefusedPreview(
@@ -47,7 +49,8 @@ async function getRefusedPreview(
 		createdAt: row.createdAt,
 		bodyMd: row.bodyMd,
 		snapshot: row.fields ? await previewSnapshot(db, entityType, entityId, row.fields) : null,
-		refused: true
+		refused: true,
+		partial: row.partial
 	};
 }
 

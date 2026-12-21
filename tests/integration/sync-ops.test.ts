@@ -26,6 +26,7 @@ import { purgeStory } from '../../src/lib/server/story-delete';
 import { textHash } from '../../src/lib/text-hash';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { mergeScenes } from '../../src/lib/server/scene-split-merge';
+import { getHistoryEntry } from '../../src/lib/server/refused-edit-restore';
 import { SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '../../src/lib/save-protocol';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -317,6 +318,10 @@ describe('sync ops: when the server moved on', () => {
 			.from(refusedEdits)
 			.where(eq(refusedEdits.id, (saved as { keptId: string }).keptId));
 		expect(copy).toMatchObject({ entityId: s1, partial: true, settledAt: null });
+		// Its History preview offers no restore over the scene.
+		expect(await getHistoryEntry(db, writer.id, copy.id, 'scene', s1)).toMatchObject({
+			partial: true
+		});
 	});
 
 	it('follows merges to the live scene, and brings back none whose merge ended in the trash or gone', async () => {
