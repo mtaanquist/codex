@@ -100,7 +100,12 @@ test('deleting the account wipes its data from this device', async ({ page }) =>
 	await page.getByRole('button', { name: 'Delete my account' }).click();
 	await confirmPrompt(page, 'Delete my account');
 	await expect(page.getByRole('alertdialog')).toContainText('1 note: changes only on this device');
+	const deleted = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && r.url().includes('/deleteAccount')
+	);
 	await confirmPrompt(page, 'Delete and remove them');
+	// As signing out does: the browser drops pages it cached with the account's text.
+	expect((await (await deleted).allHeaders())['clear-site-data']).toBe('"cache"');
 
 	await expect(page).toHaveURL('/login');
 	await waitForHydration(page);
