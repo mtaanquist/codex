@@ -275,7 +275,7 @@ async function checkReleases(
 }
 
 async function wipe(account: string, stop: AbortController): Promise<boolean> {
-	const wiping = wipeAccount(account, stop.signal).then(() => true);
+	const wiping = wipeAccount(account, stop.signal, true).then(() => true);
 	const wiped = await within(wiping, STOP_TIMEOUT_MS).catch(() => false);
 	// Stopped because someone signed in on this page: the next check decides.
 	if (wiped || stop.signal.aborted) return wiped === true;

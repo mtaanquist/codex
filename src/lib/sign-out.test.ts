@@ -305,7 +305,7 @@ describe('checkDeviceData', () => {
 	it('wipes every released account but the one signed in, and the provider page waits on the same', async () => {
 		const { signOut, offline, dropAllDraftForms } = await load([ended]);
 		await signOut.checkDeviceData(false);
-		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
 		// The tab's brief forms go with it, once the sign-out or deletion landed.
 		expect(dropAllDraftForms).toHaveBeenCalled();
 		await signOut.checkDeviceData(false);
@@ -351,7 +351,7 @@ describe('checkDeviceData', () => {
 		const { signOut, offline, reload } = await load([ended]);
 		await signOut.checkDeviceData('a1', 's1');
 		expect(offline.dropAppShell).toHaveBeenCalled();
-		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
 		expect(reload).toHaveBeenCalled();
 	});
 

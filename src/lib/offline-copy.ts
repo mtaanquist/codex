@@ -447,9 +447,16 @@ export function waitingScenes(copies: unknown[]): Set<string> {
 
 /** Everything this account keeps on the device, unsent text included: for
  * signing out, once the writer agreed. In the sync lock, so no tab's sync
- * writes its page after the wipe. signal: give up waiting for the lock. */
-export async function wipeAccount(account: string, signal?: AbortSignal): Promise<void> {
+ * writes its page after the wipe. signal: give up waiting for the lock.
+ * ifReleased: only while the release still stands once the lock is held (the
+ * account may have signed in again meanwhile, and typed). */
+export async function wipeAccount(
+	account: string,
+	signal?: AbortSignal,
+	ifReleased = false
+): Promise<void> {
 	const wipe = async () => {
+		if (ifReleased && !released(account)) return;
 		const db = await openLocalDb();
 		const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
 		const tx = db.transaction(stores, 'readwrite');
