@@ -248,6 +248,28 @@ describe('localCopyKeeper', () => {
 		expect(held.size).toBe(0);
 	});
 
+	it('keeps its lock when its copy could not be deleted', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				}
+			}
+		});
+		const { store } = memoryStore();
+		store.delete = async () => {
+			throw new Error('quota');
+		};
+		const { keeper } = keeperFor(store, 'user-1');
+		keeper.writeNow();
+		await flush();
+		keeper.clear();
+		await flush();
+		expect(held.size).toBe(1);
+	});
+
 	it('keeps nothing without an account, and reads only its own account', async () => {
 		const { rows, store } = memoryStore();
 		keeperFor(store, null).keeper.writeNow();

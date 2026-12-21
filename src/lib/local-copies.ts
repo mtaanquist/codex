@@ -342,13 +342,16 @@ export function localCopyKeeper<T>(opts: {
 			if (account && mine)
 				void store
 					.delete(account, target, mine)
-					.catch(() => {})
 					// No copy left, unless one was written since: let go of the lock.
-					.then(() => {
-						if (cleared !== generation) return;
-						unlock?.();
-						unlock = null;
-					});
+					// A failed delete leaves the copy, so the lock stays.
+					.then(
+						() => {
+							if (cleared !== generation) return;
+							unlock?.();
+							unlock = null;
+						},
+						() => {}
+					);
 		},
 		async read(later) {
 			if (!account) return null;
