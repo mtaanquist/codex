@@ -109,7 +109,8 @@ export async function replayOutbox(
 ): Promise<ReplayResult> {
 	const queued = await store.ops(account);
 	const all = await store.copies(account);
-	const open = (copy: SceneCopy) => live.has(lockName(copy.source)) || live.has(copy.target);
+	const open = (copy: SceneCopy) =>
+		live.has(lockName(copy.source, copy.target)) || live.has(copy.target);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
 	if (queued.length === 0 && copies.length === 0) return 'done';
 
@@ -568,7 +569,7 @@ export async function openedOnly(
 	return (await unsaved(account)).flatMap((value) => {
 		const { target, source } = value as { target?: unknown; source?: unknown };
 		if (typeof target !== 'string' || SCENE_TEXT.test(target)) return [];
-		return typeof source === 'string' && live.has(lockName(source)) ? [] : [target];
+		return typeof source === 'string' && live.has(lockName(source, target)) ? [] : [target];
 	});
 }
 

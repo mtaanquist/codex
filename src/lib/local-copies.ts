@@ -168,7 +168,9 @@ export type LocalKeeper<T> = {
 // so another tab does not take (and resend) the copy of an editor still open.
 // Only then: a page holding a Web Lock is kept out of the back-forward cache.
 // Where the browser has no Web Locks, every other copy counts as left behind.
-export const lockName = (source: string) => `codex-local:${source}`;
+// A held version's keeper has a lock of its own: it shares its editor's source.
+export const lockName = (source: string, target: string) =>
+	`codex-local:${source}${target.endsWith(':held') ? ':held' : ''}`;
 
 export async function heldLocks(): Promise<Set<string>> {
 	const locks = globalThis.navigator?.locks;
@@ -319,7 +321,7 @@ export function localCopyKeeper<T>(opts: {
 			latest = Promise.resolve(false);
 			return mine;
 		}
-		hold(lockName(now.order.source));
+		hold(lockName(now.order.source, target));
 		// Before its first save an editor's number is 0, which no save carries:
 		// the copy would not read back.
 		const order = { ...now.order, seq: Math.max(now.order.seq, 1) };
@@ -369,7 +371,8 @@ export function localCopyKeeper<T>(opts: {
 			let values = await all();
 			const waits = values.flatMap((value) => {
 				const other = (value as { source?: unknown }).source;
-				const gone = typeof other === 'string' && other !== mine && closing.get(lockName(other));
+				const gone =
+					typeof other === 'string' && other !== mine && closing.get(lockName(other, target));
 				return gone ? [gone] : [];
 			});
 			if (waits.length > 0) {
@@ -395,7 +398,7 @@ export function localCopyKeeper<T>(opts: {
 				.map((value) => parseLocalCopy<T>(value, account, target))
 				.filter(
 					(copy): copy is LocalCopy<T> =>
-						!!copy && copy.source !== mine && !live.has(lockName(copy.source))
+						!!copy && copy.source !== mine && !live.has(lockName(copy.source, target))
 				)
 				.reduce<LocalCopy<T> | null>(
 					(newest, copy) => (newest && newest.savedAt >= copy.savedAt ? newest : copy),
