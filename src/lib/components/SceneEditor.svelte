@@ -684,15 +684,20 @@
 	// The conflict copies that hold this editor's held edits, the newest
 	// (holding them as sendHeld last sent them) last; none when none is held.
 	export function heldCopies(): string[] {
-		return conflict ? saver.copies() : [];
+		return conflict || kept ? saver.copies() : [];
 	}
 
 	// The writer kept the scene's version over the copies that hold these
 	// edits (sent with sendHeld): the editor takes the scene's text, which
 	// settles them and ends the conflict, and does not send its edits again
-	// as it closes, which would make a copy wait for a choice again.
+	// as it closes, which would make a copy wait for a choice again. A held
+	// version is let go, so Put back is no longer offered.
 	export function dropHeld() {
 		if (view && conflict) showServerText(view, conflict);
+		if (kept) {
+			kept = null;
+			saver.releaseHeld();
+		}
 	}
 
 	export function keptInTrash(): boolean {

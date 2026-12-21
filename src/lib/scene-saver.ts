@@ -73,7 +73,8 @@ export type SceneSaver = {
 	// The same test for the text.
 	bodyEdited: (bodyMd: string) => boolean;
 	// The conflict copies this editor's refused saves made or met while the
-	// conflict shows, the one holding the latest refused text last.
+	// conflict shows, or held after Load newer version, the one holding the
+	// latest refused text last.
 	copies: () => string[];
 	// Whether hash is a text this editor saved or may have saved, the same
 	// test rebase applies.
@@ -280,7 +281,7 @@ export function createSceneSaver(
 		// Line breaks compared as the editor shows them: a stored \r\n is one.
 		bodyEdited: (bodyMd) => toLf(bodyMd) !== toLf(conflictSaved?.body ?? savedBody),
 		knows: bases.knows,
-		copies: () => [...keptIds],
+		copies: () => [...heldIds, ...keptIds],
 		position: () => ({
 			baseHashes: bases.current(),
 			titleHashes: titleBases?.current(),
