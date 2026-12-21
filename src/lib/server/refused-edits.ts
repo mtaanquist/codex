@@ -169,16 +169,6 @@ export async function listChangedElsewhere(
 	ownerId: string,
 	storyId: string
 ): Promise<ChangedElsewhereRow[]> {
-	// A copy of the text its scene holds now (sent twice, or kept another way)
-	// is no conflict: it is settled into History.
-	await db.execute(sql`
-		update refused_edits set settled_at = clock_timestamp()
-		from scenes
-		where scenes.id = refused_edits.entity_id and scenes.story_id = ${storyId}
-			and refused_edits.owner_id = ${ownerId} and ${waiting()}
-			and refused_edits.body_md = scenes.body_md
-			and coalesce(refused_edits.title, scenes.title, '') = coalesce(scenes.title, '')
-	`);
 	return await db
 		.select({
 			id: refusedEdits.id,
@@ -199,6 +189,28 @@ export async function listChangedElsewhere(
 			)
 		)
 		.orderBy(desc(refusedEdits.createdAt), desc(refusedEdits.id));
+}
+
+/** A save landed with this text and title (in its transaction, the scene
+ * locked): the scene's copies that wait with the same words are no conflict
+ * (a save sent twice), so they settle into History. */
+export async function settleCopiesOf(
+	db: Database,
+	sceneId: string,
+	bodyMd: string,
+	title: string | null
+): Promise<void> {
+	await db
+		.update(refusedEdits)
+		.set({ settledAt: sql`clock_timestamp()` })
+		.where(
+			and(
+				eq(refusedEdits.entityId, sceneId),
+				waiting(),
+				eq(refusedEdits.bodyMd, bodyMd),
+				sql`coalesce(${refusedEdits.title}, ${title ?? ''}) = ${title ?? ''}`
+			)
+		);
 }
 
 /**
