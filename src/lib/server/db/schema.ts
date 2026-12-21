@@ -1286,7 +1286,7 @@ export const activityEvents = pgTable(
 // hold only text the item really had, so the writer can still read and
 // restore what they typed. Pruned past REFUSED_EDITS_PER_ITEM per item and
 // after REFUSED_EDIT_DAYS, except a scene's conflict copies still waiting for
-// a choice, capped at WAITING_COPIES_PER_SCENE (the oldest settle into History).
+// a choice, capped at WAITING_COPIES_PER_SCENE (the oldest but the first settle into History).
 export const refusedEdits = pgTable(
 	'refused_edits',
 	{
