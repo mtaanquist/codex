@@ -28,10 +28,12 @@
 	// note id, so a different note means a fresh instance.
 	// svelte-ignore state_referenced_locally
 	let title = $state(note.title ?? '');
+	// Set as the editor goes: a copy read late is not put into it.
+	let tornDown = false;
 	const flow = new RecordConflict<NoteFields>(() => ({
 		saver,
 		autosave,
-		shown: () => (view ? noteFields(title, view.state.doc.toString()) : null),
+		shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
 		show,
 		held
 	}));
@@ -103,7 +105,6 @@
 		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (title !== (note.title ?? '')) scheduleSave();
-		let tornDown = false;
 		void restoreLocalCopy({
 			local,
 			saver,

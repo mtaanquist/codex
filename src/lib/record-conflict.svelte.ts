@@ -122,9 +122,10 @@ export class RecordConflict<F extends object> {
 	// A held version a page left on the device (closed before it was put back
 	// or dismissed) is held here again, to put back or dismiss.
 	restoreHeld = async () => {
-		const { held } = this.#editor();
+		const { held, shown } = this.#editor();
 		const copy = await held.read();
-		if (!copy?.base || this.kept) return;
+		// Not once the editor is gone: its held keeper is released, and the copy stays for the next open.
+		if (!copy?.base || this.kept || !shown()) return;
 		this.kept = { mine: copy.data, base: copy.base };
 		held.writeNow();
 		held.drop(copy);
