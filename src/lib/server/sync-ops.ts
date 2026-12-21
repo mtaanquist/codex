@@ -434,13 +434,14 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 					{ mergedInto: merged.id }
 				);
 			}
-			// Merged into a scene since trashed or deleted for good: not brought back
-			// either. The text goes to this scene as sent: kept in its History in the
-			// trash, or, deleted for good, kept on the device with its words.
+			// Merged into a scene since trashed or deleted for good, or merged away
+			// and then deleted for good (which scene it went to is not recorded):
+			// not brought back either. The text goes to this scene as sent, and its
+			// own notice says where it is kept.
 			if (merged === null) {
 				return outcome(
 					'skipped',
-					'A scene you changed offline was merged into another scene elsewhere, which is now in the trash or deleted.'
+					'A scene you changed offline was merged into another scene elsewhere, so it was not brought back.'
 				);
 			}
 			if (state === 'trash') {
