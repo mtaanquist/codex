@@ -973,6 +973,8 @@ Going back loses everything written after the dump, including text a device
 kept offline on 5.0 and has not sent yet: the earlier release cannot take it.
 Before going back, ask writers to copy out what they wrote since the update,
 and go back before anyone works offline on 5.0.
+Updating to 5.0.0 again later needs nothing extra: every device that kept
+an offline copy fetches it again once.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images

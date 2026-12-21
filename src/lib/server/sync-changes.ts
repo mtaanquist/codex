@@ -71,10 +71,12 @@ const isXid = (value: unknown): value is string =>
 	typeof value === 'string' && XID.test(value) && BigInt(value) < 2n ** 64n;
 
 // The cursor names the account, the database cluster (its transaction ids
-// start again in another) and its timeline (a point-in-time recovery starts a
-// new one), and the sync epoch restoreDumpFile writes (a restore into the same
-// cluster brings back older rows and stamps), so one from another account,
-// cluster, timeline or restore is no use here: it starts a first fill instead.
+// start again in another), its timeline (a point-in-time recovery starts a
+// new one), the database itself (dropped and created again for a restore), and
+// the sync epoch restoreDumpFile and migration 0167 write (a restore into the
+// same database brings back older rows and stamps), so one from another
+// account, cluster, timeline, database or restore is no use here: it starts a
+// first fill instead.
 // bound is all of them, as boundTo gives them.
 type Since = { since: string; sinceAt: number };
 
@@ -514,15 +516,17 @@ async function boundTo(db: Database, owner: string): Promise<string> {
 	const result = await db.execute(
 		sql`select system_identifier::text as id,
 			(select timeline_id::text from pg_control_checkpoint()) as timeline,
+			(select oid::text from pg_database where datname = current_database()) as database,
 			(select value #>> '{}' from app_settings where key = ${SYNC_EPOCH_KEY}) as epoch
 			from pg_control_system()`
 	);
-	const { id, timeline, epoch } = result.rows[0] as {
+	const { id, timeline, database, epoch } = result.rows[0] as {
 		id: string;
 		timeline: string;
+		database: string;
 		epoch: string | null;
 	};
-	return `${owner}@${id}.${timeline}@${epoch ?? ''}`;
+	return `${owner}@${id}.${timeline}.${database}@${epoch ?? ''}`;
 }
 
 async function snapshot(db: Database): Promise<{ xmin: string; xmax: string }> {

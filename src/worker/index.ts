@@ -95,7 +95,11 @@ await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
 await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 // Digests releases before 4.4.0 queued, which no worker sends any more: said
 // in the log, so one left there (4.4.0 ran too briefly) is not lost unseen.
-for (const { queue, jobs } of await legacyQueueJobs(boss).catch(() => [])) {
+const legacyJobs = await legacyQueueJobs(boss).catch((err: unknown) => {
+	logEvent('warn', 'worker.legacy_queue_check_failed', errorFields(err));
+	return [];
+});
+for (const { queue, jobs } of legacyJobs) {
 	logEvent('warn', 'worker.legacy_queue_jobs', { queue, jobs });
 }
 
