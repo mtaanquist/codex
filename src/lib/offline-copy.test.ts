@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+	copyRow,
 	entryCopyStory,
 	goneEntryNotice,
 	pageWrite,
@@ -142,6 +143,23 @@ describe('syncDown', () => {
 		]);
 	});
 
+	it('sweeps for notes and entries deleted for good on the last page of a fill only', async () => {
+		const { store } = memoryStore();
+		const sweeps: boolean[] = [];
+		const apply = store.apply;
+		store.apply = async (account, write) => {
+			sweeps.push(write.sweep === true);
+			await apply(account, write);
+		};
+		const pages = [page({ cursor: 'p1', more: true }), page({ cursor: 'p2' })];
+		await syncDown('a', store, server(pages).fetcher);
+		// After that, a change with no reset; then a reset in two pages.
+		await syncDown('a', store, server([page({ cursor: 'p3' })]).fetcher);
+		const reset = [page({ cursor: 'p4', more: true, reset: true }), page({ cursor: 'p5' })];
+		await syncDown('a', store, server(reset).fetcher);
+		expect(sweeps).toEqual([false, true, false, false, true]);
+	});
+
 	it('keeps the pages it got when a later one fails, and goes on from there', async () => {
 		const { store, cursors } = memoryStore();
 		const fetcher = (async (url: string) =>
@@ -209,6 +227,17 @@ describe('goneEntryNotice', () => {
 		});
 		expect(notice.message).toMatch(/^A note was deleted elsewhere/);
 		expect(notice.text).toBe('Ask about the ferry.');
+	});
+});
+
+describe('copyRow', () => {
+	it('names the row a note or entry copy is of, and nothing for a scene', () => {
+		expect(copyRow('note:n1')).toEqual(['notes', 'n1']);
+		expect(copyRow('note:n1:held')).toEqual(['notes', 'n1']);
+		expect(copyRow('lore:l1:s1:held')).toEqual(['lore', 'l1']);
+		expect(copyRow('characters:c1:s1')).toEqual(['characters', 'c1']);
+		expect(copyRow('scene:x')).toBeNull();
+		expect(copyRow('review:x')).toBeNull();
 	});
 });
 

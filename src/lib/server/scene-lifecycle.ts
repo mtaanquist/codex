@@ -174,6 +174,7 @@ export async function restoreScene(
 				...keepUpdatedAt(),
 				mentionsIndexedAt: null,
 				deletedAt: null,
+				mergedInto: null,
 				chapterId,
 				positionInChapter: chapterId
 					? sql`(select coalesce(max(${scenes.positionInChapter}), 0) + 1 from ${scenes} where ${scenes.chapterId} = ${chapterId} and ${scenes.deletedAt} is null)`

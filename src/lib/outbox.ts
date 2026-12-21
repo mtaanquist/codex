@@ -198,6 +198,13 @@ export async function replayOutbox(
 	// Scenes whose text cannot land: their words go into a notice.
 	const lost = new Map<string, string>();
 	const recreated = new Set<string>();
+	// Scenes merged into another elsewhere: their text goes there (mergedInto).
+	const merged = new Map<string, string>();
+	// The bases of scenes whose offline text holds an accepted suggestion: the
+	// text an accept left (applied), or the device's own text alone (skipped:
+	// it lands only where the server holds exactly it, else waits as a copy).
+	const accepted = new Map<string, string[]>();
+	const ownBase = new Set<string>();
 	let kept = false;
 	// Every scene with text on the device, an open editor's too.
 	const texts = new Set(all.map(sceneOf));
@@ -215,6 +222,11 @@ export async function replayOutbox(
 			}
 			kept = true;
 			continue;
+		}
+		if (op.type === 'suggestion.accept' && typeof result.sceneId === 'string') {
+			if (typeof result.bodyHash === 'string') {
+				accepted.set(result.sceneId, [...(accepted.get(result.sceneId) ?? []), result.bodyHash]);
+			} else if (result.status === 'skipped') ownBase.add(result.sceneId);
 		}
 		if (result.status !== 'applied') {
 			const words = result.body ?? result.title;
@@ -236,10 +248,11 @@ export async function replayOutbox(
 		if (op.type !== 'scene.keep') continue;
 		const result = results.get(op.id);
 		if (!result || result.status === 'failed') held.add(op.sceneId);
-		else if (result.status === 'refused' || result.status === 'skipped') {
-			lost.set(op.sceneId, result.message ?? '');
-		} else if (result.status === 'changed') {
+		// Not kept (the story is in the trash, or gone): its text still goes, and
+		// the save says whether it lands, in the trash's History, or not at all.
+		else if (result.status === 'changed') {
 			if (result.recreated) recreated.add(op.sceneId);
+			if (typeof result.mergedInto === 'string') merged.set(op.sceneId, result.mergedInto);
 			await store.notice(account, notice(result.message ?? 'A scene changed elsewhere.'));
 		}
 	}
@@ -263,9 +276,19 @@ export async function replayOutbox(
 			await store.dropCopy(copy);
 			continue;
 		}
-		const outcome = await sendText(copy, recreated.has(sceneId), fetcher, (fields) =>
-			store.saved(account, sceneId, fields)
+		const into = merged.get(sceneId);
+		let outcome = await sendText(
+			copy,
+			recreated.has(sceneId),
+			fetcher,
+			(fields) => store.saved(account, sceneId, fields),
+			into,
+			ownBase.has(sceneId)
+				? [textHash(copy.data.bodyMd)]
+				: [...copy.baseHashes, ...(accepted.get(sceneId) ?? [])]
 		);
+		// Kept as a copy in the merged scene, as the keep's notice said.
+		if (into && outcome === 'conflict') outcome = 'saved';
 		if (outcome === 'offline' || outcome === 'signed-out' || outcome === 'outdated') return outcome;
 		if (typeof outcome === 'number') {
 			if ((await store.copyFailed(copy)) === TELL_AFTER) {
@@ -302,12 +325,16 @@ const TEXT_NOTICE = {
 };
 
 // One scene's text through the scene save, built on what it was built on
-// (on an empty scene when scene.keep made it again).
+// (on an empty scene when scene.keep made it again). into: the scene it was
+// merged into, which takes the text, without the title, as a partial copy.
+// bases: what the text is built on, if more or other than the copy's own.
 async function sendText(
 	copy: SceneCopy,
 	remade: boolean,
 	fetcher: typeof fetch,
-	onSaved: (fields: SavedScene) => Promise<void>
+	onSaved: (fields: SavedScene) => Promise<void>,
+	into?: string,
+	bases = copy.baseHashes
 ): Promise<
 	| 'saved'
 	| 'conflict'
@@ -322,18 +349,19 @@ async function sendText(
 > {
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
-	const stored = remade ? null : await storedScene(sceneOf(copy), copy, fetcher);
+	const stored = remade || into ? null : await storedScene(sceneOf(copy), copy, fetcher);
 	// An empty scene is built on as one scene.keep made again: a past replay's
 	// keep may have, and its text never went. Lands only on an empty scene.
 	const recreated = remade || (stored?.bodyMd === '' && !stored.title && !stored.landed);
 	const titleBases = recreated ? empty : copy.titleHashes;
 	let bodyMd = copy.data.bodyMd;
-	let baseHashes = recreated ? empty : copy.baseHashes;
+	let baseHashes = recreated ? empty : bases;
 	// The title goes only where this page changed it and the server did not
 	// take it from this page's saves (the rule editedFields applies), so a
 	// rename made elsewhere is not undone by an unchanged one, and one whose
 	// save never landed still goes, to meet the conflict check.
 	const sendTitle =
+		!into &&
 		title !== undefined &&
 		titleBases !== undefined &&
 		!stored?.titleLanded &&
@@ -353,7 +381,7 @@ async function sendText(
 	}
 	let response: Response;
 	try {
-		response = await fetcher(`/api/scenes/${sceneOf(copy)}`, {
+		response = await fetcher(`/api/scenes/${into ?? sceneOf(copy)}`, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
 			body: JSON.stringify({
@@ -361,7 +389,8 @@ async function sendText(
 				title: sendTitle ? title : undefined,
 				titleHashes: sendTitle ? titleBases : undefined,
 				baseHashes,
-				order: { source: newSaveSource(), seq: 1 }
+				order: { source: newSaveSource(), seq: 1 },
+				partial: into ? true : undefined
 			})
 		});
 	} catch {
@@ -374,13 +403,13 @@ async function sendText(
 	const body = await appJson(response);
 	if (response.status === 409) return body?.conflict === true ? 'conflict' : 409;
 	if (response.status === 410) return typeof body?.message === 'string' ? 'trash' : 410;
-	if (response.status === 404) return 'gone';
+	if (response.status === 404) return typeof body?.message === 'string' ? 'gone' : 404;
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok || typeof body?.savedAt !== 'string') return response.status;
 	const fields: SavedScene = { bodyMd };
 	if (sendTitle) fields.title = title || null;
 	else if (recreated) fields.title = null;
-	await onSaved(fields).catch(() => {});
+	if (!into) await onSaved(fields).catch(() => {});
 	return 'saved';
 }
 

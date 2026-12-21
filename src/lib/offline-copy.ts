@@ -51,6 +51,10 @@ export type PageWrite = {
 	drop: { kind: SyncKind; id: string }[];
 	dropStories: string[];
 	cursor: string;
+	// The last page of a fill that dropped the whole copy: a note or entry
+	// with unsaved changes that the fill did not bring is gone for good, and
+	// its changes become a notice (a fill records no deletions).
+	sweep?: boolean;
 };
 
 // What the sync needs of the device database, so tests can use a Map.
@@ -131,6 +135,7 @@ export async function syncDown(
 	fetcher: typeof fetch = fetch
 ): Promise<void> {
 	let cursor = await store.cursor(account);
+	let cleared = false;
 	for (;;) {
 		// The account names whose copy this fills: a tab of another account's
 		// session gets a 409 (thrown below) and writes nothing.
@@ -143,7 +148,9 @@ export async function syncDown(
 		if (!response.ok) throw new Error(`sync failed: ${response.status}`);
 		const page = (await response.json()) as ChangesPage;
 		if (typeof page.cursor !== 'string') throw new Error('sync answer without a cursor');
-		await store.apply(account, pageWrite(account, page, cursor === null));
+		const write = pageWrite(account, page, cursor === null);
+		cleared ||= write.clear;
+		await store.apply(account, { ...write, sweep: cleared && !page.more });
 		cursor = page.cursor;
 		if (!page.more) return;
 	}
@@ -183,6 +190,14 @@ function unsavedOf(account: string, kind: SyncKind, id: string): IDBKeyRange | n
 	if (kind !== 'characters' && kind !== 'places' && kind !== 'lore') return null;
 	const prefix = `${kind}:${id}:`;
 	return IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
+}
+
+/** The row a note's or entry's unsaved copy is of, from its target. */
+export function copyRow(target: string): [SyncKind, string] | null {
+	const note = /^note:([^:]+)(?::held)?$/.exec(target);
+	if (note) return ['notes', note[1]];
+	const entry = /^(characters|places|lore):([^:]+):/.exec(target);
+	return entry ? [entry[1] as SyncKind, entry[2]] : null;
 }
 
 /** The story an entry's unsaved copy was opened in, from its target. */
@@ -274,6 +289,16 @@ export const idbCopyStore: CopyStore = {
 						write.dropStories.includes(entryCopyStory(copy.target) ?? '')
 					)
 				);
+		if (write.sweep)
+			unsaved.getAll(accountRange(account)).onsuccess = (event) => {
+				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
+					const row = copyRow(copy.target);
+					if (!row) continue;
+					rows.getKey([account, ...row]).onsuccess = (found) => {
+						if ((found.target as IDBRequest).result === undefined) toNotices([copy]);
+					};
+				}
+			};
 		meta.put({ account, key: 'cursor', value: write.cursor });
 		await done(tx);
 	},

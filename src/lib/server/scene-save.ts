@@ -33,6 +33,9 @@ export type SceneSave = {
 	// The text is a refused edit being restored, kept already: a scene in the
 	// trash, or changed since it was compared, keeps no second copy of it.
 	alreadyKept?: true;
+	// The text of a scene merged into this one, sent by a device that kept it
+	// offline: refused, it waits as a copy to take from (refused-edits partial).
+	partial?: boolean;
 };
 
 export type SceneSaveResult =
@@ -233,7 +236,8 @@ export async function saveSceneBody(
 						bodyMd: save.bodyMd,
 						// Only a title the save sent: null when it sent none, '' when it
 						// cleared the title.
-						title: save.title === undefined ? null : (save.title ?? '')
+						title: save.title === undefined ? null : (save.title ?? ''),
+						partial: save.partial
 					});
 			return {
 				ok: false as const,

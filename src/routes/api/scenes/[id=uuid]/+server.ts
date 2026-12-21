@@ -70,6 +70,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		titleHashes?: unknown;
 		overwrite?: unknown;
 		order?: unknown;
+		partial?: unknown;
 	}>(request);
 	if (typeof payload.bodyMd !== 'string') {
 		error(400, 'bodyMd must be a string');
@@ -113,7 +114,8 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		baseHashes,
 		titleHashes,
 		overwrite: payload.overwrite === true,
-		order
+		order,
+		partial: payload.partial === true
 	});
 	if (!result.ok && 'missing' in result) {
 		if (result.inTrash)

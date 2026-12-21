@@ -7,6 +7,7 @@ import {
 	chapters,
 	reviewComments,
 	reviewThreads,
+	refusedEdits,
 	reviewSuggestions,
 	scenes,
 	stories,
@@ -24,6 +25,7 @@ import {
 import { purgeStory } from '../../src/lib/server/story-delete';
 import { textHash } from '../../src/lib/text-hash';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
+import { mergeScenes } from '../../src/lib/server/scene-split-merge';
 import { SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '../../src/lib/save-protocol';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -286,6 +288,35 @@ describe('sync ops: when the server moved on', () => {
 		const [row] = await db.select().from(scenes).where(eq(scenes.id, s1));
 		expect(row.deletedAt).toBeNull();
 		expect(row.bodyMd).toBe('The quick fox.');
+	});
+
+	it('sends a scene merged elsewhere to the merged scene, which keeps its text as a part', async () => {
+		await saveSceneBody(db, s2, {
+			bodyMd: 'The lazy dog.',
+			anchors: null,
+			baseHashes: null,
+			overwrite: false
+		});
+		expect(await mergeScenes(db, writer.id, storyId, [s1, s2])).toMatchObject({ ok: true });
+		const { results } = await send([op('scene.keep', { sceneId: s2, chapterId })]);
+		expect(results[0]).toMatchObject({ status: 'changed', mergedInto: s1 });
+		// Not brought back beside the merged scene.
+		const [away] = await db.select().from(scenes).where(eq(scenes.id, s2));
+		expect(away.deletedAt).not.toBeNull();
+		// Its offline text, sent there as the device does, waits as a partial copy.
+		const saved = await saveSceneBody(db, s1, {
+			bodyMd: 'The lazy dog, offline.',
+			anchors: null,
+			baseHashes: [textHash('The lazy dog.')],
+			overwrite: false,
+			partial: true
+		});
+		expect(saved).toMatchObject({ ok: false, keptId: expect.any(String) });
+		const [copy] = await db
+			.select()
+			.from(refusedEdits)
+			.where(eq(refusedEdits.id, (saved as { keptId: string }).keptId));
+		expect(copy).toMatchObject({ entityId: s1, partial: true, settledAt: null });
 	});
 
 	it('makes again a scene edited offline but deleted for good elsewhere', async () => {
