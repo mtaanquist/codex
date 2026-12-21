@@ -134,6 +134,8 @@ export type RefusedEditRow = {
 	title: string | null;
 	createdAt: Date;
 	waiting: boolean;
+	// Typed into the scene while it was in the trash, not a conflict.
+	inTrash: boolean;
 };
 
 /** The item's refused edits, newest first, for its History panel. */
@@ -149,7 +151,8 @@ export async function listRefusedEdits(
 			title: refusedEdits.title,
 			// When it was typed; History orders by when it came to rest there.
 			createdAt: refusedEdits.createdAt,
-			waiting: waiting()
+			waiting: waiting(),
+			inTrash: sql<boolean>`${refusedEdits.saveSource} is not null`
 		})
 		.from(refusedEdits)
 		.where(

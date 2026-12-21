@@ -173,9 +173,8 @@ export async function restoreRefusedEdit(
 	}
 
 	if (row.entityType === 'scene') {
-		// Still waiting: the dialog offers it to copy from only. Once in History
-		// it restores like any older version.
-		if (row.partial && row.settledAt === null) return PARTIAL;
+		// Waiting or in History, it holds only part of the scene: copied from, never restored over it.
+		if (row.partial) return PARTIAL;
 		const scene = await ownedScene(db, userId, row.entityId);
 		if (!scene) return (await sceneInTrash(db, userId, row.entityId)) ? SCENE_IN_TRASH : GONE;
 		const result = await saveSceneBody(db, row.entityId, {
