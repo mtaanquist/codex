@@ -21,7 +21,7 @@ export const POST: RequestHandler = async ({ request, locals, cookies, url, setH
 	const agreed = (await request.formData().catch(() => null))?.get(AGREED_FIELD);
 	const issuer = locals.session ? await revokeSession(db, locals.session.id) : null;
 	cookies.delete(SESSION_COOKIE, { path: '/' });
-	markSignedOut(cookies, locals.session?.id, agreed);
+	await markSignedOut(db, cookies, locals.user?.id, locals.session?.id, agreed);
 	if (await providerLogoutUrl(issuer, publicOrigin(url))) {
 		cookies.set(PROVIDER_LOGOUT_COOKIE, issuer!, PROVIDER_LOGOUT_COOKIE_OPTIONS);
 		redirect(303, '/logout/provider');

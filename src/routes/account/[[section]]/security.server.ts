@@ -361,7 +361,7 @@ export const securityActions = {
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
 		// The account is now deactivated; end the current session.
 		cookies.delete(SESSION_COOKIE, { path: '/' });
-		markSignedOut(cookies, locals.session?.id, data.get(AGREED_FIELD));
+		await markSignedOut(db, cookies, locals.user!.id, locals.session?.id, data.get(AGREED_FIELD));
 		// As signing out does: pages the browser cached may hold the account's text.
 		setHeaders({ 'clear-site-data': '"cache"' });
 		redirect(303, '/login');
