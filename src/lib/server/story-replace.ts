@@ -3,6 +3,7 @@ import type { Database } from './auth';
 import { sceneMarkers, scenes } from './db/schema';
 import { updateMarkerAnchors } from './markers';
 import { recordRevision } from './revisions';
+import { withTextSinceRestructure } from './scene-restructure.ts';
 import { queueSceneMentions } from './jobs';
 import { inLiveStory } from './universe-scope.ts';
 import { MAX_PROSE_CHARS } from './prose-limit.ts';
@@ -110,7 +111,11 @@ export async function writeReplacement(
 	await recordRevision(tx, 'scene', sceneId, stored);
 	await tx
 		.update(scenes)
-		.set({ bodyMd: replaced.body, wordCount: wordCount(replaced.body) })
+		.set({
+			bodyMd: replaced.body,
+			wordCount: wordCount(replaced.body),
+			textsSinceRestructure: withTextSinceRestructure(replaced.body)
+		})
 		.where(eq(scenes.id, sceneId));
 	// A marker whose whole passage was replaced with nothing has nothing
 	// left to point at: detach it, as the autosave's remap does. One that was
