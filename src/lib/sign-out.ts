@@ -205,8 +205,10 @@ async function mayDropDeviceCopy(
 			confirmLabel: words.goAnyway,
 			danger: true
 		});
-		// Staying signed in: the editors keep their unsaved text again.
-		if (!anyway) stopKeeping(false);
+		// Staying signed in: the editors keep their unsaved text again. Going on:
+		// armed here too (a failure before the count skipped it), so the landing
+		// page wipes again and the other tabs stop keeping.
+		stopKeeping(anyway && account, token, page.data.user?.sessionId);
 		return anyway;
 	}
 	return true;
