@@ -257,6 +257,9 @@ const quoted = (text: string) => `“${teaser(text)}”`;
 // first live scene; null when the chain ends in the trash or deleted for good;
 // undefined for a scene not merged away. A scene deleted for good has no row:
 // its merge is read from the events recorded for it (a restore undoes one).
+// shortcut: activity events are purged after 90 days (ACTIVITY_EVENT_DAYS), so a
+// scene merged away longer ago is made again; record the merge on the deletion if
+// devices may stay offline that long.
 async function mergedEnd(
 	tx: Database,
 	ownerId: string,

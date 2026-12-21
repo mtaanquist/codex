@@ -201,7 +201,7 @@ async function mayDropDeviceCopy(
 	} catch {
 		const anyway = await askConfirm({
 			title: 'Could not remove your data from this device',
-			body: `Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later. Try again, or ${words.anyway} and clear this site’s data in the browser’s settings.`,
+			body: `Your stories and any changes not yet sent may still be stored in this browser. If you ${words.anyway}, changes not yet sent are removed from this device and are lost, and Codex tries again to remove the rest on the next page; to be sure, also clear this site’s data in the browser’s settings. To keep your changes, cancel and try again.`,
 			confirmLabel: words.goAnyway,
 			danger: true
 		});

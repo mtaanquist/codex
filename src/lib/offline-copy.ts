@@ -284,7 +284,8 @@ export const idbCopyStore: CopyStore = {
 					toNotices((event.target as IDBRequest<CopyOfEntry[]>).result);
 		};
 		// Not the rows of scenes whose text waits, as dropCopy: the outbox needs
-		// them to bring the scene back (scene.keep). They go once the text is through.
+		// them to bring the scene back (scene.keep). Such a row stays until a refill
+		// or wipe after the text is through.
 		const waits = unsaved.getAll(accountRange(account));
 		waits.onsuccess = () => {
 			const keep = waitingScenes(waits.result);
