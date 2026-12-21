@@ -145,7 +145,7 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 	} catch {
 		const anyway = await askConfirm({
 			title: 'Could not remove your data from this device',
-			body: 'Your stories and any changes not yet sent may still be stored in this browser. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
+			body: 'Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
 			confirmLabel: 'Sign out anyway',
 			danger: true
 		});

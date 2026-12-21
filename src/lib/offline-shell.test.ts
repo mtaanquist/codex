@@ -66,7 +66,9 @@ describe('gatewayDown', () => {
 			true,
 			true
 		]);
-		expect(gatewayDown(answer(503, { 'x-frame-options': 'DENY' }))).toBe(false);
+		expect(gatewayDown(answer(503, { 'x-codex-app': '1' }))).toBe(false);
+		// A proxy may add security headers to its own error pages.
+		expect(gatewayDown(answer(502, { 'x-frame-options': 'DENY' }))).toBe(true);
 		expect(gatewayDown(answer(500))).toBe(false);
 	});
 });
