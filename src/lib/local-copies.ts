@@ -206,6 +206,18 @@ tabs?.addEventListener('message', (event) => {
 });
 // The account this tab is signing out of: kept across the page loads that follow.
 const SIGNING_OUT = 'codex-signing-out';
+// Set by the sign-out and account deletion answers (not HttpOnly, so the page
+// reads it): proof the sign-out landed, which a session that merely ended
+// (expired, revoked) lacks. Long enough for a trip to the sign-in provider.
+export const SIGNED_OUT_COOKIE = 'codex-signed-out';
+export const SIGNED_OUT_COOKIE_OPTIONS = {
+	path: '/',
+	httpOnly: false,
+	sameSite: 'lax',
+	maxAge: 600
+} as const;
+const signOutAnswered = () =>
+	(globalThis.document?.cookie ?? '').split('; ').includes(`${SIGNED_OUT_COOKIE}=1`);
 // This tab stops as the page goes, before the editors' page-hide flush (a
 // capture listener on window runs first): until then the writer may still stay
 // at the leave prompt, and the editors keep on. A copy written meanwhile is
@@ -220,9 +232,7 @@ let signingOutOf: string | null = null;
 let staysKeeping = true;
 const STAYS = ['keydown', 'pointerdown'];
 let armedAt = 0;
-let armed = false;
 function disarm() {
-	armed = false;
 	window.removeEventListener('pagehide', stopOnHide, { capture: true });
 	for (const type of STAYS) window.removeEventListener(type, stayed, { capture: true });
 	window.removeEventListener('pageshow', back);
@@ -235,24 +245,6 @@ function stayed(event: Event) {
 	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
 	keeping = staysKeeping;
 	disarm();
-	forgetSignOut();
-}
-// Stayed and still signed in: the sign-out did not land, so the flag goes and
-// a session that ends later (it expired) wipes nothing without asking.
-function forgetSignOut() {
-	if (armed) return;
-	fetch('/api/jobs', { cache: 'no-store' }).then(
-		(response) => {
-			if (armed || !response.ok || response.redirected) return;
-			try {
-				sessionStorage.removeItem(SIGNING_OUT);
-			} catch {
-				// No storage: no flag either.
-			}
-		},
-		// Offline: once the connection is back.
-		() => window.addEventListener('online', forgetSignOut, { once: true })
-	);
 }
 // Back from the back-forward cache: the sign-out may have landed (and its
 // page wiped the device and the flag), so the flag is set again and the page
@@ -275,7 +267,6 @@ export function stopKeeping(account: string | false): void {
 	signingOutOf = account || null;
 	disarm();
 	if (account) {
-		armed = true;
 		armedAt = performance.now();
 		window.addEventListener('pagehide', stopOnHide, { capture: true });
 		for (const type of STAYS) window.addEventListener(type, stayed, { capture: true });
@@ -289,17 +280,22 @@ export function stopKeeping(account: string | false): void {
 	}
 }
 
-/** Each page load: after this tab signed out, a page with no one signed in
- * means the sign-out landed, so every other tab (same cookies, so signed out
- * too) stops keeping. Returns the account signed out of, whose data the caller
- * wipes again (another tab may have kept a copy after the first wipe), then
- * calls signOutWiped: until then the flag stays, so a page that leaves first
- * (to the sign-in provider) leaves the wipe to the next one. */
+/** Each page load: after this tab signed out, a page with no one signed in,
+ * reached through the sign-out's own answer (its cookie), means the sign-out
+ * landed, so every other tab (same cookies, so signed out too) stops keeping.
+ * A sign-out the writer stayed from and a session that ended later wipe
+ * nothing. Returns the account signed out of, whose data the caller wipes
+ * again (another tab may have kept a copy after the first wipe), then calls
+ * signOutWiped: until then the flag stays, so a page that leaves first (to the
+ * sign-in provider) leaves the wipe to the next one. */
 export function signOutLanded(signedIn: boolean): string | null {
 	let account: string | null;
 	try {
+		// Signed in again: an old answer's cookie proves nothing any more.
+		if (signedIn && globalThis.document)
+			document.cookie = `${SIGNED_OUT_COOKIE}=; path=/; max-age=0`;
 		account = sessionStorage.getItem(SIGNING_OUT);
-		if (account === null || signedIn) {
+		if (account === null || signedIn || !signOutAnswered()) {
 			sessionStorage.removeItem(SIGNING_OUT);
 			return null;
 		}

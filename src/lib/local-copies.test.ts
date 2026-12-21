@@ -548,33 +548,38 @@ describe('stopKeeping', () => {
 		clock = 9000;
 		key(false);
 		expect(await iKeep()).toBe(false);
-		// A key pressed later: the writer stayed at the leave prompt. The session
-		// check finds the tab signed out (the sign-out landed): the flag stays.
-		const answer = { ok: true, redirected: true };
-		vi.stubGlobal(
-			'fetch',
-			vi.fn(async () => answer)
-		);
+		// A key pressed while the sign-out's answer is still on its way: the
+		// flag stays, kept copies with it.
+		const doc = { cookie: '' };
+		vi.stubGlobal('document', doc);
 		signingOut.stopKeeping('user-1');
 		clock = 10_000;
 		key(false);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(true);
-		await told();
 		expect(session.get('codex-signing-out')).toBe('user-1');
-		// Stayed and still signed in: a session that ends later (it expired)
-		// lands on a page with no one signed in, and wipes nothing.
-		answer.redirected = false;
+		// It lands: the page its answer leads to wipes, and the other tabs stop.
+		doc.cookie = 'codex-signed-out=1';
+		expect(signingOut.signOutLanded(false)).toBe('user-1');
+		await told();
+		expect(await keeps()).toBe(false);
+		signingOut.signOutWiped();
+		// Signed in again: the old answer's proof goes.
+		expect(signingOut.signOutLanded(true)).toBeNull();
+		expect(doc.cookie).not.toContain('codex-signed-out=1');
+		// Stayed, and the sign-out never went: a session that ends later (it
+		// expired) lands on a page with no one signed in, and wipes nothing.
+		other.stopKeeping(false);
 		signingOut.stopKeeping('user-1');
 		clock = 20_000;
 		key(false);
-		await told();
 		expect(signingOut.signOutLanded(false)).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
 		vi.mocked(performance.now).mockRestore();
 		// Signed out: the next page has no one signed in, and wipes the account again.
 		signingOut.stopKeeping('user-1');
+		doc.cookie = 'codex-signed-out=1';
 		expect(signingOut.signOutLanded(false)).toBe('user-1');
 		await told();
 		expect(await keeps()).toBe(false);

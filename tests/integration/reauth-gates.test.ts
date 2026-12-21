@@ -86,7 +86,8 @@ async function runAction(
 				session: { id: account.sessionId }
 			},
 			cookies,
-			url: new URL(`/account/security?/${name}`, ORIGIN)
+			url: new URL(`/account/security?/${name}`, ORIGIN),
+			setHeaders: () => {}
 		})) as { status?: number; data?: { message?: string } } | undefined;
 		if (result && typeof result.status === 'number' && result.data) {
 			return { ok: false, status: result.status, message: result.data.message };

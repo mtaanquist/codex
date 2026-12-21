@@ -25,6 +25,7 @@ import {
 	verifyUserTotp
 } from '#lib/server/two-factor';
 import { removePasskey } from '#lib/server/passkeys';
+import { SIGNED_OUT_COOKIE, SIGNED_OUT_COOKIE_OPTIONS } from '#lib/local-copies';
 import {
 	checkReauth,
 	REAUTH_GRANT_COOKIE,
@@ -351,7 +352,7 @@ export const securityActions = {
 		await revokeOtherSessions(db, locals.user!.id, locals.session!.id);
 		return { scope: 'sessions', saved: true };
 	},
-	deleteAccount: async ({ request, locals, url, cookies }) => {
+	deleteAccount: async ({ request, locals, url, cookies, setHeaders }) => {
 		const data = await request.formData();
 		const refused = await reconfirm({ locals, cookies }, data, 'delete', { acknowledge: true });
 		if (refused) return refused;
@@ -359,6 +360,10 @@ export const securityActions = {
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
 		// The account is now deactivated; end the current session.
 		cookies.delete(SESSION_COOKIE, { path: '/' });
+		// As signing out does: the page it lands on wipes the device data, and
+		// pages the browser cached may hold the account's text.
+		cookies.set(SIGNED_OUT_COOKIE, '1', SIGNED_OUT_COOKIE_OPTIONS);
+		setHeaders({ 'clear-site-data': '"cache"' });
 		redirect(303, '/login');
 	},
 	// Connected apps: the account's own switch for outside apps, and

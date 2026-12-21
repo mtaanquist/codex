@@ -90,6 +90,8 @@ async function signOut(session: { id: string }) {
 	const [row] = await db.select().from(sessions).where(eq(sessions.id, session.id));
 	expect(row.revokedAt).not.toBeNull();
 	expect(jar.get(SESSION_COOKIE)).toBeUndefined();
+	// The page it lands on wipes the device data (signOutLanded).
+	expect(jar.get('codex-signed-out')).toBe('1');
 	return { location, jar };
 }
 

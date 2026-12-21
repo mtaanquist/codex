@@ -231,7 +231,12 @@ describe('signOutSubmit', () => {
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		await settle();
-		expect(confirmPrompt.pending?.body).toMatch(/^1 note: changes only on this device/);
+		expect(confirmPrompt.pending?.title).toBe(
+			'Delete your account and remove changes from this device?'
+		);
+		expect(confirmPrompt.pending?.body).toMatch(
+			/^1 note: changes only on this device\. Deleting your account removes them\./
+		);
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		// The sign-in page the deletion lands on wipes it (signOutLanded); a

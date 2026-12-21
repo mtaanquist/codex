@@ -172,8 +172,14 @@
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
 		const signedOutOf = signOutLanded(Boolean(account));
-		if (signedOutOf) void wipeAccount(signedOutOf).then(signOutWiped, () => {});
-		if (!account) return dropOffline();
+		// Stopped if it still waits for the sync lock when someone signs in on
+		// this page: it must not remove what they write next.
+		const stopWipe = new AbortController();
+		if (signedOutOf) void wipeAccount(signedOutOf, stopWipe.signal).then(signOutWiped, () => {});
+		if (!account) {
+			dropOffline();
+			return () => stopWipe.abort();
+		}
 		const shared = isSharedComputer();
 		const keepShell = () => void keepAppShell().catch(() => {});
 		if (shared) dropOffline(account);
