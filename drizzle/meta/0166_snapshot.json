@@ -1,6 +1,6 @@
 {
-	"id": "49747319-e515-473e-a4c5-a1f8c556f3bd",
-	"prevId": "332fc4b7-d531-4fd4-b02c-fc02e2a01a58",
+	"id": "140ebe0b-7d65-420c-8741-caa073143e1a",
+	"prevId": "581c5ebf-4201-42f7-b6d3-6273db66e750",
 	"version": "7",
 	"dialect": "postgresql",
 	"tables": {
@@ -1712,6 +1712,12 @@
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
 						}
 					],
 					"isUnique": false,
@@ -1963,7 +1969,29 @@
 					"default": "now()"
 				}
 			},
-			"indexes": {},
+			"indexes": {
+				"character_story_notes_story_sync_idx": {
+					"name": "character_story_notes_story_sync_idx",
+					"columns": [
+						{
+							"expression": "story_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
 			"foreignKeys": {
 				"character_story_notes_character_id_characters_id_fk": {
 					"name": "character_story_notes_character_id_characters_id_fk",
@@ -2165,6 +2193,12 @@
 					"columns": [
 						{
 							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
@@ -2590,7 +2624,29 @@
 					"default": "now()"
 				}
 			},
-			"indexes": {},
+			"indexes": {
+				"entity_categories_owner_sync_idx": {
+					"name": "entity_categories_owner_sync_idx",
+					"columns": [
+						{
+							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
 			"foreignKeys": {
 				"entity_categories_universe_id_universes_id_fk": {
 					"name": "entity_categories_universe_id_universes_id_fk",
@@ -3201,6 +3257,27 @@
 					"method": "btree",
 					"with": {}
 				},
+				"entity_relationships_owner_sync_idx": {
+					"name": "entity_relationships_owner_sync_idx",
+					"columns": [
+						{
+							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
 				"entity_relationships_universe_unique": {
 					"name": "entity_relationships_universe_unique",
 					"columns": [
@@ -3697,6 +3774,12 @@
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
 						}
 					],
 					"isUnique": false,
@@ -3847,7 +3930,29 @@
 					"default": "now()"
 				}
 			},
-			"indexes": {},
+			"indexes": {
+				"lore_story_notes_story_sync_idx": {
+					"name": "lore_story_notes_story_sync_idx",
+					"columns": [
+						{
+							"expression": "story_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
 			"foreignKeys": {
 				"lore_story_notes_lore_entry_id_lore_entries_id_fk": {
 					"name": "lore_story_notes_lore_entry_id_lore_entries_id_fk",
@@ -4163,6 +4268,12 @@
 					"columns": [
 						{
 							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
@@ -4796,7 +4907,29 @@
 					"default": "now()"
 				}
 			},
-			"indexes": {},
+			"indexes": {
+				"place_story_notes_story_sync_idx": {
+					"name": "place_story_notes_story_sync_idx",
+					"columns": [
+						{
+							"expression": "story_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				}
+			},
 			"foreignKeys": {
 				"place_story_notes_place_id_places_id_fk": {
 					"name": "place_story_notes_place_id_places_id_fk",
@@ -4968,6 +5101,12 @@
 					"columns": [
 						{
 							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
@@ -5925,6 +6064,12 @@
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
 						}
 					],
 					"isUnique": false,
@@ -6320,6 +6465,12 @@
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
 						}
 					],
 					"isUnique": false,
@@ -6602,6 +6753,12 @@
 					"columns": [
 						{
 							"expression": "story_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
@@ -7664,6 +7821,12 @@
 							"isExpression": false,
 							"asc": true,
 							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
 						}
 					],
 					"isUnique": false,
@@ -8535,6 +8698,27 @@
 					"method": "btree",
 					"with": {}
 				},
+				"stories_owner_sync_idx": {
+					"name": "stories_owner_sync_idx",
+					"columns": [
+						{
+							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
 				"stories_universe_idx": {
 					"name": "stories_universe_idx",
 					"columns": [
@@ -9271,6 +9455,27 @@
 					],
 					"isUnique": true,
 					"where": "\"universes\".\"standalone\"",
+					"concurrently": false,
+					"method": "btree",
+					"with": {}
+				},
+				"universes_owner_sync_idx": {
+					"name": "universes_owner_sync_idx",
+					"columns": [
+						{
+							"expression": "owner_id",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						},
+						{
+							"expression": "sync_xid",
+							"isExpression": false,
+							"asc": true,
+							"nulls": "last"
+						}
+					],
+					"isUnique": false,
 					"concurrently": false,
 					"method": "btree",
 					"with": {}

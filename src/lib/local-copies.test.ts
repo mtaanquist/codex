@@ -213,6 +213,63 @@ describe('localCopyKeeper', () => {
 		expect(later).toHaveBeenCalledTimes(1);
 	});
 
+	it('holds its lock only while its copy is on the device', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				}
+			}
+		});
+		const { rows, store } = memoryStore();
+		const { keeper } = keeperFor(store, 'user-1');
+		keeper.writeNow();
+		await flush();
+		expect(held).toEqual(new Set(['codex-local:sourceAAAA']));
+		// The save landed: the copy goes, and the lock with it.
+		keeper.clear();
+		await flush();
+		expect(rows.size).toBe(0);
+		expect(held.size).toBe(0);
+		// Typing again keeps a copy, and takes the lock again.
+		keeper.writeNow();
+		await flush();
+		expect(held.size).toBe(1);
+		// A write before the copy's delete lands keeps the lock.
+		keeper.clear();
+		keeper.writeNow();
+		await flush();
+		expect(rows.size).toBe(1);
+		expect(held.size).toBe(1);
+		keeper.release();
+		await flush();
+		expect(held.size).toBe(0);
+	});
+
+	it('keeps its lock when its copy could not be deleted', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				}
+			}
+		});
+		const { store } = memoryStore();
+		store.delete = async () => {
+			throw new Error('quota');
+		};
+		const { keeper } = keeperFor(store, 'user-1');
+		keeper.writeNow();
+		await flush();
+		keeper.clear();
+		await flush();
+		expect(held.size).toBe(1);
+	});
+
 	it('keeps nothing without an account, and reads only its own account', async () => {
 		const { rows, store } = memoryStore();
 		keeperFor(store, null).keeper.writeNow();

@@ -164,8 +164,9 @@ export type LocalKeeper<T> = {
 	release: () => void;
 };
 
-// Each editor that wrote a copy holds a Web Lock named for it while it lives,
+// Each editor holds a Web Lock named for it while its copy is on the device,
 // so another tab does not take (and resend) the copy of an editor still open.
+// Only then: a page holding a Web Lock is kept out of the back-forward cache.
 // Where the browser has no Web Locks, every other copy counts as left behind.
 export const lockName = (source: string) => `codex-local:${source}`;
 
@@ -302,7 +303,8 @@ export function localCopyKeeper<T>(opts: {
 		const gone = locks
 			.request(name, () => held)
 			.catch(() => {})
-			.finally(() => closing.delete(name));
+			// A later hold of the same name may have replaced this one.
+			.finally(() => closing.get(name) === gone && closing.delete(name));
 		closing.set(name, gone);
 	}
 
@@ -339,7 +341,20 @@ export function localCopyKeeper<T>(opts: {
 			generation++;
 			latest = Promise.resolve(false);
 			const mine = source();
-			if (account && mine) store.delete(account, target, mine).catch(() => {});
+			const cleared = generation;
+			if (account && mine)
+				void store
+					.delete(account, target, mine)
+					// No copy left, unless one was written since: let go of the lock.
+					// A failed delete leaves the copy, so the lock stays.
+					.then(
+						() => {
+							if (cleared !== generation) return;
+							unlock?.();
+							unlock = null;
+						},
+						() => {}
+					);
 		},
 		async read(later) {
 			if (!account) return null;

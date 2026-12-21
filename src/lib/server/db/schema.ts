@@ -364,6 +364,7 @@ export const universes = pgTable(
 			.on(table.ownerId)
 			.where(sql`${table.standalone}`),
 		// The fandom moderation page counts each fandom's uses through it.
+		index('universes_owner_sync_idx').on(table.ownerId, table.syncXid),
 		index('universes_fandom_idx')
 			.on(table.fandomId)
 			.where(sql`${table.fandomId} is not null`)
@@ -510,6 +511,7 @@ export const stories = pgTable(
 		uniqueIndex('stories_owner_slug_idx')
 			.on(table.ownerId, table.slug)
 			.where(sql`${table.deletedAt} is null`),
+		index('stories_owner_sync_idx').on(table.ownerId, table.syncXid),
 		index('stories_universe_idx').on(table.universeId),
 		index('stories_series_idx').on(table.seriesId),
 		// A story's series is one of its own universe's.
@@ -627,7 +629,7 @@ export const chapters = pgTable(
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
 	(table) => [
-		index('chapters_story_idx').on(table.storyId),
+		index('chapters_story_idx').on(table.storyId, table.syncXid),
 		check(
 			'chapters_role_check',
 			sql.raw(`role in (${CHAPTER_ROLES.map((role) => `'${role}'`).join(', ')})`)
@@ -709,7 +711,7 @@ export const scenes = pgTable(
 		// creates the pg_trgm extension it needs.
 		index('scenes_body_trgm_idx').using('gin', table.bodyMd.op('gin_trgm_ops')),
 		// Every story open, scene list, and mention sweep filters on story_id.
-		index('scenes_story_idx').on(table.storyId),
+		index('scenes_story_idx').on(table.storyId, table.syncXid),
 		index('scenes_chapter_idx').on(table.chapterId),
 		// The reconcile sweep's per-scene half: only scenes behind their own
 		// body, so the index stays small however many scenes the instance holds.
@@ -786,7 +788,7 @@ export const characters = pgTable(
 	},
 	(table) => [
 		// The palette search filters by owner and substring-matches the name.
-		index('characters_owner_idx').on(table.ownerId),
+		index('characters_owner_idx').on(table.ownerId, table.syncXid),
 		index('characters_name_trgm_idx').using('gin', table.name.op('gin_trgm_ops')),
 		index('characters_universe_idx').on(table.universeId),
 		// For the foreign-key check on each image the unused image sweep deletes.
@@ -814,7 +816,10 @@ export const characterStoryNotes = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [unique('character_story_notes_unique').on(table.characterId, table.storyId)]
+	(table) => [
+		unique('character_story_notes_unique').on(table.characterId, table.storyId),
+		index('character_story_notes_story_sync_idx').on(table.storyId, table.syncXid)
+	]
 );
 
 // A character's arc as it stands at one book of a series: written, like
@@ -848,22 +853,26 @@ export const characterBookArcs = pgTable(
 
 // User-defined groupings. Every lore entry belongs to one; characters and
 // places may join one, which then drives their badge colour.
-export const entityCategories = pgTable('entity_categories', {
-	id: uuid('id').primaryKey().defaultRandom(),
-	syncXid: syncXid(),
-	universeId: uuid('universe_id')
-		.references(() => universes.id)
-		.notNull(),
-	ownerId: uuid('owner_id')
-		.references(() => users.id)
-		.notNull(),
-	// "Lore", "Magical spells", "Factions" etc. New universes seed one "Lore".
-	name: text('name').notNull(),
-	// Hex or design token; used for sidebar dots and mention underlines.
-	color: text('color'),
-	sortOrder: integer('sort_order').notNull(),
-	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
-});
+export const entityCategories = pgTable(
+	'entity_categories',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id)
+			.notNull(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		// "Lore", "Magical spells", "Factions" etc. New universes seed one "Lore".
+		name: text('name').notNull(),
+		// Hex or design token; used for sidebar dots and mention underlines.
+		color: text('color'),
+		sortOrder: integer('sort_order').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [index('entity_categories_owner_sync_idx').on(table.ownerId, table.syncXid)]
+);
 
 export const loreEntries = pgTable(
 	'lore_entries',
@@ -916,7 +925,7 @@ export const loreEntries = pgTable(
 	},
 	(table) => [
 		// The palette search filters by owner and substring-matches the title.
-		index('lore_entries_owner_idx').on(table.ownerId),
+		index('lore_entries_owner_idx').on(table.ownerId, table.syncXid),
 		index('lore_entries_title_trgm_idx').using('gin', table.title.op('gin_trgm_ops')),
 		index('lore_entries_universe_idx').on(table.universeId),
 		// For the foreign-key check on each image the unused image sweep deletes.
@@ -944,7 +953,10 @@ export const loreStoryNotes = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [unique('lore_story_notes_unique').on(table.loreEntryId, table.storyId)]
+	(table) => [
+		unique('lore_story_notes_unique').on(table.loreEntryId, table.storyId),
+		index('lore_story_notes_story_sync_idx').on(table.storyId, table.syncXid)
+	]
 );
 
 export const places = pgTable(
@@ -995,7 +1007,7 @@ export const places = pgTable(
 	},
 	(table) => [
 		// The palette search filters by owner and substring-matches the name.
-		index('places_owner_idx').on(table.ownerId),
+		index('places_owner_idx').on(table.ownerId, table.syncXid),
 		index('places_name_trgm_idx').using('gin', table.name.op('gin_trgm_ops')),
 		index('places_universe_idx').on(table.universeId),
 		// For the foreign-key check on each image the unused image sweep deletes.
@@ -1023,7 +1035,10 @@ export const placeStoryNotes = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [unique('place_story_notes_unique').on(table.placeId, table.storyId)]
+	(table) => [
+		unique('place_story_notes_unique').on(table.placeId, table.storyId),
+		index('place_story_notes_story_sync_idx').on(table.storyId, table.syncXid)
+	]
 );
 
 // The author's explicit pick when two entities share a name or alias: in
@@ -1178,6 +1193,7 @@ export const entityRelationships = pgTable(
 		index('entity_relationships_from_idx').on(table.fromType, table.fromId),
 		index('entity_relationships_to_idx').on(table.toType, table.toId),
 		index('entity_relationships_scope_idx').on(table.universeId, table.storyId),
+		index('entity_relationships_owner_sync_idx').on(table.ownerId, table.syncXid),
 		// Backs the application duplicate check for universe-wide relationships,
 		// so two concurrent identical requests cannot both insert. Partial on
 		// story_id IS NULL: story-scoped overrides are unconstrained (no UI yet)
@@ -1334,7 +1350,7 @@ export const notes = pgTable(
 		index('notes_universe_idx').on(table.universeId),
 		index('notes_story_idx').on(table.storyId),
 		index('notes_scene_idx').on(table.sceneId),
-		index('notes_owner_idx').on(table.ownerId)
+		index('notes_owner_idx').on(table.ownerId, table.syncXid)
 	]
 );
 
@@ -1900,7 +1916,7 @@ export const reviewThreads = pgTable(
 	},
 	(table) => [
 		index('review_threads_scene_idx').on(table.sceneId),
-		index('review_threads_story_idx').on(table.storyId),
+		index('review_threads_story_idx').on(table.storyId, table.syncXid),
 		// Autosave looks threads up by base revision, and every revision delete
 		// checks this foreign key.
 		index('review_threads_base_revision_idx').on(table.baseRevisionId)
@@ -1947,7 +1963,7 @@ export const reviewComments = pgTable(
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
 	(table) => [
-		index('review_comments_thread_idx').on(table.threadId),
+		index('review_comments_thread_idx').on(table.threadId, table.syncXid),
 		// Every client delete checks this foreign key.
 		index('review_comments_client_idx').on(table.clientId)
 	]
@@ -2052,7 +2068,7 @@ export const reviewSuggestions = pgTable(
 		index('review_suggestions_scene_idx').on(table.sceneId),
 		// Every revision delete checks this foreign key.
 		index('review_suggestions_applied_revision_idx').on(table.appliedRevisionId),
-		index('review_suggestions_story_idx').on(table.storyId),
+		index('review_suggestions_story_idx').on(table.storyId, table.syncXid),
 		index('review_suggestions_base_revision_idx').on(table.baseRevisionId),
 		index('review_suggestions_pattern_thread_idx').on(table.patternThreadId),
 		// Every suggestion delete checks this foreign key.
