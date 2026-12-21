@@ -51,6 +51,10 @@ export type SceneSaver = {
 	// The editor now shows this server text (loaded after a conflict, or synced
 	// in from outside), so the next save builds on it.
 	adopt: (bodyMd: string, title?: string | null) => void;
+	// Load newer version: this editor's conflict copies stay listed while its
+	// edits are held only on screen, until put back (keepMine) or dismissed (releaseHeld).
+	holdCopies: () => void;
+	releaseHeld: () => void;
 	// Keep the editor's text over the newer server version on the next save.
 	// Without the server's text, the save builds on what this editor last saved
 	// (its own edits put back after loading the newer version).
@@ -118,6 +122,8 @@ export function createSceneSaver(
 	// Those the writer chose to keep their own text over: settled once that
 	// text lands, since a refusal on the way makes them wait again.
 	let settleOnLand: string[] = [];
+	// Those of edits held on screen after Load newer version (holdCopies).
+	let heldIds: string[] = [];
 	function report(conflict: SceneConflict | null) {
 		if (!conflict) {
 			conflictSaved = null;
@@ -223,6 +229,14 @@ export function createSceneSaver(
 				if (conflictSaved) report(null);
 			}
 		},
+		holdCopies() {
+			heldIds.push(...keptIds);
+			keptIds = [];
+		},
+		releaseHeld() {
+			settle(heldIds);
+			heldIds = [];
+		},
 		adopt(bodyMd, title) {
 			generation++;
 			bases.reset(bodyMd);
@@ -245,8 +259,9 @@ export function createSceneSaver(
 				savedTitle = storedTitle(serverTitle);
 			}
 			overwrite = true;
-			settleOnLand.push(...keptIds);
+			settleOnLand.push(...keptIds, ...heldIds);
 			keptIds = [];
+			heldIds = [];
 			report(null);
 		},
 		rebase(bodyMd, fromHash) {

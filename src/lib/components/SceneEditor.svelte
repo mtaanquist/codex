@@ -398,6 +398,7 @@
 						title: kept.titleEdited ? kept.title : now.title,
 						titleEdited: kept.titleEdited || now.titleEdited
 					};
+			saver.holdCopies();
 			showServerText(view, conflict);
 		} finally {
 			settling = false;
@@ -1072,7 +1073,14 @@
 		{#if conflict}
 			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} paused={leaving} />
 		{:else if kept}
-			<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
+			<ConflictBanner
+				onPutBack={putBack}
+				onDismiss={() => {
+					kept = null;
+					saver.releaseHeld();
+				}}
+				paused={leaving}
+			/>
 		{/if}
 		<FormStatus
 			error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : markError}
@@ -1137,7 +1145,14 @@
 						paused={leaving}
 					/>
 				{:else if kept}
-					<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} paused={leaving} />
+					<ConflictBanner
+						onPutBack={putBack}
+						onDismiss={() => {
+							kept = null;
+							saver.releaseHeld();
+						}}
+						paused={leaving}
+					/>
 				{/if}
 				<input
 					class="editor-title-input"
