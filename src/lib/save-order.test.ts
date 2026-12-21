@@ -55,6 +55,9 @@ describe('save order', () => {
 		for (let i = 0; i < LANDED_SAVES + 5; i++)
 			saves = withLanded(saves, { source: `c${i}`, seq: 1 }, 'h');
 		expect(saves).toHaveLength(LANDED_SAVES);
+		// An older save of a copy landing late keeps the copy's later record.
+		const later = withLanded([], { ...a, seq: 5 }, 'later');
+		expect(withLanded(later, { ...a, seq: 4 }, 'older')).toEqual([['copy-a', 5, 'later']]);
 	});
 
 	it('tells a landed save only by its copy, number and very text', () => {

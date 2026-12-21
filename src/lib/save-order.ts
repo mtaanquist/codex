@@ -57,6 +57,9 @@ export const LANDED_SAVES = 50;
 
 // The record once this save of that text landed.
 export function withLanded(saves: LandedSave[], order: SaveOrder, hash: string): LandedSave[] {
+	// An older save of the copy that passed the conflict check late: the copy's
+	// later save stays its record, as savedLanded counts it.
+	if (saves.some(([source, seq]) => source === order.source && seq > order.seq)) return saves;
 	const others = saves.filter(([source]) => source !== order.source);
 	return [[order.source, order.seq, hash] as LandedSave, ...others].slice(0, LANDED_SAVES);
 }

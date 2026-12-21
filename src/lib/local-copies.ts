@@ -210,7 +210,14 @@ const SIGNING_OUT = 'codex-signing-out';
 // capture listener on window runs first): until then the writer may still stay
 // at the leave prompt, and the editors keep on. A copy written meanwhile is
 // wiped again by the next page (signOutLanded).
-const stopOnHide = () => (keeping = false);
+const stopOnHide = () => {
+	keeping = false;
+	staysKeeping = false;
+};
+// The account being signed out of, and whether staying keeps copies again:
+// only while a later page is still due to wipe them if the sign-out landed.
+let signingOutOf: string | null = null;
+let staysKeeping = true;
 const STAYS = ['keydown', 'pointerdown'];
 let armedAt = 0;
 function disarm() {
@@ -220,22 +227,32 @@ function disarm() {
 }
 // Typing or clicking again: the writer stayed. Not a held key repeating, nor
 // what follows the confirming click or Enter at once. After a back the page
-// went, then stayed at the reload's leave prompt: it keeps copies again, and
-// the next page wipes them if the sign-out landed (signOutLanded).
+// went, then stayed at the reload's leave prompt: it keeps copies again only
+// if the next page is due to wipe them should the sign-out have landed.
 function stayed(event: Event) {
 	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
-	keeping = true;
+	keeping = staysKeeping;
 	disarm();
 }
-// Back from the back-forward cache: the sign-out may have landed, so the page
-// loads again and the layout's session check decides (signOutLanded); it
-// does not keep copies meanwhile.
+// Back from the back-forward cache: the sign-out may have landed (and its
+// page wiped the device and the flag), so the flag is set again and the page
+// loads again; the layout's session check decides (signOutLanded). It does
+// not keep copies meanwhile.
 function back(event: Event) {
-	if ((event as PageTransitionEvent).persisted) window.location.reload();
+	if (!(event as PageTransitionEvent).persisted) return;
+	try {
+		if (signingOutOf) sessionStorage.setItem(SIGNING_OUT, signingOutOf);
+		staysKeeping = !!signingOutOf;
+	} catch {
+		// No storage: nothing would wipe what is kept, so staying keeps nothing.
+	}
+	window.location.reload();
 }
 /** account: stop keeping copies for this sign-out; false: it was cancelled. */
 export function stopKeeping(account: string | false): void {
 	keeping = true;
+	staysKeeping = true;
+	signingOutOf = account || null;
 	disarm();
 	if (account) {
 		armedAt = performance.now();
