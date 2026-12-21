@@ -78,8 +78,6 @@ const typeOffline = (page: Page, account: string, noteId: string) =>
 		{ account, noteId }
 	);
 
-const released = (page: Page) => page.evaluate(() => localStorage.getItem('codex-released'));
-
 test('deleting the account wipes its data from this device', async ({ page }) => {
 	const { account, noteId } = await leavingAccount(page);
 	await gotoReady(page, '/account/security');
@@ -93,7 +91,9 @@ test('deleting the account wipes its data from this device', async ({ page }) =>
 	await confirmPrompt(page, 'Delete and remove them');
 	await expect(page.getByText('That password is not right.')).toBeVisible();
 	await waitForHydration(page);
-	await expect.poll(() => released(page)).toBe('[]');
+	expect(await unsaved(page, account)).toBe(1);
+	// Nor on a later load: the server ended no session.
+	await gotoReady(page, '/account/security');
 	expect(await unsaved(page, account)).toBe(1);
 
 	await page.locator('#delete-password').fill('e2e-password');

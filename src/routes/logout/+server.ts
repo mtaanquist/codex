@@ -5,6 +5,7 @@ import { revokeSession, SESSION_COOKIE } from '#lib/server/auth';
 import { providerLogoutUrl } from '#lib/server/oidc';
 import { publicOrigin } from '#lib/server/origin';
 import {
+	markSignedOut,
 	PROVIDER_LOGOUT_COOKIE,
 	PROVIDER_LOGOUT_COOKIE_OPTIONS
 } from '#lib/server/provider-logout';
@@ -18,6 +19,7 @@ export const POST: RequestHandler = async ({ locals, cookies, url, setHeaders })
 	setHeaders({ 'clear-site-data': '"cache"' });
 	const issuer = locals.session ? await revokeSession(db, locals.session.id) : null;
 	cookies.delete(SESSION_COOKIE, { path: '/' });
+	markSignedOut(cookies, locals.session?.id);
 	if (await providerLogoutUrl(issuer, publicOrigin(url))) {
 		cookies.set(PROVIDER_LOGOUT_COOKIE, issuer!, PROVIDER_LOGOUT_COOKIE_OPTIONS);
 		redirect(303, '/logout/provider');

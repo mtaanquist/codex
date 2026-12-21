@@ -7,6 +7,7 @@ import {
 	openLocalDb,
 	OPS_STORE,
 	parseLocalCopy,
+	released,
 	ROWS_STORE,
 	storedScene,
 	unedited,
@@ -563,6 +564,8 @@ let lastSeq = 0;
 
 /** Queues a change made offline, after every change queued before it. */
 export async function queueOp(account: string, op: SyncOp): Promise<void> {
+	// Signed out elsewhere: this page's next load removes what it would keep.
+	if (released(account)) throw new Error('signed out on this device');
 	// Time-ordered across tabs, and after every op stored, whatever the clock
 	// did since (set back, then a new page load). add, not put: another tab may
 	// have taken the same number, and its op stays.

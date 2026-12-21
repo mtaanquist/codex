@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
-import { openLocalDb, releaseOnLeave } from './local-copies';
+import { openLocalDb, agreeToRelease } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
@@ -9,8 +9,9 @@ vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1'
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({
 	keepFor: vi.fn(),
+	storeReleases: vi.fn(),
 	openLocalDb: vi.fn(),
-	releaseOnLeave: vi.fn(() => true),
+	agreeToRelease: vi.fn(() => true),
 	releases: vi.fn(() => [])
 }));
 vi.mock('./offline-copy', () => ({
@@ -54,7 +55,7 @@ describe('signOutSubmit', () => {
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
-		expect(releaseOnLeave).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
 		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
@@ -205,12 +206,12 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
 		expect(confirmPrompt.pending?.title).toBe('Could not remove your data from this device');
-		expect(releaseOnLeave).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		expect(sent).toHaveBeenCalled();
-		// Failed before the count: released here too, so the next load wipes.
-		expect(releaseOnLeave).toHaveBeenLastCalledWith('a1', 's1');
+		// Failed before the count: recorded here too, so the next load wipes.
+		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1', true);
 	});
 
 	it('keeps unsaved text again when the writer stays after the device data could not be removed', async () => {
@@ -218,11 +219,11 @@ describe('signOutSubmit', () => {
 		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
 		const sent = submit();
 		await settle();
-		expect(releaseOnLeave).toHaveBeenLastCalledWith('a1', 's1');
+		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1');
 		confirmPrompt.pending?.answer(false);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
-		expect(releaseOnLeave).toHaveBeenLastCalledWith(false, 's1');
+		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1', false);
 	});
 
 	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
@@ -249,14 +250,14 @@ describe('signOutSubmit', () => {
 		await settle();
 		// The next page load wipes it (checkDeviceData); a refused password
 		// lands signed in to the same session, and wipes nothing.
-		expect(releaseOnLeave).toHaveBeenLastCalledWith('a1', 's1');
+		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1');
 		expect(wipeAccount).not.toHaveBeenCalled();
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 
 	it('deleting the account wipes at once on a device that cannot record it', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
-		vi.mocked(releaseOnLeave).mockReturnValueOnce(false);
+		vi.mocked(agreeToRelease).mockReturnValueOnce(false);
 		const form = { requestSubmit: vi.fn() } as unknown as HTMLFormElement;
 		deleteAccountSubmit({ title: 'Delete your account?', body: '', confirmLabel: 'Delete' })({
 			target: form,
@@ -273,15 +274,13 @@ describe('signOutSubmit', () => {
 });
 
 describe('checkDeviceData', () => {
+	type Release = { account: string; session?: string; ended?: boolean };
 	// Once per page load: a fresh module each time.
-	async function load(released: { account: string; session?: string }[], session?: string) {
+	async function load(released: Release[]) {
 		vi.resetModules();
 		vi.clearAllMocks();
 		const reload = vi.fn();
 		vi.stubGlobal('window', { location: { reload } });
-		vi.stubGlobal('fetch', async () =>
-			session === undefined ? new Response('', { status: 401 }) : Response.json({ session })
-		);
 		const localCopies = await import('./local-copies');
 		vi.mocked(localCopies.releases).mockReturnValue(released);
 		const offline = await import('./offline-copy');
@@ -289,9 +288,10 @@ describe('checkDeviceData', () => {
 		const signOut = await import('./sign-out');
 		return { signOut, offline, confirm, keepFor: localCopies.keepFor, reload };
 	}
+	const ended = { account: 'a1', session: 's1', ended: true };
 
 	it('wipes every released account but the one signed in, and the provider page waits on the same', async () => {
-		const { signOut, offline } = await load([{ account: 'a1', session: 's1' }]);
+		const { signOut, offline } = await load([ended]);
 		await signOut.checkDeviceData(false);
 		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
 		await signOut.checkDeviceData(false);
@@ -301,41 +301,34 @@ describe('checkDeviceData', () => {
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(2);
 	});
 
-	it('gives the account its data back once it signs in in another session', async () => {
+	it('wipes nothing for a sign-out the server has not carried out', async () => {
+		// The request failed, never went, or a deletion was refused.
 		const { signOut, offline, keepFor } = await load([{ account: 'a1', session: 's1' }]);
+		await signOut.checkDeviceData(false);
+		await signOut.checkDeviceData('a1', 's1');
+		expect(offline.wipeAccount).not.toHaveBeenCalled();
+		expect(keepFor).not.toHaveBeenCalled();
+	});
+
+	it('gives the account its data back once it signs in in another session', async () => {
+		const { signOut, offline, keepFor } = await load([ended]);
 		await signOut.checkDeviceData('a1', 's2');
 		expect(keepFor).toHaveBeenCalledWith('a1');
 		expect(offline.wipeAccount).not.toHaveBeenCalled();
 	});
 
-	it('asks the server about a page of the session being signed out', async () => {
-		// Still signed in to it (a refused deletion): nothing removed.
-		let at = await load([{ account: 'a1', session: 's1' }], 's1');
-		await at.signOut.checkDeviceData('a1', 's1');
-		expect(at.keepFor).toHaveBeenCalledWith('a1');
-		expect(at.offline.wipeAccount).not.toHaveBeenCalled();
-		// It ended (the kept app shell, or a page rendered before): removed,
-		// and the page loads again.
-		at = await load([{ account: 'a1', session: 's1' }]);
-		await at.signOut.checkDeviceData('a1', 's1');
-		expect(at.keepFor).not.toHaveBeenCalled();
-		expect(at.offline.dropAppShell).toHaveBeenCalled();
-		expect(at.offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
-		expect(at.reload).toHaveBeenCalled();
-		// The server cannot be asked: left for a later load.
-		at = await load([{ account: 'a1', session: 's1' }]);
-		vi.stubGlobal('fetch', async () => {
-			throw new TypeError('offline');
-		});
-		await at.signOut.checkDeviceData('a1', 's1');
-		expect(at.keepFor).not.toHaveBeenCalled();
-		expect(at.offline.wipeAccount).not.toHaveBeenCalled();
+	it('wipes and loads again a page of the session that ended', async () => {
+		const { signOut, offline, reload } = await load([ended]);
+		await signOut.checkDeviceData('a1', 's1');
+		expect(offline.dropAppShell).toHaveBeenCalled();
+		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(reload).toHaveBeenCalled();
 	});
 
 	it('tells the writer when the wipe does not finish in time', async () => {
 		vi.useFakeTimers();
 		try {
-			const { signOut, offline, confirm } = await load([{ account: 'a1' }]);
+			const { signOut, offline, confirm } = await load([ended]);
 			vi.mocked(offline.wipeAccount).mockImplementationOnce(() => new Promise(() => {}));
 			const checked = signOut.checkDeviceData(false);
 			await vi.advanceTimersByTimeAsync(STOP_TIMEOUT_MS);
@@ -350,7 +343,7 @@ describe('checkDeviceData', () => {
 	});
 
 	it('stops a wipe still waiting once someone signs in on the page, without a word', async () => {
-		const { signOut, offline, confirm } = await load([{ account: 'a1', session: 's1' }]);
+		const { signOut, offline, confirm } = await load([ended]);
 		vi.mocked(offline.wipeAccount).mockImplementationOnce(
 			(_account, signal) =>
 				new Promise((_, reject) =>

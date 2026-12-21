@@ -445,8 +445,8 @@ describe('unedited', () => {
 	});
 });
 
-describe('releaseOnLeave', () => {
-	it('stops every tab keeping for the account once the signing-out page goes', async () => {
+describe('agreeToRelease', () => {
+	it('stops every tab keeping for the account once the server ended its session', async () => {
 		vi.useRealTimers();
 		vi.stubGlobal('window', new EventTarget());
 		const stored = new Map<string, string>();
@@ -454,6 +454,8 @@ describe('releaseOnLeave', () => {
 			getItem: (key: string) => stored.get(key) ?? null,
 			setItem: (key: string, value: string) => stored.set(key, value)
 		});
+		const page = { cookie: '' };
+		vi.stubGlobal('document', page);
 		// Two tabs: the module loaded twice, sharing the device's storage.
 		vi.resetModules();
 		const signingOut = await import('./local-copies');
@@ -480,21 +482,29 @@ describe('releaseOnLeave', () => {
 		const mine = keeperIn(signingOut);
 		const theirs = keeperIn(other);
 
-		// Until the page goes, the writer may stay at the leave prompt: kept on.
-		expect(signingOut.releaseOnLeave('user-1', 'session-1')).toBe(true);
+		// Agreed and sent, not yet carried out (or the writer stayed at the leave
+		// prompt, or the request failed): kept on.
+		expect(signingOut.agreeToRelease('user-1', 'session-1')).toBe(true);
 		expect(await keeps(mine)).toBe(true);
-		// Cancelled: going away later releases nothing.
-		signingOut.releaseOnLeave(false);
-		window.dispatchEvent(new Event('pagehide'));
+		expect(other.released('user-1')).toBe(false);
+		// Cancelled: nothing left to release.
+		signingOut.agreeToRelease('user-1', 'session-1', false);
 		expect(other.releases()).toEqual([]);
 
-		signingOut.releaseOnLeave('user-1', 'session-1');
-		window.dispatchEvent(new Event('pagehide'));
-		expect(other.releases()).toEqual([{ account: 'user-1', session: 'session-1' }]);
+		signingOut.agreeToRelease('user-1', 'session-1');
+		// Another session's sign-out releases nothing of this one.
+		page.cookie = 'theme=dark; codex-signed-out=session-0';
+		expect(await keeps(theirs)).toBe(true);
+		// The server's answer names this session.
+		page.cookie = 'theme=dark; codex-signed-out=session-1';
 		expect(await keeps(mine)).toBe(false);
 		expect(await keeps(theirs)).toBe(false);
 		// Nothing written: the earlier copy does not count as this text kept.
 		expect(await mine.kept()).toBe(false);
+		// Stored, it outlives the cookie.
+		other.storeReleases(other.releases());
+		page.cookie = '';
+		expect(other.released('user-1')).toBe(true);
 		// Back from the back-forward cache: it loads again.
 		const reload = vi.fn();
 		Object.assign(window, { location: { reload } });
@@ -504,7 +514,6 @@ describe('releaseOnLeave', () => {
 		// Signed in again: every tab keeps for it again.
 		other.keepFor('user-1');
 		expect(await keeps(mine)).toBe(true);
-		signingOut.releaseOnLeave(false);
 
 		// No storage: the caller removes the data at once instead.
 		vi.stubGlobal('localStorage', {
@@ -513,7 +522,6 @@ describe('releaseOnLeave', () => {
 				throw new Error('no storage');
 			}
 		});
-		expect(signingOut.releaseOnLeave('user-1')).toBe(false);
-		signingOut.releaseOnLeave(false);
+		expect(signingOut.agreeToRelease('user-1')).toBe(false);
 	});
 });

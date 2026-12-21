@@ -1,5 +1,6 @@
 // The Account page's Security actions, and the re-confirmation they ask for.
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
+import { markSignedOut } from '#lib/server/provider-logout';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions } from './$types';
 import { db } from '#lib/server/db';
@@ -359,6 +360,7 @@ export const securityActions = {
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
 		// The account is now deactivated; end the current session.
 		cookies.delete(SESSION_COOKIE, { path: '/' });
+		markSignedOut(cookies, locals.session?.id);
 		// As signing out does: pages the browser cached may hold the account's text.
 		setHeaders({ 'clear-site-data': '"cache"' });
 		redirect(303, '/login');

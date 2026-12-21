@@ -193,27 +193,44 @@ const WRITE_AFTER_MS = 300;
 const WRITE_AT_LEAST_EVERY_MS = 2000;
 
 // Accounts whose writer agreed to remove their data from this device, signing
-// out or deleting the account, each with the session that was ending. Recorded
-// as the signing-out page goes; from then on no tab keeps copies for them, and
-// every page load removes their data (checkDeviceData in sign-out.ts) until the
-// account is signed in again in another session.
+// out or deleting the account, each with the session that was to end. Recorded
+// before the request goes. Once the server carried it out (it names the session
+// in SIGNED_OUT_COOKIE), no tab keeps copies or queues changes for the account,
+// and every page load removes its data (checkDeviceData in sign-out.ts) until
+// the account is signed in again in another session. A request that never went
+// (the writer stayed at the leave prompt) or failed releases nothing.
 const RELEASED = 'codex-released';
-export type Release = { account: string; session?: string };
+// Set by the server's answer to a sign-out or account deletion: the session it
+// ended. Readable by the page, and not secret (the page data names it too).
+export const SIGNED_OUT_COOKIE = 'codex-signed-out';
+export type Release = { account: string; session?: string; ended?: boolean };
+
+function endedSession(): string | null {
+	const cookie = globalThis.document?.cookie ?? '';
+	const found = cookie.split('; ').find((part) => part.startsWith(`${SIGNED_OUT_COOKIE}=`));
+	return found ? decodeURIComponent(found.slice(SIGNED_OUT_COOKIE.length + 1)) : null;
+}
 
 export function releases(): Release[] {
 	try {
 		const list: unknown = JSON.parse(localStorage.getItem(RELEASED) ?? '[]');
+		const ended = endedSession();
 		return Array.isArray(list)
-			? list.filter((entry): entry is Release => typeof entry?.account === 'string')
+			? list
+					.filter((entry): entry is Release => typeof entry?.account === 'string')
+					.map((entry) => (ended && entry.session === ended ? { ...entry, ended: true } : entry))
 			: [];
 	} catch {
 		return [];
 	}
 }
 
-export const released = (account: string) => releases().some((entry) => entry.account === account);
+/** Whether the server ended the session the account's writer agreed to leave. */
+export const released = (account: string) =>
+	releases().some((entry) => entry.account === account && entry.ended);
 
-function storeReleases(list: Release[]): boolean {
+/** Stores the list releases() read, so what the cookie said outlives it. */
+export function storeReleases(list: Release[]): boolean {
 	try {
 		localStorage.setItem(RELEASED, JSON.stringify(list));
 		return true;
@@ -222,33 +239,28 @@ function storeReleases(list: Release[]): boolean {
 	}
 }
 
-/** The account's data is its own again: it signed in in another session, or
- * the server still holds the session its sign-out was to end. */
+/** The account's data is its own again: it signed in in another session. */
 export const keepFor = (account: string) =>
 	void storeReleases(releases().filter((entry) => entry.account !== account));
 
-let onLeave: (() => void) | null = null;
 // Back from the back-forward cache after the page went: the sign-out may have
 // landed, so the page loads again for the check every load makes.
 function back(event: Event) {
 	if ((event as PageTransitionEvent).persisted) window.location.reload();
 }
 
-/** account and session: the sign-out (or deletion) form is going out; once
- * the page goes (not when the writer stays at the leave prompt), the account's
- * device data is released. A capture listener on window, so it runs before the
- * editors' page-hide flush, which then keeps nothing. false: cancelled.
- * Returns whether this device can record it. */
-export function releaseOnLeave(account: string | false, session?: string): boolean {
-	if (onLeave) window.removeEventListener('pagehide', onLeave, { capture: true });
+/** The writer agreed to remove the account's device data and the sign-out (or
+ * deletion) form is going out for session; agreed false: they cancelled.
+ * Returns whether this device could record it. */
+export function agreeToRelease(account: string, session?: string, agreed = true): boolean {
 	window.removeEventListener('pageshow', back);
-	onLeave = null;
-	if (!account) return true;
-	const others = () => releases().filter((entry) => entry.account !== account);
-	onLeave = () => void storeReleases([...others(), { account, session }]);
-	window.addEventListener('pagehide', onLeave, { capture: true });
+	const others = releases().filter((entry) => entry.account !== account || entry.ended);
+	if (!agreed) return storeReleases(others);
 	window.addEventListener('pageshow', back);
-	return storeReleases(releases());
+	return storeReleases([
+		...others.filter((entry) => entry.account !== account),
+		{ account, session }
+	]);
 }
 
 /**

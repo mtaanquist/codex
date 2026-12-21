@@ -512,6 +512,7 @@ describe('a form sent on a provider confirmation', () => {
 		const who = await account(true);
 		await enrol(who);
 		const headers: Record<string, string> = {};
+		const cookies = jar();
 		const landed = await Promise.resolve(
 			actions.deleteAccount({
 				request: { formData: async () => form({ password: PASSWORD }) },
@@ -519,13 +520,15 @@ describe('a form sent on a provider confirmation', () => {
 					user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
 					session: { id: who.sessionId }
 				},
-				cookies: jar(),
+				cookies,
 				url: new URL('/account/security?/deleteAccount', ORIGIN),
 				setHeaders: (set: Record<string, string>) => Object.assign(headers, set)
 			} as never)
 		).catch((err: unknown) => (isRedirect(err) ? err.location : err));
 		expect(landed).toBe('/login');
 		expect(headers['clear-site-data']).toBe('"cache"');
+		// The browser's pages learn which session ended, to remove its device data.
+		expect(cookies.get('codex-signed-out')).toBe(who.sessionId);
 	});
 
 	it('checks a typed password even with a live grant, on any gated form', async () => {

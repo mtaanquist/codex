@@ -3,8 +3,8 @@ import { page } from '$app/state';
 import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { flushOpenEditors } from './autosave';
 import { dropAllDraftForms } from './draft-forms';
-import { keepFor, openLocalDb, releaseOnLeave, releases } from './local-copies';
-import { dropAppShell, signedOut, syncLock, wipeAccount } from './offline-copy';
+import { agreeToRelease, keepFor, openLocalDb, releases, storeReleases } from './local-copies';
+import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
@@ -179,9 +179,10 @@ async function mayDropDeviceCopy(
 			});
 			if (!ok) return false;
 		}
-		// Recorded as the page goes: from then on no tab keeps copies for the
-		// account, and every page load removes its data, so no one page has to.
-		const recorded = releaseOnLeave(account, session);
+		// Recorded before the request: once the server carried it out, no tab
+		// keeps copies for the account, and every page load removes its data, so
+		// no one page has to.
+		const recorded = agreeToRelease(account, session);
 		// The shell holds the account: without it, a failed load lands on the
 		// static offline page rather than the account's library.
 		await dropAppShell().catch(() => {});
@@ -204,9 +205,9 @@ async function mayDropDeviceCopy(
 			confirmLabel: words.goAnyway,
 			danger: true
 		});
-		// Staying signed in: nothing is released. Going on: released here too (a
+		// Staying signed in: nothing is released. Going on: recorded here too (a
 		// failure before the count skipped it), so the next page load wipes again.
-		releaseOnLeave(anyway && account, session);
+		agreeToRelease(account, session, anyway);
 		return anyway;
 	}
 	return true;
@@ -216,7 +217,7 @@ let lastCheck: { key: string; done: Promise<void>; stop: AbortController } | nul
 
 /** Each page load, and each change of who is signed in on it (the layout; the
  * provider sign-out page waits on it): removes the device data of every
- * account released on this device (see releaseOnLeave) but the one signed in
+ * account released on this device (see agreeToRelease) but the one signed in
  * now, in the time sign-out gives its own wipe, and tells the writer when it
  * could not. */
 export function checkDeviceData(signedIn: string | false, session?: string): Promise<void> {
@@ -235,42 +236,25 @@ async function checkReleases(
 	session: string | undefined,
 	stop: AbortController
 ) {
-	for (const release of releases()) {
+	const list = releases();
+	storeReleases(list);
+	for (const release of list) {
+		// Signed in again since: the account's data is its own.
+		if (release.account === signedIn && release.session !== session) {
+			keepFor(signedIn);
+			continue;
+		}
+		// Not carried out (yet): the request is on its way, failed, or never went.
+		if (!release.ended) continue;
 		if (release.account !== signedIn) {
 			if (!(await wipe(release.account, stop))) return;
 			continue;
 		}
-		// Signed in again since: the account's data is its own.
-		if (release.session !== session) {
-			keepFor(signedIn);
-			continue;
-		}
-		// This page holds the session the sign-out was to end: the server says
-		// whether it did (a refused deletion, a request that never went, or the
-		// app shell or a page rendered before it landed).
-		const now = await sessionNow();
-		if (now === undefined) continue;
-		if (now === session) {
-			keepFor(signedIn);
-			continue;
-		}
+		// This page holds the session that ended: the app shell a device kept,
+		// or a page rendered before the sign-out landed.
 		await dropAppShell().catch(() => {});
 		if (await wipe(release.account, stop)) window.location.reload();
 		return;
-	}
-}
-
-// The session the server holds for this browser: null when signed out,
-// undefined when it cannot be asked (offline, a gateway error).
-async function sessionNow(): Promise<string | null | undefined> {
-	try {
-		const response = await fetch(resolve('/api/session'), { cache: 'no-store' });
-		if (signedOut(response)) return null;
-		if (!response.ok) return undefined;
-		const { session } = (await response.json()) as { session?: unknown };
-		return typeof session === 'string' ? session : undefined;
-	} catch {
-		return undefined;
 	}
 }
 
