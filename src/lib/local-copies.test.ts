@@ -479,7 +479,7 @@ describe('stopKeeping', () => {
 		};
 		// The logout request failed: the next page is still signed in.
 		signingOut.stopKeeping('user-1', 't1');
-		expect(signingOut.signOutLanded(true, 't1')).toBeNull();
+		expect(signingOut.signOutLanded('user-1', 't1')).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
 		expect(session.size).toBe(0);
@@ -551,7 +551,7 @@ describe('stopKeeping', () => {
 		key(false);
 		expect(await iKeep()).toBe(false);
 		// A key pressed while the sign-out is still on its way: kept on...
-		signingOut.stopKeeping('user-1', 't6');
+		signingOut.stopKeeping('user-1', 't6', 'session-1');
 		clock = 10_000;
 		key(false);
 		window.dispatchEvent(new Event('pagehide'));
@@ -561,9 +561,22 @@ describe('stopKeeping', () => {
 		expect(session.size).toBe(0);
 		await told();
 		expect(await keeps()).toBe(false);
+		// A page rendered signed in before the sign-out, hydrating only now: its
+		// session is the one that ended, so nothing is kept again.
+		expect(signingOut.signOutLanded('user-1', null, 'session-1')).toBeNull();
+		await told();
+		expect(await keeps()).toBe(false);
+		// Another account signs in in some tab: still nothing kept for this one.
+		expect(signingOut.signOutLanded('user-2', null, 'session-2')).toBeNull();
+		await told();
+		expect(await keeps()).toBe(false);
+		// The same account signs in again in some tab: the other tab, never
+		// reloaded, keeps its copies again.
+		expect(signingOut.signOutLanded('user-1', null, 'session-3')).toBeNull();
+		await told();
+		expect(await keeps()).toBe(true);
 		// Stayed, and the sign-out never went: a session that ends later (it
 		// expired) lands on a page with no one signed in, and wipes nothing.
-		other.stopKeeping(false);
 		signingOut.stopKeeping('user-1', 't7');
 		clock = 20_000;
 		key(false);

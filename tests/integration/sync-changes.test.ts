@@ -230,6 +230,13 @@ describe('changes endpoint', () => {
 		expect((await readChanges(db, ownerId, forged({}))).reset).toBe(false);
 		// Restored from a dump into another cluster, whose ids start again.
 		expect((await readChanges(db, ownerId, forged({ a: `${ownerId}@1` }))).reset).toBe(true);
+		// Restored into a database dropped and created again in the same cluster.
+		const [cluster, epoch] = state.a.split('@').slice(1);
+		const otherDb = `${cluster.replace(/\.\d+$/, '.1')}`;
+		expect(otherDb).not.toBe(cluster);
+		expect(
+			(await readChanges(db, ownerId, forged({ a: `${ownerId}@${otherDb}@${epoch}` }))).reset
+		).toBe(true);
 		const tooBig = (2n ** 64n).toString();
 		expect((await readChanges(db, ownerId, forged({ since: tooBig }))).reset).toBe(true);
 		// From before the database was rolled back: past every transaction here.

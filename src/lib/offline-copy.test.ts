@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+	copyRow,
 	entryCopyStory,
 	goneEntryNotice,
 	pageWrite,
@@ -18,9 +19,11 @@ import {
 function memoryStore() {
 	const rows = new Map<string, CopyRow>();
 	const cursors = new Map<string, string>();
+	const filling = new Map<string, number>();
 	const key = (account: string, kind: string, id: string) => `${account}|${kind}|${id}`;
 	const store: CopyStore = {
 		cursor: async (account) => cursors.get(account) ?? null,
+		filling: async (account) => filling.get(account) ?? null,
 		apply: async (account, write) => {
 			const mine = () => [...rows.entries()].filter(([, row]) => row.account === account);
 			if (write.clear) for (const [k] of mine()) rows.delete(k);
@@ -29,6 +32,8 @@ function memoryStore() {
 			for (const storyId of write.dropStories)
 				for (const [k, row] of mine()) if (row.storyId === storyId) rows.delete(k);
 			cursors.set(account, write.cursor);
+			if (write.filling !== undefined) filling.set(account, write.filling);
+			else filling.delete(account);
 		},
 		list: async (account, kind) =>
 			[...rows.values()].filter((row) => row.account === account && row.kind === kind),
@@ -142,6 +147,37 @@ describe('syncDown', () => {
 		]);
 	});
 
+	it('sweeps for notes and entries deleted for good on the last page of a fill only', async () => {
+		const { store } = memoryStore();
+		const sweeps: (number | undefined)[] = [];
+		const apply = store.apply;
+		store.apply = async (account, write) => {
+			sweeps.push(write.sweep);
+			await apply(account, write);
+		};
+		const pages = [page({ cursor: 'p1', more: true }), page({ cursor: 'p2' })];
+		await syncDown('a', store, server(pages).fetcher);
+		// After that, a change with no reset; then a reset in two pages.
+		await syncDown('a', store, server([page({ cursor: 'p3' })]).fetcher);
+		const reset = [page({ cursor: 'p4', more: true, reset: true }), page({ cursor: 'p5' })];
+		await syncDown('a', store, server(reset).fetcher);
+		// A fill cut short sweeps when a later sync finishes it.
+		const cut = server([page({ cursor: 'p6', more: true, reset: true })]);
+		await expect(syncDown('a', store, cut.fetcher)).rejects.toThrow();
+		await syncDown('a', store, server([page({ cursor: 'p7' })]).fetcher);
+		const at = expect.any(Number);
+		expect(sweeps).toEqual([undefined, at, undefined, undefined, at, undefined, at]);
+		// The sweep spares copies saved since the fill began, the cut one's start.
+		const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+		await expect(
+			syncDown('a', store, server([page({ cursor: 'p8', more: true, reset: true })]).fetcher)
+		).rejects.toThrow();
+		now.mockReturnValue(2000);
+		await syncDown('a', store, server([page({ cursor: 'p9' })]).fetcher);
+		now.mockRestore();
+		expect(sweeps.at(-1)).toBe(1000);
+	});
+
 	it('keeps the pages it got when a later one fails, and goes on from there', async () => {
 		const { store, cursors } = memoryStore();
 		const fetcher = (async (url: string) =>
@@ -209,6 +245,17 @@ describe('goneEntryNotice', () => {
 		});
 		expect(notice.message).toMatch(/^A note was deleted elsewhere/);
 		expect(notice.text).toBe('Ask about the ferry.');
+	});
+});
+
+describe('copyRow', () => {
+	it('names the row a note or entry copy is of, and nothing for a scene', () => {
+		expect(copyRow('note:n1')).toEqual(['notes', 'n1']);
+		expect(copyRow('note:n1:held')).toEqual(['notes', 'n1']);
+		expect(copyRow('lore:l1:s1:held')).toEqual(['lore', 'l1']);
+		expect(copyRow('characters:c1:s1')).toEqual(['characters', 'c1']);
+		expect(copyRow('scene:x')).toBeNull();
+		expect(copyRow('review:x')).toBeNull();
 	});
 });
 

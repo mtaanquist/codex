@@ -49,6 +49,11 @@ describe('runMigrations', () => {
 
 		const { rows } = await query('select count(*)::int as n from drizzle.__drizzle_migrations');
 		expect(rows[0].n).toBe(readJournal('drizzle').length);
+		// Every application of the sync migrations writes a sync epoch (0167).
+		const epoch = await query(
+			"select value #>> '{}' as v from app_settings where key = 'sync_epoch'"
+		);
+		expect(epoch.rows[0]?.v).toMatch(/^[0-9a-f-]{36}$/);
 	}, 30_000);
 
 	it('installs pgvector, which the database image provides', async () => {

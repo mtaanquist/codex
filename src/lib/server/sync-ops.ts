@@ -1,4 +1,5 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Database } from './auth.ts';
 import { chapters, reviewSuggestions, scenes, stories, syncOps } from './db/schema.ts';
 import {
@@ -85,14 +86,21 @@ export type OpResult = {
 	// scene.keep that made the scene again: send its text with
 	// baseHashes [textHash('')].
 	recreated?: true;
-	// suggestion.accept: the fingerprint of the scene text the accept left.
+	// scene.keep of a scene merged into this one: send its text there with
+	// partial: true, and no title; it waits as a copy to take from.
+	mergedInto?: string;
+	// suggestion.accept applied: the fingerprint of the scene text the accept
+	// left, in sceneId. The device's text of that scene holds the accept, so it
+	// is built on that text too, if it was built on baseHash, the text the
+	// accept was applied to (else the scene changed elsewhere meanwhile).
 	bodyHash?: string;
+	baseHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
 	// A reply, rename or new chapter not applied: its words, whole.
 	body?: string;
 	title?: string;
-	// suggestion.accept skipped: the scene whose offline text holds the
+	// suggestion.accept: the scene. Skipped: the scene whose offline text holds the
 	// accept. Send that text with baseHashes [textHash(that text)]: the save
 	// keeps it as a conflict copy unless the server already holds it.
 	sceneId?: string;
@@ -254,6 +262,8 @@ async function chapterState(tx: Database, storyId: string, chapterId: string) {
 	return row.storyId === storyId ? ('live' as const) : ('other' as const);
 }
 
+const mergedAway = alias(scenes, 'merged_away');
+
 const NOT_FOUND = 'This change could not be applied: what it changes is not in this story.';
 const quoted = (text: string) => `“${teaser(text)}”`;
 
@@ -361,6 +371,24 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			const state = await sceneState(tx, storyId, op.sceneId);
 			if (state === 'other') return outcome('refused', NOT_FOUND);
 			if (state === 'live') return applied;
+			// Merged into a scene still in the story: not brought back beside it,
+			// which would put its text there twice. The text goes to the merged
+			// scene as a copy to take from (mergedInto).
+			const [merged] =
+				state === 'trash'
+					? await tx
+							.select({ id: scenes.id, title: scenes.title })
+							.from(mergedAway)
+							.innerJoin(scenes, eq(scenes.id, mergedAway.mergedInto))
+							.where(and(eq(mergedAway.id, op.sceneId), isNull(scenes.deletedAt)))
+					: [];
+			if (merged) {
+				return outcome(
+					'changed',
+					`A scene you changed offline was merged into ${merged.title ? `“${merged.title}”` : 'another scene'} elsewhere. Your offline text waits there as a second version: open the story to copy what you need from it.`,
+					{ mergedInto: merged.id }
+				);
+			}
 			if (state === 'trash') {
 				await restoreScene(tx, uid, op.sceneId);
 				return {
@@ -464,14 +492,19 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 					);
 				return outcome(
 					'skipped',
-					`A suggestion you accepted was not applied: ${decided.reason} Your offline text of the scene is kept to compare.`,
+					`A suggestion you accepted was not applied: ${decided.reason} Your offline text of the scene, if it holds the accept, is kept to compare.`,
 					row ? { sceneId: row.sceneId } : {}
 				);
 			}
 			if (!decided.sceneId || decided.bodyMd === null) return applied;
 			const sceneId = decided.sceneId;
 			return {
-				result: { status: 'applied', bodyHash: textHash(decided.bodyMd) },
+				result: {
+					status: 'applied',
+					bodyHash: textHash(decided.bodyMd),
+					baseHash: decided.baseHash ?? undefined,
+					sceneId
+				},
 				after: () => queueSceneMentions(sceneId)
 			};
 		}

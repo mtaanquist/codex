@@ -29,6 +29,9 @@ import { saveAccountLlmConfig } from './llm-seed';
 // seed are the ones that release stored; a change to the wording of an arc or
 // enrich prompt puts every stored one out of date, and fails this test. Refresh both fixture
 // files when a release ships (see CLAUDE.md, Branches and releases).
+// "Where the last release left it" is built from today's drizzle/0160_baseline.sql,
+// so that file must never change: an edit there changes the previous release
+// this test starts from, and the test no longer proves the real upgrade.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'upgrade-path-test-secret';
 

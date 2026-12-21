@@ -180,6 +180,14 @@ function unreached(err: unknown): boolean {
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 60_000;
 
+// The pending edits of this page's editors that keep device copies, so a
+// sign-out counts what is only on the device once their saves went out.
+const openEditors = new Set<() => Promise<void>>();
+
+/** Sends every open editor's pending edit now and waits for its save; a held
+ * editor's goes onto the device instead. What failed stays on the device. */
+export const flushOpenEditors = () => Promise.all([...openEditors].map((flush) => flush()));
+
 export function createAutosave(options: AutosaveOptions): Autosave {
 	const onStatus = options.onStatus ?? (() => {});
 	// Counts statuses shown, so a late "offline" does not replace a newer one.
@@ -283,6 +291,16 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	function enqueue() {
 		chain = chain.then(run);
 	}
+
+	async function flushForSignOut() {
+		// Held: its save waits, so its last edit goes onto the device now.
+		if (dirty && options.held?.() && !keptByServer()) local?.writeNow();
+		clearTimeout(timer);
+		if (dirty) enqueue();
+		await chain;
+	}
+	// In the browser only: a server render never tears down.
+	if (local && typeof window !== 'undefined') openEditors.add(flushForSignOut);
 
 	return {
 		schedule() {
@@ -407,6 +425,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			if (!inFlight) setStatus('saved');
 		},
 		teardown() {
+			openEditors.delete(flushForSignOut);
 			stopped = true;
 			clearTimeout(timer);
 			if (dirty) enqueue();

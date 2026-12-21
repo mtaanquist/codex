@@ -51,11 +51,22 @@ export type PageWrite = {
 	drop: { kind: SyncKind; id: string }[];
 	dropStories: string[];
 	cursor: string;
+	// The last page of a fill that dropped the whole copy, and when that fill
+	// began: a note or entry with changes saved here before then that the fill
+	// did not bring is gone for good, and its changes become a notice (a fill
+	// records no deletions). A later copy may be of one made since.
+	sweep?: number;
+	// Such a fill is still under way after this page, and when it began: kept,
+	// so a fill cut short (offline, throttled, the tab closed) still sweeps
+	// when it ends.
+	filling?: number;
 };
 
 // What the sync needs of the device database, so tests can use a Map.
 export type CopyStore = {
 	cursor: (account: string) => Promise<string | null>;
+	// When a fill that dropped the copy, still under way, began (PageWrite filling).
+	filling: (account: string) => Promise<number | null>;
 	// One page, all or nothing, with its cursor.
 	apply: (account: string, write: PageWrite) => Promise<void>;
 	list: (account: string, kind: SyncKind) => Promise<CopyRow[]>;
@@ -131,6 +142,7 @@ export async function syncDown(
 	fetcher: typeof fetch = fetch
 ): Promise<void> {
 	let cursor = await store.cursor(account);
+	let filling = await store.filling(account);
 	for (;;) {
 		// The account names whose copy this fills: a tab of another account's
 		// session gets a 409 (thrown below) and writes nothing.
@@ -143,7 +155,14 @@ export async function syncDown(
 		if (!response.ok) throw new Error(`sync failed: ${response.status}`);
 		const page = (await response.json()) as ChangesPage;
 		if (typeof page.cursor !== 'string') throw new Error('sync answer without a cursor');
-		await store.apply(account, pageWrite(account, page, cursor === null));
+		const write = pageWrite(account, page, cursor === null);
+		if (write.clear) filling ??= Date.now();
+		await store.apply(account, {
+			...write,
+			sweep: page.more ? undefined : (filling ?? undefined),
+			filling: page.more ? (filling ?? undefined) : undefined
+		});
+		if (!page.more) filling = null;
 		cursor = page.cursor;
 		if (!page.more) return;
 	}
@@ -183,6 +202,14 @@ function unsavedOf(account: string, kind: SyncKind, id: string): IDBKeyRange | n
 	if (kind !== 'characters' && kind !== 'places' && kind !== 'lore') return null;
 	const prefix = `${kind}:${id}:`;
 	return IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
+}
+
+/** The row a note's or entry's unsaved copy is of, from its target. */
+export function copyRow(target: string): [SyncKind, string] | null {
+	const note = /^note:([^:]+)(?::held)?$/.exec(target);
+	if (note) return ['notes', note[1]];
+	const entry = /^(characters|places|lore):([^:]+):/.exec(target);
+	return entry ? [entry[1] as SyncKind, entry[2]] : null;
 }
 
 /** The story an entry's unsaved copy was opened in, from its target. */
@@ -229,6 +256,13 @@ export const idbCopyStore: CopyStore = {
 		);
 		return (row as { value?: string } | undefined)?.value ?? null;
 	},
+	async filling(account) {
+		const db = await openLocalDb();
+		const row = await request(
+			db.transaction(META_STORE).objectStore(META_STORE).get([account, 'filling'])
+		);
+		return (row as { value?: number } | undefined)?.value ?? null;
+	},
 	async apply(account, write) {
 		const db = await openLocalDb();
 		const tx = db.transaction([ROWS_STORE, META_STORE, UNSAVED_STORE], 'readwrite');
@@ -274,6 +308,19 @@ export const idbCopyStore: CopyStore = {
 						write.dropStories.includes(entryCopyStory(copy.target) ?? '')
 					)
 				);
+		const since = write.sweep;
+		if (since !== undefined)
+			unsaved.getAll(accountRange(account)).onsuccess = (event) => {
+				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
+					const row = copyRow(copy.target);
+					if (!row || !(copy.savedAt < since)) continue;
+					rows.getKey([account, ...row]).onsuccess = (found) => {
+						if ((found.target as IDBRequest).result === undefined) toNotices([copy]);
+					};
+				}
+			};
+		if (write.filling !== undefined) meta.put({ account, key: 'filling', value: write.filling });
+		else meta.delete([account, 'filling']);
 		meta.put({ account, key: 'cursor', value: write.cursor });
 		await done(tx);
 	},

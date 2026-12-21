@@ -238,19 +238,125 @@ describe('replayOutbox', () => {
 	it('keeps the words of what could not land', async () => {
 		const reply = queued({ type: 'thread.reply', threadId: S2, body: 'My reply' });
 		const { kept, store } = memoryOutbox([reply], [copy(S1, 'mine')], [S1]);
-		const { calls, fetcher } = server((op) =>
-			op.type === 'scene.keep'
-				? { status: 'refused', message: 'story deleted' }
-				: { status: 'skipped', message: 'thread gone', body: 'My reply' }
+		const { calls, fetcher } = server(
+			(op) =>
+				op.type === 'scene.keep'
+					? { status: 'refused', message: 'story deleted' }
+					: { status: 'skipped', message: 'thread gone', body: 'My reply' },
+			() => Response.json({ message: 'Scene not found' }, { status: 404 })
 		);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
-		// No save for a scene that cannot take it.
-		expect(calls).toHaveLength(1);
+		// The keep was refused; the save says the scene cannot take the text.
+		expect(calls).toHaveLength(2);
 		expect(kept.notices.map((n) => [n.message, n.text])).toEqual([
 			['thread gone', 'My reply'],
-			['story deleted', 'Old\n\nmine']
+			[expect.stringContaining('deleted for good'), 'Old\n\nmine']
 		]);
 		expect(kept.copies).toEqual([]);
+	});
+
+	it('says when offline text repeats a version the writer already set aside', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const put = () => Response.json({ conflict: true, setAside: true }, { status: 409 });
+		expect(await replayOutbox('a', store, server(applied, put).fetcher)).toBe('done');
+		expect(kept.notices.map((n) => n.message)).toEqual([
+			expect.stringContaining('already set aside')
+		]);
+		expect(kept.copies).toEqual([]);
+	});
+
+	it('still sends the text of a scene whose keep was refused: a story in the trash keeps it', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'refused', message: 'story in the trash' }),
+			() => Response.json({ message: 'in the trash' }, { status: 410 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls.map((call) => call.url)).toEqual(['/api/sync/ops', `/api/scenes/${S1}`]);
+		expect(kept.notices.map((n) => n.message)).toEqual([
+			expect.stringContaining('is in the trash, or its story is')
+		]);
+		expect(kept.copies).toEqual([]);
+	});
+
+	it('sends the text of a scene merged elsewhere to the merged scene, as a partial copy', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].url).toBe(`/api/scenes/${S2}`);
+		expect(calls[1].body).toMatchObject({ partial: true, bodyMd: 'mine' });
+		expect(calls[1].body.title).toBeUndefined();
+		// Only the keep's notice: the copy waiting there is what it announced.
+		expect(kept.notices.map((n) => n.message)).toEqual(['merged into Two']);
+		expect(kept.copies).toEqual([]);
+	});
+
+	it('builds offline text on an accept it holds, or on itself when the accept was skipped', async () => {
+		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
+		for (const [result, bases] of [
+			[
+				{
+					status: 'applied',
+					baseHash: copy(S1, 'mine').baseHashes[0],
+					bodyHash: 'after-accept',
+					sceneId: S1
+				},
+				[...copy(S1, 'mine').baseHashes, 'after-accept']
+			],
+			// Applied over text another device changed first: the offline text
+			// is not built on that, so it meets the conflict check.
+			[
+				{ status: 'applied', baseHash: 'edited-elsewhere', bodyHash: 'after', sceneId: S1 },
+				copy(S1, 'mine').baseHashes
+			],
+			[{ status: 'skipped', message: 'decided elsewhere', sceneId: S1 }, [textHash('mine')]]
+		] as const) {
+			const { store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
+			const { calls, fetcher } = server((op) =>
+				op.type === 'suggestion.accept' ? { ...result } : applied()
+			);
+			await replayOutbox('a', store, fetcher);
+			expect(calls[1].body.baseHashes).toEqual(bases);
+		}
+	});
+
+	it('keeps an accept queued until its scene text is through, so a later replay still knows it', async () => {
+		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
+		const { kept, store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
+		const base = copy(S1, 'mine').baseHashes[0];
+		const answer = () => ({
+			status: 'applied' as const,
+			baseHash: base,
+			bodyHash: 'after-accept',
+			sceneId: S1
+		});
+		const cut = server(answer, () => new Response('', { status: 503 }));
+		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
+		expect(kept.ops).toHaveLength(1);
+		const { calls, fetcher } = server(answer);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body.baseHashes).toEqual([base, 'after-accept']);
+		expect(kept.ops).toEqual([]);
+	});
+
+	it('tells a skipped accept kept for its scene text once, when its text is through', async () => {
+		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
+		const { kept, store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
+		const answer = () => ({
+			status: 'skipped' as const,
+			message: 'decided elsewhere',
+			sceneId: S1
+		});
+		const cut = server(answer, () => new Response('', { status: 503 }));
+		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
+		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
+		expect(kept.notices).toEqual([]);
+		expect(await replayOutbox('a', store, server(answer).fetcher)).toBe('done');
+		expect(kept.notices.map((n) => n.message)).toEqual(['decided elsewhere']);
+		expect(kept.ops).toEqual([]);
 	});
 
 	it('drops what the server refuses as sent, keeping its words, and goes on', async () => {
@@ -396,7 +502,8 @@ describe('replayOutbox', () => {
 			() => new Response('<html>Sign in</html>'),
 			() => Response.json({ ok: true }),
 			() => new Response('<html>Conflict</html>', { status: 409 }),
-			() => new Response('<html>Gone</html>', { status: 410 })
+			() => new Response('<html>Gone</html>', { status: 410 }),
+			() => new Response('<html>Not found</html>', { status: 404 })
 		]) {
 			const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
 			expect(await replayOutbox('a', store, server(applied, put).fetcher)).toBe('offline');

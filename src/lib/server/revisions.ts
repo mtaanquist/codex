@@ -31,6 +31,7 @@ import {
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
+import { withTextSinceRestructure } from './scene-restructure.ts';
 import { sceneInTrash } from './scene-access.ts';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
 import { noteIsLive, storyIsLive, storyLive } from './universe-scope.ts';
@@ -157,7 +158,11 @@ export async function writeSceneText(
 ): Promise<{ recorded: boolean; id?: string }> {
 	await tx
 		.update(scenes)
-		.set({ bodyMd: after, wordCount: wordCount(after) })
+		.set({
+			bodyMd: after,
+			wordCount: wordCount(after),
+			textsSinceRestructure: withTextSinceRestructure(after)
+		})
 		.where(eq(scenes.id, sceneId));
 	await remapMarkerAnchors(tx, sceneId, before, after);
 	return await recordRevision(tx, 'scene', sceneId, after, reason, { label });

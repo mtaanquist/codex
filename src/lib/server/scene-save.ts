@@ -5,6 +5,7 @@ import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { pruneRefusedEdits, recordRefusedEdit, settleCopiesOf } from './refused-edits.ts';
+import { builtBeforeRestructure, withTextSinceRestructure } from './scene-restructure.ts';
 import { inLiveStory, storyLive } from './universe-scope.ts';
 import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -33,6 +34,9 @@ export type SceneSave = {
 	// The text is a refused edit being restored, kept already: a scene in the
 	// trash, or changed since it was compared, keeps no second copy of it.
 	alreadyKept?: true;
+	// The text of a scene merged into this one, sent by a device that kept it
+	// offline: refused, it waits as a copy to take from (refused-edits partial).
+	partial?: boolean;
 };
 
 export type SceneSaveResult =
@@ -42,7 +46,13 @@ export type SceneSaveResult =
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	// keptId: the refused text, kept as the scene's conflict copy (refused-edits);
 	// null for alreadyKept text, whose row holds it already.
-	| { ok: false; conflict: { bodyMd: string; title: string | null }; keptId: string | null }
+	// setAside: that copy repeats one the writer set aside; it stays in History.
+	| {
+			ok: false;
+			conflict: { bodyMd: string; title: string | null };
+			keptId: string | null;
+			setAside?: true;
+	  }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
@@ -176,7 +186,8 @@ export async function saveSceneBody(
 					storyId: scenes.storyId,
 					saveSource: scenes.saveSource,
 					saveSeq: scenes.saveSeq,
-					landedSaves: scenes.landedSaves
+					landedSaves: scenes.landedSaves,
+					textsSinceRestructure: scenes.textsSinceRestructure
 				})
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
@@ -233,12 +244,23 @@ export async function saveSceneBody(
 						bodyMd: save.bodyMd,
 						// Only a title the save sent: null when it sent none, '' when it
 						// cleared the title.
-						title: save.title === undefined ? null : (save.title ?? '')
+						title: save.title === undefined ? null : (save.title ?? ''),
+						// Built on a text from before a merge or split: one part of it now.
+						partial:
+							save.partial || builtBeforeRestructure(current.textsSinceRestructure, save.baseHashes)
 					});
+			// The same text as a copy the writer already set aside: it is not asked about again.
+			const [kept] = keptId
+				? await tx
+						.select({ declined: refusedEdits.declined })
+						.from(refusedEdits)
+						.where(eq(refusedEdits.id, keptId))
+				: [];
 			return {
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title },
-				keptId
+				keptId,
+				...(kept?.declined ? { setAside: true as const } : {})
 			};
 		}
 		const count = wordCount(save.bodyMd);
@@ -296,6 +318,7 @@ export async function saveSceneBody(
 				title,
 				bodyMd: save.bodyMd,
 				wordCount: count,
+				textsSinceRestructure: withTextSinceRestructure(save.bodyMd),
 				...(order && landed
 					? { saveSource: order.source, saveSeq: order.seq, landedSaves: landed }
 					: {})

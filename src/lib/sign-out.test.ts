@@ -216,7 +216,7 @@ describe('signOutSubmit', () => {
 		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
 		const sent = submit();
 		await settle();
-		expect(stopKeeping).toHaveBeenLastCalledWith('a1', expect.any(String));
+		expect(stopKeeping).toHaveBeenLastCalledWith('a1', expect.any(String), undefined);
 		confirmPrompt.pending?.answer(false);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
@@ -252,7 +252,7 @@ describe('signOutSubmit', () => {
 		// The sign-in page the deletion lands on wipes it (signOutLanded); a
 		// refused password lands signed in and wipes nothing.
 		// The form carries the token the tab keeps, for the page it lands on.
-		expect(stopKeeping).toHaveBeenLastCalledWith('a1', field.value);
+		expect(stopKeeping).toHaveBeenLastCalledWith('a1', field.value, undefined);
 		expect(field.value).toMatch(/^[0-9a-f-]{36}$/);
 		expect(wipeAccount).not.toHaveBeenCalled();
 		expect(form.requestSubmit).toHaveBeenCalled();
@@ -279,7 +279,7 @@ describe('landAfterSignOut', () => {
 			'a1'
 		);
 		await signOut.landAfterSignOut(false);
-		expect(signOutLanded).toHaveBeenCalledWith(false, 'tok');
+		expect(signOutLanded).toHaveBeenCalledWith(false, 'tok', undefined);
 		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
 		expect(String(vi.mocked(navigation.replaceState).mock.calls[0][0])).toBe(
 			'https://codex.test/login'
@@ -292,7 +292,7 @@ describe('landAfterSignOut', () => {
 	it('wipes nothing on any other landing', async () => {
 		const { signOut, offline, signOutLanded } = await landing('https://codex.test/login', null);
 		await signOut.landAfterSignOut(false);
-		expect(signOutLanded).toHaveBeenCalledWith(false, null);
+		expect(signOutLanded).toHaveBeenCalledWith(false, null, undefined);
 		expect(offline.wipeAccount).not.toHaveBeenCalled();
 	});
 

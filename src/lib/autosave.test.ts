@@ -3,6 +3,7 @@ import {
 	OutdatedAppError,
 	ConflictSaveError,
 	createAutosave,
+	flushOpenEditors,
 	keepaliveFits,
 	RetryConflictError,
 	saveFailure,
@@ -642,6 +643,37 @@ describe('the copy kept on the device', () => {
 		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
 		await tick();
 		expect(local.clear).not.toHaveBeenCalled();
+	});
+
+	it('sends a pending edit at sign-out, and keeps a held one on the device', async () => {
+		vi.stubGlobal('window', new EventTarget());
+		try {
+			const { calls, save } = manualSave();
+			const local = keeper();
+			const autosave = createAutosave({ debounceMs: 100, save, local });
+			let held = true;
+			const waits = createAutosave({ debounceMs: 100, save, local, held: () => held });
+			autosave.schedule();
+			waits.schedule();
+			const flushed = flushOpenEditors();
+			await tick();
+			// The pending edit went out at once; the held one only onto the device.
+			expect(calls).toHaveLength(1);
+			expect(local.writeNow).toHaveBeenCalledTimes(2);
+			calls[0].resolve();
+			await flushed;
+			expect(local.clear).toHaveBeenCalledWith(2);
+			held = false;
+			const gone = Promise.all([autosave.teardown(), waits.teardown()]);
+			await tick();
+			calls[1].resolve();
+			await gone;
+			// Torn down: no longer flushed.
+			await flushOpenEditors();
+			expect(calls).toHaveLength(2);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it('lets go of its lock once torn down', async () => {
