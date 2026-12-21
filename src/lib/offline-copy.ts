@@ -304,14 +304,26 @@ export async function keepSavedScene(
  * account's copy, for a page that finds no one signed in. */
 export async function dropCopy(account?: string): Promise<void> {
 	const db = await openLocalDb();
-	const tx = db.transaction([ROWS_STORE, META_STORE], 'readwrite');
+	const tx = db.transaction([ROWS_STORE, META_STORE, UNSAVED_STORE], 'readwrite');
 	const rows = tx.objectStore(ROWS_STORE);
 	const meta = tx.objectStore(META_STORE);
+	// Not the rows of scenes whose text waits on the device: the outbox needs
+	// them to bring back a scene trashed or deleted elsewhere (scene.keep) and
+	// to name it in notices. They go with the next refill or wipe.
+	const unsent = tx.objectStore(UNSAVED_STORE).getAll(account ? accountRange(account) : undefined);
+	unsent.onsuccess = () => {
+		const keep = waitingScenes(unsent.result);
+		const walk = rows.openCursor(account ? accountRange(account) : undefined);
+		walk.onsuccess = () => {
+			const at = walk.result;
+			if (!at) return;
+			if (!keep.has(rowKey(at.key as IDBValidKey[]))) at.delete();
+			at.continue();
+		};
+	};
 	if (account) {
-		rows.delete(accountRange(account));
 		meta.delete([account, 'cursor']);
 	} else {
-		rows.clear();
 		const walk = meta.openCursor();
 		walk.onsuccess = () => {
 			const at = walk.result;
@@ -321,6 +333,20 @@ export async function dropCopy(account?: string): Promise<void> {
 		};
 	}
 	await done(tx);
+}
+
+const rowKey = (key: IDBValidKey[]) => JSON.stringify(key);
+
+/** The row keys ([account, 'scenes', id]) of scenes whose text waits in the
+ * unsaved copies given. */
+export function waitingScenes(copies: unknown[]): Set<string> {
+	const keys = new Set<string>();
+	for (const copy of copies) {
+		const { account, target } = (copy ?? {}) as { account?: unknown; target?: unknown };
+		const scene = typeof target === 'string' && /^(?:scene|review):(.+)$/.exec(target);
+		if (typeof account === 'string' && scene) keys.add(rowKey([account, 'scenes', scene[1]]));
+	}
+	return keys;
 }
 
 /** Everything this account keeps on the device, unsent text included: for

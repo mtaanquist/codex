@@ -18,6 +18,19 @@ import {
 // Forms already through the check, submitted again.
 const checked = new WeakSet<HTMLFormElement>();
 
+// How long the reachability check and the last send may take; past that the
+// writer is told, rather than the sign-out hanging without a word.
+export const REACH_TIMEOUT_MS = 10_000;
+export const SEND_TIMEOUT_MS = 30_000;
+
+const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<undefined>(
+		(resolve) => (timer = setTimeout(() => resolve(undefined), ms))
+	);
+	return Promise.race([work, late]).finally(() => clearTimeout(timer));
+};
+
 /** The sign-out forms' onsubmit: sends what waits on this device first; if
  * anything is still only here, asks before it goes; then removes everything
  * this account keeps in the browser and signs out. */
@@ -34,7 +47,10 @@ export function signOutSubmit(event: SubmitEvent): void {
 		// The sign-out itself needs the server: without it the session stays,
 		// and wiping the device (and stopping every tab keeping) would leave
 		// tabs signed in that keep nothing.
-		const reachable = await fetch(resolve('/healthz'), { cache: 'no-store' }).then(
+		const reachable = await fetch(resolve('/healthz'), {
+			cache: 'no-store',
+			signal: AbortSignal.timeout(REACH_TIMEOUT_MS)
+		}).then(
 			(response) => response.ok,
 			() => false
 		);
@@ -62,10 +78,16 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		let sent: string | undefined;
 		if (navigator.onLine) {
 			// In the lock the tabs' syncs take, so no other tab sends the same ops at once.
+			// Not sent in time (a stuck lock or a stalled request): what still waits
+			// is counted below, and the writer asked before it goes.
 			const replay = () => replayNow(account);
 			const locks = navigator.locks;
-			sent = await (locks ? locks.request(syncLock(account), replay) : replay()).catch(
-				() => undefined
+			const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
+			sent = await within(
+				(locks ? locks.request(syncLock(account), { signal }, replay) : replay()).catch(
+					() => undefined
+				),
+				SEND_TIMEOUT_MS
 			);
 		}
 		const [queued, copies, kept, opened] = await Promise.all([

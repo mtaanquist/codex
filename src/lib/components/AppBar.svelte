@@ -67,6 +67,19 @@
 		reload: 'Codex was updated. Reload the page to keep saving.',
 		error: 'Not saved. Retrying on your next change.'
 	} as const;
+	const saving = $derived(saveStatus !== 'idle' && saveStatus !== 'saved');
+	const syncShown = $derived(shell === 'author' && !!page.data.user);
+	// What SyncStatus says, for the one live region below.
+	let syncLabel = $state('');
+	const liveLabel = $derived(
+		saving
+			? SAVE_LABEL[saveStatus]
+			: syncShown
+				? syncLabel
+				: saveStatus === 'saved'
+					? SAVE_LABEL.saved
+					: ''
+	);
 
 	const onHelp = $derived(page.url.pathname.startsWith('/docs'));
 	const home = resolve('/');
@@ -146,12 +159,17 @@
 	<div class="appbar-tools">
 		<!-- One indicator: an editor's own save state first, else what this
 		     device still holds for the server. -->
-		{#if saveStatus !== 'idle' && saveStatus !== 'saved'}
-			<span class="saved" role="status"><span class="dot"></span> {SAVE_LABEL[saveStatus]}</span>
-		{:else if shell === 'author' && page.data.user}
-			<SyncStatus fallback={saveStatus === 'saved' ? SAVE_LABEL.saved : ''} />
+		<!-- Always present, so a change in what the indicator says is announced. -->
+		<span class="visually-hidden" aria-live="polite" aria-atomic="true">{liveLabel}</span>
+		{#if saving}
+			<span class="saved"><span class="dot"></span> {SAVE_LABEL[saveStatus]}</span>
+		{:else if syncShown}
+			<SyncStatus
+				fallback={saveStatus === 'saved' ? SAVE_LABEL.saved : ''}
+				bind:label={syncLabel}
+			/>
 		{:else if saveStatus === 'saved'}
-			<span class="saved" role="status"><span class="dot"></span> {SAVE_LABEL.saved}</span>
+			<span class="saved"><span class="dot"></span> {SAVE_LABEL.saved}</span>
 		{/if}
 		{#if shell === 'author' && page.data.user}
 			<button

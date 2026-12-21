@@ -319,7 +319,7 @@ scenes (
   word_count            int not null default 0,          -- updated on save
   metadata              jsonb not null default '{}',
   updated_at            timestamptz not null,
-  landed_saves          jsonb not null default '[]'          -- [source, seq, text hash] of the 50 newest editor copies' last landed saves (migration 0166)
+  landed_saves          jsonb not null default '[]'          -- [source, seq, text hash, title hash] of the 50 newest editor copies' last landed saves (migration 0166)
 )
 ```
 

@@ -1,4 +1,4 @@
-import { heldLocks } from './local-copies';
+import { heldLocks, lockName, openTargets } from './local-copies';
 import {
 	idbOutbox,
 	notices,
@@ -18,6 +18,9 @@ export const syncStatus = $state({
 	// Notes and entries whose text is sent once they are opened again.
 	notes: 0,
 	entries: 0,
+	// Of scenes and other, those no open editor sends itself: what the next
+	// send takes, shown while online.
+	unsent: 0,
 	notices: [] as Notice[],
 	online: true,
 	signedOut: false,
@@ -31,13 +34,21 @@ let savedTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts again what waits on this device for account. */
 export async function refreshSyncStatus(account: string): Promise<void> {
 	try {
-		const [queued, copies, list, opened] = await Promise.all([
+		const [queued, copies, list, live] = await Promise.all([
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
 			notices(account),
-			heldLocks().then((live) => openedOnly(account, live))
+			heldLocks()
 		]);
-		Object.assign(syncStatus, waiting(queued, copies, opened), { notices: list });
+		const opened = await openedOnly(account, live);
+		const left = copies.filter(
+			(copy) => !live.has(lockName(copy.source)) && !openTargets.includes(copy.target)
+		);
+		const sends = waiting(queued, left);
+		Object.assign(syncStatus, waiting(queued, copies, opened), {
+			notices: list,
+			unsent: sends.scenes + sends.other
+		});
 	} catch {
 		// No device database (a private window): nothing is kept, nothing waits.
 	}

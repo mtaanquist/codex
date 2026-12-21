@@ -145,6 +145,54 @@ test('a scene changed elsewhere while offline keeps both versions', async ({ pag
 	expect(kept).toContain('Base. Mine.');
 });
 
+test('a scene trashed elsewhere comes back with text left when the session ended', async ({
+	page,
+	context
+}) => {
+	test.slow();
+	const title = `Ended ${crypto.randomUUID().slice(0, 8)}`;
+	const story = await seed(title, 'Base.');
+	await keptOnDevice(page, title);
+
+	await context.setOffline(true);
+	await page.goto('/');
+	await page.getByRole('link', { name: title }).click();
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await expect(editor).toContainText('Base.');
+	await editor.click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' Mine.');
+	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(page.locator('.saved')).toHaveText(/Offline, 1 scene waiting/);
+
+	// The session ends without the sign-out form: the stories leave the device.
+	const cookies = await context.cookies();
+	await context.clearCookies();
+	await context.setOffline(false);
+	// Back online, the page may move to the sign-in page itself.
+	await expect(async () => {
+		await page.goto('/login');
+	}).toPass();
+	await expect(page.getByRole('button', { name: /sign in/i }).first()).toBeVisible();
+	await withDb((pool) =>
+		pool.query(`update scenes set deleted_at = now() where id = $1`, [story.sceneId])
+	);
+	// Signed in again, the text brings its scene back.
+	await context.addCookies(cookies);
+	await gotoReady(page, '/');
+	await expect.poll(() => sceneText(story.sceneId!)).toBe('Base. Mine.');
+	const trashed = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ deleted_at: Date | null }>(
+			`select deleted_at from scenes where id = $1`,
+			[story.sceneId]
+		);
+		return rows[0].deleted_at;
+	});
+	expect(trashed).toBeNull();
+	await expect(page.locator('.saved')).toHaveText(/Changed elsewhere \(1\)/);
+});
+
 test('changes to a note deleted elsewhere are kept as a notice', async ({ page }) => {
 	const title = `Noted ${crypto.randomUUID().slice(0, 8)}`;
 	const story = await seed(title, 'Base.');
