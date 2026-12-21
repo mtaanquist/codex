@@ -32,7 +32,8 @@
 		saver,
 		autosave,
 		shown: () => (view ? noteFields(title, view.state.doc.toString()) : null),
-		show
+		show,
+		held
 	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<NoteFields>({
@@ -53,6 +54,12 @@
 						...saver.position()
 					}
 				: null
+	});
+	// svelte-ignore state_referenced_locally
+	const held = localCopyKeeper<NoteFields>({
+		account: page.data.user?.id,
+		target: `note:${note.id}:held`,
+		snapshot: () => flow.heldCopy()
 	});
 	const autosave = createAutosave({
 		local,
@@ -104,7 +111,9 @@
 			shown: () => (view ? noteFields(title, view.state.doc.toString()) : null),
 			show
 		});
+		void flow.restoreHeld();
 		return () => {
+			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
 				view?.destroy();

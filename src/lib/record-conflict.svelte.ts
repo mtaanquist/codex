@@ -1,4 +1,5 @@
 import type { Autosave, NotSent } from './autosave';
+import type { LocalKeeper } from './local-copies';
 import type { RecordSaver } from './record-saver';
 import { holdEdits, keptFields, type HeldEdits } from './record-fields';
 
@@ -11,6 +12,10 @@ type ConflictEditor<F> = {
 	// Called with the fields about to be shown on Load newer version and on
 	// Keep mine (the entry editor's rename offer follows them).
 	adopting?: (fields: F, on: 'load' | 'keep') => void;
+	// The held version's device copy, under its own target (snapshot:
+	// heldCopy), so the edits typed after loading the newer version, which the
+	// editor's own copy keeps, do not write over it.
+	held: LocalKeeper<F>;
 };
 
 // A note or entry editor's answer to a save refused because the record
@@ -37,7 +42,7 @@ export class RecordConflict<F extends object> {
 		this.conflict ? 'conflict' : this.kept ? 'kept' : null;
 
 	loadNewer = async () => {
-		const { saver, autosave, shown, show, adopting } = this.#editor();
+		const { saver, autosave, shown, show, adopting, held } = this.#editor();
 		if (!shown() || !this.conflict || this.#settling) return;
 		this.#settling = true;
 		try {
@@ -61,8 +66,9 @@ export class RecordConflict<F extends object> {
 			adopting?.(stored, 'load');
 			show(stored);
 			// What is shown now is what the server holds: nothing to save. The
-			// device copy keeps the writer's version until put back or closed.
-			autosave.discard(true);
+			// held copy keeps the writer's version until put back or closed.
+			held.writeNow();
+			autosave.discard();
 		} finally {
 			this.#settling = false;
 		}
@@ -85,24 +91,40 @@ export class RecordConflict<F extends object> {
 		void autosave.flush();
 	};
 
-	// The writer is done with the held version: its device copy goes too,
-	// unless edits typed since wait in it.
+	// The writer is done with the held version: its device copy goes too.
 	dismiss = () => {
-		const { autosave } = this.#editor();
 		this.kept = null;
-		if (!autosave.hasUnsaved()) autosave.discard();
+		this.#editor().held.clear();
 	};
 
 	// The held version replaces the newer one, which stays in History. Only
 	// the fields changed in this window go back; the rest stay as shown.
 	putBack = () => {
-		const { saver, autosave, shown, show } = this.#editor();
+		const { saver, autosave, shown, show, held } = this.#editor();
 		const now = shown();
 		if (!this.kept || !now) return;
 		show(keptFields(this.kept.mine, this.kept.base, now));
 		this.kept = null;
 		saver.keepMine();
 		autosave.schedule();
-		void autosave.flush();
+		// Once the save wrote the editor's own copy, which holds it now.
+		void autosave.flush().then(() => held.clear());
+	};
+
+	// The held version as its device copy keeps it.
+	heldCopy = () => {
+		if (!this.kept) return null;
+		return { data: this.kept.mine, base: this.kept.base, ...this.#editor().saver.position() };
+	};
+
+	// A held version a page left on the device (closed before it was put back
+	// or dismissed) is held here again, to put back or dismiss.
+	restoreHeld = async () => {
+		const { held } = this.#editor();
+		const copy = await held.read();
+		if (!copy?.base || this.kept) return;
+		this.kept = { mine: copy.data, base: copy.base };
+		held.writeNow();
+		held.drop(copy);
 	};
 }

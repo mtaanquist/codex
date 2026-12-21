@@ -175,10 +175,11 @@ type CopyOfEntry = {
 };
 
 // The unsaved copies of a row: an entry's editor keeps one per story it was
-// opened in ("<kind>:<id>:<story>"), a note's one ("note:<id>").
+// opened in ("<kind>:<id>:<story>"), a note's one ("note:<id>"); each a held
+// version after a conflict too (the same with ":held", record-conflict).
 function unsavedOf(account: string, kind: SyncKind, id: string): IDBKeyRange | null {
 	if (kind === 'notes')
-		return IDBKeyRange.bound([account, `note:${id}`], [account, `note:${id}`, []]);
+		return IDBKeyRange.bound([account, `note:${id}`], [account, `note:${id}:held`, []]);
 	if (kind !== 'characters' && kind !== 'places' && kind !== 'lore') return null;
 	const prefix = `${kind}:${id}:`;
 	return IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
