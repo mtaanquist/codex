@@ -156,7 +156,9 @@
 	// The chapter whose name field shows.
 	let renaming = $state<string | null>(null);
 	async function renameChapter(chapterId: string, title: string) {
-		if (title.trim()) await queued({ type: 'chapter.rename', chapterId, title: title.trim() });
+		const seen = story!.chapters.find((chapter) => chapter.id === chapterId)?.title ?? '';
+		if (title.trim())
+			await queued({ type: 'chapter.rename', chapterId, title: title.trim(), seen });
 		renaming = null;
 		// Back to the button that opened the field.
 		await tick();

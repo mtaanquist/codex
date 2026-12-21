@@ -332,6 +332,22 @@ describe('sync ops: when the server moved on', () => {
 		expect((await liveOrder()).at(-1)).toEqual([s2, null]);
 	});
 
+	it('names the title an offline rename replaced when the chapter was renamed elsewhere', async () => {
+		await db.update(chapters).set({ title: 'Online name' }).where(eq(chapters.id, chapterId));
+		let { results } = await send([
+			op('chapter.rename', { chapterId, title: 'Offline name', seen: '' })
+		]);
+		expect(results[0]).toMatchObject({ status: 'changed' });
+		expect(results[0].message).toContain('“Online name”');
+		const [row] = await db.select().from(chapters).where(eq(chapters.id, chapterId));
+		expect(row.title).toBe('Offline name');
+		// Renamed from the name the device showed: as asked.
+		({ results } = await send([
+			op('chapter.rename', { chapterId, title: 'Third', seen: 'Offline name' })
+		]));
+		expect(results[0].status).toBe('applied');
+	});
+
 	it('puts a moved chapter at the end when the chapter it followed is gone', async () => {
 		const [two] = await db.insert(chapters).values({ storyId, position: 2 }).returning();
 		const [three] = await db.insert(chapters).values({ storyId, position: 3 }).returning();
