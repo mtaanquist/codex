@@ -323,17 +323,22 @@ async function sendText(
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
 	const titleBases = recreated ? empty : copy.titleHashes;
-	// The title goes only where this page changed it, so a rename made
-	// elsewhere is not undone by an unchanged one.
-	const sendTitle =
-		title !== undefined && titleBases !== undefined && !titleBases.includes(textHash(title));
 	let bodyMd = copy.data.bodyMd;
 	let baseHashes = recreated ? empty : copy.baseHashes;
+	const stored = recreated ? null : await storedScene(sceneOf(copy), copy, fetcher);
+	// The title goes only where this page changed it and the server did not
+	// take it from this page's saves (the rule editedFields applies), so a
+	// rename made elsewhere is not undone by an unchanged one, and one whose
+	// save never landed still goes, to meet the conflict check.
+	const sendTitle =
+		title !== undefined &&
+		titleBases !== undefined &&
+		!stored?.titleLanded &&
+		!unedited(titleBases, title, stored ? (stored.title ?? '').trim() : '');
 	// Text the copy did not change (only its title did), or a save of it that
 	// landed after all (see storedScene), is not sent over newer text: the
 	// stored text goes instead, so only the title can meet the conflict check.
 	if (!recreated) {
-		const stored = await storedScene(sceneOf(copy), copy, fetcher);
 		if (stored && (stored.landed || unedited(copy.baseHashes, bodyMd, stored.bodyMd))) {
 			if (!sendTitle) return 'saved';
 			bodyMd = stored.bodyMd;

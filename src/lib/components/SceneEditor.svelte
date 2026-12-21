@@ -339,16 +339,18 @@
 		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const before = storedText(view.state).text;
-		// A save of this text its page never heard back about may have landed,
-		// and newer text been saved on top of it: then it is not put back.
-		const landed =
-			copy.data.bodyMd !== before && (await storedScene(sceneId, copy))?.landed === true;
+		// A save of this text or title its page never heard back about may have
+		// landed, and newer ones been saved on top of it: then it is not put back.
+		const stored =
+			copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim()
+				? await storedScene(sceneId, copy)
+				: null;
 		if (!view || tornDown || autosave.hasUnsaved() || storedText(view.state).text !== before)
 			return;
 		const { bodyMd, title: keptTitle } = editedFields(
 			copy,
 			{ bodyMd: before, title: titleValue },
-			landed
+			stored ?? {}
 		);
 		// Unless the server already holds it (a page-hide save that landed).
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {

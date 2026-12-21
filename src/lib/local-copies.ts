@@ -432,40 +432,46 @@ export function localCopyKeeper<T>(opts: {
 /** A scene copy's text and title where they differ from its base (the last
  * text a save was answered for, first of its fingerprints), else the editor's
  * own (now): a copy left behind once its save landed (its page closed first)
- * must not put older text back. stored: the server took the copy's text
- * (storedScene), so it is not put back either. */
+ * must not put older text back. stored: the server took the copy's text and
+ * title (storedScene's landed, titleLanded), so they are not put back either. */
 export function editedFields(
 	copy: LocalCopy<{ bodyMd: string; title: string }>,
 	now: { bodyMd: string; title: string },
-	stored = false
+	stored: { landed?: boolean; titleLanded?: boolean } = {}
 ): { bodyMd: string; title: string } {
 	const { bodyMd, title } = copy.data;
 	return {
-		bodyMd: stored || unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
-		title: unedited(copy.titleHashes, title.trim(), now.title.trim()) ? now.title : title
+		bodyMd: stored.landed || unedited(copy.baseHashes, bodyMd, now.bodyMd) ? now.bodyMd : bodyMd,
+		title:
+			stored.titleLanded || unedited(copy.titleHashes, title.trim(), now.title.trim())
+				? now.title
+				: title
 	};
 }
 
 /** The scene as the server holds it, and whether it holds the copy's text
- * through the copy's own saves (landed: a save its page never heard back
- * from, the page closed first; see savedLanded). Null when it cannot be read:
- * the copy then goes out as it is, and the conflict check keeps its text if
- * the scene moved on. */
+ * (landed) and title (titleLanded) through the copy's own saves (a save its
+ * page never heard back from, the page closed first; see savedLanded). Null
+ * when it cannot be read: the copy then goes out as it is, and the conflict
+ * check keeps its text if the scene moved on. */
 export async function storedScene(
 	sceneId: string,
-	copy: LocalCopy<{ bodyMd: string }>,
+	copy: LocalCopy<{ bodyMd: string; title?: string }>,
 	fetcher: typeof fetch = fetch
-): Promise<{ bodyMd: string; title: string | null; landed: boolean } | null> {
+): Promise<{ bodyMd: string; title: string | null; landed: boolean; titleLanded: boolean } | null> {
 	const query = new URLSearchParams({
 		source: copy.order.source,
 		seq: String(copy.order.seq),
 		sent: textHash(copy.data.bodyMd)
 	});
+	if (typeof copy.data.title === 'string') query.set('sentTitle', textHash(copy.data.title.trim()));
 	try {
 		const response = await fetcher(`/api/scenes/${sceneId}?${query}`, { cache: 'no-store' });
 		if (!response.ok) return null;
 		const scene = await response.json();
-		return typeof scene?.bodyMd === 'string' && typeof scene.landed === 'boolean' ? scene : null;
+		return typeof scene?.bodyMd === 'string' && typeof scene.landed === 'boolean'
+			? { ...scene, titleLanded: scene.titleLanded === true }
+			: null;
 	} catch {
 		return null;
 	}

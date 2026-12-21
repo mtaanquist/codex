@@ -69,7 +69,7 @@ const queued = (op: Record<string, unknown>): QueuedOp => ({
 function server(
 	answer: (op: SyncOp) => Omit<OpResult, 'id'> | null,
 	put: () => Response = () => Response.json({}),
-	stored?: { bodyMd: string; title: string | null; landed: boolean }
+	stored?: { bodyMd: string; title: string | null; landed: boolean; titleLanded?: boolean }
 ) {
 	const calls: { url: string; body: Record<string, unknown> }[] = [];
 	const fetcher = (async (url: string, init: RequestInit) => {
@@ -389,6 +389,28 @@ describe('replayOutbox', () => {
 			})
 		]);
 		expect(kept).toMatchObject({ copies: [], notices: [] });
+	});
+
+	it('sends a rename whose save never landed, not one that did', async () => {
+		// "New" went in a save the page never heard back from.
+		const renamed = {
+			...copy(S1, 'before'),
+			data: { bodyMd: 'before', title: 'New' },
+			titleHashes: [textHash('Old'), textHash('New')]
+		};
+		const lost = memoryOutbox([], [renamed]);
+		const notLanded = server(applied, undefined, { bodyMd: 'before', title: 'Old', landed: false });
+		expect(await replayOutbox('a', lost.store, notLanded.fetcher)).toBe('done');
+		expect(notLanded.calls[1].body).toMatchObject({
+			title: 'New',
+			titleHashes: renamed.titleHashes
+		});
+		const took = memoryOutbox([], [renamed]);
+		const newer = { bodyMd: 'before', title: 'Newer', landed: false, titleLanded: true };
+		const landed = server(applied, undefined, newer);
+		expect(await replayOutbox('a', took.store, landed.fetcher)).toBe('done');
+		expect(landed.calls.slice(1)).toEqual([]);
+		expect(took.kept).toMatchObject({ copies: [], notices: [] });
 	});
 
 	it('does not put back text whose save landed after all, and sends it as built otherwise', async () => {

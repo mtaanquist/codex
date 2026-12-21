@@ -28,9 +28,10 @@ const save = (bodyMd: string, before: string[], source: string, seq: number) =>
 		order: { source, seq }
 	});
 
-// What the route answers for this copy's save of sent, as the user.
-async function ask(source: string, seq: number, sent: string, user = ownerId) {
+// What the route answers for this copy's save of sent (and sentTitle), as the user.
+async function ask(source: string, seq: number, sent: string, user = ownerId, sentTitle?: string) {
 	const query = new URLSearchParams({ source, seq: String(seq), sent: textHash(sent) });
+	if (sentTitle !== undefined) query.set('sentTitle', textHash(sentTitle));
 	try {
 		const response = await route.GET({
 			params: { id: sceneId },
@@ -111,6 +112,31 @@ describe('landed saves', () => {
 		await save('Later.', ['Yesterday.'], 'copy-x-page', 1);
 		expect(await ask('copy-new-page', 2, 'Yesterday.')).toMatchObject({ landed: true });
 		expect(await text()).toBe('Later.');
+	});
+
+	it('tells a landed title apart from a rename that never landed', async () => {
+		const rename = (title: string, titleBases: string[], source: string, seq: number) =>
+			saveSceneBody(db, sceneId, {
+				title,
+				bodyMd: 'Start.',
+				anchors: null,
+				baseHashes: [textHash('Start.')],
+				titleHashes: titleBases.map(textHash),
+				overwrite: false,
+				order: { source, seq }
+			});
+		await rename('Mine', [''], 'copy-a-page', 1);
+		await rename('Newer', ['Mine'], 'copy-b-page', 1);
+		const asked = (title: string) => ask('copy-a-page', 1, 'Start.', ownerId, title);
+		// Landed, then renamed elsewhere: the newer name is not undone.
+		expect(await asked('Mine')).toMatchObject({ title: 'Newer', titleLanded: true });
+		// Renamed again after that save went: the rename is not on the server.
+		expect(await asked('Mine again')).toMatchObject({ titleLanded: false });
+		// A save that never landed: sent as built, it meets the title check.
+		expect(await ask('copy-c-page', 1, 'Start.', ownerId, 'Lost')).toMatchObject({
+			titleLanded: false
+		});
+		expect(await rename('Lost', ['Mine', 'Lost'], 'copy-c-page', 1)).toMatchObject({ ok: false });
 	});
 
 	it("answers only the scene's owner, and only a well-formed save", async () => {
