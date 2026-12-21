@@ -946,7 +946,9 @@ forward-only, so take a dump right before updating
 (`docker compose exec app node scripts/run-backup.ts`) and note the object key
 it prints; when it says nothing changed, note the key of the newest dump in the
 bucket instead. Restoring that dump by its key is the only way back to an
-earlier release. Do not restore `latest` for this: after the update the newest
+earlier release: follow "Restore drill" above with that key, and set the image tag
+back to the earlier release before its step 3 (bringing the stack back), so the
+earlier release starts on the restored database. Do not restore `latest` for this: after the update the newest
 dump may be an hourly one of the updated database. Retention can delete the
 dump you noted (past `BACKUP_KEEP_RECENT_HOURS` only the newest dump of each
 day stays), so copy it out of the bucket if you may need it later. A 5.x release refuses to start on a database a later release
