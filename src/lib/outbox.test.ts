@@ -225,14 +225,12 @@ describe('replayOutbox', () => {
 		expect(kept.notices.map((n) => n.message)).toEqual(['made again']);
 	});
 
-	it('builds on the empty scene a past replay made again, whose text never went', async () => {
-		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+	it('sends to an empty scene it did not make again on its own bases, so an emptying elsewhere is kept', async () => {
+		const { store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
 		const stored = { bodyMd: '', title: null, landed: false };
 		const { calls, fetcher } = server(applied, undefined, stored);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
-		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', baseHashes: [textHash('')] });
-		expect(calls[1].body.titleHashes).toEqual([textHash('')]);
-		expect(kept.copies).toEqual([]);
+		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', baseHashes: [textHash('before')] });
 	});
 
 	it('keeps the words of what could not land', async () => {
@@ -291,6 +289,20 @@ describe('replayOutbox', () => {
 		expect(calls[1].body.title).toBeUndefined();
 		// Only the keep's notice: the copy waiting there is what it announced.
 		expect(kept.notices.map((n) => n.message)).toEqual(['merged into Two']);
+		expect(kept.copies).toEqual([]);
+	});
+
+	it('sends nothing to the merged scene for a title-only offline edit, and tells the name', async () => {
+		const renamed = { ...copy(S1, 'before'), data: { bodyMd: 'before', title: 'New name' } };
+		const { kept, store } = memoryOutbox([], [renamed], [S1]);
+		const { calls, fetcher } = server(() => ({
+			status: 'changed',
+			message: 'merged into Two',
+			mergedInto: S2
+		}));
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls).toHaveLength(1);
+		expect(kept.notices.at(-1)).toMatchObject({ text: 'New name' });
 		expect(kept.copies).toEqual([]);
 	});
 

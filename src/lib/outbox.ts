@@ -270,6 +270,17 @@ export async function replayOutbox(
 			continue;
 		}
 		const into = merged.get(sceneId);
+		// Text not changed here is already in the merged scene: only a rename goes
+		// nowhere (the merged scene keeps its own name), so its words are told.
+		if (into && copy.baseHashes.includes(textHash(copy.data.bodyMd))) {
+			const title = copy.data.title?.trim();
+			if (title && !copy.titleHashes?.includes(textHash(title))) {
+				const why = `${titled(copy)} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
+				await store.notice(account, notice(why, title));
+			}
+			await store.dropCopy(copy);
+			continue;
+		}
 		// An accept queued offline is not in the device's text: built on its own
 		// bases, the copy meets the conflict check and the accepted text stays.
 		let outcome = await sendText(
@@ -326,6 +337,8 @@ const TEXT_NOTICE = {
 // merged into, which takes the text, without the title, as a partial copy.
 async function sendText(
 	copy: SceneCopy,
+	// Only this replay's scene.keep says so: an empty scene may have been emptied
+	// elsewhere, and the text then meets the conflict check.
 	remade: boolean,
 	fetcher: typeof fetch,
 	onSaved: (fields: SavedScene) => Promise<void>,
@@ -346,12 +359,9 @@ async function sendText(
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
 	const stored = remade || into ? null : await storedScene(sceneOf(copy), copy, fetcher);
-	// An empty scene is built on as one scene.keep made again: a past replay's
-	// keep may have, and its text never went. Lands only on an empty scene.
-	const recreated = remade || (stored?.bodyMd === '' && !stored.title && !stored.landed);
-	const titleBases = recreated ? empty : copy.titleHashes;
+	const titleBases = remade ? empty : copy.titleHashes;
 	let bodyMd = copy.data.bodyMd;
-	let baseHashes = recreated ? empty : copy.baseHashes;
+	let baseHashes = remade ? empty : copy.baseHashes;
 	// The title goes only where this page changed it and the server did not
 	// take it from this page's saves (the rule editedFields applies), so a
 	// rename made elsewhere is not undone by an unchanged one, and one whose
@@ -368,7 +378,7 @@ async function sendText(
 	// Text the copy did not change (only its title did), or a save of it that
 	// landed after all (see storedScene), is not sent over newer text: the
 	// stored text goes instead, so only the title can meet the conflict check.
-	if (!recreated) {
+	if (!remade) {
 		if (stored && (stored.landed || unedited(copy.baseHashes, bodyMd, stored.bodyMd))) {
 			if (!sendTitle) return 'saved';
 			bodyMd = stored.bodyMd;
@@ -405,7 +415,7 @@ async function sendText(
 	if (!response.ok || typeof body?.savedAt !== 'string') return response.status;
 	const fields: SavedScene = { bodyMd };
 	if (sendTitle) fields.title = title || null;
-	else if (recreated) fields.title = null;
+	else if (remade) fields.title = null;
 	if (!into) await onSaved(fields).catch(() => {});
 	return 'saved';
 }

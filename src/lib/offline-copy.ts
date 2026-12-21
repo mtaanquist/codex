@@ -268,7 +268,6 @@ export const idbCopyStore: CopyStore = {
 		const tx = db.transaction([ROWS_STORE, META_STORE, UNSAVED_STORE], 'readwrite');
 		const rows = tx.objectStore(ROWS_STORE);
 		const meta = tx.objectStore(META_STORE);
-		if (write.clear) rows.delete(accountRange(account));
 		const unsaved = tx.objectStore(UNSAVED_STORE);
 		// Unsaved copies that can never be saved now: their words become a notice.
 		const toNotices = (copies: CopyOfEntry[]) => {
@@ -284,21 +283,49 @@ export const idbCopyStore: CopyStore = {
 				unsaved.getAll(range).onsuccess = (event) =>
 					toNotices((event.target as IDBRequest<CopyOfEntry[]>).result);
 		};
-		// Drops after puts: the server leaves out a deletion whose id is back in use.
-		for (const row of write.put) rows.put(row);
-		for (const { kind, id } of write.drop) {
-			rows.delete([account, kind, id]);
-			noticeOf(kind, id);
-		}
-		for (const storyId of write.dropStories) {
-			const index = rows.index('story');
-			index.getAll(IDBKeyRange.only([account, storyId])).onsuccess = (event) => {
-				for (const row of (event.target as IDBRequest<CopyRow[]>).result) {
-					rows.delete([account, row.kind, row.id]);
-					noticeOf(row.kind, row.id);
-				}
+		// Not the rows of scenes whose text waits, as dropCopy: the outbox needs
+		// them to bring the scene back (scene.keep). They go once the text is through.
+		const waits = unsaved.getAll(accountRange(account));
+		waits.onsuccess = () => {
+			const keep = waitingScenes(waits.result);
+			const drop = (key: IDBValidKey[]) => {
+				if (!keep.has(rowKey(key))) rows.delete(key);
 			};
-		}
+			const writeRows = () => {
+				// Drops after puts: the server leaves out a deletion whose id is back in use.
+				for (const row of write.put) rows.put(row);
+				for (const { kind, id } of write.drop) {
+					drop([account, kind, id]);
+					noticeOf(kind, id);
+				}
+				for (const storyId of write.dropStories) {
+					const index = rows.index('story');
+					index.getAll(IDBKeyRange.only([account, storyId])).onsuccess = (event) => {
+						for (const row of (event.target as IDBRequest<CopyRow[]>).result) {
+							drop([account, row.kind, row.id]);
+							noticeOf(row.kind, row.id);
+						}
+					};
+				}
+				// After the rows are written.
+				const since = write.sweep;
+				if (since !== undefined)
+					for (const copy of waits.result as CopyOfEntry[]) {
+						const row = copyRow(copy.target);
+						if (!row || !(copy.savedAt < since)) continue;
+						rows.getKey([account, ...row]).onsuccess = (found) => {
+							if ((found.target as IDBRequest).result === undefined) toNotices([copy]);
+						};
+					}
+			};
+			if (!write.clear) return writeRows();
+			// Cleared before the puts: requests in one transaction run in order.
+			rows.getAllKeys(accountRange(account)).onsuccess = (event) => {
+				for (const key of (event.target as IDBRequest<IDBValidKey[]>).result)
+					drop(key as IDBValidKey[]);
+				writeRows();
+			};
+		};
 		// An entry's copy opened in a story gone for good ("<kind>:<id>:<story>")
 		// is only ever opened, and sent, from that story.
 		if (write.dropStories.length > 0)
@@ -308,17 +335,6 @@ export const idbCopyStore: CopyStore = {
 						write.dropStories.includes(entryCopyStory(copy.target) ?? '')
 					)
 				);
-		const since = write.sweep;
-		if (since !== undefined)
-			unsaved.getAll(accountRange(account)).onsuccess = (event) => {
-				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
-					const row = copyRow(copy.target);
-					if (!row || !(copy.savedAt < since)) continue;
-					rows.getKey([account, ...row]).onsuccess = (found) => {
-						if ((found.target as IDBRequest).result === undefined) toNotices([copy]);
-					};
-				}
-			};
 		if (write.filling !== undefined) meta.put({ account, key: 'filling', value: write.filling });
 		else meta.delete([account, 'filling']);
 		meta.put({ account, key: 'cursor', value: write.cursor });
