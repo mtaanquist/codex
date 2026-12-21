@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
 	entryCopyStory,
 	goneEntryNotice,
@@ -8,6 +8,7 @@ import {
 	SignedOutError,
 	syncDown,
 	waitingScenes,
+	wipeAccount,
 	type ChangesPage,
 	type CopyRow,
 	type CopyStore
@@ -236,5 +237,16 @@ describe('waitingScenes', () => {
 			['a', 'scenes', 's2'],
 			['b', 'scenes', 's3']
 		]);
+	});
+});
+
+describe('wipeAccount', () => {
+	it('wipes in the sync lock, so no sync writes a page after it', async () => {
+		const request = vi.fn((_name: string, _options: unknown, run: () => Promise<void>) => run());
+		vi.stubGlobal('navigator', { locks: { request } });
+		// No device database here: the wipe itself fails, inside the lock.
+		await expect(wipeAccount('a1')).rejects.toThrow();
+		expect(request).toHaveBeenCalledWith('codex-sync:a1', expect.anything(), expect.any(Function));
+		vi.unstubAllGlobals();
 	});
 });

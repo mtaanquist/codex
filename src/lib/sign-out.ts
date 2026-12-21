@@ -148,13 +148,14 @@ async function mayDropDeviceCopy(account: string, wipeNow: boolean): Promise<boo
 		stopKeeping(account);
 		if (!wipeNow) return true;
 		await dropAppShell().catch(() => {});
-		// A wipe that never ends (another tab blocks the database) is a failed one.
-		if (
-			!(await within(
-				wipeAccount(account).then(() => true),
-				STOP_TIMEOUT_MS
-			))
-		) {
+		// A wipe that never ends (another tab blocks the database, or holds the
+		// sync lock) is a failed one, and one still waiting for the lock stops:
+		// a writer who stays keeps what they type next.
+		const stopWipe = new AbortController();
+		const wiping = wipeAccount(account, stopWipe.signal).then(() => true);
+		if (!(await within(wiping, STOP_TIMEOUT_MS))) {
+			stopWipe.abort();
+			wiping.catch(() => {});
 			throw new Error('the device data was not removed in time');
 		}
 	} catch {

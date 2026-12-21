@@ -372,13 +372,18 @@ export function waitingScenes(copies: unknown[]): Set<string> {
 }
 
 /** Everything this account keeps on the device, unsent text included: for
- * signing out, once the writer agreed. */
-export async function wipeAccount(account: string): Promise<void> {
-	const db = await openLocalDb();
-	const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
-	const tx = db.transaction(stores, 'readwrite');
-	for (const name of stores) tx.objectStore(name).delete(accountRange(account));
-	await done(tx);
+ * signing out, once the writer agreed. In the sync lock, so no tab's sync
+ * writes its page after the wipe. signal: give up waiting for the lock. */
+export async function wipeAccount(account: string, signal?: AbortSignal): Promise<void> {
+	const wipe = async () => {
+		const db = await openLocalDb();
+		const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
+		const tx = db.transaction(stores, 'readwrite');
+		for (const name of stores) tx.objectStore(name).delete(accountRange(account));
+		await done(tx);
+	};
+	const locks = globalThis.navigator?.locks;
+	await (locks ? locks.request(syncLock(account), { signal }, wipe) : wipe());
 }
 
 const SYNC_EVERY_MS = 5 * 60_000;
@@ -454,7 +459,8 @@ export async function keepAppShell(): Promise<void> {
 	if (!globalThis.caches) return;
 	const shell = resolve('/offline-app');
 	const response = await fetch(shell);
-	if (!response.ok || response.redirected) return;
+	// The app's own page only, not a captive portal's or proxy's 200.
+	if (!response.ok || response.redirected || !response.headers.has('x-codex-app')) return;
 	await (await caches.open(APP_SHELL_CACHE)).put(shell, response);
 }
 

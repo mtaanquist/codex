@@ -519,13 +519,19 @@ let lastSeq = 0;
 
 /** Queues a change made offline, after every change queued before it. */
 export async function queueOp(account: string, op: SyncOp): Promise<void> {
-	// Time-ordered across tabs, and strictly increasing within this one. add,
-	// not put: another tab may have taken the same number, and its op stays.
+	// Time-ordered across tabs, and after every op stored, whatever the clock
+	// did since (set back, then a new page load). add, not put: another tab may
+	// have taken the same number, and its op stays.
 	for (;;) {
-		lastSeq = Math.max(lastSeq + 1, Date.now() * 1000);
 		try {
 			return await run([OPS_STORE], 'readwrite', (tx) => {
-				tx.objectStore(OPS_STORE).add({ account, seq: lastSeq, op });
+				const store = tx.objectStore(OPS_STORE);
+				const last = store.openKeyCursor(range(account), 'prev');
+				last.onsuccess = () => {
+					const highest = (last.result?.key as [string, number] | undefined)?.[1] ?? 0;
+					lastSeq = Math.max(lastSeq + 1, Date.now() * 1000, highest + 1);
+					store.add({ account, seq: lastSeq, op });
+				};
 			});
 		} catch (err) {
 			if ((err as DOMException | null)?.name !== 'ConstraintError') throw err;
