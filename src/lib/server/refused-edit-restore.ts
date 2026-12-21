@@ -111,6 +111,13 @@ const SCENE_CHANGED: ActionFailure = {
 		'This scene changed again since you compared the two versions. The comparison now shows its latest text: choose again.'
 };
 
+const PARTIAL: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason:
+		'This copy holds the text from before the scene was merged or split, so keeping it would replace the whole scene. Copy what you need from it instead.'
+};
+
 const BOOK_IN_TRASH: ActionFailure = {
 	ok: false,
 	code: 'conflict',
@@ -166,6 +173,9 @@ export async function restoreRefusedEdit(
 	}
 
 	if (row.entityType === 'scene') {
+		// Still waiting: the dialog offers it to copy from only. Once in History
+		// it restores like any older version.
+		if (row.partial && row.settledAt === null) return PARTIAL;
 		const scene = await ownedScene(db, userId, row.entityId);
 		if (!scene) return (await sceneInTrash(db, userId, row.entityId)) ? SCENE_IN_TRASH : GONE;
 		const result = await saveSceneBody(db, row.entityId, {

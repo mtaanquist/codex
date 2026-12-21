@@ -45,6 +45,8 @@ export type RefusedEdit = {
 	bodyMd: string;
 	title?: string | null;
 	fields?: RefusedEntityFields | null;
+	// A scene's text from before it was merged into this one (see partial).
+	partial?: boolean;
 };
 
 /**
@@ -71,10 +73,14 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 		.limit(1);
 	if (same) {
 		// Seen again: it counts from now for pruning and sorts as the newest,
-		// and waits for a choice again.
+		// and waits for a choice again, unless the writer already declined it.
 		await db
 			.update(refusedEdits)
-			.set({ createdAt: sql`clock_timestamp()`, settledAt: null })
+			.set({
+				createdAt: sql`clock_timestamp()`,
+				settledAt: sql`case when ${refusedEdits.declined} then ${refusedEdits.settledAt} end`,
+				partial: sql`${refusedEdits.partial} or ${edit.partial ?? false}`
+			})
 			.where(eq(refusedEdits.id, same.id));
 		return same.id;
 	}
@@ -86,7 +92,8 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 			entityId: edit.entityId,
 			bodyMd: edit.bodyMd,
 			title,
-			fields
+			fields,
+			partial: edit.partial ?? false
 		})
 		.returning({ id: refusedEdits.id });
 	await pruneRefusedEdits(db, edit.entityType, edit.entityId);
@@ -156,6 +163,9 @@ export async function listRefusedEdits(
 		.limit(REFUSED_EDITS_PER_ITEM);
 }
 
+// The most rows the story's "Scenes with two versions" list loads.
+export const CHANGED_ELSEWHERE_SHOWN = 200;
+
 export type ChangedElsewhereRow = {
 	id: string;
 	sceneId: string;
@@ -188,7 +198,9 @@ export async function listChangedElsewhere(
 				inLiveStory(scenes.storyId)
 			)
 		)
-		.orderBy(desc(refusedEdits.createdAt), desc(refusedEdits.id));
+		.orderBy(desc(refusedEdits.createdAt), desc(refusedEdits.id))
+		// shortcut: the list shows the newest this many; page it if a story ever gathers more.
+		.limit(CHANGED_ELSEWHERE_SHOWN);
 }
 
 /** A save landed with this text and title (in its transaction, the scene
@@ -224,7 +236,10 @@ export async function settleRefusedEdit(
 ): Promise<boolean> {
 	const rows = await db
 		.update(refusedEdits)
-		.set({ settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())` })
+		.set({
+			settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())`,
+			declined: true
+		})
 		.where(
 			and(
 				eq(refusedEdits.id, id),
@@ -260,16 +275,23 @@ export async function getRefusedEdit(
 	return row ?? null;
 }
 
-/** Scenes merged into another: their copies still waiting for a choice wait
- * in the merged scene's list, so trashing (and later deleting) the merged-away
- * scenes takes none of them. */
-export async function moveWaitingCopies(db: Database, fromIds: string[], toId: string) {
+/** Scenes merged into toId (fromIds), or toId split: their copies still
+ * waiting for a choice wait in toId's list, so trashing (and later deleting)
+ * the merged-away scenes takes none of them. Each holds the text of one part
+ * as it was, so they are marked partial: keeping one would replace the whole
+ * scene, and the writer is offered to copy from it instead. */
+export async function partWaitingCopies(db: Database, fromIds: string[], toId: string) {
 	await db
 		.update(refusedEdits)
-		.set({ entityId: toId })
+		.set({ entityId: toId, partial: true })
 		.where(
-			and(eq(refusedEdits.entityType, 'scene'), inArray(refusedEdits.entityId, fromIds), waiting())
+			and(
+				eq(refusedEdits.entityType, 'scene'),
+				inArray(refusedEdits.entityId, [...fromIds, toId]),
+				waiting()
+			)
 		);
+	await pruneRefusedEdits(db, 'scene', toId);
 }
 
 /** Drops the refused edits of items that are deleted for good. */

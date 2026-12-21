@@ -42,6 +42,8 @@
 		createdAt: string;
 		title: string | null;
 		bodyMd: string;
+		// From before the scene was merged or split: only copied from.
+		partial?: boolean;
 		current: { title: string | null; bodyMd: string };
 	};
 	let copy = $state<Copy | null>(null);
@@ -79,6 +81,15 @@
 			busy = false;
 		}
 	}
+	let copied = $state(false);
+	async function copyText() {
+		try {
+			await navigator.clipboard.writeText(copy!.bodyMd);
+			copied = true;
+		} catch {
+			note = 'Could not copy. Select the text in the kept copy and copy it instead.';
+		}
+	}
 	function close() {
 		if (!busy) onClose();
 	}
@@ -112,16 +123,29 @@
 		</div>
 		<div class="modal-body">
 			<div id="conflict-copy-what">
-				<p>
-					This scene was changed in two places: on another device or in another tab, and here (or
-					while you were offline). Codex could not put both into the scene, so it kept both
-					versions. Nothing is lost.
-				</p>
-				<p>
-					Compare them below: the parts only one version has are marked. You can select and copy
-					text from either side. Then choose the version to keep. The other one stays in the scene's
-					History, so you can go back to it at any time.
-				</p>
+				{#if copy?.partial}
+					<p>
+						This copy was kept when the scene was changed in two places. Since then the scene was
+						merged with another scene or split in two, so this copy holds the text from before that,
+						not the whole scene as it is now. Keeping it would replace the whole scene, so Codex
+						does not offer that.
+					</p>
+					<p>
+						Compare them below, and copy what you need from the kept copy into the scene. When you
+						are done, choose "I'm done with this copy". It then stays in the scene's History.
+					</p>
+				{:else}
+					<p>
+						This scene was changed in two places: on another device or in another tab, and here (or
+						while you were offline). Codex could not put both into the scene, so it kept both
+						versions. Nothing is lost.
+					</p>
+					<p>
+						Compare them below: the parts only one version has are marked. You can select and copy
+						text from either side. Then choose the version to keep. The other one stays in the
+						scene's History, so you can go back to it at any time.
+					</p>
+				{/if}
 			</div>
 			{#if note}
 				<p class="form-error" role="alert">{note}</p>
@@ -137,7 +161,7 @@
 								disabled={busy}
 								onclick={() => choose(() => onKeepScene(copy!))}
 							>
-								Keep the scene's version
+								{copy.partial ? "I'm done with this copy" : "Keep the scene's version"}
 							</button>
 						</div>
 						{#if titlesDiffer}
@@ -159,17 +183,23 @@
 							<h3 id="cc-copy-head">
 								Kept copy, {formatDateTime(copy.createdAt, page.data.timeZone)}
 							</h3>
-							<button
-								class="btn btn-sm btn-secondary"
-								type="button"
-								disabled={busy}
-								onclick={() =>
-									choose(() =>
-										onKeepCopy({ id: copy!.id, sceneId: copy!.sceneId, current: copy!.current })
-									)}
-							>
-								Keep the kept copy
-							</button>
+							{#if copy.partial}
+								<button class="btn btn-sm btn-secondary" type="button" onclick={copyText}>
+									{copied ? 'Copied' : 'Copy its text'}
+								</button>
+							{:else}
+								<button
+									class="btn btn-sm btn-secondary"
+									type="button"
+									disabled={busy}
+									onclick={() =>
+										choose(() =>
+											onKeepCopy({ id: copy!.id, sceneId: copy!.sceneId, current: copy!.current })
+										)}
+								>
+									Keep the kept copy
+								</button>
+							{/if}
 						</div>
 						{#if titlesDiffer}
 							<p class="cc-title">Title: {copyTitle || 'none'}</p>

@@ -697,6 +697,10 @@ export const scenes = pgTable(
 		// Soft delete: a deleted scene sits in the story's trash until restored
 		// or deleted for good. Null means live; every live query filters on it.
 		deletedAt: timestamp('deleted_at', { withTimezone: true }),
+		// The scene a merge folded this one into, while it sits in the trash for
+		// it: a save that arrives late waits there as a copy (scene-save.ts).
+		// No foreign key: a target deleted for good just stops counting.
+		mergedInto: uuid('merged_into'),
 		// The editor copy that saved last and its save's number (see save-order):
 		// a later save from that copy that arrives after an earlier one is not
 		// undone by it.
@@ -1307,7 +1311,13 @@ export const refusedEdits = pgTable(
 			.default(sql`clock_timestamp()`),
 		// When the writer chose between a scene's conflict copy and the stored
 		// text. Null while it waits in the story's "Scenes with two versions" list.
-		settledAt: timestamp('settled_at', { withTimezone: true })
+		settledAt: timestamp('settled_at', { withTimezone: true }),
+		// The writer kept the scene's text over this copy: the same text refused
+		// again does not ask again.
+		declined: boolean('declined').notNull().default(false),
+		// The copy holds a scene's text from before it was merged or split, so
+		// keeping it would replace the scene as it is now: it is only copied from.
+		partial: boolean('partial').notNull().default(false)
 	},
 	(table) => [
 		index('refused_edits_item_idx').on(table.entityType, table.entityId, table.createdAt.desc()),

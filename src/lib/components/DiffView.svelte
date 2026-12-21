@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { diffLines } from 'diff';
+	import { diffLines, diffWordsWithSpace } from 'diff';
 
 	// Two versions of a text, line by line: what `to` added over `from` and
 	// what it took out. Used wherever an older text is compared with a newer.
@@ -13,9 +13,11 @@
 		class: className = ''
 	}: { from: string; to: string; side?: 'from' | 'to'; class?: string } = $props();
 
+	// Side by side, by word, so a changed word does not mark its whole
+	// paragraph; by line when two long texts differ too much to compare in time.
 	const parts = $derived(
-		diffLines(from, to).filter((part) =>
-			side === 'from' ? !part.added : side === 'to' ? !part.removed : true
+		((side && diffWordsWithSpace(from, to, { timeout: 200 })) || diffLines(from, to)).filter(
+			(part) => (side === 'from' ? !part.added : side === 'to' ? !part.removed : true)
 		)
 	);
 </script>
