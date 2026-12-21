@@ -1,5 +1,5 @@
 {
-	"id": "95b92feb-5aac-4d9c-9bf8-70a2229a9b97",
+	"id": "124f83c9-ad24-47ab-b711-c7cf5023de2e",
 	"prevId": "140ebe0b-7d65-420c-8741-caa073143e1a",
 	"version": "7",
 	"dialect": "postgresql",
@@ -7781,11 +7781,12 @@
 					"primaryKey": false,
 					"notNull": false
 				},
-				"restructured_at": {
-					"name": "restructured_at",
-					"type": "timestamp with time zone",
+				"restructured_hashes": {
+					"name": "restructured_hashes",
+					"type": "jsonb",
 					"primaryKey": false,
-					"notNull": false
+					"notNull": true,
+					"default": "'[]'::jsonb"
 				},
 				"save_source": {
 					"name": "save_source",

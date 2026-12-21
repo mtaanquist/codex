@@ -579,40 +579,47 @@ describe('conflict copies (#2051)', () => {
 		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ ok: true });
 	});
 
-	it('marks a save refused after a merge or split as partial when built on text from before', async () => {
+	it('marks a refused save partial only when built on a text from before a merge or split', async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'One. Two.' }));
-		const partialOf = async (id: string) =>
-			(await db.select().from(refusedEdits).where(eq(refusedEdits.id, id)))[0].partial;
+		const keptOn = async (bodyMd: string, base: string) => {
+			const result = await saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd, baseHashes: [textHash(base)] })
+			);
+			if (result.ok || !('keptId' in result) || !result.keptId)
+				throw new Error('expected a conflict');
+			const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, result.keptId));
+			return row.partial;
+		};
 		expect(await splitScene(db, ownerId, sceneId, 'One.'.length, undefined)).toMatchObject({
 			ok: true
 		});
-		// An open tab or a device still on the text from before the split.
-		const stale = await refused('One. Two. Typed.');
-		expect(await partialOf(stale)).toBe(true);
-		// Built on the scene as it is since: an ordinary copy.
+		// A tab or device still on the text from before the split.
+		expect(await keptOn('One. Two. Typed.', 'One. Two.')).toBe(true);
+		// Tab A saves twice in a row (its autosaves share one History entry);
+		// tab B built on A's first save meets an ordinary conflict.
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One, A.', baseHashes: [textHash('One.')] }));
 		await saveSceneBody(
 			db,
 			sceneId,
-			save({ bodyMd: 'One, later.', baseHashes: [textHash('One.')] })
+			save({ bodyMd: 'One, A2.', baseHashes: [textHash('One, A.')] })
 		);
-		const fresh = await saveSceneBody(
-			db,
-			sceneId,
-			save({ bodyMd: 'One, mine.', baseHashes: [textHash('One.')] })
-		);
-		expect(fresh).toMatchObject({ ok: false, keptId: expect.any(String) });
-		expect(await partialOf((fresh as { keptId: string }).keptId)).toBe(false);
-		// A merge does the same for the scene that takes the others' text.
+		expect(await keptOn('One, B.', 'One, A.')).toBe(false);
+		// A merge records the texts its scenes held: a stale tab of the merged
+		// scene is partial, an editor built on the merged text is not.
 		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
 		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
 			ok: true
 		});
-		const merged = await saveSceneBody(
+		expect(await keptOn('One, A3.', 'One, A2.')).toBe(true);
+		const merged = (await stored()).bodyMd;
+		await saveSceneBody(
 			db,
 			sceneId,
-			save({ bodyMd: 'One, mine again.', baseHashes: [textHash('One, later.')] })
+			save({ bodyMd: `${merged} More.`, baseHashes: [textHash(merged)] })
 		);
-		expect(await partialOf((merged as { keptId: string }).keptId)).toBe(true);
+		expect(await keptOn(`${merged} Mine.`, merged)).toBe(false);
 	});
 
 	it("marks the merged scene's own copies, and a split scene's, as holding part of it", async () => {
