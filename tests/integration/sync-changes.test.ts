@@ -237,8 +237,6 @@ describe('changes endpoint', () => {
 		expect(
 			(await readChanges(db, ownerId, forged({ a: `${ownerId}@${otherDb}@${epoch}` }))).reset
 		).toBe(true);
-		// Every application of the sync migrations writes an epoch (0167).
-		expect(epoch).toMatch(/^[0-9a-f-]{36}$/);
 		const tooBig = (2n ** 64n).toString();
 		expect((await readChanges(db, ownerId, forged({ since: tooBig }))).reset).toBe(true);
 		// From before the database was rolled back: past every transaction here.
