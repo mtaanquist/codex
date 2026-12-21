@@ -23,6 +23,7 @@ import {
 	ensureTestDatabase,
 	TEST_DATABASE_URL
 } from './test-db';
+import { seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -276,6 +277,34 @@ describe('pg_dump round trip', () => {
 				).rows;
 				expect(later).toBeNull();
 				await migrate(restored, { migrationsFolder: 'drizzle' });
+
+				// A dump from another cluster, whose transaction ids ran further:
+				// sync starts over, so its later stamps and deletions are not kept.
+				const writer = await seedUser(restored);
+				const story = await seedStory(restored, writer.id);
+				const far = '9000000000';
+				await restoredPool.query('update stories set sync_xid = $1::xid8 where id = $2', [
+					far,
+					story.id
+				]);
+				await restoredPool.query(
+					`insert into sync_deletions (owner_id, kind, row_id, sync_xid)
+					values ($1, 'scene', gen_random_uuid(), $2::xid8)`,
+					[writer.id, far]
+				);
+				const elsewhere = `${dumpFile}.elsewhere`;
+				await run('pg_dump', ['--format=custom', '--file', elsewhere, restoreUrl.toString()]);
+				await restoreDumpFile(restoreUrl.toString(), elsewhere);
+				await rm(elsewhere, { force: true });
+				const stamps = await restoredPool.query(
+					'select sync_xid from stories where id = $1 union all select sync_xid from sync_deletions',
+					[story.id]
+				);
+				expect(stamps.rows).toEqual([{ sync_xid: null }]);
+				// Sent with the first fill, then not again with every sync.
+				const first = await readChanges(restored, writer.id, null);
+				expect(first.stories.map((row) => row.id)).toEqual([story.id]);
+				expect((await readChanges(restored, writer.id, first.cursor)).stories).toEqual([]);
 
 				// A broken dump leaves the database exactly as it was.
 				const dump = objects.get(dumpKey)!;
