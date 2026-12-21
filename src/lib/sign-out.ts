@@ -115,7 +115,8 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 		// skipped this check and an older agreement left on the device.
 		const field = form.elements?.namedItem(AGREED_FIELD) as HTMLInputElement | null;
 		if (field && account && session && typeof indexedDB !== 'undefined') field.value = session;
-		dropAllDraftForms();
+		// A deletion's drop waits until it lands (checkReleases): a refused one keeps them.
+		if (!confirm) dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
 	})();
@@ -255,6 +256,9 @@ async function checkReleases(
 		keepFor(signedIn as string);
 		list = list.filter((release) => release.account !== signedIn);
 	}
+	// This tab's brief forms go once its writer's sign-out or deletion landed.
+	if (list.some((release) => release.ended && (!signedIn || release.account === signedIn)))
+		dropAllDraftForms();
 	for (const release of list) {
 		// Not carried out (yet): the request is on its way, failed, or never went.
 		if (!release.ended) continue;
