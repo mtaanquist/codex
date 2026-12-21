@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { newStory } from './library';
+import { newStory, seedStory, seedUniverse } from './library';
+import { withDb } from './database';
 
 // A scene changed in another window while this one has edits: saves wait for
 // the writer's choice, and putting the edits back keeps the other window's
@@ -428,4 +429,45 @@ test('keeping the scene’s version over a held editor settles the copy for good
 	await page.reload();
 	await expect(editor).toContainText('Rain. The ferry left at dawn.');
 	await expect(page.locator('.ce-list li')).toHaveCount(0);
+});
+
+test('a copy from before a merge is only copied from, then settled', async ({ page, context }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+	const universe = await seedUniverse(`Weir ${Date.now()}vale`);
+	const { slug, sceneId } = await seedStory(universe.id, `Weir ${Date.now()} Book`, {
+		scene: true
+	});
+	const copyId = await withDb(async (pool) => {
+		await pool.query(`update scenes set body_md = 'Merged text.' where id = $1`, [sceneId]);
+		const { rows } = await pool.query<{ id: string }>(
+			`insert into refused_edits (owner_id, entity_type, entity_id, body_md, partial)
+			 select owner_id, 'scene', $1, 'One part, offline.', true from stories where slug = $2
+			 returning id`,
+			[sceneId, slug]
+		);
+		return rows[0].id;
+	});
+	await gotoReady(page, `/stories/${slug}?scene=${sceneId}`);
+	await page.getByRole('button', { name: /Compare and choose/ }).click();
+	const compare = page.getByRole('dialog');
+	await expect(compare).toContainText('holds the text from before that');
+	await expect(compare.getByRole('button', { name: 'Keep the kept copy' })).toHaveCount(0);
+
+	await compare.getByRole('button', { name: 'Copy its text' }).click();
+	await expect(compare.getByRole('button', { name: 'Copied' })).toBeVisible();
+	await expect(compare.getByRole('status')).toHaveText('Copied');
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('One part, offline.');
+
+	await compare.getByRole('button', { name: "I'm done with this copy" }).click();
+	await expect(compare).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Compare and choose/ })).toHaveCount(0);
+	const row = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ settled: boolean; body: string }>(
+			`select r.settled_at is not null as settled, s.body_md as body
+			 from refused_edits r join scenes s on s.id = r.entity_id where r.id = $1`,
+			[copyId]
+		);
+		return rows[0];
+	});
+	expect(row).toEqual({ settled: true, body: 'Merged text.' });
 });
