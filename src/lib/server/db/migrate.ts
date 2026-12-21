@@ -59,6 +59,12 @@ export const UNKNOWN_MIGRATION_MESSAGE =
 	'changes the database needs, so it stops. Run a Codex release that includes every ' +
 	'migration this database has. See "Updating" in docs/SELF-HOSTING.md.';
 
+export const SKIPPED_MIGRATION_MESSAGE =
+	'This database lacks a migration of this release that is older than the newest one it ' +
+	'has (a 4.4.x patch release applied before this release). The migration tool would skip ' +
+	'it, so it stops and changes nothing. Restore the backup taken before the update, or ask ' +
+	'for help in the project issues. See "Updating" in docs/SELF-HOSTING.md.';
+
 export const TOO_OLD_MESSAGE =
 	'This database was last updated by a Codex release older than 4.4.0, and this release ' +
 	'cannot update it directly. Run Codex 4.4.0 once so its migrations apply, then start ' +
@@ -206,16 +212,22 @@ export async function runMigrations(
 		if (applied !== null && entries.length > 0 && applied < entries[0].when) {
 			throw new Error(TOO_OLD_MESSAGE);
 		}
-		// A migration past the baseline that the journal lacks (a later 4.4.x
-		// patch) would make drizzle skip every entry older than it.
+		// drizzle applies only entries newer than the last applied one, so a
+		// migration past the baseline that the journal lacks (a later 4.4.x
+		// patch), or one it carries after entries this database never had (that
+		// patch, merged after 5.0's own), would make it skip them.
 		if (applied !== null && entries.length > 0) {
 			const known = new Set(entries.map((entry) => entry.when));
 			const { rows } = await client.query<{ when: string }>(
 				`select created_at::text as when from drizzle.__drizzle_migrations where created_at > $1`,
 				[entries[0].when]
 			);
-			if (rows.some((row) => !known.has(Number(row.when)))) {
+			const ledger = new Set(rows.map((row) => Number(row.when)));
+			if ([...ledger].some((when) => !known.has(when))) {
 				throw new Error(UNKNOWN_MIGRATION_MESSAGE);
+			}
+			if (entries.slice(1).some((entry) => entry.when < applied && !ledger.has(entry.when))) {
+				throw new Error(SKIPPED_MIGRATION_MESSAGE);
 			}
 		}
 		// Without a ledger the baseline would clash with the tables already there.

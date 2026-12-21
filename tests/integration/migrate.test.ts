@@ -10,6 +10,7 @@ import {
 	PGVECTOR_MISSING_MESSAGE,
 	readJournal,
 	runMigrations,
+	SKIPPED_MIGRATION_MESSAGE,
 	TOO_OLD_MESSAGE,
 	UNKNOWN_MIGRATION_MESSAGE
 } from '../../src/lib/server/db/migrate';
@@ -193,6 +194,15 @@ describe('runMigrations on a database older than the baseline', () => {
 				values ('x', ${baseline.when}), ('y', ${baseline.when + 1});`);
 			expect(baseline.when + 1).toBeLessThan(next.when);
 			await expect(runMigrations(old.toString())).rejects.toThrow(UNKNOWN_MIGRATION_MESSAGE);
+
+			// A migration the journal carries after entries this database never had
+			// (a 4.4.x patch merged after 5.0's own): drizzle would skip those.
+			const last = readJournal('drizzle').at(-1)!;
+			await client.query(`delete from drizzle.__drizzle_migrations;
+				insert into drizzle.__drizzle_migrations (hash, created_at)
+				values ('x', ${baseline.when}), ('z', ${last.when});`);
+			expect(next.when).toBeLessThan(last.when);
+			await expect(runMigrations(old.toString())).rejects.toThrow(SKIPPED_MIGRATION_MESSAGE);
 
 			// A users table with an empty ledger, or none, is no Codex database to set up.
 			await client.query('delete from drizzle.__drizzle_migrations');
