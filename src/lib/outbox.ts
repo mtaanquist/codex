@@ -56,6 +56,8 @@ export type OutboxStore = {
 	notice: (account: string, notice: Notice) => Promise<void>;
 	// The text landed: the offline copy holds it now (see keepSavedScene).
 	saved: (account: string, sceneId: string, fields: SavedScene) => Promise<void>;
+	// Drops a scene's row from the offline copy.
+	forget: (account: string, sceneId: string) => Promise<void>;
 	// Counts a send the server answered but did not take, on the stored item;
 	// returns the count so far.
 	opFailed: (account: string, seq: number) => Promise<number>;
@@ -323,6 +325,11 @@ export async function replayOutbox(
 			await store.notice(account, notice(TEXT_NOTICE[outcome](titled(copy)), kept));
 		}
 		await store.dropCopy(copy);
+	}
+	// A scene merged away elsewhere, its text through: its row goes, so the
+	// offline view does not offer it for another edit (another partial copy).
+	for (const sceneId of merged.keys()) {
+		if (!textLeft.has(sceneId)) await store.forget(account, sceneId);
 	}
 	for (const { seq, sceneId } of textWaits) {
 		if (textLeft.has(sceneId)) {
@@ -640,6 +647,10 @@ export const idbOutbox: OutboxStore = {
 		};
 	},
 	saved: keepSavedScene,
+	forget: (account, sceneId) =>
+		run([ROWS_STORE], 'readwrite', (tx) => {
+			tx.objectStore(ROWS_STORE).delete([account, 'scenes', sceneId]);
+		}),
 	opFailed: (account, seq) => countFailure(OPS_STORE, [account, seq]),
 	copyFailed: (copy) => countFailure(UNSAVED_STORE, [copy.account, copy.target, copy.source]),
 	notice: (account, item) =>

@@ -24,6 +24,7 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 		copies: [...copies],
 		notices: [] as Notice[],
 		saved: [] as unknown[],
+		forgotten: [] as string[],
 		// Failed sends per op seq or copy target.
 		attempts: new Map<number | string, number>()
 	};
@@ -40,6 +41,7 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 			scenes.includes(sceneId) ? { storyId: STORY, chapterId: null } : null,
 		notice: async (_, notice) => void kept.notices.push(notice),
 		saved: async (_, sceneId, fields) => void kept.saved.push([sceneId, fields]),
+		forget: async (_, sceneId) => void kept.forgotten.push(sceneId),
 		opFailed: (_, seq) => fail(seq),
 		copyFailed: (copy) => fail(copy.target)
 	};
@@ -290,6 +292,19 @@ describe('replayOutbox', () => {
 		// Only the keep's notice: the copy waiting there is what it announced.
 		expect(kept.notices.map((n) => n.message)).toEqual(['merged into Two']);
 		expect(kept.copies).toEqual([]);
+		// Its text through, the merged-away scene leaves the offline view.
+		expect(kept.forgotten).toEqual([S1]);
+	});
+
+	it('keeps the row of a scene merged elsewhere while its text has not gone', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const { fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => new Response('down', { status: 503 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.forgotten).toEqual([]);
 	});
 
 	it('sends nothing to the merged scene for a title-only offline edit, and tells the name', async () => {
