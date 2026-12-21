@@ -189,6 +189,40 @@ describe('createSceneSaver', () => {
 		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
 	});
 
+	it('settles nothing on a later save after Keep mine was refused again and the writer loaded the newer version', async () => {
+		const urls: string[] = [];
+		let refuse = true;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle') || !refuse) return ok();
+				return new Response(
+					JSON.stringify({
+						conflict: true,
+						bodyMd: 'newer',
+						title: null,
+						keptId: `k${urls.length}`
+					}),
+					{ status: 409 }
+				);
+			})
+		);
+		const settles = () => urls.filter((url) => url.endsWith('/settle'));
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.keepMine('newer');
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.holdCopies();
+		saver.adopt('newer');
+		refuse = false;
+		await saver.save(save('newer, typed on'));
+		expect(settles()).toEqual([]);
+		// Put back or dismissed: both copies go.
+		saver.releaseHeld();
+		expect(settles()).toEqual(['/api/refused-edits/k1/settle', '/api/refused-edits/k2/settle']);
+	});
+
 	it('lists its conflict copies, the one holding the latest refused text last', async () => {
 		const ids = ['k1', 'k2', 'k1'];
 		vi.stubGlobal(
