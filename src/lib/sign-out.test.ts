@@ -7,7 +7,7 @@ import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } 
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('$app/navigation', () => ({ replaceState: vi.fn() }));
+vi.mock('$app/navigation', () => ({ replaceState: vi.fn(async () => {}) }));
 vi.mock('./local-copies', () => ({
 	LANDING_PARAM: 'signed-out',
 	openLocalDb: vi.fn(),

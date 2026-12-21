@@ -3,6 +3,7 @@ import { page } from '$app/state';
 import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { replaceState } from '$app/navigation';
+import { untrack } from 'svelte';
 import { LANDING_PARAM, openLocalDb, signOutLanded, stopKeeping } from './local-copies';
 import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
 import {
@@ -221,12 +222,11 @@ export function landAfterSignOut(signedIn: boolean): Promise<void> {
 		const account = signOutLanded(signedIn, token);
 		if (token !== null) {
 			url.searchParams.delete(LANDING_PARAM);
-			try {
-				// eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address
-				replaceState(url, page.state);
-			} catch {
-				// The router is not up yet: the address keeps a token that is used up.
-			}
+			// Untracked: a caller's effect must not re-run when the address changes.
+			const state = untrack(() => page.state);
+			// The router may not be up yet: the address then keeps a used-up token.
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address
+			replaceState(url, state).catch(() => {});
 		}
 		if (!account) return;
 		const wiping = wipeAccount(account, stopLanding.signal).then(() => true);

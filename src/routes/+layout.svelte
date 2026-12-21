@@ -43,7 +43,7 @@
 	import { isSharedComputer } from '#lib/shared-computer';
 	import { landAfterSignOut, stopLandingWipe } from '#lib/sign-out';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
@@ -165,7 +165,10 @@
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
-		void landAfterSignOut(Boolean(account));
+		// Untracked: its address update must not re-run this effect, whose
+		// cleanup stops the landing wipe.
+		const signedIn = Boolean(account);
+		untrack(() => void landAfterSignOut(signedIn));
 		if (!account) {
 			dropOffline();
 			return stopLandingWipe;
