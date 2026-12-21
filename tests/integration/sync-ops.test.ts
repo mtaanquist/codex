@@ -319,6 +319,35 @@ describe('sync ops: when the server moved on', () => {
 		expect(copy).toMatchObject({ entityId: s1, partial: true, settledAt: null });
 	});
 
+	it('follows merges to the live scene, and brings back none whose merge ended in the trash or gone', async () => {
+		const s3 = (
+			await seedScene(db, storyId, { chapterId, positionInChapter: 3, globalPosition: 3 })
+		).id;
+		expect(await mergeScenes(db, writer.id, storyId, [s2, s3])).toMatchObject({ ok: true });
+		expect(await mergeScenes(db, writer.id, storyId, [s1, s2])).toMatchObject({ ok: true });
+		let { results } = await send([op('scene.keep', { sceneId: s3, chapterId })]);
+		expect(results[0]).toMatchObject({ status: 'changed', mergedInto: s1 });
+		// The end of the chain in the trash: s3 stays there, its text kept in its History.
+		await trashScene(db, writer.id, s1);
+		({ results } = await send([op('scene.keep', { sceneId: s3, chapterId })]));
+		expect(results[0].status).toBe('skipped');
+		const trashed = async () =>
+			(await db.select().from(scenes).where(eq(scenes.id, s3)))[0]?.deletedAt ?? null;
+		expect(await trashed()).not.toBeNull();
+		const saved = await saveSceneBody(db, s3, {
+			bodyMd: 'Offline.',
+			anchors: null,
+			baseHashes: [textHash('')],
+			overwrite: false
+		});
+		expect(saved).toMatchObject({ ok: false, inTrash: true });
+		// Merged away, then deleted for good: not made again beside the text it merged into.
+		await destroyScene(db, writer.id, s3);
+		({ results } = await send([op('scene.keep', { sceneId: s3, chapterId })]));
+		expect(results[0].status).toBe('skipped');
+		expect(await db.select().from(scenes).where(eq(scenes.id, s3))).toEqual([]);
+	});
+
 	it('makes again a scene edited offline but deleted for good elsewhere', async () => {
 		await trashScene(db, writer.id, s1);
 		await destroyScene(db, writer.id, s1);

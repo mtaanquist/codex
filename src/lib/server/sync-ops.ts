@@ -1,7 +1,6 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { chapters, scenes, stories, syncOps } from './db/schema.ts';
+import { activityEvents, chapters, scenes, stories, syncOps } from './db/schema.ts';
 import {
 	createChapter,
 	createScene,
@@ -251,10 +250,56 @@ async function chapterState(tx: Database, storyId: string, chapterId: string) {
 	return row.storyId === storyId ? ('live' as const) : ('other' as const);
 }
 
-const mergedAway = alias(scenes, 'merged_away');
-
 const NOT_FOUND = 'This change could not be applied: what it changes is not in this story.';
 const quoted = (text: string) => `“${teaser(text)}”`;
+
+// Where the text of a scene merged away lives now: merged_into followed to the
+// first live scene; null when the chain ends in the trash or deleted for good;
+// undefined for a scene not merged away. A scene deleted for good has no row:
+// its merge is read from the events recorded for it (a restore undoes one).
+async function mergedEnd(
+	tx: Database,
+	ownerId: string,
+	storyId: string,
+	sceneId: string,
+	state: 'trash' | 'gone'
+): Promise<{ id: string; title: string | null } | null | undefined> {
+	if (state === 'gone') {
+		const [last] = await tx
+			.select({ action: activityEvents.action })
+			.from(activityEvents)
+			.where(
+				and(
+					eq(activityEvents.ownerId, ownerId),
+					eq(activityEvents.itemKind, 'scene'),
+					eq(activityEvents.itemId, sceneId),
+					inArray(activityEvents.action, ['merged', 'restored'])
+				)
+			)
+			.orderBy(desc(activityEvents.createdAt))
+			.limit(1);
+		return last?.action === 'merged' ? null : undefined;
+	}
+	const seen = new Set<string>();
+	let id: string | null = sceneId;
+	while (id && !seen.has(id)) {
+		seen.add(id);
+		const [row] = await tx
+			.select({
+				title: scenes.title,
+				storyId: scenes.storyId,
+				deletedAt: scenes.deletedAt,
+				mergedInto: scenes.mergedInto
+			})
+			.from(scenes)
+			.where(eq(scenes.id, id));
+		if (!row || row.storyId !== storyId) return null;
+		if (!row.deletedAt) return { id, title: row.title };
+		if (!row.mergedInto) return id === sceneId ? undefined : null;
+		id = row.mergedInto;
+	}
+	return null;
+}
 
 // db: for what runs after the commit, when tx is done.
 async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): Promise<Outcome> {
@@ -360,22 +405,24 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			const state = await sceneState(tx, storyId, op.sceneId);
 			if (state === 'other') return outcome('refused', NOT_FOUND);
 			if (state === 'live') return applied;
+			const merged = await mergedEnd(tx, uid, storyId, op.sceneId, state);
 			// Merged into a scene still in the story: not brought back beside it,
 			// which would put its text there twice. The text goes to the merged
 			// scene as a copy to take from (mergedInto).
-			const [merged] =
-				state === 'trash'
-					? await tx
-							.select({ id: scenes.id, title: scenes.title })
-							.from(mergedAway)
-							.innerJoin(scenes, eq(scenes.id, mergedAway.mergedInto))
-							.where(and(eq(mergedAway.id, op.sceneId), isNull(scenes.deletedAt)))
-					: [];
 			if (merged) {
 				return outcome(
 					'changed',
 					`A scene you changed offline was merged into ${merged.title ? `“${merged.title}”` : 'another scene'} elsewhere. Your offline text waits there as a second version: open the story to copy what you need from it.`,
 					{ mergedInto: merged.id }
+				);
+			}
+			// Merged into a scene since trashed or deleted for good: not brought back
+			// either. The text goes to this scene as sent: kept in its History in the
+			// trash, or, deleted for good, kept on the device with its words.
+			if (merged === null) {
+				return outcome(
+					'skipped',
+					'A scene you changed offline was merged into another scene elsewhere, which is now in the trash or deleted.'
 				);
 			}
 			if (state === 'trash') {

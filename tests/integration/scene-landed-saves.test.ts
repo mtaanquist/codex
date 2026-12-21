@@ -4,6 +4,7 @@ import { asc, eq } from 'drizzle-orm';
 import { refusedEdits, scenes } from '../../src/lib/server/db/schema';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { textHash } from '../../src/lib/text-hash';
+import { saveProtocolHeaders } from '../../src/lib/save-protocol';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -12,6 +13,7 @@ import { seedScene, seedStory, seedUser } from './seed';
 // scene route whether that save landed, then drops the copy or sends it as built.
 
 vi.mock('#lib/server/db', () => import('./mock-db'));
+vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
 const { db } = (await import('#lib/server/db')) as unknown as { db: Database };
 const route = await import('../../src/routes/api/scenes/[id=uuid]/+server');
 
@@ -145,5 +147,19 @@ describe('landed saves', () => {
 		expect(await ask('copy-a-page', 1, 'Sent.', otherId)).toEqual({ status: 404 });
 		expect(await ask('bad', 1, 'Sent.')).toEqual({ status: 400 });
 		expect(await ask('copy-a-page', 0, 'Sent.')).toEqual({ status: 400 });
+	});
+
+	it('refuses a partial save without bases, which would land over the whole scene', async () => {
+		const request = new Request(`http://localhost/api/scenes/${sceneId}`, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
+			body: JSON.stringify({ bodyMd: 'A part.', partial: true })
+		});
+		const status = await route
+			.PUT({ params: { id: sceneId }, request, locals: { user: { id: ownerId } } } as never)
+			.then((response) => response.status)
+			.catch((thrown: { status?: number }) => thrown.status);
+		expect(status).toBe(400);
+		expect(await text()).toBe('Start.');
 	});
 });
