@@ -293,6 +293,7 @@ export async function replayOutbox(
 		// An accept queued offline is not in the device's text: built on its own
 		// bases, the copy meets the conflict check and the accepted text stays.
 		let outcome = await sendText(
+			account,
 			copy,
 			recreated.has(sceneId),
 			fetcher,
@@ -301,7 +302,13 @@ export async function replayOutbox(
 		);
 		// Kept as a copy in the merged scene, as the keep's notice said.
 		if (into && outcome === 'conflict') outcome = 'saved';
-		if (outcome === 'offline' || outcome === 'signed-out' || outcome === 'outdated') return outcome;
+		if (
+			outcome === 'offline' ||
+			outcome === 'signed-out' ||
+			outcome === 'outdated' ||
+			outcome === 'wrong-account'
+		)
+			return outcome;
 		if (typeof outcome === 'number') {
 			if ((await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
@@ -345,6 +352,7 @@ const TEXT_NOTICE = {
 // (on an empty scene when scene.keep made it again). into: the scene it was
 // merged into, which takes the text, without the title, as a partial copy.
 async function sendText(
+	account: string,
 	copy: SceneCopy,
 	// Only this replay's scene.keep says so: an empty scene may have been emptied
 	// elsewhere, and the text then meets the conflict check.
@@ -362,6 +370,7 @@ async function sendText(
 	| 'offline'
 	| 'signed-out'
 	| 'outdated'
+	| 'wrong-account'
 	// An answer that took nothing (a 5xx, a proxy's page): this copy waits.
 	| number
 > {
@@ -405,7 +414,9 @@ async function sendText(
 				titleHashes: sendTitle ? titleBases : undefined,
 				baseHashes,
 				order: { source: newSaveSource(), seq: 1 },
-				partial: into ? true : undefined
+				partial: into ? true : undefined,
+				// Another account signed in since (another tab) must not take this text.
+				account
 			})
 		});
 	} catch {
@@ -416,6 +427,7 @@ async function sendText(
 	// Only the app's own answers end the copy: a proxy's or a gateway's 2xx,
 	// 409 or 410 (a login page, an HTML error) took nothing, and the copy waits.
 	const body = await appJson(response);
+	if (response.status === 409 && body?.wrongAccount === true) return 'wrong-account';
 	if (response.status === 409)
 		return body?.conflict !== true ? 409 : body.setAside === true ? 'setAside' : 'conflict';
 	if (response.status === 410) return typeof body?.message === 'string' ? 'trash' : 410;

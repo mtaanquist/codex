@@ -619,6 +619,17 @@ describe('replayOutbox', () => {
 		}
 	});
 
+	it('keeps a scene text the server refuses as another account’s', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const { calls, fetcher } = server(applied, () =>
+			Response.json({ wrongAccount: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('wrong-account');
+		expect(calls.at(-1)?.body.account).toBe('a');
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.notices).toEqual([]);
+	});
+
 	it('leaves the copy of an editor still open to that editor', async () => {
 		const open = copy(S1, 'typing');
 		const { kept, store } = memoryOutbox([], [open]);

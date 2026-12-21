@@ -163,4 +163,20 @@ describe('landed saves', () => {
 		expect(status).toBe(400);
 		expect(await text()).toBe('Start.');
 	});
+
+	it("refuses a device copy's save for another account than the one signed in", async () => {
+		const request = new Request(`http://localhost/api/scenes/${sceneId}`, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
+			body: JSON.stringify({ bodyMd: 'Typed by another.', account: ownerId })
+		});
+		const response = await route.PUT({
+			params: { id: sceneId },
+			request,
+			locals: { user: { id: otherId } }
+		} as never);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ wrongAccount: true });
+		expect(await text()).toBe('Start.');
+	});
 });
