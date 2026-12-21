@@ -1,4 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { compileModule } from 'svelte/compiler';
 import { RecordConflict } from './record-conflict.svelte';
 import type { Autosave } from './autosave';
 import type { RecordSaver } from './record-saver';
@@ -7,7 +13,7 @@ import type { LocalCopy, LocalKeeper } from './local-copies';
 
 // The editor as the flow sees it: what it shows, the saver's base, and the
 // autosave calls the flow makes.
-function editor(shown: NoteFields, base: NoteFields) {
+function editor(shown: NoteFields, base: NoteFields, Flow = RecordConflict) {
 	const state = { shown, base };
 	const saver = {
 		adopt: vi.fn((stored: NoteFields) => (state.base = stored)),
@@ -32,7 +38,7 @@ function editor(shown: NoteFields, base: NoteFields) {
 		read: vi.fn(async () => left),
 		drop: vi.fn()
 	} as unknown as LocalKeeper<NoteFields>;
-	const flow = new RecordConflict<NoteFields>(() => ({
+	const flow = new Flow<NoteFields>(() => ({
 		saver,
 		autosave,
 		shown: () => state.shown,
@@ -114,5 +120,45 @@ describe('RecordConflict', () => {
 		expect(state.shown.bodyMd).toBe('Typed here.');
 		expect(flow.notSent).toBe('offline');
 		expect(flow.kept).toBeNull();
+	});
+
+	// Tests run the server build, where $state is a plain value; in the browser
+	// a deep $state hands out proxies, which IndexedDB cannot clone.
+	it('hands the saver and the device copy plain objects in the browser build', async () => {
+		const source = fileURLToPath(new URL('./record-conflict.svelte.ts', import.meta.url));
+		const { js } = compileModule(stripTypeScriptTypes(readFileSync(source, 'utf8')), {
+			filename: source,
+			generate: 'client'
+		});
+		const built = join(mkdtempSync(join(tmpdir(), 'record-conflict-')), 'client.js');
+		writeFileSync(
+			built,
+			js.code
+				.replace(
+					"'./record-fields'",
+					`'${fileURLToPath(new URL('./record-fields.ts', import.meta.url))}'`
+				)
+				.replace("'svelte/internal/client'", `'${import.meta.resolve('svelte/internal/client')}'`)
+		);
+		const client = (await import(/* @vite-ignore */ pathToFileURL(built).href)) as {
+			RecordConflict: typeof RecordConflict;
+		};
+		const { saver, flow, written } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' },
+			client.RecordConflict
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		await flow.loadNewer();
+		flow.conflict = { title: null, bodyMd: 'Written again.' };
+		flow.keepMine();
+		const handed = [
+			...vi.mocked(saver.adopt).mock.calls,
+			...vi.mocked(saver.keepMine).mock.calls,
+			written,
+			flow.heldCopy()
+		];
+		expect(handed).toHaveLength(4);
+		expect(() => structuredClone(handed)).not.toThrow();
 	});
 });
