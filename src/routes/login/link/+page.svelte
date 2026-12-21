@@ -20,6 +20,7 @@
 <AuthShell title="Sign in with a link">
 	{#if data.signedInAs}
 		<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
+			<input type="hidden" name="agreed-session" />
 			<p class="auth-lede">
 				You are signed in as <strong>{data.signedInAs}</strong>. To use this link, sign out and then
 				open the link from your email again.

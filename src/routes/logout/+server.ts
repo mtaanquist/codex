@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit';
+import { AGREED_FIELD } from '#lib/local-copies';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { revokeSession, SESSION_COOKIE } from '#lib/server/auth';
@@ -14,12 +15,13 @@ import {
 // clears the cookie, then sends the visitor to the sign-in page, or, for a
 // session that signed in through the provider with OIDC_PROVIDER_LOGOUT on,
 // to the page that signs out at the provider too.
-export const POST: RequestHandler = async ({ locals, cookies, url, setHeaders }) => {
+export const POST: RequestHandler = async ({ request, locals, cookies, url, setHeaders }) => {
 	// Pages and answers the browser cached may hold the account's text.
 	setHeaders({ 'clear-site-data': '"cache"' });
+	const agreed = (await request.formData().catch(() => null))?.get(AGREED_FIELD);
 	const issuer = locals.session ? await revokeSession(db, locals.session.id) : null;
 	cookies.delete(SESSION_COOKIE, { path: '/' });
-	markSignedOut(cookies, locals.session?.id);
+	markSignedOut(cookies, locals.session?.id, agreed);
 	if (await providerLogoutUrl(issuer, publicOrigin(url))) {
 		cookies.set(PROVIDER_LOGOUT_COOKIE, issuer!, PROVIDER_LOGOUT_COOKIE_OPTIONS);
 		redirect(303, '/logout/provider');

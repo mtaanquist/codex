@@ -3,7 +3,14 @@ import { page } from '$app/state';
 import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { flushOpenEditors } from './autosave';
 import { dropAllDraftForms } from './draft-forms';
-import { agreeToRelease, keepFor, openLocalDb, releases, storeReleases } from './local-copies';
+import {
+	AGREED_FIELD,
+	agreeToRelease,
+	keepFor,
+	openLocalDb,
+	releases,
+	storeReleases
+} from './local-copies';
 import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
@@ -103,6 +110,11 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 		}
 		const session = page.data.user?.sessionId;
 		if (account && !(await mayDropDeviceCopy(account, session, words, !confirm))) return;
+		// Names the session whose agreement was just recorded: the server says it
+		// ended (SIGNED_OUT_COOKIE) only for that one, never for a sign-out that
+		// skipped this check and an older agreement left on the device.
+		const field = form.elements?.namedItem(AGREED_FIELD) as HTMLInputElement | null;
+		if (field && account && session && typeof indexedDB !== 'undefined') field.value = session;
 		dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
@@ -236,14 +248,14 @@ async function checkReleases(
 	session: string | undefined,
 	stop: AbortController
 ) {
-	const list = releases();
+	let list = releases();
 	storeReleases(list);
+	// Signed in again since: the account's data is its own, first of all.
+	if (list.some((release) => release.account === signedIn && release.session !== session)) {
+		keepFor(signedIn as string);
+		list = list.filter((release) => release.account !== signedIn);
+	}
 	for (const release of list) {
-		// Signed in again since: the account's data is its own.
-		if (release.account === signedIn && release.session !== session) {
-			keepFor(signedIn);
-			continue;
-		}
 		// Not carried out (yet): the request is on its way, failed, or never went.
 		if (!release.ended) continue;
 		if (release.account !== signedIn) {

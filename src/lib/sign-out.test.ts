@@ -8,6 +8,7 @@ import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({
+	AGREED_FIELD: 'agreed-session',
 	keepFor: vi.fn(),
 	storeReleases: vi.fn(),
 	openLocalDb: vi.fn(),
@@ -229,7 +230,11 @@ describe('signOutSubmit', () => {
 	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
 		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
-		const form = { requestSubmit: vi.fn() } as unknown as HTMLFormElement;
+		const field = { value: '' };
+		const form = {
+			requestSubmit: vi.fn(),
+			elements: { namedItem: (name: string) => (name === 'agreed-session' ? field : null) }
+		} as unknown as HTMLFormElement;
 		deleteAccountSubmit({ title: 'Delete your account?', body: '', confirmLabel: 'Delete' })({
 			target: form,
 			submitter: null,
@@ -251,6 +256,8 @@ describe('signOutSubmit', () => {
 		// The next page load wipes it (checkDeviceData); a refused password
 		// lands signed in to the same session, and wipes nothing.
 		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1');
+		// The form names the session agreed for: only then does the server say it ended.
+		expect(field.value).toBe('s1');
 		expect(wipeAccount).not.toHaveBeenCalled();
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
@@ -315,6 +322,19 @@ describe('checkDeviceData', () => {
 		await signOut.checkDeviceData('a1', 's2');
 		expect(keepFor).toHaveBeenCalledWith('a1');
 		expect(offline.wipeAccount).not.toHaveBeenCalled();
+	});
+
+	it('gives the signed-in account its data back before any other wipe, even one that fails', async () => {
+		const { signOut, offline, keepFor, confirm } = await load([
+			{ account: 'b2', session: 's8', ended: true },
+			ended
+		]);
+		vi.mocked(offline.wipeAccount).mockRejectedValueOnce(new Error('blocked'));
+		const checked = signOut.checkDeviceData('a1', 's2');
+		await vi.waitFor(() => expect(confirm.confirmPrompt.pending).not.toBeNull());
+		expect(keepFor).toHaveBeenCalledWith('a1');
+		confirm.confirmPrompt.pending?.answer(true);
+		await checked;
 	});
 
 	it('wipes and loads again a page of the session that ended', async () => {

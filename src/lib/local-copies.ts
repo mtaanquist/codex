@@ -203,6 +203,9 @@ const RELEASED = 'codex-released';
 // Set by the server's answer to a sign-out or account deletion: the session it
 // ended. Readable by the page, and not secret (the page data names it too).
 export const SIGNED_OUT_COOKIE = 'codex-signed-out';
+// The sign-out and deletion forms' field naming the session the page recorded
+// an agreement for: the server sets SIGNED_OUT_COOKIE only when it matches.
+export const AGREED_FIELD = 'agreed-session';
 export type Release = { account: string; session?: string; ended?: boolean };
 
 function endedSession(): string | null {

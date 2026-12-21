@@ -145,3 +145,25 @@ test('signing out wipes what another tab kept for the account after it', async (
 	await gotoReady(other, '/login');
 	await expect.poll(() => unsaved(other, account)).toBe(0);
 });
+
+test('a sign-out that skipped its check after a refused deletion removes nothing unasked', async ({
+	page
+}) => {
+	const { account, noteId } = await leavingAccount(page);
+	await gotoReady(page, '/account/security');
+	await page.locator('#delete-password').fill('not the password');
+	await page.getByRole('button', { name: 'Delete my account' }).click();
+	await confirmPrompt(page, 'Delete my account');
+	await expect(page.getByText('That password is not right.')).toBeVisible();
+	await waitForHydration(page);
+	// Typed after the refusal, then signed out without the sign-out check (as
+	// a click before the page is ready would): nothing was asked, so it stays.
+	await typeOffline(page, account, noteId);
+	await gotoReady(page, '/account');
+	await page.evaluate(() =>
+		HTMLFormElement.prototype.submit.call(document.querySelector('form[action="/logout"]')!)
+	);
+	await expect(page).toHaveURL('/login');
+	await waitForHydration(page);
+	expect(await unsaved(page, account)).toBe(1);
+});

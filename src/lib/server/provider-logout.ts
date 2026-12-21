@@ -10,8 +10,13 @@ export const PROVIDER_LOGOUT_COOKIE = 'oidc_logout';
 /** Tells this browser's pages the session a sign-out or account deletion ended
  * (SIGNED_OUT_COOKIE in local-copies.ts): the device data its writer agreed to
  * remove goes from then on. Readable by the page; a session id is not secret. */
-export function markSignedOut(cookies: Cookies, sessionId: string | undefined) {
-	if (sessionId) {
+export function markSignedOut(
+	cookies: Cookies,
+	sessionId: string | undefined,
+	agreed: FormDataEntryValue | null | undefined
+) {
+	// Only for the session the page recorded the writer's agreement for.
+	if (sessionId && agreed === sessionId) {
 		cookies.set(SIGNED_OUT_COOKIE, sessionId, {
 			path: '/',
 			httpOnly: false,

@@ -515,7 +515,9 @@ describe('a form sent on a provider confirmation', () => {
 		const cookies = jar();
 		const landed = await Promise.resolve(
 			actions.deleteAccount({
-				request: { formData: async () => form({ password: PASSWORD }) },
+				request: {
+					formData: async () => form({ password: PASSWORD, 'agreed-session': who.sessionId })
+				},
 				locals: {
 					user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
 					session: { id: who.sessionId }
