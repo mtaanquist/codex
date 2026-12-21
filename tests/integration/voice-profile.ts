@@ -5,7 +5,7 @@ import { speechPreset } from '../../src/lib/server/tts/presets';
 import type { SpeechProviderId } from '../../src/lib/server/tts/index';
 
 // Sets a writer's Voice up from the old one-connection voice_config shape, as
-// migration 0158 carries it over: a Narration profile with the service, base
+// the 4.4.0 baseline (formerly migration 0158) carries it over: a Narration profile with the service, base
 // URL, key and price (on the model read with), the use pointed at it, and the
 // voice, model and format kept for it in voice_config.byProfile. The profile
 // in use is changed in place, so a run started on it carries on; a config with

@@ -46,28 +46,44 @@ export function supersededSave(
 }
 
 // The editor copies' saves a scene took, newest copy first: [source, seq,
-// textHash of the text], one per copy. A device copy left behind with a save
-// its page never heard back from asks whether that save landed (savedLanded),
-// rather than guessing from History.
-export type LandedSave = [source: string, seq: number, hash: string];
+// textHash of the text, textHash of the title the scene held after it], one
+// per copy. A device copy left behind with a save its page never heard back
+// from asks whether that save landed (savedLanded), rather than guessing
+// from History. A record without a title hash answers not landed for it.
+export type LandedSave = [source: string, seq: number, hash: string, titleHash?: string];
 // shortcut: the 50 newest copies only; an older copy reads as not landed and
 // goes again as built, where the conflict check keeps its words. Raise it if
 // writers report needless conflict copies after many sessions on one scene.
 export const LANDED_SAVES = 50;
 
 // The record once this save of that text landed.
-export function withLanded(saves: LandedSave[], order: SaveOrder, hash: string): LandedSave[] {
+export function withLanded(
+	saves: LandedSave[],
+	order: SaveOrder,
+	hash: string,
+	titleHash: string
+): LandedSave[] {
 	// An older save of the copy that passed the conflict check late: the copy's
 	// later save stays its record, as savedLanded counts it.
 	if (saves.some(([source, seq]) => source === order.source && seq > order.seq)) return saves;
 	const others = saves.filter(([source]) => source !== order.source);
-	return [[order.source, order.seq, hash] as LandedSave, ...others].slice(0, LANDED_SAVES);
+	return [[order.source, order.seq, hash, titleHash] as LandedSave, ...others].slice(
+		0,
+		LANDED_SAVES
+	);
 }
 
 // Whether the server holds a device copy's text through its own copy's saves:
 // that copy landed a later save (its text is newer than the copy's), or this
 // save with this very text (not one the writer typed over after it went).
-export function savedLanded(saves: LandedSave[], order: SaveOrder, hash: string): boolean {
+// part 'title': the same for the copy's title.
+export function savedLanded(
+	saves: LandedSave[],
+	order: SaveOrder,
+	hash: string,
+	part: 'text' | 'title' = 'text'
+): boolean {
 	const mine = saves.find(([source]) => source === order.source);
-	return !!mine && (mine[1] > order.seq || (mine[1] === order.seq && mine[2] === hash));
+	const landed = part === 'text' ? mine?.[2] : mine?.[3];
+	return !!mine && (mine[1] > order.seq || (mine[1] === order.seq && landed === hash));
 }

@@ -658,6 +658,17 @@ days) and can delete dumps you meant to keep.
 Practice this before you need it. The restore replaces the current database, so
 take a fresh dump first if there is anything live worth keeping.
 
+Roll the database back this way, not with a snapshot of its volume or disk.
+The restore tells every device that keeps an offline copy to fetch it again;
+after a snapshot rollback, a device that synced since the snapshot was taken
+can miss that changes it saw are gone. If you already rolled back from a
+snapshot, run this once before you start the app again (with the bundled
+database; adjust the user and database names to yours):
+
+```bash
+docker compose exec db psql -U codex -d codex -c "INSERT INTO app_settings (key, value) VALUES ('sync_epoch', to_jsonb(gen_random_uuid()::text)) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();"
+```
+
 1. Stop the app and worker so nothing writes during the restore:
 
    ```bash
@@ -923,9 +934,10 @@ forward-only, so take a backup before updating if you are not running the
 scheduled ones; with
 `BACKUP_S3_*` set the worker already keeps hourly dumps, and
 `node scripts/restore-backup.ts latest` brings the newest one back. That is
-also the way back to an earlier release, 5.x ones included: once a later
-release's migrations applied, an earlier one refuses to start on the database
-and says so, so restore a backup taken before the update.
+also the only way back to an earlier release: restore a backup taken before
+the update. A 5.x release refuses to start on a database a later release
+updated and says so, but 4.4.0 does not notice a 5.0 database, so do not
+start 4.4.0 on one.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images

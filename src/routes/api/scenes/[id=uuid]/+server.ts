@@ -18,8 +18,8 @@ import { scenes } from '#lib/server/db/schema';
 // whether the scene changed elsewhere meanwhile. known: the fingerprint of the
 // title and text the editor holds (see watchStoredScene); when they match,
 // the answer leaves the text out. source, seq and sent: a device copy's save
-// it never heard back from and its text's fingerprint; the answer says
-// whether that save landed (savedLanded).
+// it never heard back from and its text's fingerprint (sentTitle: its
+// title's); the answer says whether that save landed (savedLanded).
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
@@ -39,7 +39,9 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 			.from(scenes)
 			.where(eq(scenes.id, row.id));
 		const landed = savedLanded(landedSaves, order, sent);
-		return Response.json({ bodyMd: row.bodyMd, title: row.title, landed });
+		const sentTitle = url.searchParams.get('sentTitle');
+		const titleLanded = sentTitle !== null && savedLanded(landedSaves, order, sentTitle, 'title');
+		return Response.json({ bodyMd: row.bodyMd, title: row.title, landed, titleLanded });
 	}
 	if (url.searchParams.get('known') === storedFingerprint(row.title, row.bodyMd)) {
 		return Response.json({ unchanged: true });

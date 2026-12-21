@@ -22,7 +22,7 @@ If you open your library or a story with no connection, Codex shows them from th
 
 These need a connection: deleting for good and emptying the trash, the Assistant, Insights, publishing, uploading images, searching, settings, and pages other than your library and stories.
 
-The status at the top says how many changes are waiting, for example "Offline, 3 scenes waiting".
+The status at the top says how many changes are waiting, for example "Offline, 3 scenes waiting", or "3 scenes waiting to send" while they go out once you are back online.
 
 ## When the connection comes back
 

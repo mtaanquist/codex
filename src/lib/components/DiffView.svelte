@@ -21,17 +21,21 @@
 </script>
 
 <div class="diff-view {className}">
-	{#each parts as part, index (index)}{#if part.added}<ins class="diff-add">
-				<span class="visually-hidden">
-					{side ? 'Only in this version: ' : 'Added: '}
-				</span>{part.value}<span class="visually-hidden">
-					(end of {side ? 'that part' : 'added text'})
+	{#each parts as part, index (index)}{#if side && (part.added || part.removed)}<mark
+				class="diff-only"
+			>
+				<span class="visually-hidden">Only in this version: </span>{part.value}<span
+					class="visually-hidden"
+				>
+					(end of that part)
 				</span>
-			</ins>{:else if part.removed}<del class="diff-del" class:diff-only={side}>
-				<span class="visually-hidden">
-					{side ? 'Only in this version: ' : 'Removed: '}
-				</span>{part.value}<span class="visually-hidden">
-					(end of {side ? 'that part' : 'removed text'})
+			</mark>{:else if part.added}<ins class="diff-add">
+				<span class="visually-hidden">Added: </span>{part.value}<span class="visually-hidden">
+					(end of added text)
+				</span>
+			</ins>{:else if part.removed}<del class="diff-del">
+				<span class="visually-hidden">Removed: </span>{part.value}<span class="visually-hidden">
+					(end of removed text)
 				</span>
 			</del>{:else}<span>{part.value}</span>{/if}{/each}
 </div>
@@ -55,8 +59,14 @@
 		text-decoration: line-through;
 		border-radius: 3px;
 	}
-	/* In a side-by-side column the text is not removed, only not in the other. */
+	/* In a side-by-side column the text is neither added nor removed, only not
+	   in the other: a neutral tint, and a line that shows without colour. */
 	.diff-only {
-		text-decoration: none;
+		color: inherit;
+		background: color-mix(in oklab, var(--accent) 14%, transparent);
+		text-decoration: underline;
+		text-decoration-thickness: 2px;
+		text-underline-offset: 3px;
+		border-radius: 3px;
 	}
 </style>

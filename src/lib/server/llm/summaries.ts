@@ -315,7 +315,7 @@ export async function summariseStory(
 			length
 		);
 		if (!request) continue;
-		// A summary kept through the upgrade (migration 0094) gets its real
+		// A summary kept through the upgrade (the 4.4.0 baseline, formerly migration 0094) gets its real
 		// fingerprint, with no call.
 		if (chapter.summaryGeneratedAt && chapter.summaryInput === request.inputAtUpgrade) {
 			await db.execute(sql`

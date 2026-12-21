@@ -199,10 +199,12 @@ export async function saveSceneBody(
 			};
 		}
 		const order = save.order;
-		// This save's text is the scene's from here on (see savedLanded).
-		const landed = order ? withLanded(current.landedSaves, order, textHash(save.bodyMd)) : null;
 		const bodyChanged = current.bodyMd !== save.bodyMd;
 		const title = save.title === undefined ? current.title : save.title;
+		// This save's text and title are the scene's from here on (see savedLanded).
+		const landed = order
+			? withLanded(current.landedSaves, order, textHash(save.bodyMd), textHash(title ?? ''))
+			: null;
 		const titleChanged = current.title !== title;
 		if (
 			(save.baseHashes && bodyChanged && !save.baseHashes.includes(textHash(current.bodyMd))) ||

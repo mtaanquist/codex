@@ -122,6 +122,7 @@
 	// Replies on their way to the queue, so a second Enter does not queue one twice.
 	const sending: Record<string, boolean> = {};
 
+	// Throws when the change could not be kept; queued() says so instead.
 	async function queue(op: Record<string, unknown>) {
 		if (!account || !story) return;
 		await queueOp(account, { id: newId(), storyId: story.id, ...op } as SyncOp);
@@ -131,19 +132,31 @@
 		if (navigator.onLine) void back();
 	}
 
+	// A change with nothing of the writer's to keep but the click itself.
+	async function queued(op: Record<string, unknown>): Promise<boolean> {
+		try {
+			await queue(op);
+			return true;
+		} catch {
+			news =
+				'That change could not be kept on this device (its storage may be full). Try again, or make it once you are online.';
+			return false;
+		}
+	}
+
 	async function newScene(chapterId: string | null) {
 		const sceneId = newId();
-		await queue({ type: 'scene.create', sceneId, chapterId });
+		if (!(await queued({ type: 'scene.create', sceneId, chapterId }))) return;
 		await goto(here({ story: story!.id, scene: sceneId }));
 	}
 
 	// As in the story outline: a new chapter is untitled, and is renamed in place.
-	const newChapter = () => queue({ type: 'chapter.create', chapterId: newId() });
+	const newChapter = () => queued({ type: 'chapter.create', chapterId: newId() });
 
 	// The chapter whose name field shows.
 	let renaming = $state<string | null>(null);
 	async function renameChapter(chapterId: string, title: string) {
-		if (title.trim()) await queue({ type: 'chapter.rename', chapterId, title: title.trim() });
+		if (title.trim()) await queued({ type: 'chapter.rename', chapterId, title: title.trim() });
 		renaming = null;
 		// Back to the button that opened the field.
 		await tick();
@@ -155,7 +168,7 @@
 		const others = chapters.filter((_, i) => i !== index);
 		const to = index + direction;
 		if (to < 0 || to >= chapters.length) return;
-		void queue({
+		void queued({
 			type: 'chapter.move',
 			chapterId: chapters[index].id,
 			afterId: to === 0 ? null : others[to - 1].id
@@ -164,7 +177,7 @@
 
 	function moveScene(sceneId: string, direction: -1 | 1) {
 		const to = stepMove(story!, sceneId, direction);
-		if (to) void queue({ type: 'scene.move', sceneId, ...to });
+		if (to) void queued({ type: 'scene.move', sceneId, ...to });
 	}
 
 	// Whether Codex's server answers, not only the network: the worker also
@@ -201,7 +214,14 @@
 		location.assign(
 			at.from ??
 				(at.story && story
-					? withQuery(resolve('/stories/[id]', { id: story.id }), { scene: scene?.id ?? null })
+					? withQuery(
+							pane === 'review'
+								? resolve('/stories/[id]/review', { id: story.id })
+								: pane === 'plan'
+									? resolve('/stories/[id]/plan', { id: story.id })
+									: resolve('/stories/[id]', { id: story.id }),
+							{ scene: scene?.id ?? null }
+						)
 					: resolve('/'))
 		);
 		// Still here (the load was stopped): the next try may go.
@@ -393,7 +413,7 @@
 														<button
 															type="button"
 															class="btn btn-sm btn-ghost"
-															onclick={() => queue({ type: 'scene.trash', sceneId: id })}
+															onclick={() => queued({ type: 'scene.trash', sceneId: id })}
 														>
 															Trash<span class="visually-hidden">: move {name} to the trash</span>
 														</button>
@@ -428,7 +448,7 @@
 											<button
 												type="button"
 												class="btn btn-sm btn-ghost"
-												onclick={() => queue({ type: 'scene.restore', sceneId: item.id })}
+												onclick={() => queued({ type: 'scene.restore', sceneId: item.id })}
 											>
 												Restore<span class="visually-hidden"> {name}</span>
 											</button>
@@ -486,7 +506,7 @@
 													type="button"
 													class="btn btn-sm btn-primary"
 													onclick={() =>
-														queue({
+														queued({
 															type: 'suggestion.accept',
 															suggestionId: suggestion.id,
 															stamp: suggestion.stamp
@@ -499,7 +519,7 @@
 												type="button"
 												class="btn btn-sm btn-secondary"
 												onclick={() =>
-													queue({ type: 'suggestion.reject', suggestionId: suggestion.id })}
+													queued({ type: 'suggestion.reject', suggestionId: suggestion.id })}
 											>
 												Reject
 											</button>
@@ -523,7 +543,7 @@
 											type="button"
 											class="btn btn-sm btn-secondary"
 											onclick={() =>
-												queue({
+												queued({
 													type: thread.resolvedAt ? 'thread.reopen' : 'thread.resolve',
 													threadId: thread.id
 												})}

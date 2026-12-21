@@ -166,7 +166,8 @@
 	// which keeps none. Both at start, on reconnect and every few minutes.
 	const account = $derived(data.user?.id);
 	// No one signed in, or the session ended without the sign-out form: the
-	// stories leave the device; unsent text and changes wait for the next sign-in.
+	// stories leave the device; unsent text and changes wait for the next sign-in,
+	// with the rows of the scenes that text belongs to (see dropCopy).
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
@@ -188,9 +189,10 @@
 			copy: !shared,
 			before: async () => {
 				const { result, sent } = await replayAndRefresh(account);
-				if (result === 'signed-out') dropOffline(account);
+				// A shared computer keeps a scene's row only while its text waits.
+				if (result === 'signed-out' || shared) dropOffline(account);
 				// Changes made offline are on the server now: show them on this page.
-				else if (sent) void refreshAll();
+				if (result !== 'signed-out' && sent) void refreshAll();
 			},
 			after: status,
 			onSignedOut: () => dropOffline(account)

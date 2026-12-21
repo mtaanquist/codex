@@ -7,9 +7,10 @@
 
 	// The app bar's word on what this device still holds for the server (see
 	// sync-status.svelte.ts), beside the save pill. Says nothing when nothing
-	// waits. Notices open a list with the words they kept.
+	// waits. Notices open a list with the words they kept, whatever else shows.
 	// fallback: the editor's "Saved just now", shown when nothing else is.
-	let { fallback = '' }: { fallback?: string } = $props();
+	// label: everything it says, for the app bar's one live region.
+	let { fallback = '', label = $bindable('') }: { fallback?: string; label?: string } = $props();
 
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement>();
@@ -21,25 +22,36 @@
 			? `${syncStatus.scenes} scene${syncStatus.scenes === 1 ? '' : 's'}`
 			: `${count} change${count === 1 ? '' : 's'}`
 	);
-	// notices: the label opens the list.
-	const shown = $derived.by((): { label: string; notices?: true } | null => {
-		if (syncStatus.signedOut && count > 0) return { label: `Signed out, ${things} waiting` };
-		if (syncStatus.wrongAccount && count > 0) {
-			return { label: `${things} waiting for another account` };
-		}
-		if (!syncStatus.online && count > 0) return { label: `Offline, ${things} waiting` };
-		const n = syncStatus.notices.length;
-		if (n > 0) return { label: `Changed elsewhere (${n})`, notices: true };
+	const waitingLabel = $derived.by((): string | null => {
+		if (count === 0) return null;
+		if (syncStatus.signedOut) return `Signed out, ${things} waiting`;
+		if (syncStatus.wrongAccount) return `${things} waiting for another account`;
+		if (!syncStatus.online) return `Offline, ${things} waiting`;
+		// Online, an open editor's text is its own save pill's to show.
+		if (syncStatus.unsent === 0) return null;
+		return `${syncStatus.unsent} ${syncStatus.other === 0 ? 'scene' : 'change'}${syncStatus.unsent === 1 ? '' : 's'} waiting to send`;
+	});
+	const noticesLabel = $derived(
+		syncStatus.notices.length > 0 ? `Changed elsewhere (${syncStatus.notices.length})` : null
+	);
+	// Said only when nothing waits and no notice shows.
+	const quiet = $derived.by((): string | null => {
 		const kept = inWords([
 			[syncStatus.notes, ...NOTE_WORDS],
 			[syncStatus.entries, ...ENTRY_WORDS]
 		]);
 		if (kept) {
 			const it = syncStatus.notes + syncStatus.entries === 1 ? 'it' : 'them';
-			return { label: `${kept} kept on this device, sent when you open ${it}` };
+			return `${kept} kept on this device, sent when you open ${it}`;
 		}
-		if (syncStatus.justSaved) return { label: 'All changes saved' };
-		return fallback ? { label: fallback } : null;
+		if (syncStatus.justSaved) return 'All changes saved';
+		return fallback || null;
+	});
+	$effect(() => {
+		label =
+			waitingLabel || noticesLabel
+				? [waitingLabel, noticesLabel].filter(Boolean).join('. ')
+				: (quiet ?? '');
 	});
 
 	async function drop(id: string) {
@@ -56,15 +68,16 @@
 	}
 </script>
 
-<!-- Always present, so a change in what it says is announced. -->
-<span class="visually-hidden" aria-live="polite" aria-atomic="true">{shown?.label ?? ''}</span>
-{#if syncStatus.signedOut && count > 0}
+{#if waitingLabel && syncStatus.signedOut}
 	<span class="saved">
 		<span class="dot"></span>
-		{shown?.label}.
+		{waitingLabel}.
 		<a href={resolve('/login')} data-sveltekit-reload>Sign in to send them</a>
 	</span>
-{:else if shown?.notices}
+{:else if waitingLabel}
+	<span class="saved"><span class="dot"></span> {waitingLabel}</span>
+{/if}
+{#if noticesLabel}
 	<div
 		class="sync"
 		use:dismiss={{ enabled: open, close: () => (open = false), refocus: () => trigger?.focus() }}
@@ -78,7 +91,7 @@
 			onclick={() => (open = !open)}
 		>
 			<span class="dot"></span>
-			{shown.label}
+			{noticesLabel}
 		</button>
 		{#if open}
 			<div class="topbar-pop sync-panel" role="dialog" aria-label="Changed elsewhere">
@@ -110,8 +123,8 @@
 			</div>
 		{/if}
 	</div>
-{:else if shown}
-	<span class="saved"><span class="dot"></span> {shown.label}</span>
+{:else if !waitingLabel && quiet}
+	<span class="saved"><span class="dot"></span> {quiet}</span>
 {/if}
 
 <style>

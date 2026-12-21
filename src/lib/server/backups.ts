@@ -472,12 +472,30 @@ export async function listRecentBackupRuns(db: Database, limit = 10) {
 export const SYNC_EPOCH_KEY = 'sync_epoch';
 // The dump's script empties search_path; triggers on the table need public.
 // A dump older than app_settings (migration 0019) has no copies to outdate.
+// Sync starts over: every device fills again under the new epoch, so the
+// deletions recorded before are no use, and a stamp from another cluster's
+// later transactions would send its row with every sync until this cluster's
+// ids pass it; it is cleared (the row is sent with the first fill).
 const NEW_SYNC_EPOCH = `SET LOCAL search_path TO public;
-DO $$ BEGIN
+DO $$
+DECLARE
+	t regclass;
+BEGIN
 IF to_regclass('public.app_settings') IS NOT NULL THEN
 INSERT INTO app_settings (key, value) VALUES ('${SYNC_EPOCH_KEY}', to_jsonb(gen_random_uuid()::text))
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
 END IF;
+IF to_regclass('public.sync_deletions') IS NOT NULL THEN
+TRUNCATE sync_deletions;
+END IF;
+FOR t IN
+	SELECT a.attrelid::regclass FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+	WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+		AND a.attname = 'sync_xid' AND NOT a.attisdropped
+		AND c.relname <> 'sync_deletions'
+LOOP
+	EXECUTE format('UPDATE %s SET sync_xid = NULL WHERE sync_xid > pg_current_xact_id()', t);
+END LOOP;
 END $$;
 `;
 
@@ -579,7 +597,8 @@ async function restoreWithList(
 	// input without it closes the session, which rolls everything back.
 	const scriptCode = await scriptExited.catch(() => 1);
 	// A new sync epoch in the same transaction: cursors devices took before the
-	// restore no longer match, so they fill again (sync-changes.ts boundTo).
+	// restore no longer match, so they fill again (sync-changes.ts boundTo);
+	// sync state starts over with it (NEW_SYNC_EPOCH).
 	if (scriptCode === 0) psql.stdin!.write(`${NEW_SYNC_EPOCH}COMMIT;\n`);
 	psql.stdin!.end();
 	const psqlCode = await psqlExited.catch(() => 1);

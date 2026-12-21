@@ -3,7 +3,7 @@ import { confirmPrompt } from './confirm.svelte';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
-import { signOutSubmit } from './sign-out';
+import { SEND_TIMEOUT_MS, signOutSubmit } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -55,7 +55,7 @@ describe('signOutSubmit', () => {
 
 	it('sends what waits inside the lock the tabs’ syncs take', async () => {
 		const held: string[] = [];
-		const request = vi.fn(async (name: string, run: () => Promise<unknown>) => {
+		const request = vi.fn(async (name: string, _: unknown, run: () => Promise<unknown>) => {
 			held.push(name);
 			try {
 				return await run();
@@ -74,6 +74,23 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(during).toEqual(['codex-sync:a1']);
 		expect(sent).toHaveBeenCalled();
+	});
+
+	it('asks before it goes when the last send does not finish in time', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal('navigator', { onLine: true });
+			vi.mocked(replayNow).mockImplementationOnce(() => new Promise(() => {}));
+			vi.mocked(idbOutbox.copies).mockResolvedValueOnce([
+				{ target: 'scene:s1' } as Awaited<ReturnType<typeof idbOutbox.copies>>[number]
+			]);
+			const sent = submit();
+			await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
+			expect(confirmPrompt.pending?.title).toBe('Sign out and remove changes from this device?');
+			expect(sent).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('signs out when the browser has no device database', async () => {

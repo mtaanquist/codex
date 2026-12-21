@@ -6,6 +6,7 @@ import {
 	signedOut,
 	SignedOutError,
 	syncDown,
+	waitingScenes,
 	type ChangesPage,
 	type CopyRow,
 	type CopyStore
@@ -206,5 +207,23 @@ describe('goneEntryNotice', () => {
 		});
 		expect(notice.message).toMatch(/^A note was deleted elsewhere/);
 		expect(notice.text).toBe('Ask about the ferry.');
+	});
+});
+
+describe('waitingScenes', () => {
+	it("keeps the rows of scenes whose text waits, each account's own", () => {
+		const keys = waitingScenes([
+			{ account: 'a', target: 'scene:s1' },
+			{ account: 'a', target: 'review:s2' },
+			{ account: 'b', target: 'scene:s3' },
+			{ account: 'a', target: 'note:n1' },
+			{ target: 'scene:s4' },
+			null
+		]);
+		expect([...keys].map((key) => JSON.parse(key))).toEqual([
+			['a', 'scenes', 's1'],
+			['a', 'scenes', 's2'],
+			['b', 'scenes', 's3']
+		]);
 	});
 });

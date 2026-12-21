@@ -143,12 +143,16 @@
 						{#if titlesDiffer}
 							<p class="cc-title">Title: {copy.current.title || 'none'}</p>
 						{/if}
-						<DiffView
-							class="prose-historical cc-text"
-							from={copy.current.bodyMd}
-							to={copy.bodyMd}
-							side="from"
-						/>
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling column is
+						     focused so the keyboard can scroll it) -->
+						<div class="cc-text" tabindex="0" role="region" aria-label="The scene's text">
+							<DiffView
+								class="prose-historical"
+								from={copy.current.bodyMd}
+								to={copy.bodyMd}
+								side="from"
+							/>
+						</div>
 					</section>
 					<section class="cc-column" aria-labelledby="cc-copy-head">
 						<div class="cc-head">
@@ -170,12 +174,16 @@
 						{#if titlesDiffer}
 							<p class="cc-title">Title: {copyTitle || 'none'}</p>
 						{/if}
-						<DiffView
-							class="prose-historical cc-text"
-							from={copy.current.bodyMd}
-							to={copy.bodyMd}
-							side="to"
-						/>
+						<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling column is
+						     focused so the keyboard can scroll it) -->
+						<div class="cc-text" tabindex="0" role="region" aria-label="The kept copy's text">
+							<DiffView
+								class="prose-historical"
+								from={copy.current.bodyMd}
+								to={copy.bodyMd}
+								side="to"
+							/>
+						</div>
 					</section>
 				</div>
 			{:else if !note}
@@ -225,7 +233,7 @@
 		font-size: 12.5px;
 		color: var(--text-muted);
 	}
-	.cc-column :global(.cc-text) {
+	.cc-text {
 		max-height: 50vh;
 		overflow-y: auto;
 	}

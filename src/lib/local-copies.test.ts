@@ -379,6 +379,15 @@ describe('editedFields', () => {
 		expect(editedFields(copy('Base.', ' Old '), now)).toEqual(now);
 	});
 
+	it('keeps a title the server took from the copy, puts back one it did not', () => {
+		// "Mine" went in a save the page never heard back from.
+		const sent = { ...copy('Base.', 'Mine'), titleHashes: [textHash('Old'), textHash('Mine')] };
+		// It landed, then the scene was renamed elsewhere: the newer name stays.
+		expect(editedFields(sent, now, { titleLanded: true }).title).toBe('Newest');
+		// It did not land: the rename goes again, for the conflict check.
+		expect(editedFields(sent, now, { titleLanded: false }).title).toBe('Mine');
+	});
+
 	it('keeps the copy where the server holds a save it typed back over', () => {
 		// "Base. Mine." landed unseen, then the writer deleted back to "Base.".
 		expect(editedFields(copy('Base.', 'Old'), { bodyMd: 'Base. Mine.', title: 'Old' })).toEqual({
