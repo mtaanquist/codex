@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	entryCopyStory,
 	goneEntryNotice,
 	pageWrite,
 	RetryLaterError,
@@ -207,6 +208,16 @@ describe('goneEntryNotice', () => {
 		});
 		expect(notice.message).toMatch(/^A note was deleted elsewhere/);
 		expect(notice.text).toBe('Ask about the ferry.');
+	});
+});
+
+describe('entryCopyStory', () => {
+	it('names the story an entry copy was opened in, held or not', () => {
+		expect(entryCopyStory('characters:c1:s1')).toBe('s1');
+		expect(entryCopyStory('lore:l1:s1:held')).toBe('s1');
+		expect(entryCopyStory('characters:c1:')).toBeNull();
+		expect(entryCopyStory('note:n1')).toBeNull();
+		expect(entryCopyStory('scene:x')).toBeNull();
 	});
 });
 

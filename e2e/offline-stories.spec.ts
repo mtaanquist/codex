@@ -238,6 +238,55 @@ test('changes to a note deleted elsewhere are kept as a notice', async ({ page }
 	);
 });
 
+test('changes to an entry opened in a story deleted for good are kept as a notice', async ({
+	page
+}) => {
+	const title = `Gone ${crypto.randomUUID().slice(0, 8)}`;
+	const story = await seed(title, 'Base.');
+	const { account, storyId } = await withDb(async (pool) => {
+		const { rows } = await pool.query<{ account: string; story_id: string }>(
+			`select owner_id as account, story_id from scenes join stories on stories.id = scenes.story_id where scenes.id = $1`,
+			[story.sceneId]
+		);
+		return { account: rows[0].account, storyId: rows[0].story_id };
+	});
+	await keptOnDevice(page, title);
+	// Words typed into an entry opened in that story, not yet saved.
+	await page.evaluate(
+		({ account, storyId }) =>
+			new Promise<void>((resolve, reject) => {
+				const open = indexedDB.open('codex-local');
+				open.onsuccess = () => {
+					const tx = open.result.transaction('unsaved', 'readwrite');
+					tx.objectStore('unsaved').put({
+						account,
+						target: `characters:${crypto.randomUUID()}:${storyId}`,
+						source: 'e2e',
+						savedAt: Date.now(),
+						data: { name: 'Mara', bodyMd: 'Hates boats.' },
+						baseHashes: [],
+						order: { source: 'e2e', seq: 1 }
+					});
+					tx.oncomplete = () => (open.result.close(), resolve());
+					tx.onerror = () => reject(tx.error);
+				};
+			}),
+		{ account, storyId }
+	);
+	await withDb(async (pool) => {
+		for (const table of ['scenes', 'chapters'])
+			await pool.query(`delete from ${table} where story_id = $1`, [storyId]);
+		await pool.query(`delete from stories where id = $1`, [storyId]);
+	});
+
+	await gotoReady(page, '/');
+	await page.getByRole('button', { name: /Changed elsewhere \(1\)/ }).click();
+	await expect(page.getByText('“Mara” was deleted elsewhere')).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Your words, kept on this device' })).toHaveValue(
+		'Mara\n\nHates boats.'
+	);
+});
+
 test('a reply half written keeps the page open on reconnect, then lands', async ({
 	page,
 	context
