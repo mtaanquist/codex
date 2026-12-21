@@ -28,12 +28,14 @@
 		</div>
 		<ul class="ce-list">
 			{#each copies as copy (copy.id)}
+				{@const when = relativeShort(copy.createdAt, page.data.timeZone, now())}
 				<li>
 					<span class="ce-name">{copy.sceneTitle || 'Untitled scene'}</span>
-					<span class="ce-when">{relativeShort(copy.createdAt, page.data.timeZone, now())}</span>
+					<span class="ce-when">{when}</span>
+					<!-- The time too: one scene can have more than one kept copy. -->
 					<button class="btn btn-sm btn-secondary" type="button" onclick={() => onCompare(copy.id)}>
 						Compare and choose<span class="visually-hidden">
-							: {copy.sceneTitle || 'Untitled scene'}
+							: {copy.sceneTitle || 'Untitled scene'}, {when}
 						</span>
 					</button>
 				</li>
