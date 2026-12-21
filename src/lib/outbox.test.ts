@@ -323,6 +323,25 @@ describe('replayOutbox', () => {
 		}
 	});
 
+	it('keeps an accept queued until its scene text is through, so a later replay still knows it', async () => {
+		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
+		const { kept, store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
+		const base = copy(S1, 'mine').baseHashes[0];
+		const answer = () => ({
+			status: 'applied' as const,
+			baseHash: base,
+			bodyHash: 'after-accept',
+			sceneId: S1
+		});
+		const cut = server(answer, () => new Response('', { status: 503 }));
+		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
+		expect(kept.ops).toHaveLength(1);
+		const { calls, fetcher } = server(answer);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body.baseHashes).toEqual([base, 'after-accept']);
+		expect(kept.ops).toEqual([]);
+	});
+
 	it('drops what the server refuses as sent, keeping its words, and goes on', async () => {
 		const long = queued({ type: 'chapter.rename', chapterId: S1, title: 'x'.repeat(600) });
 		const trash = queued({ type: 'scene.trash', sceneId: S2 });

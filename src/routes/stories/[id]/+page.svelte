@@ -585,7 +585,7 @@
 			if (!held) return { message: SAVE_FAILED };
 			const result = await post(
 				`/api/refused-edits/${copy.id}/settle`,
-				{},
+				{ declined: true },
 				'Could not keep this version.'
 			);
 			if (!result.ok) return { message: result.message };

@@ -51,20 +51,22 @@ export type PageWrite = {
 	drop: { kind: SyncKind; id: string }[];
 	dropStories: string[];
 	cursor: string;
-	// The last page of a fill that dropped the whole copy: a note or entry
-	// with unsaved changes that the fill did not bring is gone for good, and
-	// its changes become a notice (a fill records no deletions).
-	sweep?: boolean;
-	// Such a fill is still under way after this page: kept, so a fill cut
-	// short (offline, throttled, the tab closed) still sweeps when it ends.
-	filling?: boolean;
+	// The last page of a fill that dropped the whole copy, and when that fill
+	// began: a note or entry with changes saved here before then that the fill
+	// did not bring is gone for good, and its changes become a notice (a fill
+	// records no deletions). A later copy may be of one made since.
+	sweep?: number;
+	// Such a fill is still under way after this page, and when it began: kept,
+	// so a fill cut short (offline, throttled, the tab closed) still sweeps
+	// when it ends.
+	filling?: number;
 };
 
 // What the sync needs of the device database, so tests can use a Map.
 export type CopyStore = {
 	cursor: (account: string) => Promise<string | null>;
-	// Whether a fill that dropped the copy is still under way (PageWrite filling).
-	filling: (account: string) => Promise<boolean>;
+	// When a fill that dropped the copy, still under way, began (PageWrite filling).
+	filling: (account: string) => Promise<number | null>;
 	// One page, all or nothing, with its cursor.
 	apply: (account: string, write: PageWrite) => Promise<void>;
 	list: (account: string, kind: SyncKind) => Promise<CopyRow[]>;
@@ -154,13 +156,13 @@ export async function syncDown(
 		const page = (await response.json()) as ChangesPage;
 		if (typeof page.cursor !== 'string') throw new Error('sync answer without a cursor');
 		const write = pageWrite(account, page, cursor === null);
-		filling ||= write.clear;
+		if (write.clear) filling ??= Date.now();
 		await store.apply(account, {
 			...write,
-			sweep: filling && !page.more,
-			filling: filling && page.more
+			sweep: page.more ? undefined : (filling ?? undefined),
+			filling: page.more ? (filling ?? undefined) : undefined
 		});
-		filling &&= page.more;
+		if (!page.more) filling = null;
 		cursor = page.cursor;
 		if (!page.more) return;
 	}
@@ -259,7 +261,7 @@ export const idbCopyStore: CopyStore = {
 		const row = await request(
 			db.transaction(META_STORE).objectStore(META_STORE).get([account, 'filling'])
 		);
-		return row !== undefined;
+		return (row as { value?: number } | undefined)?.value ?? null;
 	},
 	async apply(account, write) {
 		const db = await openLocalDb();
@@ -306,17 +308,18 @@ export const idbCopyStore: CopyStore = {
 						write.dropStories.includes(entryCopyStory(copy.target) ?? '')
 					)
 				);
-		if (write.sweep)
+		const since = write.sweep;
+		if (since !== undefined)
 			unsaved.getAll(accountRange(account)).onsuccess = (event) => {
 				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
 					const row = copyRow(copy.target);
-					if (!row) continue;
+					if (!row || !(copy.savedAt < since)) continue;
 					rows.getKey([account, ...row]).onsuccess = (found) => {
 						if ((found.target as IDBRequest).result === undefined) toNotices([copy]);
 					};
 				}
 			};
-		if (write.filling) meta.put({ account, key: 'filling', value: true });
+		if (write.filling !== undefined) meta.put({ account, key: 'filling', value: write.filling });
 		else meta.delete([account, 'filling']);
 		meta.put({ account, key: 'cursor', value: write.cursor });
 		await done(tx);

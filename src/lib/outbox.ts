@@ -208,9 +208,10 @@ export async function replayOutbox(
 	let kept = false;
 	// Every scene with text on the device, an open editor's too.
 	const texts = new Set(all.map(sceneOf));
-	// Applied trash ops whose scene's text is still to go, and scenes whose
-	// text stays (an open editor sends its own).
-	const trashWaits: { seq: number; sceneId: string }[] = [];
+	// Applied trash ops, and accepts, whose scene's text is still to go (sent
+	// again, each is answered as before, so a replay cut short still knows), and
+	// scenes whose text stays (an open editor sends its own).
+	const textWaits: { seq: number; sceneId: string }[] = [];
 	const textLeft = new Set(all.filter(open).map(sceneOf));
 	for (const { seq, op } of queued) {
 		const result = results.get(op.id);
@@ -231,7 +232,11 @@ export async function replayOutbox(
 		}
 		if (result.status !== 'applied') {
 			const words = result.body ?? result.title;
-			await store.notice(account, notice(result.message ?? 'A change was not applied.', words));
+			// One notice per op, however often an op kept for its scene's text is answered.
+			await store.notice(account, {
+				...notice(result.message ?? 'A change was not applied.', words),
+				id: `op:${op.id}`
+			});
 			if (op.type === 'scene.create' && result.status !== 'changed') lost.set(op.sceneId, '');
 		}
 		if (
@@ -240,7 +245,15 @@ export async function replayOutbox(
 			trashed.has(op.sceneId) &&
 			texts.has(op.sceneId)
 		) {
-			trashWaits.push({ seq, sceneId: op.sceneId });
+			textWaits.push({ seq, sceneId: op.sceneId });
+			continue;
+		}
+		if (
+			op.type === 'suggestion.accept' &&
+			typeof result.sceneId === 'string' &&
+			texts.has(result.sceneId)
+		) {
+			textWaits.push({ seq, sceneId: result.sceneId });
 			continue;
 		}
 		await store.dropOp(account, seq);
@@ -305,7 +318,7 @@ export async function replayOutbox(
 		}
 		await store.dropCopy(copy);
 	}
-	for (const { seq, sceneId } of trashWaits) {
+	for (const { seq, sceneId } of textWaits) {
 		if (textLeft.has(sceneId)) kept = true;
 		else await store.dropOp(account, seq);
 	}

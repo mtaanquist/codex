@@ -226,19 +226,22 @@ export async function settleCopiesOf(
 }
 
 /**
- * The writer kept the stored text over a conflict copy: the copy leaves the
- * "Scenes with two versions" list and stays in History. False when it is not kept.
+ * A conflict copy is settled: it leaves the "Scenes with two versions" list
+ * and stays in History. declined: the writer chose the scene's text over it,
+ * so the same text refused again is not asked about again. False when it is
+ * not kept.
  */
 export async function settleRefusedEdit(
 	db: Database,
 	ownerId: string,
-	id: string
+	id: string,
+	declined = false
 ): Promise<boolean> {
 	const rows = await db
 		.update(refusedEdits)
 		.set({
 			settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())`,
-			declined: true
+			...(declined ? { declined: true } : {})
 		})
 		.where(
 			and(

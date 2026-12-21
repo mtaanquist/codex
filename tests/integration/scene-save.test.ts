@@ -488,8 +488,14 @@ describe('conflict copies (#2051)', () => {
 		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
 			{ id, waiting: true }
 		]);
-		// Keeping the scene's text overwrites nothing; the copy stays in History.
+		// Settled by an editor whose text then landed: not declined, so the same
+		// text refused again waits again.
 		expect(await settleRefusedEdit(db, ownerId, id)).toBe(true);
+		expect(await waiting()).toEqual([]);
+		expect(await refused('Typed offline on the phone.')).toBe(id);
+		expect(await waiting()).toEqual([id]);
+		// Keeping the scene's text overwrites nothing; the copy stays in History.
+		expect(await settleRefusedEdit(db, ownerId, id, true)).toBe(true);
 		expect(await waiting()).toEqual([]);
 		expect((await stored()).bodyMd).toBe('Typed on the laptop.');
 		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([

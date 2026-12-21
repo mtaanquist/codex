@@ -82,10 +82,13 @@
 		}
 	}
 	let copied = $state(false);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 	async function copyText() {
 		try {
 			await navigator.clipboard.writeText(copy!.bodyMd);
 			copied = true;
+			clearTimeout(copiedTimer);
+			copiedTimer = setTimeout(() => (copied = false), 3000);
 		} catch {
 			note = 'Could not copy. Select the text in the kept copy and copy it instead.';
 		}
@@ -187,6 +190,7 @@
 								<button class="btn btn-sm btn-secondary" type="button" onclick={copyText}>
 									{copied ? 'Copied' : 'Copy its text'}
 								</button>
+								<span class="visually-hidden" role="status">{copied ? 'Copied' : ''}</span>
 							{:else}
 								<button
 									class="btn btn-sm btn-secondary"
