@@ -211,7 +211,9 @@ export async function replayOutbox(
 	// Applied trash ops, and accepts, whose scene's text is still to go (sent
 	// again, each is answered as before, so a replay cut short still knows), and
 	// scenes whose text stays (an open editor sends its own).
-	const textWaits: { seq: number; sceneId: string }[] = [];
+	// An op kept tells its notice once dropped, so a later replay's answer
+	// does not tell it again.
+	const textWaits: { seq: number; sceneId: string; told?: Notice }[] = [];
 	const textLeft = new Set(all.filter(open).map(sceneOf));
 	for (const { seq, op } of queued) {
 		const result = results.get(op.id);
@@ -230,15 +232,12 @@ export async function replayOutbox(
 				accepted.set(result.sceneId, [...(accepted.get(result.sceneId) ?? []), pair]);
 			} else if (result.status === 'skipped') ownBase.add(result.sceneId);
 		}
-		if (result.status !== 'applied') {
-			const words = result.body ?? result.title;
-			// One notice per op, however often an op kept for its scene's text is answered.
-			await store.notice(account, {
-				...notice(result.message ?? 'A change was not applied.', words),
-				id: `op:${op.id}`
-			});
-			if (op.type === 'scene.create' && result.status !== 'changed') lost.set(op.sceneId, '');
-		}
+		const told =
+			result.status === 'applied'
+				? undefined
+				: notice(result.message ?? 'A change was not applied.', result.body ?? result.title);
+		if (op.type === 'scene.create' && result.status !== 'applied' && result.status !== 'changed')
+			lost.set(op.sceneId, '');
 		if (
 			result.status === 'applied' &&
 			op.type === 'scene.trash' &&
@@ -253,9 +252,10 @@ export async function replayOutbox(
 			typeof result.sceneId === 'string' &&
 			texts.has(result.sceneId)
 		) {
-			textWaits.push({ seq, sceneId: result.sceneId });
+			textWaits.push({ seq, sceneId: result.sceneId, told });
 			continue;
 		}
+		if (told) await store.notice(account, told);
 		await store.dropOp(account, seq);
 	}
 	for (const op of keeps) {
@@ -318,9 +318,13 @@ export async function replayOutbox(
 		}
 		await store.dropCopy(copy);
 	}
-	for (const { seq, sceneId } of textWaits) {
-		if (textLeft.has(sceneId)) kept = true;
-		else await store.dropOp(account, seq);
+	for (const { seq, sceneId, told } of textWaits) {
+		if (textLeft.has(sceneId)) {
+			kept = true;
+			continue;
+		}
+		if (told) await store.notice(account, told);
+		await store.dropOp(account, seq);
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }

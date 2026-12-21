@@ -342,6 +342,23 @@ describe('replayOutbox', () => {
 		expect(kept.ops).toEqual([]);
 	});
 
+	it('tells a skipped accept kept for its scene text once, when its text is through', async () => {
+		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
+		const { kept, store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
+		const answer = () => ({
+			status: 'skipped' as const,
+			message: 'decided elsewhere',
+			sceneId: S1
+		});
+		const cut = server(answer, () => new Response('', { status: 503 }));
+		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
+		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
+		expect(kept.notices).toEqual([]);
+		expect(await replayOutbox('a', store, server(answer).fetcher)).toBe('done');
+		expect(kept.notices.map((n) => n.message)).toEqual(['decided elsewhere']);
+		expect(kept.ops).toEqual([]);
+	});
+
 	it('drops what the server refuses as sent, keeping its words, and goes on', async () => {
 		const long = queued({ type: 'chapter.rename', chapterId: S1, title: 'x'.repeat(600) });
 		const trash = queued({ type: 'scene.trash', sceneId: S2 });
