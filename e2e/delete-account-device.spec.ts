@@ -29,14 +29,21 @@ const unsaved = (page: Page, account: string) =>
 
 test('deleting the account wipes its data from this device', async ({ page }) => {
 	const email = `leaving-${crypto.randomUUID().slice(0, 8)}@example.com`;
-	const account = await withDb(async (pool) => {
+	// The account, and a note of its own: a copy of a note the server does not
+	// hold would become a "deleted elsewhere" notice once the first sync ends.
+	const [account, noteId] = await withDb(async (pool) => {
 		const { rows } = await pool.query<{ id: string }>(
 			`insert into users (email, display_name, password_hash, role, email_verified_at, approved_at)
 			 select $1, 'Leaving', password_hash, 'user', now(), now() from users where email = 'tfa-e2e@example.com'
 			 returning id`,
 			[email]
 		);
-		return rows[0].id;
+		const note = await pool.query<{ id: string }>(
+			`with u as (insert into universes (owner_id, name, slug) values ($1, 'Leaving', $2) returning id)
+			 insert into notes (owner_id, universe_id, title, body_md) select $1, id, 'Ferry', '' from u returning id`,
+			[rows[0].id, `leaving-${crypto.randomUUID().slice(0, 8)}`]
+		);
+		return [rows[0].id, note.rows[0].id] as const;
 	});
 	await gotoReady(page, '/login');
 	await page.getByLabel('Email').fill(email);
@@ -46,14 +53,14 @@ test('deleting the account wipes its data from this device', async ({ page }) =>
 	await gotoReady(page, '/account/security');
 	// A note's words typed on this device, not yet saved.
 	await page.evaluate(
-		(account) =>
+		({ account, noteId }) =>
 			new Promise<void>((resolve, reject) => {
 				const open = indexedDB.open('codex-local');
 				open.onsuccess = () => {
 					const tx = open.result.transaction('unsaved', 'readwrite');
 					tx.objectStore('unsaved').put({
 						account,
-						target: `note:${crypto.randomUUID()}`,
+						target: `note:${noteId}`,
 						source: 'e2e',
 						savedAt: Date.now(),
 						data: { title: 'Ferry', bodyMd: 'Ask about the ferry.' },
@@ -64,7 +71,7 @@ test('deleting the account wipes its data from this device', async ({ page }) =>
 					tx.onerror = () => reject(tx.error);
 				};
 			}),
-		account
+		{ account, noteId }
 	);
 	expect(await unsaved(page, account)).toBe(1);
 
