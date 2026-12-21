@@ -508,6 +508,27 @@ describe('a form sent on a provider confirmation', () => {
 		}
 	);
 
+	it('deleteAccount sends the tab to the sign-in page with its token, clearing the cache', async () => {
+		const who = await account(true);
+		await enrol(who);
+		const token = '0b5e6f4c-8d0a-4b8e-9c1f-2a3b4c5d6e7f';
+		const headers: Record<string, string> = {};
+		const landed = await actions
+			.deleteAccount({
+				request: { formData: async () => form({ password: PASSWORD, 'signed-out': token }) },
+				locals: {
+					user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
+					session: { id: who.sessionId }
+				},
+				cookies: jar(),
+				url: new URL('/account/security?/deleteAccount', ORIGIN),
+				setHeaders: (set: Record<string, string>) => Object.assign(headers, set)
+			} as never)
+			.catch((err: unknown) => (isRedirect(err) ? err.location : err));
+		expect(landed).toBe(`/login?signed-out=${token}`);
+		expect(headers['clear-site-data']).toBe('"cache"');
+	});
+
 	it('checks a typed password even with a live grant, on any gated form', async () => {
 		const who = await account(true);
 		const grant = grantFor(who.userId, who.sessionId);

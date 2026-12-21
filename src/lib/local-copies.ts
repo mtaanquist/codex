@@ -204,31 +204,22 @@ const tabs =
 tabs?.addEventListener('message', (event) => {
 	if (event.data === 'stop') keeping = false;
 });
-// The account this tab is signing out of: kept across the page loads that follow.
+// This tab's sign-out (or account deletion): the account and a one-time token
+// the form sends, which the server puts in the address of the page it lands on
+// (LANDING_PARAM). Only that page, in this tab, wipes the device again: a
+// session that ends any other way, or another tab's sign-out, wipes nothing.
 const SIGNING_OUT = 'codex-signing-out';
-// Set by the sign-out and account deletion answers (not HttpOnly, so the page
-// reads it): proof the sign-out landed, which a session that merely ended
-// (expired, revoked) lacks. Long enough for a trip to the sign-in provider.
-export const SIGNED_OUT_COOKIE = 'codex-signed-out';
-export const SIGNED_OUT_COOKIE_OPTIONS = {
-	path: '/',
-	httpOnly: false,
-	sameSite: 'lax',
-	maxAge: 600
-} as const;
-const signOutAnswered = () =>
-	(globalThis.document?.cookie ?? '').split('; ').includes(`${SIGNED_OUT_COOKIE}=1`);
+export const LANDING_PARAM = 'signed-out';
 // This tab stops as the page goes, before the editors' page-hide flush (a
 // capture listener on window runs first): until then the writer may still stay
 // at the leave prompt, and the editors keep on. A copy written meanwhile is
-// wiped again by the next page (signOutLanded).
+// wiped again by the page the sign-out lands on (signOutLanded).
 const stopOnHide = () => {
 	keeping = false;
 	staysKeeping = false;
 };
-// The account being signed out of, and whether staying keeps copies again:
-// only while a later page is still due to wipe them if the sign-out landed.
-let signingOutOf: string | null = null;
+// Whether staying keeps copies again: only while the landing page is due to
+// wipe them should the sign-out land.
 let staysKeeping = true;
 const STAYS = ['keydown', 'pointerdown'];
 let armedAt = 0;
@@ -238,33 +229,25 @@ function disarm() {
 	window.removeEventListener('pageshow', back);
 }
 // Typing or clicking again: the writer stayed. Not a held key repeating, nor
-// what follows the confirming click or Enter at once. After a back the page
-// went, then stayed at the reload's leave prompt: it keeps copies again only
-// if the next page is due to wipe them should the sign-out have landed.
+// what follows the confirming click or Enter at once.
 function stayed(event: Event) {
 	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
 	keeping = staysKeeping;
 	disarm();
 }
-// Back from the back-forward cache: the sign-out may have landed (and its
-// page wiped the device and the flag), so the flag is set again and the page
-// loads again; the layout's session check decides (signOutLanded). It does
-// not keep copies meanwhile.
+// Back from the back-forward cache: the page went, so the sign-out may have
+// landed; it loads again to ask the server, keeping nothing meanwhile (no
+// later page is due to wipe it).
 function back(event: Event) {
 	if (!(event as PageTransitionEvent).persisted) return;
-	try {
-		if (signingOutOf) sessionStorage.setItem(SIGNING_OUT, signingOutOf);
-		staysKeeping = !!signingOutOf;
-	} catch {
-		// No storage: nothing would wipe what is kept, so staying keeps nothing.
-	}
+	staysKeeping = false;
 	window.location.reload();
 }
-/** account: stop keeping copies for this sign-out; false: it was cancelled. */
-export function stopKeeping(account: string | false): void {
+/** account and token: stop keeping copies for this sign-out, whose form sends
+ * the token; false: it was cancelled. */
+export function stopKeeping(account: string | false, token?: string): void {
 	keeping = true;
 	staysKeeping = true;
-	signingOutOf = account || null;
 	disarm();
 	if (account) {
 		armedAt = performance.now();
@@ -273,45 +256,30 @@ export function stopKeeping(account: string | false): void {
 		window.addEventListener('pageshow', back);
 	}
 	try {
-		if (account) sessionStorage.setItem(SIGNING_OUT, account);
+		if (account) sessionStorage.setItem(SIGNING_OUT, JSON.stringify({ account, token }));
 		else sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
-		// No storage: the other tabs keep on, as after a failed sign-out.
+		// No storage: no page will wipe what is kept, so staying keeps nothing.
+		staysKeeping = false;
 	}
 }
 
-/** Each page load: after this tab signed out, a page with no one signed in,
- * reached through the sign-out's own answer (its cookie), means the sign-out
- * landed, so every other tab (same cookies, so signed out too) stops keeping.
- * A sign-out the writer stayed from and a session that ended later wipe
- * nothing. Returns the account signed out of, whose data the caller wipes
- * again (another tab may have kept a copy after the first wipe), then calls
- * signOutWiped: until then the flag stays, so a page that leaves first (to the
- * sign-in provider) leaves the wipe to the next one. */
-export function signOutLanded(signedIn: boolean): string | null {
-	let account: string | null;
+/** Each page load: the page this tab's sign-out landed on (signed out, its
+ * token in the address, token) means every other tab (same cookies, so signed
+ * out too) stops keeping. Returns the account signed out of, whose data the
+ * caller wipes again: another tab may have kept a copy after the first wipe.
+ * Any other load drops this tab's sign-out. */
+export function signOutLanded(signedIn: boolean, token: string | null): string | null {
+	let mine: { account?: unknown; token?: unknown } | null;
 	try {
-		// Signed in again: an old answer's cookie proves nothing any more.
-		if (signedIn && globalThis.document)
-			document.cookie = `${SIGNED_OUT_COOKIE}=; path=/; max-age=0`;
-		account = sessionStorage.getItem(SIGNING_OUT);
-		if (account === null || signedIn || !signOutAnswered()) {
-			sessionStorage.removeItem(SIGNING_OUT);
-			return null;
-		}
+		mine = JSON.parse(sessionStorage.getItem(SIGNING_OUT) ?? 'null');
+		sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
 		return null;
 	}
+	if (signedIn || !token || mine?.token !== token || typeof mine.account !== 'string') return null;
 	tabs?.postMessage('stop');
-	return account;
-}
-
-export function signOutWiped(): void {
-	try {
-		sessionStorage.removeItem(SIGNING_OUT);
-	} catch {
-		// No storage: no flag either.
-	}
+	return mine.account;
 }
 
 /**

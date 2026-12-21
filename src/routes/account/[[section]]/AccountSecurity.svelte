@@ -807,6 +807,7 @@
 				danger: true
 			})}
 		>
+			<input type="hidden" name="signed-out" />
 			<ReauthField
 				{reauth}
 				id="delete-password"

@@ -2,12 +2,14 @@ import { resolve } from '$app/paths';
 import { page } from '$app/state';
 import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
-import { openLocalDb, stopKeeping } from './local-copies';
+import { replaceState } from '$app/navigation';
+import { LANDING_PARAM, openLocalDb, signOutLanded, stopKeeping } from './local-copies';
 import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
 	inWords,
+	newId,
 	NOTE_WORDS,
 	notices,
 	openedOnly,
@@ -100,7 +102,11 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 			});
 			return;
 		}
-		if (account && !(await mayDropDeviceCopy(account, words, !confirm))) return;
+		// Sent with the form: the page it lands on in this tab wipes the device again.
+		const token = newId();
+		if (account && !(await mayDropDeviceCopy(account, words, !confirm, token))) return;
+		const field = form.elements?.namedItem(LANDING_PARAM) as HTMLInputElement | null;
+		if (field) field.value = token;
 		dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
@@ -110,7 +116,8 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 async function mayDropDeviceCopy(
 	account: string,
 	words: Words,
-	wipeNow: boolean
+	wipeNow: boolean,
+	token: string
 ): Promise<boolean> {
 	// No device database (some private windows): nothing is kept here. One that
 	// fails to open (another tab blocks it) may hold text, so it is asked about below.
@@ -173,7 +180,7 @@ async function mayDropDeviceCopy(
 			});
 			if (!ok) return false;
 		}
-		stopKeeping(account);
+		stopKeeping(account, token);
 		if (!wipeNow) return true;
 		await dropAppShell().catch(() => {});
 		// A wipe that never ends (another tab blocks the database, or holds the
@@ -199,3 +206,44 @@ async function mayDropDeviceCopy(
 	}
 	return true;
 }
+
+let landing: Promise<void> | null = null;
+const stopLanding = new AbortController();
+
+/** Once per page load (the layout and the provider sign-out page both wait on
+ * it): on the page this tab's sign-out or account deletion landed on, wipes
+ * the account's device data again, in the time sign-out gives its own wipe,
+ * and tells the writer when it could not. */
+export function landAfterSignOut(signedIn: boolean): Promise<void> {
+	landing ??= (async () => {
+		const url = new URL(location.href);
+		const token = url.searchParams.get(LANDING_PARAM);
+		const account = signOutLanded(signedIn, token);
+		if (token !== null) {
+			url.searchParams.delete(LANDING_PARAM);
+			try {
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address
+				replaceState(url, page.state);
+			} catch {
+				// The router is not up yet: the address keeps a token that is used up.
+			}
+		}
+		if (!account) return;
+		const wiping = wipeAccount(account, stopLanding.signal).then(() => true);
+		const wiped = await within(wiping, STOP_TIMEOUT_MS).catch(() => false);
+		// Stopped because someone signed in on this page: what they write stays.
+		if (wiped || stopLanding.signal.aborted) return;
+		stopLanding.abort();
+		wiping.catch(() => {});
+		await askConfirm({
+			title: 'Could not remove your data from this device',
+			body: 'Your stories and any changes not yet sent may still be stored in this browser. To remove them, clear this site’s data in the browser’s settings.',
+			confirmLabel: 'OK'
+		});
+	})();
+	return landing;
+}
+
+/** Someone signed in on the landing page: a wipe still waiting for the sync
+ * lock must not remove what they write next. */
+export const stopLandingWipe = () => stopLanding.abort();

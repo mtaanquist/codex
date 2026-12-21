@@ -39,15 +39,9 @@
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
-	import {
-		dropAppShell,
-		dropCopy,
-		keepAppShell,
-		keepCopyCurrent,
-		wipeAccount
-	} from '#lib/offline-copy';
+	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
-	import { signOutLanded, signOutWiped } from '#lib/local-copies';
+	import { landAfterSignOut, stopLandingWipe } from '#lib/sign-out';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -171,14 +165,10 @@
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
-		const signedOutOf = signOutLanded(Boolean(account));
-		// Stopped if it still waits for the sync lock when someone signs in on
-		// this page: it must not remove what they write next.
-		const stopWipe = new AbortController();
-		if (signedOutOf) void wipeAccount(signedOutOf, stopWipe.signal).then(signOutWiped, () => {});
+		void landAfterSignOut(Boolean(account));
 		if (!account) {
 			dropOffline();
-			return () => stopWipe.abort();
+			return stopLandingWipe;
 		}
 		const shared = isSharedComputer();
 		const keepShell = () => void keepAppShell().catch(() => {});
