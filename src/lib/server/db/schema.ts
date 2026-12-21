@@ -147,7 +147,8 @@ export const users = pgTable(
 		// The connection profile each use runs on (see connection-profiles.ts).
 		// Each *_profile_type column is a constant, so the composite foreign key
 		// only ever matches a profile of that type. Deleting the profile sets only
-		// the id to null (written by hand in migration 0158; drizzle cannot say it).
+		// the id to null (written by hand in the 4.4.0 baseline, formerly
+		// migration 0158; drizzle cannot say it).
 		assistantProfileId: uuid('assistant_profile_id'),
 		assistantProfileType: text('assistant_profile_type').notNull().default('assistant'),
 		embeddingsProfileId: uuid('embeddings_profile_id'),
