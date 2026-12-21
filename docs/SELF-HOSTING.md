@@ -238,7 +238,9 @@ set `APP_BIND=0.0.0.0` and `ADDRESS_HEADER` empty.
 
 The app sets its own security headers (`Content-Security-Policy`,
 `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`), so the proxy
-does not need to add them. When `ORIGIN` starts with `https://` it also sends
+does not need to add them. A 502, 503 or 504 without `X-Frame-Options` is
+read as the proxy saying the app is down: an open page then switches to the
+offline app, so leave that header off the proxy's own error pages. When `ORIGIN` starts with `https://` it also sends
 `Strict-Transport-Security` for one year, after which browsers refuse plain
 HTTP for that host.
 

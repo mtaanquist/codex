@@ -68,7 +68,7 @@ const queued = (op: Record<string, unknown>): QueuedOp => ({
 // stored: the scene as a GET reads it (a network error without).
 function server(
 	answer: (op: SyncOp) => Omit<OpResult, 'id'> | null,
-	put: () => Response = () => Response.json({}),
+	put: () => Response = () => Response.json({ savedAt: 'now' }),
 	stored?: { bodyMd: string; title: string | null; landed: boolean; titleLanded?: boolean }
 ) {
 	const calls: { url: string; body: Record<string, unknown> }[] = [];
@@ -125,7 +125,9 @@ describe('replayOutbox', () => {
 		const trash = queued({ type: 'scene.trash', sceneId: S1 });
 		const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')], [S1]);
 		let status = 503;
-		const { calls, fetcher } = server(applied, () => new Response('down', { status }));
+		const { calls, fetcher } = server(applied, () =>
+			status === 200 ? Response.json({ savedAt: 'now' }) : new Response('down', { status })
+		);
 		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
 		// The trash applied, but stays queued while the scene's text waits.
 		expect(kept.ops).toHaveLength(1);
@@ -223,6 +225,16 @@ describe('replayOutbox', () => {
 		expect(kept.notices.map((n) => n.message)).toEqual(['made again']);
 	});
 
+	it('builds on the empty scene a past replay made again, whose text never went', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const stored = { bodyMd: '', title: null, landed: false };
+		const { calls, fetcher } = server(applied, undefined, stored);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', baseHashes: [textHash('')] });
+		expect(calls[1].body.titleHashes).toEqual([textHash('')]);
+		expect(kept.copies).toEqual([]);
+	});
+
 	it('keeps the words of what could not land', async () => {
 		const reply = queued({ type: 'thread.reply', threadId: S2, body: 'My reply' });
 		const { kept, store } = memoryOutbox([reply], [copy(S1, 'mine')], [S1]);
@@ -273,7 +285,9 @@ describe('replayOutbox', () => {
 			const trash = queued({ type: 'scene.trash', sceneId: S2 });
 			const { kept, store } = memoryOutbox([trash], [copy(S1, 'mine')]);
 			const fetcher = (async (url: string) =>
-				url === '/api/sync/ops' ? answer() : Response.json({})) as unknown as typeof fetch;
+				url === '/api/sync/ops'
+					? answer()
+					: Response.json({ savedAt: 'now' })) as unknown as typeof fetch;
 			expect(await replayOutbox('a', store, fetcher)).toBe('offline');
 			expect(kept.ops).toHaveLength(1);
 			expect(kept.attempts.get(trash.seq)).toBe(1);
@@ -297,7 +311,9 @@ describe('replayOutbox', () => {
 		const fetcher = (async (url: string) =>
 			url === `/api/scenes/${S1}`
 				? new Response('<html>413 Request Entity Too Large</html>', { status: 413 })
-				: Response.json(url === '/api/sync/ops' ? { results: [] } : {})) as unknown as typeof fetch;
+				: Response.json(
+						url === '/api/sync/ops' ? { results: [] } : { savedAt: 'now' }
+					)) as unknown as typeof fetch;
 		for (let round = 1; round <= 4; round++) {
 			expect(await replayOutbox('a', store, fetcher)).toBe('offline');
 			expect(kept.copies).toEqual([big]);
@@ -373,6 +389,32 @@ describe('replayOutbox', () => {
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		expect(kept.copies).toEqual([]);
 		expect(kept.notices[0].message).toContain('Both versions are kept');
+	});
+
+	it('keeps a scene text a proxy or gateway answered with its own page', async () => {
+		for (const put of [
+			() => new Response('<html>Sign in</html>'),
+			() => Response.json({ ok: true }),
+			() => new Response('<html>Conflict</html>', { status: 409 }),
+			() => new Response('<html>Gone</html>', { status: 410 })
+		]) {
+			const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+			expect(await replayOutbox('a', store, server(applied, put).fetcher)).toBe('offline');
+			expect(kept.copies).toHaveLength(1);
+			expect(kept.saved).toEqual([]);
+		}
+	});
+
+	it('does not send a title one of its saves held when the stored scene cannot be read', async () => {
+		const pending = {
+			...copy(S1, 'mine'),
+			data: { bodyMd: 'mine', title: 'Pending' },
+			titleHashes: [textHash('Old'), textHash('Pending')]
+		};
+		const { store } = memoryOutbox([], [pending]);
+		const { calls, fetcher } = server(applied);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body.title).toBeUndefined();
 	});
 
 	it('sends only a title changed offline, over text changed elsewhere', async () => {
@@ -478,7 +520,7 @@ describe('waiting', () => {
 			queued({ type: 'thread.resolve', threadId: S2 })
 		];
 		const review = { ...copy(S2, 'z'), target: `review:${S2}` };
-		const opened = ['note:n1', 'note:n1', 'places:p1:s1', 'places:p1:', 'lore:l1:'];
+		const opened = ['note:n1', 'note:n1:held', 'places:p1:s1', 'places:p1::held', 'lore:l1:'];
 		expect(waiting(ops, [copy(S1, 'x'), copy(S2, 'y'), review], opened)).toEqual({
 			scenes: 2,
 			other: 1,
