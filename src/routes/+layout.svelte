@@ -168,7 +168,7 @@
 		// Untracked: its address update must not re-run this effect, whose
 		// cleanup stops the landing wipe.
 		const signedIn = account ?? false;
-		untrack(() => void landAfterSignOut(signedIn));
+		untrack(() => void landAfterSignOut(signedIn, data.user?.sessionId));
 		if (!account) {
 			dropOffline();
 			return stopLandingWipe;

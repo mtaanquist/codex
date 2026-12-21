@@ -185,7 +185,7 @@ async function mayDropDeviceCopy(
 			});
 			if (!ok) return false;
 		}
-		stopKeeping(account, token);
+		stopKeeping(account, token, page.data.user?.sessionId);
 		if (!wipeNow) return true;
 		await dropAppShell().catch(() => {});
 		// A wipe that never ends (another tab blocks the database, or holds the
@@ -219,11 +219,11 @@ const stopLanding = new AbortController();
  * it): on the page this tab's sign-out or account deletion landed on, wipes
  * the account's device data again, in the time sign-out gives its own wipe,
  * and tells the writer when it could not. */
-export function landAfterSignOut(signedIn: string | false): Promise<void> {
+export function landAfterSignOut(signedIn: string | false, session?: string): Promise<void> {
 	landing ??= (async () => {
 		const url = new URL(location.href);
 		const token = url.searchParams.get(LANDING_PARAM);
-		const account = signOutLanded(signedIn, token);
+		const account = signOutLanded(signedIn, token, session);
 		if (token !== null) {
 			url.searchParams.delete(LANDING_PARAM);
 			// Untracked: a caller's effect must not re-run when the address changes.

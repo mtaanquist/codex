@@ -197,11 +197,11 @@ const WRITE_AT_LEAST_EVERY_MS = 2000;
 // are told only once the sign-out has landed (signOutLanded), so one that
 // failed leaves them signed in and keeping.
 let keeping = true;
-// Accounts another tab's sign-out landed for, and when: this tab (same cookies)
-// keeps nothing for them until a page signed in to that account, whose load
-// began after that (not one rendered before the sign-out, hydrating late),
-// loads in some tab.
-const stopped = new Map<string, number>();
+// Accounts another tab's sign-out landed for, with the session that ended:
+// this tab (same cookies) keeps nothing for them until a page signed in to
+// that account in another session loads in some tab (not one of the ended
+// session, rendered before the sign-out and hydrating late).
+const stopped = new Map<string, unknown>();
 const tabs =
 	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
 		? new BroadcastChannel('codex-local-keeping')
@@ -209,8 +209,8 @@ const tabs =
 tabs?.addEventListener('message', ({ data }) => {
 	// A tab of the previous build names no account.
 	if (data === 'stop') keeping = false;
-	else if (typeof data?.stop === 'string') stopped.set(data.stop, Date.now());
-	else if (typeof data?.keep === 'string' && data.since > (stopped.get(data.keep) ?? 0))
+	else if (typeof data?.stop === 'string') stopped.set(data.stop, data.session);
+	else if (typeof data?.keep === 'string' && stopped.get(data.keep) !== data.session)
 		stopped.delete(data.keep);
 });
 // This tab's sign-out (or account deletion): the account and a one-time token
@@ -253,8 +253,8 @@ function back(event: Event) {
 	window.location.reload();
 }
 /** account and token: stop keeping copies for this sign-out, whose form sends
- * the token; false: it was cancelled. */
-export function stopKeeping(account: string | false, token?: string): void {
+ * the token, of the session session; false: it was cancelled. */
+export function stopKeeping(account: string | false, token?: string, session?: string): void {
 	keeping = true;
 	staysKeeping = true;
 	disarm();
@@ -265,7 +265,7 @@ export function stopKeeping(account: string | false, token?: string): void {
 		window.addEventListener('pageshow', back);
 	}
 	try {
-		if (account) sessionStorage.setItem(SIGNING_OUT, JSON.stringify({ account, token }));
+		if (account) sessionStorage.setItem(SIGNING_OUT, JSON.stringify({ account, token, session }));
 		else sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
 		// No storage: no page will wipe what is kept, so staying keeps nothing.
@@ -273,16 +273,20 @@ export function stopKeeping(account: string | false, token?: string): void {
 	}
 }
 
-/** Each page load, with the account signed in (signedIn) if any: the page
+/** Each page load, with the account signed in (signedIn) and its session if any: the page
  * this tab's sign-out landed on (signed out, its token in the address, token)
  * means every other tab (same cookies, so signed out too) stops keeping for
  * that account; a signed-in page has them keep for its account again. Returns
  * the account signed out of, whose data the caller wipes again: another tab
  * may have kept a copy after the first wipe. Any other load drops this tab's
  * sign-out. */
-export function signOutLanded(signedIn: string | false, token: string | null): string | null {
-	if (signedIn) tabs?.postMessage({ keep: signedIn, since: performance.timeOrigin });
-	let mine: { account?: unknown; token?: unknown } | null;
+export function signOutLanded(
+	signedIn: string | false,
+	token: string | null,
+	session?: string
+): string | null {
+	if (signedIn) tabs?.postMessage({ keep: signedIn, session });
+	let mine: { account?: unknown; token?: unknown; session?: unknown } | null;
 	try {
 		mine = JSON.parse(sessionStorage.getItem(SIGNING_OUT) ?? 'null');
 		sessionStorage.removeItem(SIGNING_OUT);
@@ -290,7 +294,7 @@ export function signOutLanded(signedIn: string | false, token: string | null): s
 		return null;
 	}
 	if (signedIn || !token || mine?.token !== token || typeof mine.account !== 'string') return null;
-	tabs?.postMessage({ stop: mine.account });
+	tabs?.postMessage({ stop: mine.account, session: mine.session });
 	return mine.account;
 }
 

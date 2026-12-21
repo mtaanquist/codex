@@ -27,6 +27,9 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 		user: {
 			// Keys the unsaved text kept on this device (see local-copies).
 			id: locals.user.id,
+			// Not secret (the cookie holds a token, not this id): tells tabs a new
+			// sign-in from the session a sign-out ended (local-copies).
+			sessionId: locals.session?.id,
 			displayName: locals.user.displayName,
 			email: locals.user.email,
 			isAdmin: locals.user.role === 'admin',
