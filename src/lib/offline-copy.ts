@@ -109,6 +109,13 @@ export function pageWrite(account: string, page: ChangesPage, first: boolean): P
 // The session ended: the server sent the sign-in page instead of an answer.
 export class SignedOutError extends Error {}
 
+// Too many pages in a short time (429): the server says when to ask again.
+export class RetryLaterError extends Error {
+	constructor(readonly seconds: number) {
+		super('sync throttled');
+	}
+}
+
 export function signedOut(response: Response): boolean {
 	return (
 		response.status === 401 ||
@@ -131,6 +138,8 @@ export async function syncDown(
 		if (cursor !== null) query.set('cursor', cursor);
 		const response = await fetcher(`/api/sync/changes?${query}`);
 		if (signedOut(response)) throw new SignedOutError('signed out');
+		if (response.status === 429)
+			throw new RetryLaterError(Number(response.headers.get('Retry-After')) || 60);
 		if (!response.ok) throw new Error(`sync failed: ${response.status}`);
 		const page = (await response.json()) as ChangesPage;
 		if (typeof page.cursor !== 'string') throw new Error('sync answer without a cursor');
@@ -346,7 +355,8 @@ export function keepCopyCurrent(
 	} = {}
 ): () => void {
 	let stopped = false;
-	const run = async () => {
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	const run = async (retried = false) => {
 		if (stopped || globalThis.navigator?.onLine === false) return;
 		const work = async () => {
 			try {
@@ -357,6 +367,11 @@ export function keepCopyCurrent(
 				void navigator.storage?.persist?.().catch(() => {});
 			} catch (err) {
 				if (err instanceof SignedOutError) opts.onSignedOut?.();
+				// Throttled mid-fill: once more when the server allows, then the schedule.
+				else if (err instanceof RetryLaterError && !retried && !stopped) {
+					clearTimeout(retry);
+					retry = setTimeout(() => void run(true), Math.min(err.seconds, 300) * 1000);
+				}
 				// Otherwise offline or a server error: the next run tries again.
 			}
 		};
@@ -366,13 +381,15 @@ export function keepCopyCurrent(
 			lock ? work() : undefined
 		);
 	};
-	void run();
-	window.addEventListener('online', run);
-	const timer = setInterval(run, SYNC_EVERY_MS);
+	const runNow = () => void run();
+	runNow();
+	window.addEventListener('online', runNow);
+	const timer = setInterval(runNow, SYNC_EVERY_MS);
 	return () => {
 		stopped = true;
-		window.removeEventListener('online', run);
+		window.removeEventListener('online', runNow);
 		clearInterval(timer);
+		clearTimeout(retry);
 	};
 }
 

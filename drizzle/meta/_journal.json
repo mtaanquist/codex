@@ -36,6 +36,13 @@
 			"when": 1797712747018,
 			"tag": "0164_sync-stamp-changed",
 			"breakpoints": true
+		},
+		{
+			"idx": 165,
+			"version": "7",
+			"when": 1797869226769,
+			"tag": "0165_sync-xid-indexes",
+			"breakpoints": true
 		}
 	]
 }

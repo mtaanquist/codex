@@ -146,6 +146,14 @@ export function importLimit(userId: string, now: number = Date.now()): RateLimit
 	return rateLimit(`import:${userId}`, IMPORT_PER_HOUR, 3600 * 1000, now);
 }
 
+// The changes feed budget: offline-copy pages per user (GET /api/sync/changes).
+// One tab syncs at a time, every few minutes; a first fill asks for page after
+// page, and a refused one goes on from its cursor at the next sync.
+const SYNC_PER_MINUTE = 120;
+export function syncLimit(userId: string, now: number = Date.now()): RateLimitResult {
+	return rateLimit(`sync:${userId}`, SYNC_PER_MINUTE, 60 * 1000, now);
+}
+
 // Clears all counters. For tests; not used by the app.
 export function resetRateLimits(): void {
 	windows.clear();

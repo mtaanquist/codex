@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	goneEntryNotice,
 	pageWrite,
+	RetryLaterError,
 	signedOut,
 	SignedOutError,
 	syncDown,
@@ -154,6 +155,17 @@ describe('syncDown', () => {
 			Response.json({ wrongAccount: true }, { status: 409 })) as unknown as typeof fetch;
 		await expect(syncDown('a', store, fetcher)).rejects.toThrow('409');
 		expect(rows.size).toBe(0);
+	});
+
+	it('tells when to ask again when throttled', async () => {
+		const { store } = memoryStore();
+		const fetcher = (async () =>
+			new Response('', {
+				status: 429,
+				headers: { 'Retry-After': '42' }
+			})) as unknown as typeof fetch;
+		await expect(syncDown('a', store, fetcher)).rejects.toMatchObject({ seconds: 42 });
+		await expect(syncDown('a', store, fetcher)).rejects.toBeInstanceOf(RetryLaterError);
 	});
 
 	it('stops at the sign-in page', async () => {

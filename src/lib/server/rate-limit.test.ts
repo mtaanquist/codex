@@ -6,6 +6,7 @@ import {
 	resetRateLimits,
 	slidingRateLimitKeys,
 	slidingRateLimit,
+	syncLimit,
 	uploadLimit,
 	writeLimit
 } from './rate-limit';
@@ -147,5 +148,17 @@ describe('import budget', () => {
 		expect(last.retryAfterSeconds).toBe(3600);
 		expect(importLimit('u2', 0).allowed).toBe(true);
 		expect(importLimit('u1', 3600 * 1000).allowed).toBe(true);
+	});
+});
+
+describe('sync budget', () => {
+	it('refuses a user past the per-minute changes budget, and lets them in a minute later', () => {
+		let last = syncLimit('u1', 0);
+		let allowed = 0;
+		for (let i = 0; i < 300 && last.allowed; i++, last = syncLimit('u1', 0)) allowed++;
+		expect(allowed).toBe(120);
+		expect(last.retryAfterSeconds).toBe(60);
+		expect(syncLimit('u2', 0).allowed).toBe(true);
+		expect(syncLimit('u1', 60 * 1000).allowed).toBe(true);
 	});
 });
