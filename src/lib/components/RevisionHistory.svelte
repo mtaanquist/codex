@@ -8,7 +8,13 @@
 
 	type Row = { id: string; reason: string | null; label: string | null; createdAt: Date };
 	// waiting: a scene's conflict copy the writer has not chosen on yet.
-	type RefusedRow = { id: string; title: string | null; createdAt: Date; waiting?: boolean };
+	type RefusedRow = {
+		id: string;
+		title: string | null;
+		createdAt: Date;
+		waiting?: boolean;
+		inTrash?: boolean;
+	};
 
 	// The History tab: the open item's timeline, newest first, with a
 	// checkpoint form on top. Conflict copies (versions a save could not store
@@ -85,18 +91,23 @@
 		<button class="btn btn-sm btn-secondary" type="submit" disabled={saving}>Checkpoint now</button>
 	</form>
 	{#if refused.length > 0}
-		<div class="r-sub hist-sub">Conflict copies: changed elsewhere</div>
+		<div class="r-sub hist-sub">
+			{refused.some((row) => row.inTrash)
+				? 'Kept edits: changed elsewhere or typed in the trash'
+				: 'Conflict copies: changed elsewhere'}
+		</div>
 		<div class="hist-list">
 			{#each refused as row (row.id)}
 				<div class="hist-row" class:previewing={row.id === previewId}>
 					<span class="revision-dot revision-dot-refused"></span>
 					<div class="hist-main">
 						<div class="hist-label">
-							{row.title === ''
-								? 'Conflict copy (title cleared)'
-								: row.title
-									? `Conflict copy (title "${row.title}")`
-									: 'Conflict copy'}
+							{(row.inTrash ? 'Typed in the trash' : 'Conflict copy') +
+								(row.title === ''
+									? ' (title cleared)'
+									: row.title
+										? ` (title "${row.title}")`
+										: '')}
 						</div>
 						<div class="hist-meta">
 							<span>{relativeShort(row.createdAt, page.data.timeZone, now())}</span>
@@ -119,7 +130,11 @@
 							{#if row.id !== previewId}
 								<a class="btn btn-sm btn-secondary" href={previewHref(row.id)}>
 									Preview<span class="visually-hidden">
-										the conflict copy from {relativeShort(row.createdAt, page.data.timeZone, now())}
+										the {row.inTrash ? 'edit typed in the trash' : 'conflict copy'} from {relativeShort(
+											row.createdAt,
+											page.data.timeZone,
+											now()
+										)}
 									</span>
 								</a>
 							{/if}

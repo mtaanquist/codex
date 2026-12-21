@@ -201,12 +201,14 @@ async function mayDropDeviceCopy(
 	} catch {
 		const anyway = await askConfirm({
 			title: 'Could not remove your data from this device',
-			body: `Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later. Try again, or ${words.anyway} and clear this site’s data in the browser’s settings.`,
+			body: `Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later, even if you cancel. Copy any text you need first. If you ${words.anyway}, changes not yet sent are removed from this device; to be sure everything goes, also clear this site’s data in the browser’s settings.`,
 			confirmLabel: words.goAnyway,
 			danger: true
 		});
-		// Staying signed in: the editors keep their unsaved text again.
-		if (!anyway) stopKeeping(false);
+		// Staying signed in: the editors keep their unsaved text again. Going on:
+		// armed here too (a failure before the count skipped it), so the landing
+		// page wipes again and the other tabs stop keeping.
+		stopKeeping(anyway && account, token, page.data.user?.sessionId);
 		return anyway;
 	}
 	return true;

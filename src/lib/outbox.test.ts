@@ -225,14 +225,12 @@ describe('replayOutbox', () => {
 		expect(kept.notices.map((n) => n.message)).toEqual(['made again']);
 	});
 
-	it('builds on the empty scene a past replay made again, whose text never went', async () => {
-		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+	it('sends to an empty scene it did not make again on its own bases, so an emptying elsewhere is kept', async () => {
+		const { store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
 		const stored = { bodyMd: '', title: null, landed: false };
 		const { calls, fetcher } = server(applied, undefined, stored);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
-		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', baseHashes: [textHash('')] });
-		expect(calls[1].body.titleHashes).toEqual([textHash('')]);
-		expect(kept.copies).toEqual([]);
+		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', baseHashes: [textHash('before')] });
 	});
 
 	it('keeps the words of what could not land', async () => {
@@ -294,68 +292,79 @@ describe('replayOutbox', () => {
 		expect(kept.copies).toEqual([]);
 	});
 
-	it('builds offline text on an accept it holds, or on itself when the accept was skipped', async () => {
-		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
-		for (const [result, bases] of [
-			[
-				{
-					status: 'applied',
-					baseHash: copy(S1, 'mine').baseHashes[0],
-					bodyHash: 'after-accept',
-					sceneId: S1
-				},
-				[...copy(S1, 'mine').baseHashes, 'after-accept']
-			],
-			// Applied over text another device changed first: the offline text
-			// is not built on that, so it meets the conflict check.
-			[
-				{ status: 'applied', baseHash: 'edited-elsewhere', bodyHash: 'after', sceneId: S1 },
-				copy(S1, 'mine').baseHashes
-			],
-			[{ status: 'skipped', message: 'decided elsewhere', sceneId: S1 }, [textHash('mine')]]
-		] as const) {
-			const { store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
-			const { calls, fetcher } = server((op) =>
-				op.type === 'suggestion.accept' ? { ...result } : applied()
-			);
-			await replayOutbox('a', store, fetcher);
-			expect(calls[1].body.baseHashes).toEqual(bases);
-		}
-	});
-
-	it('keeps an accept queued until its scene text is through, so a later replay still knows it', async () => {
-		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
-		const { kept, store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
-		const base = copy(S1, 'mine').baseHashes[0];
-		const answer = () => ({
-			status: 'applied' as const,
-			baseHash: base,
-			bodyHash: 'after-accept',
-			sceneId: S1
-		});
-		const cut = server(answer, () => new Response('', { status: 503 }));
-		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
-		expect(kept.ops).toHaveLength(1);
-		const { calls, fetcher } = server(answer);
+	it('sends nothing to the merged scene for a title-only offline edit, and tells the name', async () => {
+		const renamed = { ...copy(S1, 'before'), data: { bodyMd: 'before', title: 'New name' } };
+		const { kept, store } = memoryOutbox([], [renamed], [S1]);
+		const { calls, fetcher } = server(() => ({
+			status: 'changed',
+			message: 'merged into Two',
+			mergedInto: S2
+		}));
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
-		expect(calls[1].body.baseHashes).toEqual([base, 'after-accept']);
-		expect(kept.ops).toEqual([]);
+		expect(calls).toHaveLength(1);
+		expect(kept.notices.at(-1)).toMatchObject({ text: 'New name' });
+		expect(kept.copies).toEqual([]);
 	});
 
-	it('tells a skipped accept kept for its scene text once, when its text is through', async () => {
+	it('sends to the merged scene text whose save may never have landed', async () => {
+		// 'typed' went in a save with no answer: in the bases, but not the base.
+		const unsure = { ...copy(S1, 'typed'), baseHashes: [textHash('before'), textHash('typed')] };
+		const { kept, store } = memoryOutbox([], [unsure], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1]).toMatchObject({ url: `/api/scenes/${S2}`, body: { bodyMd: 'typed' } });
+		expect(kept.notices.map((n) => n.message)).toEqual(['merged into Two']);
+	});
+
+	it('sends to the merged scene text typed back to its base after a save with no answer', async () => {
+		// 'typed' went with no answer and may have landed; the writer then typed back.
+		const back = { ...copy(S1, 'before'), baseHashes: [textHash('before'), textHash('typed')] };
+		const { store } = memoryOutbox([], [back], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1]).toMatchObject({ url: `/api/scenes/${S2}`, body: { bodyMd: 'before' } });
+	});
+
+	it('tells a rename lost to a merge when the text goes there too', async () => {
+		const both = { ...copy(S1, 'mine'), data: { bodyMd: 'mine', title: 'New name' } };
+		const { kept, store } = memoryOutbox([], [both], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', partial: true });
+		expect(kept.notices.at(-1)).toMatchObject({ text: 'New name' });
+	});
+
+	it('tells a scene.keep that was skipped', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const { fetcher } = server(
+			() => ({ status: 'skipped', message: 'merged, now in the trash' }),
+			() => Response.json({ message: 'in the trash' }, { status: 410 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(kept.notices[0].message).toBe('merged, now in the trash');
+	});
+
+	it('sends offline text after an offline accept on its own bases, so it meets the conflict check', async () => {
+		// The accept is only queued: the device's text never holds it.
 		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
 		const { kept, store } = memoryOutbox([accept], [copy(S1, 'mine')], [S1]);
-		const answer = () => ({
-			status: 'skipped' as const,
-			message: 'decided elsewhere',
-			sceneId: S1
-		});
-		const cut = server(answer, () => new Response('', { status: 503 }));
-		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
-		expect(await replayOutbox('a', store, cut.fetcher)).toBe('offline');
-		expect(kept.notices).toEqual([]);
-		expect(await replayOutbox('a', store, server(answer).fetcher)).toBe('done');
-		expect(kept.notices.map((n) => n.message)).toEqual(['decided elsewhere']);
+		const { calls, fetcher } = server(applied, () =>
+			Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body.baseHashes).toEqual(copy(S1, 'mine').baseHashes);
+		expect(kept.notices.map((n) => n.message)).toEqual([
+			expect.stringContaining('Both versions are kept')
+		]);
 		expect(kept.ops).toEqual([]);
 	});
 

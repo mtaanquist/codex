@@ -268,6 +268,7 @@
 			// the newer one shown since.
 			kept ??= view.state.doc.toString();
 			const newer = conflict.bodyMd;
+			saver.holdCopies();
 			saver.adopt(newer);
 			settle(newer);
 			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: newer } });
@@ -748,7 +749,14 @@
 			{#if conflict}
 				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} {paused} />
 			{:else if kept !== null}
-				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
+				<ConflictBanner
+					onPutBack={putBack}
+					onDismiss={() => {
+						kept = null;
+						saver.releaseHeld();
+					}}
+					{paused}
+				/>
 			{/if}
 			<FormStatus error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
 			<ReviewSceneHead

@@ -216,8 +216,10 @@ own error page instead of Codex, and writers cannot open their stories
 offline. Unsaved text is still kept in the browser: scene text and review edits are
 sent once the connection is back, a note's or entry's when it is next opened. Plain HTTP also lacks Web Locks, which keep one tab from sending
 another open tab's unsaved text, so two tabs can send the same text twice
-(nothing is lost; the scene may show a matching conflict copy). Nothing needs
-configuring either way.
+(nothing is lost; the scene may show a matching conflict copy). Browsers also
+ignore the `Clear-Site-Data` header on plain HTTP, so signing out there does not
+clear pages the browser cached; the copies Codex keeps on the device are still
+removed. Nothing needs configuring either way.
 
 Behind any proxy, set `ADDRESS_HEADER` to the header carrying the client
 address (`x-forwarded-for` by default) and `XFF_DEPTH` to the number of proxies.
@@ -975,6 +977,15 @@ Before going back, ask writers to copy out what they wrote since the update,
 and go back before anyone works offline on 5.0.
 Updating to 5.0.0 again later needs nothing extra: every device that kept
 an offline copy fetches it again once.
+
+4.4.0 does not know about the offline app 5.0 installed in each browser: the
+5.0 service worker stays registered, the stories 5.0 kept on the device stay
+there, and signing out on 4.4.0 does not remove them. Text written offline
+then waits for a 5.0 server that is not there. So after going back, once
+writers have copied out what they wrote since the update, ask each of them to
+clear this site's data in every browser they used (the browser's site settings,
+"Clear data" or "Delete data"), above all on shared computers: 4.4.0 has no
+way to remove it from the server.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images

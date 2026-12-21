@@ -165,6 +165,30 @@ describe('createSceneSaver', () => {
 		await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
 	});
 
+	it('keeps the copies of edits held after Load newer version listed until put back or dismissed', async () => {
+		const urls: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				return new Response(
+					JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: 'k1' }),
+					{ status: 409 }
+				);
+			})
+		);
+		const settles = () => urls.filter((url) => url.endsWith('/settle'));
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.holdCopies();
+		saver.adopt('newer');
+		// Held only on screen: a crash now must still leave the copy to choose on.
+		expect(settles()).toEqual([]);
+		saver.releaseHeld();
+		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
+	});
+
 	it('lists its conflict copies, the one holding the latest refused text last', async () => {
 		const ids = ['k1', 'k2', 'k1'];
 		vi.stubGlobal(

@@ -206,9 +206,12 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
 		expect(confirmPrompt.pending?.title).toBe('Could not remove your data from this device');
+		expect(stopKeeping).not.toHaveBeenCalled();
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		expect(sent).toHaveBeenCalled();
+		// Failed before the count: still armed, so the landing wipes and the tabs stop.
+		expect(stopKeeping).toHaveBeenLastCalledWith('a1', expect.any(String), undefined);
 	});
 
 	it('keeps unsaved text again when the writer stays after the device data could not be removed', async () => {
@@ -220,7 +223,7 @@ describe('signOutSubmit', () => {
 		confirmPrompt.pending?.answer(false);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
-		expect(stopKeeping).toHaveBeenLastCalledWith(false);
+		expect(stopKeeping).toHaveBeenLastCalledWith(false, expect.any(String), undefined);
 	});
 
 	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {

@@ -1,7 +1,6 @@
-import { and, asc, eq, isNull } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { chapters, reviewSuggestions, scenes, stories, syncOps } from './db/schema.ts';
+import { activityEvents, chapters, scenes, stories, syncOps } from './db/schema.ts';
 import {
 	createChapter,
 	createScene,
@@ -24,7 +23,6 @@ import { notifySuggestionDiscussion, notifyThreadReviewers } from './notify.ts';
 import { errorFields, logEvent } from './log.ts';
 import { isTransientDbError } from './db-errors.ts';
 import { teaser } from '../notifications.ts';
-import { textHash } from '../text-hash.ts';
 import { isUuid } from '../slug.ts';
 import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 
@@ -89,21 +87,11 @@ export type OpResult = {
 	// scene.keep of a scene merged into this one: send its text there with
 	// partial: true, and no title; it waits as a copy to take from.
 	mergedInto?: string;
-	// suggestion.accept applied: the fingerprint of the scene text the accept
-	// left, in sceneId. The device's text of that scene holds the accept, so it
-	// is built on that text too, if it was built on baseHash, the text the
-	// accept was applied to (else the scene changed elsewhere meanwhile).
-	bodyHash?: string;
-	baseHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
 	// A reply, rename or new chapter not applied: its words, whole.
 	body?: string;
 	title?: string;
-	// suggestion.accept: the scene. Skipped: the scene whose offline text holds the
-	// accept. Send that text with baseHashes [textHash(that text)]: the save
-	// keeps it as a conflict copy unless the server already holds it.
-	sceneId?: string;
 };
 
 type Field = 'id' | 'id?' | 'text' | 'text?';
@@ -262,10 +250,59 @@ async function chapterState(tx: Database, storyId: string, chapterId: string) {
 	return row.storyId === storyId ? ('live' as const) : ('other' as const);
 }
 
-const mergedAway = alias(scenes, 'merged_away');
-
 const NOT_FOUND = 'This change could not be applied: what it changes is not in this story.';
 const quoted = (text: string) => `“${teaser(text)}”`;
+
+// Where the text of a scene merged away lives now: merged_into followed to the
+// first live scene; null when the chain ends in the trash or deleted for good;
+// undefined for a scene not merged away. A scene deleted for good has no row:
+// its merge is read from the events recorded for it (a restore undoes one).
+// shortcut: activity events are purged after 90 days (ACTIVITY_EVENT_DAYS), so a
+// scene merged away longer ago is made again; record the merge on the deletion if
+// devices may stay offline that long.
+async function mergedEnd(
+	tx: Database,
+	ownerId: string,
+	storyId: string,
+	sceneId: string,
+	state: 'trash' | 'gone'
+): Promise<{ id: string; title: string | null } | null | undefined> {
+	if (state === 'gone') {
+		const [last] = await tx
+			.select({ action: activityEvents.action })
+			.from(activityEvents)
+			.where(
+				and(
+					eq(activityEvents.ownerId, ownerId),
+					eq(activityEvents.itemKind, 'scene'),
+					eq(activityEvents.itemId, sceneId),
+					inArray(activityEvents.action, ['merged', 'restored'])
+				)
+			)
+			.orderBy(desc(activityEvents.createdAt))
+			.limit(1);
+		return last?.action === 'merged' ? null : undefined;
+	}
+	const seen = new Set<string>();
+	let id: string | null = sceneId;
+	while (id && !seen.has(id)) {
+		seen.add(id);
+		const [row] = await tx
+			.select({
+				title: scenes.title,
+				storyId: scenes.storyId,
+				deletedAt: scenes.deletedAt,
+				mergedInto: scenes.mergedInto
+			})
+			.from(scenes)
+			.where(eq(scenes.id, id));
+		if (!row || row.storyId !== storyId) return null;
+		if (!row.deletedAt) return { id, title: row.title };
+		if (!row.mergedInto) return id === sceneId ? undefined : null;
+		id = row.mergedInto;
+	}
+	return null;
+}
 
 // db: for what runs after the commit, when tx is done.
 async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): Promise<Outcome> {
@@ -371,22 +408,24 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			const state = await sceneState(tx, storyId, op.sceneId);
 			if (state === 'other') return outcome('refused', NOT_FOUND);
 			if (state === 'live') return applied;
+			const merged = await mergedEnd(tx, uid, storyId, op.sceneId, state);
 			// Merged into a scene still in the story: not brought back beside it,
 			// which would put its text there twice. The text goes to the merged
 			// scene as a copy to take from (mergedInto).
-			const [merged] =
-				state === 'trash'
-					? await tx
-							.select({ id: scenes.id, title: scenes.title })
-							.from(mergedAway)
-							.innerJoin(scenes, eq(scenes.id, mergedAway.mergedInto))
-							.where(and(eq(mergedAway.id, op.sceneId), isNull(scenes.deletedAt)))
-					: [];
 			if (merged) {
 				return outcome(
 					'changed',
-					`A scene you changed offline was merged into ${merged.title ? `“${merged.title}”` : 'another scene'} elsewhere. Your offline text waits there as a second version: open the story to copy what you need from it.`,
+					`A scene you changed offline was merged into ${merged.title ? `“${merged.title}”` : 'another scene'} elsewhere. If you changed its text offline, that text waits there as a second version: open the story to copy what you need from it.`,
 					{ mergedInto: merged.id }
+				);
+			}
+			// Merged into a scene since trashed or deleted for good: not brought back
+			// either. The text goes to this scene as sent: kept in its History in the
+			// trash, or, deleted for good, kept on the device with its words.
+			if (merged === null) {
+				return outcome(
+					'skipped',
+					'A scene you changed offline was merged into another scene elsewhere, which is now in the trash or deleted.'
 				);
 			}
 			if (state === 'trash') {
@@ -477,36 +516,16 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				accept ? op.stamp : undefined
 			);
 			if (!decided.ok) {
-				if (!accept) {
-					return outcome('skipped', `A suggestion you rejected was not changed: ${decided.reason}`);
-				}
-				// The device's text already holds the accept. Saved with its own
-				// fingerprint as the base, it lands only where the server already
-				// has exactly it; anything else is kept as a conflict copy (#2051)
-				// for the writer to compare, rather than landing unasked.
-				const [row] = await tx
-					.select({ sceneId: reviewSuggestions.sceneId })
-					.from(reviewSuggestions)
-					.where(
-						and(eq(reviewSuggestions.id, op.suggestionId), eq(reviewSuggestions.storyId, storyId))
-					);
 				return outcome(
 					'skipped',
-					`A suggestion you accepted was not applied: ${decided.reason} Your offline text of the scene, if it holds the accept, is kept to compare.`,
-					row ? { sceneId: row.sceneId } : {}
+					`A suggestion you ${accept ? 'accepted' : 'rejected'} was not ${accept ? 'applied' : 'changed'}: ${decided.reason}`
 				);
 			}
-			if (!decided.sceneId || decided.bodyMd === null) return applied;
+			// The device's text never holds an offline accept: its scene text, sent
+			// next on its own bases, meets the conflict check against the accept.
 			const sceneId = decided.sceneId;
-			return {
-				result: {
-					status: 'applied',
-					bodyHash: textHash(decided.bodyMd),
-					baseHash: decided.baseHash ?? undefined,
-					sceneId
-				},
-				after: () => queueSceneMentions(sceneId)
-			};
+			if (!sceneId || decided.bodyMd === null) return applied;
+			return { ...applied, after: () => queueSceneMentions(sceneId) };
 		}
 	}
 }

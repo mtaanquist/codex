@@ -326,6 +326,10 @@ describe('saveSceneBody', () => {
 		expect((await stored()).bodyMd).toBe(START);
 		expect(await history()).toEqual([]);
 		expect(await kept()).toEqual([{ bodyMd: 'Late tab.', title: '' }]);
+		// History tells it apart from a conflict copy.
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ waiting: false, inTrash: true }
+		]);
 	});
 
 	it('reports a scene in a trashed story as gone', async () => {
@@ -486,7 +490,7 @@ describe('conflict copies (#2051)', () => {
 			{ id, sceneId, sceneTitle: null, createdAt: expect.any(Date) }
 		]);
 		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
-			{ id, waiting: true }
+			{ id, waiting: true, inTrash: false }
 		]);
 		// Settled by an editor whose text then landed: not declined, so the same
 		// text refused again waits again.
@@ -573,8 +577,8 @@ describe('conflict copies (#2051)', () => {
 		expect(await listChangedElsewhere(db, ownerId, storyId)).toMatchObject([
 			{ id, sceneId: first.id }
 		]);
-		// It holds one part's text: it cannot replace the merged scene while it
-		// waits, only be copied from and settled. Settled, History restores it.
+		// It holds one part's text: it cannot replace the merged scene, waiting
+		// or settled into History, only be copied from.
 		const merged = await stored(first.id);
 		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({
 			ok: false,
@@ -582,7 +586,8 @@ describe('conflict copies (#2051)', () => {
 		});
 		expect((await stored(first.id)).bodyMd).toBe(merged.bodyMd);
 		expect(await settleRefusedEdit(db, ownerId, id)).toBe(true);
-		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ ok: true });
+		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ code: 'conflict' });
+		expect((await stored(first.id)).bodyMd).toBe(merged.bodyMd);
 	});
 
 	it('marks a refused save partial only when built on a text from before a merge or split', async () => {
