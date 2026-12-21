@@ -29,6 +29,9 @@
 			// A version a save could not store because the item changed in
 			// another window (see RevisionHistory).
 			refused?: true;
+			// A conflict copy holding only part of a scene, which the server never
+			// restores over it.
+			partial?: boolean;
 		};
 		currentBody: string;
 		entityType: string;
@@ -43,6 +46,18 @@
 	let restoring = $state(false);
 
 	const paragraphs = $derived(revision.bodyMd.split(/\n\n+/).filter((part) => part.trim() !== ''));
+
+	let copied = $state(false);
+	let copyFailed = $state(false);
+	async function copyText() {
+		try {
+			await navigator.clipboard.writeText(revision.bodyMd);
+			copied = true;
+			copyFailed = false;
+		} catch {
+			copyFailed = true;
+		}
+	}
 
 	async function restore() {
 		restoring = true;
@@ -83,15 +98,30 @@
 				? ` - ${revision.label}`
 				: ''}
 		</div>
+		{#if revision.partial}
+			<div class="revision-banner-sub">
+				It holds only part of the scene, so it cannot replace it. Copy what you need.
+			</div>
+		{/if}
+		{#if copyFailed}
+			<p class="form-error" role="alert">Could not copy. Select the text below and copy it.</p>
+		{/if}
 	</div>
 	<div class="revision-banner-actions">
 		<button class="btn btn-sm btn-secondary" type="button" onclick={() => (showDiff = !showDiff)}>
 			{showDiff ? 'Show text' : 'Show changes'}
 		</button>
 		<a class="btn btn-sm btn-secondary" href={exitHref}>Exit preview</a>
-		<button class="btn btn-sm btn-primary" type="button" disabled={restoring} onclick={restore}>
-			Restore this version
-		</button>
+		{#if revision.partial}
+			<button class="btn btn-sm btn-primary" type="button" onclick={copyText}>
+				{copied ? 'Copied' : 'Copy its text'}
+			</button>
+			<span class="visually-hidden" role="status">{copied ? 'Copied' : ''}</span>
+		{:else}
+			<button class="btn btn-sm btn-primary" type="button" disabled={restoring} onclick={restore}>
+				Restore this version
+			</button>
+		{/if}
 	</div>
 </div>
 

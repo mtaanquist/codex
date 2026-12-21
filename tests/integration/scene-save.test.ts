@@ -151,7 +151,8 @@ describe('saveSceneBody', () => {
 		expect(await getHistoryEntry(db, ownerId, row.id, 'scene', sceneId)).toMatchObject({
 			bodyMd: 'Mine.',
 			label: 'title "Mine"',
-			refused: true
+			refused: true,
+			partial: false
 		});
 		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({
 			ok: true,

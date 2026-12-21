@@ -25,12 +25,14 @@ type ConflictEditor<F> = {
 // saver and autosave can be made after this and report into it.
 export class RecordConflict<F extends object> {
 	// The stored record, when a save was refused because it changed elsewhere.
-	conflict = $state<F | null>(null);
+	// Raw (not deep) state, here and in kept: the saver and the device copies
+	// take these objects, and IndexedDB cannot clone a state proxy.
+	conflict = $state.raw<F | null>(null);
 	// Set when edits typed since a refusal could not be sent (offline).
 	notSent = $state<NotSent>(false);
 	// The writer's own version, held after they loaded the newer one (see
 	// holdEdits).
-	kept = $state<HeldEdits<F> | null>(null);
+	kept = $state.raw<HeldEdits<F> | null>(null);
 	#settling = false;
 
 	#editor: () => ConflictEditor<F>;

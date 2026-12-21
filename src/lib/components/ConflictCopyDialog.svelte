@@ -90,7 +90,7 @@
 			clearTimeout(copiedTimer);
 			copiedTimer = setTimeout(() => (copied = false), 3000);
 		} catch {
-			note = 'Could not copy. Select the text in the kept copy and copy it instead.';
+			note = 'Could not copy. Select the text in the conflict copy and copy it instead.';
 		}
 	}
 	function close() {
@@ -134,19 +134,20 @@
 						does not offer that.
 					</p>
 					<p>
-						Compare them below, and copy what you need from the kept copy into the scene. When you
-						are done, choose "I'm done with this copy". It then stays in the scene's History.
+						Compare them below, and copy what you need from the conflict copy into the scene. When
+						you are done, choose "I'm done with this copy". It then stays in the scene's History for
+						90 days.
 					</p>
 				{:else}
 					<p>
 						This scene was changed in two places: on another device or in another tab, and here (or
 						while you were offline). Codex could not put both into the scene, so it kept both
-						versions. Nothing is lost.
+						versions.
 					</p>
 					<p>
 						Compare them below: the parts only one version has are marked. You can select and copy
 						text from either side. Then choose the version to keep. The other one stays in the
-						scene's History, so you can go back to it at any time.
+						scene's History for 90 days, so you can go back to it.
 					</p>
 				{/if}
 			</div>
@@ -184,7 +185,7 @@
 					<section class="cc-column" aria-labelledby="cc-copy-head">
 						<div class="cc-head">
 							<h3 id="cc-copy-head">
-								Kept copy, {formatDateTime(copy.createdAt, page.data.timeZone)}
+								Conflict copy, {formatDateTime(copy.createdAt, page.data.timeZone)}
 							</h3>
 							{#if copy.partial}
 								<button class="btn btn-sm btn-secondary" type="button" onclick={copyText}>
@@ -201,7 +202,7 @@
 											onKeepCopy({ id: copy!.id, sceneId: copy!.sceneId, current: copy!.current })
 										)}
 								>
-									Keep the kept copy
+									Keep the conflict copy
 								</button>
 							{/if}
 						</div>
@@ -210,7 +211,7 @@
 						{/if}
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex (a scrolling column is
 						     focused so the keyboard can scroll it) -->
-						<div class="cc-text" tabindex="0" role="region" aria-label="The kept copy's text">
+						<div class="cc-text" tabindex="0" role="region" aria-label="The conflict copy's text">
 							<DiffView
 								class="prose-historical"
 								from={copy.current.bodyMd}

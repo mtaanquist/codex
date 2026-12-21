@@ -1,23 +1,33 @@
-import { LANDING_PARAM } from '#lib/local-copies';
-import { isUuid } from '#lib/slug';
+import type { Cookies } from '@sveltejs/kit';
+import { SIGNED_OUT_COOKIE } from '#lib/local-copies';
 
 // Carries a finished sign-out from POST /logout to /logout/provider, which
 // sends the browser on to the provider's sign-out page. The value is the
 // provider's issuer, which is not secret; the page checks it against the
 // configured provider again (see providerLogoutUrl).
 export const PROVIDER_LOGOUT_COOKIE = 'oidc_logout';
+
+/** Tells this browser's pages the session a sign-out or account deletion ended
+ * (SIGNED_OUT_COOKIE in local-copies.ts): the device data its writer agreed to
+ * remove goes from then on. Readable by the page; a session id is not secret. */
+export function markSignedOut(
+	cookies: Cookies,
+	sessionId: string | undefined,
+	agreed: FormDataEntryValue | null | undefined
+) {
+	// Only for the session the page recorded the writer's agreement for.
+	if (sessionId && agreed === sessionId) {
+		cookies.set(SIGNED_OUT_COOKIE, sessionId, {
+			path: '/',
+			httpOnly: false,
+			sameSite: 'lax',
+			maxAge: 60 * 60 * 24 * 30
+		});
+	}
+}
 export const PROVIDER_LOGOUT_COOKIE_OPTIONS = {
 	path: '/logout',
 	httpOnly: true,
 	sameSite: 'lax',
 	maxAge: 60
 } as const;
-
-/** Where a sign-out or account deletion lands: path, with the token the
- * signing-out tab sent (LANDING_PARAM), so that page, in that tab, wipes the
- * account's device data again (signOutLanded). Anything not a token is left out. */
-export function landingPath(path: string, token: FormDataEntryValue | null): string {
-	return typeof token === 'string' && isUuid(token)
-		? `${path}?${new URLSearchParams({ [LANDING_PARAM]: token })}`
-		: path;
-}

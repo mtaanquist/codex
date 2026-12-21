@@ -1,5 +1,12 @@
 import { resolve } from '$app/paths';
-import { META_STORE, openLocalDb, OPS_STORE, ROWS_STORE, UNSAVED_STORE } from './local-copies';
+import {
+	META_STORE,
+	openLocalDb,
+	OPS_STORE,
+	released,
+	ROWS_STORE,
+	UNSAVED_STORE
+} from './local-copies';
 import { APP_SHELL_CACHE } from './offline-shell';
 
 // The offline copy of every story the signed-in writer owns (#2053, #2054):
@@ -387,34 +394,37 @@ export async function keepSavedScene(
 
 /** Drops the offline copy (not unsent text, changes or notices): a shared
  * computer keeps none, nor does a session that ended. With no account, every
- * account's copy, for a page that finds no one signed in. */
-export async function dropCopy(account?: string): Promise<void> {
+ * account's copy, for a page that finds no one signed in; with others, every
+ * account's but account's, for a page signed in to it. */
+export async function dropCopy(account?: string, others = false): Promise<void> {
 	const db = await openLocalDb();
 	const tx = db.transaction([ROWS_STORE, META_STORE, UNSAVED_STORE], 'readwrite');
 	const rows = tx.objectStore(ROWS_STORE);
 	const meta = tx.objectStore(META_STORE);
+	const range = account && !others ? accountRange(account) : undefined;
+	const dropped = (key: IDBValidKey) => !others || (key as string[])[0] !== account;
 	// Not the rows of scenes whose text waits on the device: the outbox needs
 	// them to bring back a scene trashed or deleted elsewhere (scene.keep) and
 	// to name it in notices. They go with the next refill or wipe.
-	const unsent = tx.objectStore(UNSAVED_STORE).getAll(account ? accountRange(account) : undefined);
+	const unsent = tx.objectStore(UNSAVED_STORE).getAll(range);
 	unsent.onsuccess = () => {
 		const keep = waitingScenes(unsent.result);
-		const walk = rows.openCursor(account ? accountRange(account) : undefined);
+		const walk = rows.openCursor(range);
 		walk.onsuccess = () => {
 			const at = walk.result;
 			if (!at) return;
-			if (!keep.has(rowKey(at.key as IDBValidKey[]))) at.delete();
+			if (dropped(at.key) && !keep.has(rowKey(at.key as IDBValidKey[]))) at.delete();
 			at.continue();
 		};
 	};
-	if (account) {
-		meta.delete([account, 'cursor']);
+	if (range) {
+		meta.delete([account!, 'cursor']);
 	} else {
 		const walk = meta.openCursor();
 		walk.onsuccess = () => {
 			const at = walk.result;
 			if (!at) return;
-			if ((at.key as string[])[1] === 'cursor') at.delete();
+			if ((at.key as string[])[1] === 'cursor' && dropped(at.key)) at.delete();
 			at.continue();
 		};
 	}
@@ -519,12 +529,14 @@ export async function storageUsed(): Promise<number | null> {
 /** Keeps the app shell (the /offline-app page, see offline-shell.ts) for the
  * service worker to open when a page load finds no connection. Again on every
  * start, so the shell matches the build the worker caches. */
-export async function keepAppShell(): Promise<void> {
-	if (!globalThis.caches) return;
+export async function keepAppShell(account: string): Promise<void> {
+	// Not for an account signing out, even from a page loaded before.
+	if (!globalThis.caches || released(account)) return;
 	const shell = resolve('/offline-app');
 	const response = await fetch(shell);
 	// The app's own page only, not a captive portal's or proxy's 200.
 	if (!response.ok || response.redirected || !response.headers.has('x-codex-app')) return;
+	if (released(account)) return;
 	await (await caches.open(APP_SHELL_CACHE)).put(shell, response);
 }
 

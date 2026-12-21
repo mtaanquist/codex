@@ -7,6 +7,7 @@ import {
 	openLocalDb,
 	OPS_STORE,
 	parseLocalCopy,
+	released,
 	ROWS_STORE,
 	storedScene,
 	unedited,
@@ -278,7 +279,9 @@ export async function replayOutbox(
 			// The merged scene keeps its own name, so a rename made here goes nowhere.
 			const title = copy.data.title?.trim();
 			if (title && !same(copy.titleHashes, title)) {
-				const why = `${titled(copy)} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
+				// By the name it had, not the one that was not kept.
+				const was = names.get(sceneId);
+				const why = `${was ? `“${was}”` : 'A scene'} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
 				await store.notice(account, notice(why, title));
 			}
 			// Text not changed here is already in the merged scene.
@@ -561,6 +564,8 @@ let lastSeq = 0;
 
 /** Queues a change made offline, after every change queued before it. */
 export async function queueOp(account: string, op: SyncOp): Promise<void> {
+	// Signed out elsewhere: this page's next load removes what it would keep.
+	if (released(account)) throw new Error('signed out on this device');
 	// Time-ordered across tabs, and after every op stored, whatever the clock
 	// did since (set back, then a new page load). add, not put: another tab may
 	// have taken the same number, and its op stays.

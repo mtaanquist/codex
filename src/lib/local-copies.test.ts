@@ -6,6 +6,7 @@ import {
 	parseLocalCopy,
 	unedited,
 	type LocalCopy,
+	type LocalKeeper,
 	type LocalStore
 } from './local-copies';
 import { textHash } from './text-hash';
@@ -444,145 +445,83 @@ describe('unedited', () => {
 	});
 });
 
-describe('stopKeeping', () => {
-	it('stops other tabs keeping only on the page this tab’s sign-out landed on', async () => {
+describe('agreeToRelease', () => {
+	it('stops every tab keeping for the account once the server ended its session', async () => {
 		vi.useRealTimers();
 		vi.stubGlobal('window', new EventTarget());
-		const session = new Map<string, string>();
-		vi.stubGlobal('sessionStorage', {
-			getItem: (key: string) => session.get(key) ?? null,
-			setItem: (key: string, value: string) => session.set(key, value),
-			removeItem: (key: string) => session.delete(key)
+		const stored = new Map<string, string>();
+		vi.stubGlobal('localStorage', {
+			getItem: (key: string) => stored.get(key) ?? null,
+			setItem: (key: string, value: string) => stored.set(key, value)
 		});
-		// Two tabs: the module loaded twice.
+		const page = { cookie: '' };
+		vi.stubGlobal('document', page);
+		// Two tabs: the module loaded twice, sharing the device's storage.
 		vi.resetModules();
 		const signingOut = await import('./local-copies');
 		vi.resetModules();
 		const other = await import('./local-copies');
 		const { rows, store } = memoryStore();
-		const keeper = other.localCopyKeeper<{ bodyMd: string }>({
-			account: 'user-1',
-			target: 'scene:1',
-			store,
-			snapshot: () => ({
-				data: { bodyMd: 'x' },
-				baseHashes: ['abc'],
-				order: { source: 's', seq: 1 }
-			})
-		});
-		const told = () => new Promise((resolve) => setTimeout(resolve, 20));
-		const keeps = async () => {
+		const keeperIn = (tab: typeof other) =>
+			tab.localCopyKeeper<{ bodyMd: string }>({
+				account: 'user-1',
+				target: 'scene:1',
+				store,
+				snapshot: () => ({
+					data: { bodyMd: 'x' },
+					baseHashes: ['abc'],
+					order: { source: 's', seq: 1 }
+				})
+			});
+		const keeps = async (keeper: LocalKeeper<{ bodyMd: string }>) => {
 			rows.clear();
 			keeper.writeNow();
 			await keeper.kept();
 			return rows.size === 1;
 		};
-		// The logout request failed: the next page is still signed in.
-		signingOut.stopKeeping('user-1', 't1');
-		expect(signingOut.signOutLanded('user-1', 't1')).toBeNull();
-		await told();
-		expect(await keeps()).toBe(true);
-		expect(session.size).toBe(0);
-		// Cancelled after a failed wipe: nothing to tell.
-		signingOut.stopKeeping('user-1', 't2');
-		signingOut.stopKeeping(false);
-		expect(signingOut.signOutLanded(false, 't2')).toBeNull();
-		await told();
-		expect(await keeps()).toBe(true);
-		// Signed out without this tab's token in the address (no token, another
-		// tab's, an old one): an expiry, a revoke or another tab's sign-out, which
-		// wipes nothing, and the tab's sign-out is dropped.
-		for (const token of [null, 'other-tab', 't2']) {
-			signingOut.stopKeeping('user-1', 't3');
-			expect(signingOut.signOutLanded(false, token)).toBeNull();
-			expect(session.size).toBe(0);
-		}
-		await told();
-		expect(await keeps()).toBe(true);
-		// This tab keeps on until the page goes: the writer may stay at the leave prompt.
-		const mine = signingOut.localCopyKeeper<{ bodyMd: string }>({
-			account: 'user-1',
-			target: 'scene:1',
-			store,
-			snapshot: () => ({
-				data: { bodyMd: 'x' },
-				baseHashes: ['abc'],
-				order: { source: 's', seq: 1 }
-			})
-		});
-		const iKeep = async () => {
-			rows.clear();
-			mine.writeNow();
-			await mine.kept();
-			return rows.size === 1;
-		};
-		let clock = 0;
-		vi.spyOn(performance, 'now').mockImplementation(() => clock);
-		const key = (repeat: boolean) =>
-			window.dispatchEvent(Object.assign(new Event('keydown'), { repeat }));
-		signingOut.stopKeeping('user-1', 't4');
-		expect(await iKeep()).toBe(true);
-		// Right after confirming, or a held key repeating: still going.
-		key(false);
-		clock = 5000;
-		key(true);
-		window.dispatchEvent(new Event('pagehide'));
-		expect(await iKeep()).toBe(false);
+		const mine = keeperIn(signingOut);
+		const theirs = keeperIn(other);
+
+		// Agreed and sent, not yet carried out (or the writer stayed at the leave
+		// prompt, or the request failed): kept on.
+		expect(signingOut.agreeToRelease('user-1', 'session-1')).toBe(true);
+		expect(await keeps(mine)).toBe(true);
+		expect(other.released('user-1')).toBe(false);
+		// Cancelled: nothing left to release.
+		signingOut.agreeToRelease('user-1', 'session-1', false);
+		expect(other.releases()).toEqual([]);
+
+		signingOut.agreeToRelease('user-1', 'session-1');
+		// Another session's sign-out releases nothing of this one.
+		page.cookie = 'theme=dark; codex-signed-out=session-0';
+		expect(await keeps(theirs)).toBe(true);
+		// The server's answer names this session.
+		page.cookie = 'theme=dark; codex-signed-out=session-1';
+		expect(await keeps(mine)).toBe(false);
+		expect(await keeps(theirs)).toBe(false);
 		// Nothing written: the earlier copy does not count as this text kept.
 		expect(await mine.kept()).toBe(false);
-		// Back from the back-forward cache: it loads again, keeping nothing
-		// meanwhile, nor after staying at the reload's leave prompt.
+		// Stored, it outlives the cookie.
+		other.storeReleases(other.releases());
+		page.cookie = '';
+		expect(other.released('user-1')).toBe(true);
+		// Back from the back-forward cache: it loads again.
 		const reload = vi.fn();
 		Object.assign(window, { location: { reload } });
 		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
 		expect(reload).toHaveBeenCalled();
-		clock = 7000;
-		key(false);
-		expect(await iKeep()).toBe(false);
-		// With no storage for the token, staying keeps nothing either.
-		const setItem = sessionStorage.setItem;
-		sessionStorage.setItem = () => {
-			throw new Error('no storage');
-		};
-		signingOut.stopKeeping('user-1', 't5');
-		sessionStorage.setItem = setItem;
-		window.dispatchEvent(new Event('pagehide'));
-		clock = 9000;
-		key(false);
-		expect(await iKeep()).toBe(false);
-		// A key pressed while the sign-out is still on its way: kept on...
-		signingOut.stopKeeping('user-1', 't6', 'session-1');
-		clock = 10_000;
-		key(false);
-		window.dispatchEvent(new Event('pagehide'));
-		expect(await iKeep()).toBe(true);
-		// ...and when it lands, its page wipes them, and the other tabs stop.
-		expect(signingOut.signOutLanded(false, 't6')).toBe('user-1');
-		expect(session.size).toBe(0);
-		await told();
-		expect(await keeps()).toBe(false);
-		// A page rendered signed in before the sign-out, hydrating only now: its
-		// session is the one that ended, so nothing is kept again.
-		expect(signingOut.signOutLanded('user-1', null, 'session-1')).toBeNull();
-		await told();
-		expect(await keeps()).toBe(false);
-		// Another account signs in in some tab: still nothing kept for this one.
-		expect(signingOut.signOutLanded('user-2', null, 'session-2')).toBeNull();
-		await told();
-		expect(await keeps()).toBe(false);
-		// The same account signs in again in some tab: the other tab, never
-		// reloaded, keeps its copies again.
-		expect(signingOut.signOutLanded('user-1', null, 'session-3')).toBeNull();
-		await told();
-		expect(await keeps()).toBe(true);
-		// Stayed, and the sign-out never went: a session that ends later (it
-		// expired) lands on a page with no one signed in, and wipes nothing.
-		signingOut.stopKeeping('user-1', 't7');
-		clock = 20_000;
-		key(false);
-		expect(signingOut.signOutLanded(false, null)).toBeNull();
-		await told();
-		expect(await keeps()).toBe(true);
-		vi.mocked(performance.now).mockRestore();
+
+		// Signed in again: every tab keeps for it again.
+		other.keepFor('user-1');
+		expect(await keeps(mine)).toBe(true);
+
+		// No storage: the caller removes the data at once instead.
+		vi.stubGlobal('localStorage', {
+			getItem: () => null,
+			setItem: () => {
+				throw new Error('no storage');
+			}
+		});
+		expect(signingOut.agreeToRelease('user-1')).toBe(false);
 	});
 });

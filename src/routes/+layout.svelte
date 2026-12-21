@@ -41,7 +41,7 @@
 	import { watchRunningJobs } from '#lib/assistant-actions';
 	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
-	import { landAfterSignOut, stopLandingWipe } from '#lib/sign-out';
+	import { checkDeviceData } from '#lib/sign-out';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -165,16 +165,17 @@
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
-		// Untracked: its address update must not re-run this effect, whose
-		// cleanup stops the landing wipe.
 		const signedIn = account ?? false;
-		untrack(() => void landAfterSignOut(signedIn, data.user?.sessionId));
+		untrack(() => void checkDeviceData(signedIn, data.user?.sessionId));
 		if (!account) {
 			dropOffline();
-			return stopLandingWipe;
+			return;
 		}
+		// Another account's stories (signed in here without signing out first)
+		// leave the device; its unsent text waits for its next sign-in.
+		void dropCopy(account, true).catch(() => {});
 		const shared = isSharedComputer();
-		const keepShell = () => void keepAppShell().catch(() => {});
+		const keepShell = () => void keepAppShell(account).catch(() => {});
 		if (shared) dropOffline(account);
 		else keepShell();
 		// A new service worker deletes the old build's files the kept shell loads:

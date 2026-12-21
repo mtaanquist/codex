@@ -92,21 +92,24 @@ async function passwordSession() {
 	return await createSession(db, user.id, {});
 }
 
-const TOKEN = '0b5e6f4c-8d0a-4b8e-9c1f-2a3b4c5d6e7f';
-
-async function signOut(session: { id: string }) {
+// agreed: the session the page recorded the writer's agreement for.
+async function signOut(session: { id: string }, agreed: string | null = session.id) {
 	const jar = cookieJar();
 	jar.set(SESSION_COOKIE, 'whatever');
-	const location = await redirectFrom(
-		logoutRoute.POST,
-		event('/logout', jar, session, { 'signed-out': TOKEN })
-	);
+	const form: Record<string, string> = agreed === null ? {} : { 'agreed-session': agreed };
+	const location = await redirectFrom(logoutRoute.POST, event('/logout', jar, session, form));
 	const [row] = await db.select().from(sessions).where(eq(sessions.id, session.id));
 	expect(row.revokedAt).not.toBeNull();
 	expect(jar.get(SESSION_COOKIE)).toBeUndefined();
-	// The page it lands on, in the signing-out tab, wipes the device data.
-	expect(new URL(location, ORIGIN).searchParams.get('signed-out')).toBe(TOKEN);
-	return { location: location.split('?')[0], jar };
+	// The browser's pages learn which session ended, to remove its device data,
+	// only when the page recorded the writer's agreement for that very session.
+	if (agreed === session.id) {
+		expect(jar.get('codex-signed-out')).toBe(session.id);
+		expect(jar.setWith.get('codex-signed-out')).toMatchObject({ path: '/', httpOnly: false });
+	} else {
+		expect(jar.get('codex-signed-out')).toBeUndefined();
+	}
+	return { location, jar };
 }
 
 beforeAll(async () => {
@@ -170,6 +173,13 @@ describe('a sign-out with OIDC_PROVIDER_LOGOUT on', () => {
 		expect(jar.get(PROVIDER_LOGOUT_COOKIE)).toBeUndefined();
 	});
 
+	it('names the ended session to the page only when its sign-out check ran for it', async () => {
+		// Before hydration or without JS, or with an older session's agreement.
+		const session = await passwordSession();
+		await signOut(session, null);
+		await signOut(session, crypto.randomUUID());
+	});
+
 	it('ends at Codex when the provider has no end_session_endpoint', async () => {
 		const session = await providerSession();
 		provider.endSessionEndpoint = null;
@@ -210,15 +220,6 @@ describe('the page on the way to the provider', () => {
 	it('goes to the sign-in page without the sign-out cookie', async () => {
 		await expect(
 			redirectFrom(logoutPage.load, event('/logout/provider', cookieJar()))
-		).resolves.toBe('/login');
-	});
-
-	it('takes the signing-out tab’s token on to the sign-in page, and nothing else', async () => {
-		await expect(
-			redirectFrom(logoutPage.load, event(`/logout/provider?signed-out=${TOKEN}`, cookieJar()))
-		).resolves.toBe(`/login?signed-out=${TOKEN}`);
-		await expect(
-			redirectFrom(logoutPage.load, event('/logout/provider?signed-out=%3Cx%3E', cookieJar()))
 		).resolves.toBe('/login');
 	});
 

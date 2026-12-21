@@ -26,6 +26,7 @@ import { purgeStory } from '../../src/lib/server/story-delete';
 import { textHash } from '../../src/lib/text-hash';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { mergeScenes } from '../../src/lib/server/scene-split-merge';
+import { getHistoryEntry } from '../../src/lib/server/refused-edit-restore';
 import { SAVE_PROTOCOL_HEADER, saveProtocolHeaders } from '../../src/lib/save-protocol';
 import { ensureTestDatabase } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -50,7 +51,9 @@ vi.mock('#lib/server/notify', async (importOriginal) => ({
 }));
 vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
 // Arms the next trash to throw, to see what a failing op does to the batch.
-const failNext = vi.hoisted(() => ({ error: null as unknown }));
+// refuseCreate: the next scene create finds its chapter gone, as when it is
+// deleted between the op's check and the insert.
+const failNext = vi.hoisted(() => ({ error: null as unknown, refuseCreate: false }));
 vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../../src/lib/server/scene-lifecycle')>();
 	return {
@@ -60,6 +63,11 @@ vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
 			failNext.error = null;
 			if (error) throw error;
 			return await actual.trashScene(...args);
+		},
+		createScene: async (...args: Parameters<typeof actual.createScene>) => {
+			const refuse = failNext.refuseCreate;
+			failNext.refuseCreate = false;
+			return refuse ? null : await actual.createScene(...args);
 		}
 	};
 });
@@ -317,6 +325,10 @@ describe('sync ops: when the server moved on', () => {
 			.from(refusedEdits)
 			.where(eq(refusedEdits.id, (saved as { keptId: string }).keptId));
 		expect(copy).toMatchObject({ entityId: s1, partial: true, settledAt: null });
+		// Its History preview offers no restore over the scene.
+		expect(await getHistoryEntry(db, writer.id, copy.id, 'scene', s1)).toMatchObject({
+			partial: true
+		});
 	});
 
 	it('follows merges to the live scene, and brings back none whose merge ended in the trash or gone', async () => {
@@ -355,6 +367,17 @@ describe('sync ops: when the server moved on', () => {
 		expect(results[0]).toMatchObject({ status: 'changed', recreated: true });
 		const [row] = await db.select().from(scenes).where(eq(scenes.id, s1));
 		expect(row).toMatchObject({ chapterId, bodyMd: '', deletedAt: null });
+	});
+
+	it('answers failed, keeping nothing, when its chapter goes while the scene is made', async () => {
+		const sceneId = crypto.randomUUID();
+		failNext.refuseCreate = true;
+		let { results } = await send([op('scene.keep', { sceneId, chapterId })]);
+		expect(results[0].status).toBe('failed');
+		expect(await db.select().from(scenes).where(eq(scenes.id, sceneId))).toEqual([]);
+		// Sent again, it is made.
+		({ results } = await send([op('scene.keep', { sceneId, chapterId })]));
+		expect(results[0]).toMatchObject({ status: 'changed', recreated: true });
 	});
 
 	it('puts a scene made offline at the end of the story when its chapter went', async () => {

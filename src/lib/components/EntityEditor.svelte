@@ -669,16 +669,19 @@
 		// so nothing scheduled a save for it. The fields have autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (JSON.stringify(savePayload('')) !== storedPayload) scheduleSave();
+		let tornDown = false;
 		void restoreLocalCopy({
 			local,
 			saver,
 			autosave,
 			text: entityFieldsText,
-			shown: () => (view ? editorFields(view.state.doc.toString()) : null),
+			// Not once torn down: a copy read late stays for the next open.
+			shown: () => (view && !tornDown ? editorFields(view.state.doc.toString()) : null),
 			show
 		});
 		void flow.restoreHeld();
 		return () => {
+			tornDown = true;
 			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {

@@ -192,8 +192,12 @@ export function createSceneSaver(
 						if (keptId) settle([keptId]);
 						throw new RetryConflictError('save refused before the base moved');
 					}
-					// Last: the copy that holds the latest refused text.
-					if (keptId) keptIds = [...keptIds.filter((id) => id !== keptId), keptId];
+					// A Keep mine refused again: the copies it was to settle wait for
+					// the writer's next choice. Last: the copy that holds the latest
+					// refused text.
+					keptIds = [...settleOnLand, ...keptIds].filter((id) => id !== keptId);
+					settleOnLand = [];
+					if (keptId) keptIds.push(keptId);
 					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
 					throw new ConflictSaveError('the scene changed somewhere else', keptId !== null);
 				}
