@@ -80,6 +80,25 @@ describe('recordRefusedEdit', () => {
 		await recordRefusedEdit(db, { ...edit, title: null });
 		expect(await db.select().from(refusedEdits)).toHaveLength(2);
 	});
+	it('keeps a declined copy refused again in History from now', async () => {
+		const longAgo = new Date(Date.now() - (REFUSED_EDIT_DAYS + 5) * 86_400_000);
+		const [declined] = await db
+			.insert(refusedEdits)
+			.values({
+				ownerId,
+				entityType: 'scene',
+				entityId,
+				bodyMd: 'Declined.',
+				declined: true,
+				createdAt: longAgo,
+				settledAt: longAgo
+			})
+			.returning();
+		await recordRefusedEdit(db, { ownerId, entityType: 'scene', entityId, bodyMd: 'Declined.' });
+		await purgeRefusedEdits(db);
+		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, declined.id));
+		expect(row.settledAt!.getTime()).toBeGreaterThan(longAgo.getTime());
+	});
 });
 
 describe('refused edits per item', () => {

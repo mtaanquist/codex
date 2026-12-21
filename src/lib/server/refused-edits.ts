@@ -74,12 +74,13 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 		.limit(1);
 	if (same) {
 		// Seen again: it counts from now for pruning and sorts as the newest,
-		// and waits for a choice again, unless the writer already declined it.
+		// and waits for a choice again, unless the writer already declined it:
+		// then it is back in History from now.
 		await db
 			.update(refusedEdits)
 			.set({
 				createdAt: sql`clock_timestamp()`,
-				settledAt: sql`case when ${refusedEdits.declined} then ${refusedEdits.settledAt} end`,
+				settledAt: sql`case when ${refusedEdits.declined} then clock_timestamp() end`,
 				partial: sql`${refusedEdits.partial} or ${edit.partial ?? false}`
 			})
 			.where(eq(refusedEdits.id, same.id));
