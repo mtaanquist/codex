@@ -210,7 +210,14 @@ const SIGNING_OUT = 'codex-signing-out';
 // capture listener on window runs first): until then the writer may still stay
 // at the leave prompt, and the editors keep on. A copy written meanwhile is
 // wiped again by the next page (signOutLanded).
-const stopOnHide = () => (keeping = false);
+const stopOnHide = () => {
+	keeping = false;
+	staysKeeping = false;
+};
+// The account being signed out of, and whether staying keeps copies again:
+// only while a later page is still due to wipe them if the sign-out landed.
+let signingOutOf: string | null = null;
+let staysKeeping = true;
 const STAYS = ['keydown', 'pointerdown'];
 let armedAt = 0;
 function disarm() {
@@ -219,20 +226,33 @@ function disarm() {
 	window.removeEventListener('pageshow', back);
 }
 // Typing or clicking again: the writer stayed. Not a held key repeating, nor
-// what follows the confirming click or Enter at once.
+// what follows the confirming click or Enter at once. After a back the page
+// went, then stayed at the reload's leave prompt: it keeps copies again only
+// if the next page is due to wipe them should the sign-out have landed.
 function stayed(event: Event) {
 	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
+	keeping = staysKeeping;
 	disarm();
 }
-// Back from the back-forward cache: the sign-out may have landed, so the page
-// loads again and the layout's session check decides (signOutLanded); it
-// does not keep copies meanwhile.
+// Back from the back-forward cache: the sign-out may have landed (and its
+// page wiped the device and the flag), so the flag is set again and the page
+// loads again; the layout's session check decides (signOutLanded). It does
+// not keep copies meanwhile.
 function back(event: Event) {
-	if ((event as PageTransitionEvent).persisted) window.location.reload();
+	if (!(event as PageTransitionEvent).persisted) return;
+	try {
+		if (signingOutOf) sessionStorage.setItem(SIGNING_OUT, signingOutOf);
+		staysKeeping = !!signingOutOf;
+	} catch {
+		// No storage: nothing would wipe what is kept, so staying keeps nothing.
+	}
+	window.location.reload();
 }
 /** account: stop keeping copies for this sign-out; false: it was cancelled. */
 export function stopKeeping(account: string | false): void {
 	keeping = true;
+	staysKeeping = true;
+	signingOutOf = account || null;
 	disarm();
 	if (account) {
 		armedAt = performance.now();
@@ -426,48 +446,30 @@ export function editedFields(
 	};
 }
 
-/** A save of the copy's text went out and was never answered (its page
- * closed first): it may have landed, and text saved elsewhere since may be
- * built on it. */
-export const sentUnanswered = (copy: LocalCopy<{ bodyMd: string }>): boolean =>
-	copy.baseHashes.slice(1).includes(textHash(copy.data.bodyMd));
-
-/** The scene as the server holds it, and what became of the copy's unanswered
- * save (sentUnanswered; sentTextState on the server). Null when it cannot be
- * read: the copy then goes out as it is, and the conflict check keeps its text
- * if the scene moved on. */
+/** The scene as the server holds it, and whether it holds the copy's text
+ * through the copy's own saves (landed: a save its page never heard back
+ * from, the page closed first; see savedLanded). Null when it cannot be read:
+ * the copy then goes out as it is, and the conflict check keeps its text if
+ * the scene moved on. */
 export async function storedScene(
 	sceneId: string,
 	copy: LocalCopy<{ bodyMd: string }>,
 	fetcher: typeof fetch = fetch
-): Promise<{
-	bodyMd: string;
-	title: string | null;
-	sent: 'landed' | 'held' | 'absent';
-} | null> {
+): Promise<{ bodyMd: string; title: string | null; landed: boolean } | null> {
 	const query = new URLSearchParams({
-		sent: textHash(copy.data.bodyMd),
-		base: copy.baseHashes[0] ?? ''
+		source: copy.order.source,
+		seq: String(copy.order.seq),
+		sent: textHash(copy.data.bodyMd)
 	});
 	try {
 		const response = await fetcher(`/api/scenes/${sceneId}?${query}`, { cache: 'no-store' });
 		if (!response.ok) return null;
 		const scene = await response.json();
-		return typeof scene?.bodyMd === 'string' && ['landed', 'held', 'absent'].includes(scene.sent)
-			? scene
-			: null;
+		return typeof scene?.bodyMd === 'string' && typeof scene.landed === 'boolean' ? scene : null;
 	} catch {
 		return null;
 	}
 }
-
-/** A copy whose text History holds, but not as a save that landed ('held'):
- * built on its own text only, its save can only meet the conflict check,
- * which keeps it as a conflict copy, never replacing what the scene holds. */
-export const asConflict = <T extends { bodyMd: string }>(copy: LocalCopy<T>): LocalCopy<T> => ({
-	...copy,
-	baseHashes: [textHash(copy.data.bodyMd)]
-});
 
 /** Whether a copy left one text (mine) as it was built on: it holds its base
  * (hashes[0]), and the server's text (now) is not one of the copy's unsettled

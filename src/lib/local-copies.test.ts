@@ -473,11 +473,33 @@ describe('stopKeeping', () => {
 		key(true);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(false);
-		// Back from the back-forward cache: it loads again, keeping nothing meanwhile.
+		// The sign-out landed: its page wiped the device and took the flag.
+		session.clear();
+		// Back from the back-forward cache: it loads again, keeping nothing
+		// meanwhile, and the next page is due to wipe again.
 		const reload = vi.fn();
 		Object.assign(window, { location: { reload } });
 		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
 		expect(reload).toHaveBeenCalled();
+		expect(session.get('codex-signing-out')).toBe('user-1');
+		expect(await iKeep()).toBe(false);
+		// The writer stays at the reload's leave prompt and types on: kept again,
+		// for the next page to wipe if no one is signed in.
+		clock = 7000;
+		key(false);
+		expect(await iKeep()).toBe(true);
+		// With no storage to flag the wipe, staying keeps nothing.
+		signingOut.stopKeeping('user-1');
+		window.dispatchEvent(new Event('pagehide'));
+		session.clear();
+		const setItem = sessionStorage.setItem;
+		sessionStorage.setItem = () => {
+			throw new Error('no storage');
+		};
+		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+		sessionStorage.setItem = setItem;
+		clock = 9000;
+		key(false);
 		expect(await iKeep()).toBe(false);
 		// A key pressed later: the writer stayed at the leave prompt.
 		signingOut.stopKeeping('user-1');
