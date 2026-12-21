@@ -3,7 +3,7 @@ import { confirmPrompt } from './confirm.svelte';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
-import { SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
+import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -202,5 +202,29 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
 		expect(stopKeeping).toHaveBeenLastCalledWith(false);
+	});
+
+	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		const form = { requestSubmit: vi.fn() } as unknown as HTMLFormElement;
+		deleteAccountSubmit({ title: 'Delete your account?', body: '', confirmLabel: 'Delete' })({
+			target: form,
+			submitter: null,
+			preventDefault() {}
+		} as unknown as SubmitEvent);
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe('Delete your account?');
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.body).toMatch(/^1 note: changes only on this device/);
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		// The sign-in page the deletion lands on wipes it (signOutLanded); a
+		// refused password lands signed in and wipes nothing.
+		expect(stopKeeping).toHaveBeenLastCalledWith('a1');
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 });

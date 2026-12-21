@@ -7,6 +7,7 @@
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
 	import { confirmSubmit } from '#lib/confirm.svelte';
+	import { deleteAccountSubmit } from '#lib/sign-out';
 	import { applyAction, type SubmitFunction } from '$app/forms';
 	import ReauthField from './ReauthField.svelte';
 	import ReauthPanel from './ReauthPanel.svelte';
@@ -799,7 +800,7 @@
 		<form
 			method="POST"
 			action="?/deleteAccount"
-			onsubmit={confirmSubmit({
+			onsubmit={deleteAccountSubmit({
 				title: 'Delete your account?',
 				body: `Your public pages come down straight away, and you are signed out. After ${data.graceDays} days everything you have written is removed for good.`,
 				confirmLabel: 'Delete my account',

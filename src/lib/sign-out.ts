@@ -1,6 +1,6 @@
 import { resolve } from '$app/paths';
 import { page } from '$app/state';
-import { askConfirm } from './confirm.svelte';
+import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
@@ -36,7 +36,18 @@ const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
 /** The sign-out forms' onsubmit: sends what waits on this device first; if
  * anything is still only here, asks before it goes; then removes everything
  * this account keeps in the browser and signs out. */
-export function signOutSubmit(event: SubmitEvent): void {
+export const signOutSubmit = leaveSubmit();
+
+/** The account deletion form's onsubmit: asked first (confirm), then the same
+ * as signing out, except the device is wiped only once the deletion lands (the
+ * sign-in page, signOutLanded), so a refused password removes nothing. */
+export const deleteAccountSubmit = (confirm: ConfirmOptions) => leaveSubmit(confirm);
+
+function leaveSubmit(confirm?: ConfirmOptions) {
+	return (event: SubmitEvent) => leave(event, confirm);
+}
+
+function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 	const form = event.target as HTMLFormElement;
 	if (checked.has(form)) {
 		checked.delete(form);
@@ -45,6 +56,7 @@ export function signOutSubmit(event: SubmitEvent): void {
 	event.preventDefault();
 	const submitter = event.submitter as HTMLButtonElement | null;
 	void (async () => {
+		if (confirm && !(await askConfirm(confirm))) return;
 		const account = page.data.user?.id;
 		// The sign-out itself needs the server: without it the session stays,
 		// and wiping the device (and stopping every tab keeping) would leave
@@ -64,14 +76,14 @@ export function signOutSubmit(event: SubmitEvent): void {
 			});
 			return;
 		}
-		if (account && !(await mayDropDeviceCopy(account))) return;
+		if (account && !(await mayDropDeviceCopy(account, !confirm))) return;
 		dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
 	})();
 }
 
-async function mayDropDeviceCopy(account: string): Promise<boolean> {
+async function mayDropDeviceCopy(account: string, wipeNow: boolean): Promise<boolean> {
 	// No device database (some private windows): nothing is kept here. One that
 	// fails to open (another tab blocks it) may hold text, so it is asked about below.
 	if (typeof indexedDB === 'undefined') return true;
@@ -132,6 +144,7 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 			if (!ok) return false;
 		}
 		stopKeeping(account);
+		if (!wipeNow) return true;
 		await dropAppShell().catch(() => {});
 		// A wipe that never ends (another tab blocks the database) is a failed one.
 		if (
