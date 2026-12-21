@@ -5,7 +5,9 @@ import { syncLimit } from '#lib/server/rate-limit';
 
 // What changed in the signed-in account's stories since ?cursor= (everything
 // without one), a page at a time, for the device's offline copy of ?account=.
-export const GET: RequestHandler = async ({ url, locals }) => {
+export const GET: RequestHandler = async ({ url, locals, setHeaders }) => {
+	// Every story's text: never kept in the browser's cache, which sign-out does not wipe.
+	setHeaders({ 'cache-control': 'no-store' });
 	const limit = syncLimit(locals.user!.id);
 	if (!limit.allowed) {
 		return Response.json(

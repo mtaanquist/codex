@@ -46,7 +46,8 @@ type OpBase = { id: string; storyId: string };
 export type SyncOp = OpBase &
 	(
 		| { type: 'chapter.create'; chapterId: string; title?: string }
-		| { type: 'chapter.rename'; chapterId: string; title: string }
+		// seen: the name the device showed before the rename.
+		| { type: 'chapter.rename'; chapterId: string; title: string; seen?: string }
 		// afterId: the chapter it follows; null puts it first.
 		| { type: 'chapter.move'; chapterId: string; afterId: string | null }
 		| { type: 'scene.create'; sceneId: string; chapterId: string | null }
@@ -100,7 +101,7 @@ export type OpResult = {
 type Field = 'id' | 'id?' | 'text' | 'text?';
 const FIELDS: Record<SyncOp['type'], Record<string, Field>> = {
 	'chapter.create': { chapterId: 'id', title: 'text?' },
-	'chapter.rename': { chapterId: 'id', title: 'text' },
+	'chapter.rename': { chapterId: 'id', title: 'text', seen: 'text?' },
 	'chapter.move': { chapterId: 'id', afterId: 'id?' },
 	'scene.create': { sceneId: 'id', chapterId: 'id?' },
 	'scene.move': { sceneId: 'id', chapterId: 'id?', afterId: 'id?' },
@@ -135,6 +136,7 @@ export function parseOp(raw: unknown): SyncOp | null {
 	}
 	const title = op.title as string | undefined;
 	if (title !== undefined && title.length > MAX_TITLE) return null;
+	if (typeof op.seen === 'string' && op.seen.length > MAX_TITLE) return null;
 	if (typeof op.body === 'string' && op.body.length > MAX_COMMENT_LENGTH) return null;
 	if (op.stamp === '') return null;
 	return op as SyncOp;
@@ -293,7 +295,19 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 					`A chapter you renamed to ${quoted(op.title)} was deleted elsewhere, so the name was not kept. Its scenes are outside any chapter.`
 				);
 			}
+			const [{ title: was }] = await tx
+				.select({ title: chapters.title })
+				.from(chapters)
+				.where(eq(chapters.id, op.chapterId));
 			await renameChapter(tx, uid, op.chapterId, op.title);
+			// Renamed elsewhere meanwhile: the offline name wins, and the writer is told.
+			if (op.seen !== undefined && (was ?? '') !== op.seen && (was ?? '') !== op.title) {
+				return outcome(
+					'changed',
+					// Whole, not a teaser: the writer may want it back.
+					`A chapter was renamed elsewhere to “${was || 'no name'}”. It now has the name you gave it offline, ${quoted(op.title)}.`
+				);
+			}
 			return applied;
 		}
 		case 'chapter.move': {

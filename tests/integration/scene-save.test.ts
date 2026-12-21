@@ -13,6 +13,7 @@ import {
 	universes
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody, type SceneSave } from '../../src/lib/server/scene-save';
+import { mergeScenes } from '../../src/lib/server/scene-split-merge';
 import {
 	listChangedElsewhere,
 	listRefusedEdits,
@@ -547,6 +548,48 @@ describe('conflict copies (#2051)', () => {
 		});
 		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toEqual([row]);
 		expect(await waiting()).toEqual([]);
+		// Not a conflict copy: nothing to settle, and its time in History stays.
+		expect(await settleRefusedEdit(db, ownerId, row.id)).toBe(false);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toEqual([row]);
+	});
+
+	it('a copy of a scene merged into another waits in the merged scene', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		const first = await seedScene(db, storyId, { globalPosition: 0, bodyMd: 'Before.' });
+		expect(await mergeScenes(db, ownerId, storyId, [first.id, sceneId])).toMatchObject({
+			ok: true,
+			targetSceneId: first.id
+		});
+		expect(await listChangedElsewhere(db, ownerId, storyId)).toMatchObject([
+			{ id, sceneId: first.id }
+		]);
+	});
+
+	it('settles a copy of the text the scene already holds', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect(await waiting()).toEqual([id]);
+		// The same text reached the scene another way (a save sent twice).
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({
+				bodyMd: 'Typed offline on the phone.',
+				baseHashes: [textHash('Typed on the laptop.')]
+			})
+		);
+		expect(await waiting()).toEqual([]);
+		// Settled, not hidden: it stays out once the scene moves on.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Later.', baseHashes: [textHash('Typed offline on the phone.')] })
+		);
+		expect(await waiting()).toEqual([]);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: false }
+		]);
 	});
 
 	it("lists only the writer's own copies of live scenes, and no save into the trash", async () => {

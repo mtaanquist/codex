@@ -4,7 +4,7 @@ import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
-import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
+import { pruneRefusedEdits, recordRefusedEdit, settleCopiesOf } from './refused-edits.ts';
 import { inLiveStory, storyLive } from './universe-scope.ts';
 import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -242,6 +242,7 @@ export async function saveSceneBody(
 			};
 		}
 		const count = wordCount(save.bodyMd);
+		if (bodyChanged || titleChanged) await settleCopiesOf(tx, sceneId, save.bodyMd, title);
 		// An idle editor keeps resending the same text. History already ends on
 		// it and the anchors have nothing to move through, so only a new title
 		// is worth a write.

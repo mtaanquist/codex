@@ -39,17 +39,11 @@
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
-	import {
-		dropAppShell,
-		dropCopy,
-		keepAppShell,
-		keepCopyCurrent,
-		wipeAccount
-	} from '#lib/offline-copy';
+	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
-	import { signOutLanded } from '#lib/local-copies';
+	import { landAfterSignOut, stopLandingWipe } from '#lib/sign-out';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
@@ -171,9 +165,14 @@
 	const dropOffline = (account?: string) =>
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
-		const signedOutOf = signOutLanded(Boolean(account));
-		if (signedOutOf) void wipeAccount(signedOutOf).catch(() => {});
-		if (!account) return dropOffline();
+		// Untracked: its address update must not re-run this effect, whose
+		// cleanup stops the landing wipe.
+		const signedIn = Boolean(account);
+		untrack(() => void landAfterSignOut(signedIn));
+		if (!account) {
+			dropOffline();
+			return stopLandingWipe;
+		}
 		const shared = isSharedComputer();
 		const keepShell = () => void keepAppShell().catch(() => {});
 		if (shared) dropOffline(account);

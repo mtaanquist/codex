@@ -39,13 +39,23 @@ function configure(p: FakeProvider | null, providerLogout: string | null = 'true
 	configureOidc(oidc, p, providerLogout === null ? {} : { OIDC_PROVIDER_LOGOUT: providerLogout });
 }
 
-function event(url: string, cookies: Jar, session: { id: string } | null = null) {
+function event(
+	url: string,
+	cookies: Jar,
+	session: { id: string } | null = null,
+	form?: Record<string, string>
+) {
 	return {
 		url: new URL(url, ORIGIN),
 		cookies,
 		getClientAddress: () => '203.0.113.50',
 		locals: { user: null, session },
-		request: { headers: new Headers({ 'user-agent': 'vitest' }) }
+		request: new Request(new URL(url, ORIGIN), {
+			method: form ? 'POST' : 'GET',
+			headers: { 'user-agent': 'vitest' },
+			body: form ? new URLSearchParams(form) : undefined
+		}),
+		setHeaders: () => {}
 	};
 }
 
@@ -82,14 +92,21 @@ async function passwordSession() {
 	return await createSession(db, user.id, {});
 }
 
+const TOKEN = '0b5e6f4c-8d0a-4b8e-9c1f-2a3b4c5d6e7f';
+
 async function signOut(session: { id: string }) {
 	const jar = cookieJar();
 	jar.set(SESSION_COOKIE, 'whatever');
-	const location = await redirectFrom(logoutRoute.POST, event('/logout', jar, session));
+	const location = await redirectFrom(
+		logoutRoute.POST,
+		event('/logout', jar, session, { 'signed-out': TOKEN })
+	);
 	const [row] = await db.select().from(sessions).where(eq(sessions.id, session.id));
 	expect(row.revokedAt).not.toBeNull();
 	expect(jar.get(SESSION_COOKIE)).toBeUndefined();
-	return { location, jar };
+	// The page it lands on, in the signing-out tab, wipes the device data.
+	expect(new URL(location, ORIGIN).searchParams.get('signed-out')).toBe(TOKEN);
+	return { location: location.split('?')[0], jar };
 }
 
 beforeAll(async () => {
@@ -193,6 +210,15 @@ describe('the page on the way to the provider', () => {
 	it('goes to the sign-in page without the sign-out cookie', async () => {
 		await expect(
 			redirectFrom(logoutPage.load, event('/logout/provider', cookieJar()))
+		).resolves.toBe('/login');
+	});
+
+	it('takes the signing-out tab’s token on to the sign-in page, and nothing else', async () => {
+		await expect(
+			redirectFrom(logoutPage.load, event(`/logout/provider?signed-out=${TOKEN}`, cookieJar()))
+		).resolves.toBe(`/login?signed-out=${TOKEN}`);
+		await expect(
+			redirectFrom(logoutPage.load, event('/logout/provider?signed-out=%3Cx%3E', cookieJar()))
 		).resolves.toBe('/login');
 	});
 

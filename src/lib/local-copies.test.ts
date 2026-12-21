@@ -152,6 +152,22 @@ describe('localCopyKeeper', () => {
 		expect([...rows.values()].map((row) => row.source)).toEqual(['sourceAAAA']);
 	});
 
+	it('keeps a newer copy written by the page it took one from', async () => {
+		const { rows, store } = memoryStore();
+		const other = keeperFor(store, 'user-1', 'sourceBBBB');
+		other.keeper.writeNow();
+		await flush();
+		const { keeper } = keeperFor(store, 'user-1');
+		const copy = (await keeper.read())!;
+		await vi.advanceTimersByTimeAsync(5);
+		other.type('newer');
+		other.keeper.writeNow();
+		await flush();
+		keeper.drop(copy);
+		await flush();
+		expect([...rows.values()].map((row) => row.source)).toContain('sourceBBBB');
+	});
+
 	it('keeps the copy it took when its own write fails', async () => {
 		const { rows, store } = memoryStore();
 		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
@@ -429,7 +445,7 @@ describe('unedited', () => {
 });
 
 describe('stopKeeping', () => {
-	it('stops other tabs keeping only once the sign-out landed', async () => {
+	it('stops other tabs keeping only on the page this tab’s sign-out landed on', async () => {
 		vi.useRealTimers();
 		vi.stubGlobal('window', new EventTarget());
 		const session = new Map<string, string>();
@@ -462,15 +478,25 @@ describe('stopKeeping', () => {
 			return rows.size === 1;
 		};
 		// The logout request failed: the next page is still signed in.
-		signingOut.stopKeeping('user-1');
-		expect(signingOut.signOutLanded(true)).toBeNull();
+		signingOut.stopKeeping('user-1', 't1');
+		expect(signingOut.signOutLanded(true, 't1')).toBeNull();
 		await told();
 		expect(await keeps()).toBe(true);
 		expect(session.size).toBe(0);
 		// Cancelled after a failed wipe: nothing to tell.
-		signingOut.stopKeeping('user-1');
+		signingOut.stopKeeping('user-1', 't2');
 		signingOut.stopKeeping(false);
-		expect(signingOut.signOutLanded(false)).toBeNull();
+		expect(signingOut.signOutLanded(false, 't2')).toBeNull();
+		await told();
+		expect(await keeps()).toBe(true);
+		// Signed out without this tab's token in the address (no token, another
+		// tab's, an old one): an expiry, a revoke or another tab's sign-out, which
+		// wipes nothing, and the tab's sign-out is dropped.
+		for (const token of [null, 'other-tab', 't2']) {
+			signingOut.stopKeeping('user-1', 't3');
+			expect(signingOut.signOutLanded(false, token)).toBeNull();
+			expect(session.size).toBe(0);
+		}
 		await told();
 		expect(await keeps()).toBe(true);
 		// This tab keeps on until the page goes: the writer may stay at the leave prompt.
@@ -494,7 +520,7 @@ describe('stopKeeping', () => {
 		vi.spyOn(performance, 'now').mockImplementation(() => clock);
 		const key = (repeat: boolean) =>
 			window.dispatchEvent(Object.assign(new Event('keydown'), { repeat }));
-		signingOut.stopKeeping('user-1');
+		signingOut.stopKeeping('user-1', 't4');
 		expect(await iKeep()).toBe(true);
 		// Right after confirming, or a held key repeating: still going.
 		key(false);
@@ -502,45 +528,48 @@ describe('stopKeeping', () => {
 		key(true);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(false);
-		// The sign-out landed: its page wiped the device and took the flag.
-		session.clear();
+		// Nothing written: the earlier copy does not count as this text kept.
+		expect(await mine.kept()).toBe(false);
 		// Back from the back-forward cache: it loads again, keeping nothing
-		// meanwhile, and the next page is due to wipe again.
+		// meanwhile, nor after staying at the reload's leave prompt.
 		const reload = vi.fn();
 		Object.assign(window, { location: { reload } });
 		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
 		expect(reload).toHaveBeenCalled();
-		expect(session.get('codex-signing-out')).toBe('user-1');
-		expect(await iKeep()).toBe(false);
-		// The writer stays at the reload's leave prompt and types on: kept again,
-		// for the next page to wipe if no one is signed in.
 		clock = 7000;
 		key(false);
-		expect(await iKeep()).toBe(true);
-		// With no storage to flag the wipe, staying keeps nothing.
-		signingOut.stopKeeping('user-1');
-		window.dispatchEvent(new Event('pagehide'));
-		session.clear();
+		expect(await iKeep()).toBe(false);
+		// With no storage for the token, staying keeps nothing either.
 		const setItem = sessionStorage.setItem;
 		sessionStorage.setItem = () => {
 			throw new Error('no storage');
 		};
-		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+		signingOut.stopKeeping('user-1', 't5');
 		sessionStorage.setItem = setItem;
+		window.dispatchEvent(new Event('pagehide'));
 		clock = 9000;
 		key(false);
 		expect(await iKeep()).toBe(false);
-		// A key pressed later: the writer stayed at the leave prompt.
-		signingOut.stopKeeping('user-1');
+		// A key pressed while the sign-out is still on its way: kept on...
+		signingOut.stopKeeping('user-1', 't6');
 		clock = 10_000;
 		key(false);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(true);
-		vi.mocked(performance.now).mockRestore();
-		// Signed out: the next page has no one signed in, and wipes the account again.
-		signingOut.stopKeeping('user-1');
-		expect(signingOut.signOutLanded(false)).toBe('user-1');
+		// ...and when it lands, its page wipes them, and the other tabs stop.
+		expect(signingOut.signOutLanded(false, 't6')).toBe('user-1');
+		expect(session.size).toBe(0);
 		await told();
 		expect(await keeps()).toBe(false);
+		// Stayed, and the sign-out never went: a session that ends later (it
+		// expired) lands on a page with no one signed in, and wipes nothing.
+		other.stopKeeping(false);
+		signingOut.stopKeeping('user-1', 't7');
+		clock = 20_000;
+		key(false);
+		expect(signingOut.signOutLanded(false, null)).toBeNull();
+		await told();
+		expect(await keeps()).toBe(true);
+		vi.mocked(performance.now).mockRestore();
 	});
 });

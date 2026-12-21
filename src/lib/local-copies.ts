@@ -204,19 +204,22 @@ const tabs =
 tabs?.addEventListener('message', (event) => {
 	if (event.data === 'stop') keeping = false;
 });
-// The account this tab is signing out of: kept across the page loads that follow.
+// This tab's sign-out (or account deletion): the account and a one-time token
+// the form sends, which the server puts in the address of the page it lands on
+// (LANDING_PARAM). Only that page, in this tab, wipes the device again: a
+// session that ends any other way, or another tab's sign-out, wipes nothing.
 const SIGNING_OUT = 'codex-signing-out';
+export const LANDING_PARAM = 'signed-out';
 // This tab stops as the page goes, before the editors' page-hide flush (a
 // capture listener on window runs first): until then the writer may still stay
 // at the leave prompt, and the editors keep on. A copy written meanwhile is
-// wiped again by the next page (signOutLanded).
+// wiped again by the page the sign-out lands on (signOutLanded).
 const stopOnHide = () => {
 	keeping = false;
 	staysKeeping = false;
 };
-// The account being signed out of, and whether staying keeps copies again:
-// only while a later page is still due to wipe them if the sign-out landed.
-let signingOutOf: string | null = null;
+// Whether staying keeps copies again: only while the landing page is due to
+// wipe them should the sign-out land.
 let staysKeeping = true;
 const STAYS = ['keydown', 'pointerdown'];
 let armedAt = 0;
@@ -226,33 +229,25 @@ function disarm() {
 	window.removeEventListener('pageshow', back);
 }
 // Typing or clicking again: the writer stayed. Not a held key repeating, nor
-// what follows the confirming click or Enter at once. After a back the page
-// went, then stayed at the reload's leave prompt: it keeps copies again only
-// if the next page is due to wipe them should the sign-out have landed.
+// what follows the confirming click or Enter at once.
 function stayed(event: Event) {
 	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
 	keeping = staysKeeping;
 	disarm();
 }
-// Back from the back-forward cache: the sign-out may have landed (and its
-// page wiped the device and the flag), so the flag is set again and the page
-// loads again; the layout's session check decides (signOutLanded). It does
-// not keep copies meanwhile.
+// Back from the back-forward cache: the page went, so the sign-out may have
+// landed; it loads again to ask the server, keeping nothing meanwhile (no
+// later page is due to wipe it).
 function back(event: Event) {
 	if (!(event as PageTransitionEvent).persisted) return;
-	try {
-		if (signingOutOf) sessionStorage.setItem(SIGNING_OUT, signingOutOf);
-		staysKeeping = !!signingOutOf;
-	} catch {
-		// No storage: nothing would wipe what is kept, so staying keeps nothing.
-	}
+	staysKeeping = false;
 	window.location.reload();
 }
-/** account: stop keeping copies for this sign-out; false: it was cancelled. */
-export function stopKeeping(account: string | false): void {
+/** account and token: stop keeping copies for this sign-out, whose form sends
+ * the token; false: it was cancelled. */
+export function stopKeeping(account: string | false, token?: string): void {
 	keeping = true;
 	staysKeeping = true;
-	signingOutOf = account || null;
 	disarm();
 	if (account) {
 		armedAt = performance.now();
@@ -261,28 +256,30 @@ export function stopKeeping(account: string | false): void {
 		window.addEventListener('pageshow', back);
 	}
 	try {
-		if (account) sessionStorage.setItem(SIGNING_OUT, account);
+		if (account) sessionStorage.setItem(SIGNING_OUT, JSON.stringify({ account, token }));
 		else sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
-		// No storage: the other tabs keep on, as after a failed sign-out.
+		// No storage: no page will wipe what is kept, so staying keeps nothing.
+		staysKeeping = false;
 	}
 }
 
-/** Each page load: after this tab signed out, a page with no one signed in
- * means the sign-out landed, so every other tab (same cookies, so signed out
- * too) stops keeping. Returns the account signed out of, whose data the caller
- * wipes again: another tab may have kept a copy after the first wipe. */
-export function signOutLanded(signedIn: boolean): string | null {
-	let account: string | null;
+/** Each page load: the page this tab's sign-out landed on (signed out, its
+ * token in the address, token) means every other tab (same cookies, so signed
+ * out too) stops keeping. Returns the account signed out of, whose data the
+ * caller wipes again: another tab may have kept a copy after the first wipe.
+ * Any other load drops this tab's sign-out. */
+export function signOutLanded(signedIn: boolean, token: string | null): string | null {
+	let mine: { account?: unknown; token?: unknown } | null;
 	try {
-		account = sessionStorage.getItem(SIGNING_OUT);
+		mine = JSON.parse(sessionStorage.getItem(SIGNING_OUT) ?? 'null');
 		sessionStorage.removeItem(SIGNING_OUT);
 	} catch {
 		return null;
 	}
-	if (account === null || signedIn) return null;
+	if (signedIn || !token || mine?.token !== token || typeof mine.account !== 'string') return null;
 	tabs?.postMessage('stop');
-	return account;
+	return mine.account;
 }
 
 /**
@@ -333,7 +330,11 @@ export function localCopyKeeper<T>(opts: {
 		dirtySince = null;
 		const mine = ++generation;
 		const now = account && keeping ? opts.snapshot() : null;
-		if (!account || !now) return mine;
+		if (!account || !now) {
+			// Nothing written: an earlier put does not hold this text.
+			latest = Promise.resolve(false);
+			return mine;
+		}
 		hold(lockName(now.order.source));
 		// Before its first save an editor's number is 0, which no save carries:
 		// the copy would not read back.
@@ -419,9 +420,17 @@ export function localCopyKeeper<T>(opts: {
 		},
 		drop(copy) {
 			// Only once this page's own copy holds the text, if it wrote one.
-			void (lastPut ?? Promise.resolve(true)).then((ok) => {
-				if (ok && account) store.delete(account, target, copy.source).catch(() => {});
-			});
+			void (lastPut ?? Promise.resolve(true))
+				.then(async (ok) => {
+					if (!ok || !account) return;
+					// Only that copy: its page may have written newer text since.
+					const now = (await store.getAll(account, target)).find(
+						(value) => (value as LocalCopy).source === copy.source
+					);
+					if ((now as LocalCopy | undefined)?.savedAt === copy.savedAt)
+						await store.delete(account, target, copy.source);
+				})
+				.catch(() => {});
 		},
 		kept: () => latest,
 		release() {

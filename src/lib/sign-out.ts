@@ -1,13 +1,16 @@
 import { resolve } from '$app/paths';
 import { page } from '$app/state';
-import { askConfirm } from './confirm.svelte';
+import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
-import { openLocalDb, stopKeeping } from './local-copies';
+import { replaceState } from '$app/navigation';
+import { untrack } from 'svelte';
+import { LANDING_PARAM, openLocalDb, signOutLanded, stopKeeping } from './local-copies';
 import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
 	inWords,
+	newId,
 	NOTE_WORDS,
 	notices,
 	openedOnly,
@@ -36,7 +39,41 @@ const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
 /** The sign-out forms' onsubmit: sends what waits on this device first; if
  * anything is still only here, asks before it goes; then removes everything
  * this account keeps in the browser and signs out. */
-export function signOutSubmit(event: SubmitEvent): void {
+export const signOutSubmit = leaveSubmit();
+
+/** The account deletion form's onsubmit: asked first (confirm), then the same
+ * as signing out, except the device is wiped only once the deletion lands (the
+ * sign-in page, signOutLanded), so a refused password removes nothing. */
+export const deleteAccountSubmit = (confirm: ConfirmOptions) => leaveSubmit(confirm);
+
+// The words of each way out.
+const WORDS = {
+	signOut: {
+		offline: 'Signing out needs a connection',
+		stays: 'you are still signed in',
+		ask: 'Sign out and remove changes from this device?',
+		removes: 'Signing out removes them.',
+		go: 'Sign out and remove them',
+		anyway: 'sign out anyway',
+		goAnyway: 'Sign out anyway'
+	},
+	deleteAccount: {
+		offline: 'Deleting your account needs a connection',
+		stays: 'your account is not deleted',
+		ask: 'Delete your account and remove changes from this device?',
+		removes: 'Deleting your account removes them.',
+		go: 'Delete and remove them',
+		anyway: 'delete your account anyway',
+		goAnyway: 'Delete anyway'
+	}
+};
+type Words = (typeof WORDS)['signOut'];
+
+function leaveSubmit(confirm?: ConfirmOptions) {
+	return (event: SubmitEvent) => leave(event, confirm);
+}
+
+function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 	const form = event.target as HTMLFormElement;
 	if (checked.has(form)) {
 		checked.delete(form);
@@ -45,6 +82,8 @@ export function signOutSubmit(event: SubmitEvent): void {
 	event.preventDefault();
 	const submitter = event.submitter as HTMLButtonElement | null;
 	void (async () => {
+		if (confirm && !(await askConfirm(confirm))) return;
+		const words = confirm ? WORDS.deleteAccount : WORDS.signOut;
 		const account = page.data.user?.id;
 		// The sign-out itself needs the server: without it the session stays,
 		// and wiping the device (and stopping every tab keeping) would leave
@@ -58,20 +97,29 @@ export function signOutSubmit(event: SubmitEvent): void {
 		);
 		if (!reachable) {
 			await askConfirm({
-				title: 'Signing out needs a connection',
-				body: 'Codex cannot reach its server, so you are still signed in, and your changes stay on this device. Try again once you are online.',
+				title: words.offline,
+				body: `Codex cannot reach its server, so ${words.stays}, and your changes stay on this device. Try again once you are online.`,
 				confirmLabel: 'OK'
 			});
 			return;
 		}
-		if (account && !(await mayDropDeviceCopy(account))) return;
+		// Sent with the form: the page it lands on in this tab wipes the device again.
+		const token = newId();
+		if (account && !(await mayDropDeviceCopy(account, words, !confirm, token))) return;
+		const field = form.elements?.namedItem(LANDING_PARAM) as HTMLInputElement | null;
+		if (field) field.value = token;
 		dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
 	})();
 }
 
-async function mayDropDeviceCopy(account: string): Promise<boolean> {
+async function mayDropDeviceCopy(
+	account: string,
+	words: Words,
+	wipeNow: boolean,
+	token: string
+): Promise<boolean> {
 	// No device database (some private windows): nothing is kept here. One that
 	// fails to open (another tab blocks it) may hold text, so it is asked about below.
 	if (typeof indexedDB === 'undefined') return true;
@@ -118,35 +166,39 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		]);
 		if (what) {
 			const ok = await askConfirm({
-				title: 'Sign out and remove changes from this device?',
-				body: `${what}: changes only on this device. Signing out removes them. ${
+				title: words.ask,
+				body: `${what}: changes only on this device. ${words.removes} ${
 					sent === 'signed-out'
 						? 'Your session has already ended, so they could not be sent. To keep them, cancel, sign in again in another tab and come back here, or copy your text first.'
 						: late
 							? 'Sending them took too long. To keep them, cancel and try again in a moment, or copy your text first.'
-							: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
+							: navigator.onLine
+								? 'They have not reached the server yet. To keep them, cancel, open what you changed and wait until it is saved, or copy your text first.'
+								: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
 				}`,
-				confirmLabel: 'Sign out and remove them',
+				confirmLabel: words.go,
 				danger: true
 			});
 			if (!ok) return false;
 		}
-		stopKeeping(account);
+		stopKeeping(account, token);
+		if (!wipeNow) return true;
 		await dropAppShell().catch(() => {});
-		// A wipe that never ends (another tab blocks the database) is a failed one.
-		if (
-			!(await within(
-				wipeAccount(account).then(() => true),
-				STOP_TIMEOUT_MS
-			))
-		) {
+		// A wipe that never ends (another tab blocks the database, or holds the
+		// sync lock) is a failed one, and one still waiting for the lock stops:
+		// a writer who stays keeps what they type next.
+		const stopWipe = new AbortController();
+		const wiping = wipeAccount(account, stopWipe.signal).then(() => true);
+		if (!(await within(wiping, STOP_TIMEOUT_MS))) {
+			stopWipe.abort();
+			wiping.catch(() => {});
 			throw new Error('the device data was not removed in time');
 		}
 	} catch {
 		const anyway = await askConfirm({
 			title: 'Could not remove your data from this device',
-			body: 'Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
-			confirmLabel: 'Sign out anyway',
+			body: `Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later. Try again, or ${words.anyway} and clear this site’s data in the browser’s settings.`,
+			confirmLabel: words.goAnyway,
 			danger: true
 		});
 		// Staying signed in: the editors keep their unsaved text again.
@@ -155,3 +207,43 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 	}
 	return true;
 }
+
+let landing: Promise<void> | null = null;
+const stopLanding = new AbortController();
+
+/** Once per page load (the layout and the provider sign-out page both wait on
+ * it): on the page this tab's sign-out or account deletion landed on, wipes
+ * the account's device data again, in the time sign-out gives its own wipe,
+ * and tells the writer when it could not. */
+export function landAfterSignOut(signedIn: boolean): Promise<void> {
+	landing ??= (async () => {
+		const url = new URL(location.href);
+		const token = url.searchParams.get(LANDING_PARAM);
+		const account = signOutLanded(signedIn, token);
+		if (token !== null) {
+			url.searchParams.delete(LANDING_PARAM);
+			// Untracked: a caller's effect must not re-run when the address changes.
+			const state = untrack(() => page.state);
+			// The router may not be up yet: the address then keeps a used-up token.
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address
+			replaceState(url, state).catch(() => {});
+		}
+		if (!account) return;
+		const wiping = wipeAccount(account, stopLanding.signal).then(() => true);
+		const wiped = await within(wiping, STOP_TIMEOUT_MS).catch(() => false);
+		// Stopped because someone signed in on this page: what they write stays.
+		if (wiped || stopLanding.signal.aborted) return;
+		stopLanding.abort();
+		wiping.catch(() => {});
+		await askConfirm({
+			title: 'Could not remove your data from this device',
+			body: 'Your stories and any changes not yet sent may still be stored in this browser. To remove them, clear this site’s data in the browser’s settings.',
+			confirmLabel: 'OK'
+		});
+	})();
+	return landing;
+}
+
+/** Someone signed in on the landing page: a wipe still waiting for the sync
+ * lock must not remove what they write next. */
+export const stopLandingWipe = () => stopLanding.abort();

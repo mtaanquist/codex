@@ -185,6 +185,10 @@ function unsavedOf(account: string, kind: SyncKind, id: string): IDBKeyRange | n
 	return IDBKeyRange.bound([account, prefix], [account, `${prefix}\uffff`, []]);
 }
 
+/** The story an entry's unsaved copy was opened in, from its target. */
+export const entryCopyStory = (target: string) =>
+	/^(?:characters|places|lore):[^:]+:([^:]+)(?::held)?$/.exec(target)?.[1] ?? null;
+
 /** For "Changed elsewhere": an entry or note deleted for good while this
  * device held unsaved changes to it, with their words. */
 export function goneEntryNotice(copy: {
@@ -231,28 +235,45 @@ export const idbCopyStore: CopyStore = {
 		const rows = tx.objectStore(ROWS_STORE);
 		const meta = tx.objectStore(META_STORE);
 		if (write.clear) rows.delete(accountRange(account));
+		const unsaved = tx.objectStore(UNSAVED_STORE);
+		// Unsaved copies that can never be saved now: their words become a notice.
+		const toNotices = (copies: CopyOfEntry[]) => {
+			for (const copy of copies) {
+				const notice = goneEntryNotice(copy);
+				meta.put({ account, key: `notice:${notice.id}`, value: notice });
+				unsaved.delete([account, copy.target, copy.source]);
+			}
+		};
+		const noticeOf = (kind: SyncKind, id: string) => {
+			const range = unsavedOf(account, kind, id);
+			if (range)
+				unsaved.getAll(range).onsuccess = (event) =>
+					toNotices((event.target as IDBRequest<CopyOfEntry[]>).result);
+		};
 		// Drops after puts: the server leaves out a deletion whose id is back in use.
 		for (const row of write.put) rows.put(row);
 		for (const { kind, id } of write.drop) {
 			rows.delete([account, kind, id]);
-			const range = unsavedOf(account, kind, id);
-			if (!range) continue;
-			// Its unsaved copies can never be saved now: their words become a notice.
-			const unsaved = tx.objectStore(UNSAVED_STORE);
-			unsaved.getAll(range).onsuccess = (event) => {
-				for (const copy of (event.target as IDBRequest<CopyOfEntry[]>).result) {
-					const notice = goneEntryNotice(copy);
-					meta.put({ account, key: `notice:${notice.id}`, value: notice });
-					unsaved.delete([account, copy.target, copy.source]);
-				}
-			};
+			noticeOf(kind, id);
 		}
 		for (const storyId of write.dropStories) {
 			const index = rows.index('story');
-			index.getAllKeys(IDBKeyRange.only([account, storyId])).onsuccess = (event) => {
-				for (const key of (event.target as IDBRequest<IDBValidKey[]>).result) rows.delete(key);
+			index.getAll(IDBKeyRange.only([account, storyId])).onsuccess = (event) => {
+				for (const row of (event.target as IDBRequest<CopyRow[]>).result) {
+					rows.delete([account, row.kind, row.id]);
+					noticeOf(row.kind, row.id);
+				}
 			};
 		}
+		// An entry's copy opened in a story gone for good ("<kind>:<id>:<story>")
+		// is only ever opened, and sent, from that story.
+		if (write.dropStories.length > 0)
+			unsaved.getAll(accountRange(account)).onsuccess = (event) =>
+				toNotices(
+					(event.target as IDBRequest<CopyOfEntry[]>).result.filter((copy) =>
+						write.dropStories.includes(entryCopyStory(copy.target) ?? '')
+					)
+				);
 		meta.put({ account, key: 'cursor', value: write.cursor });
 		await done(tx);
 	},
@@ -351,13 +372,18 @@ export function waitingScenes(copies: unknown[]): Set<string> {
 }
 
 /** Everything this account keeps on the device, unsent text included: for
- * signing out, once the writer agreed. */
-export async function wipeAccount(account: string): Promise<void> {
-	const db = await openLocalDb();
-	const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
-	const tx = db.transaction(stores, 'readwrite');
-	for (const name of stores) tx.objectStore(name).delete(accountRange(account));
-	await done(tx);
+ * signing out, once the writer agreed. In the sync lock, so no tab's sync
+ * writes its page after the wipe. signal: give up waiting for the lock. */
+export async function wipeAccount(account: string, signal?: AbortSignal): Promise<void> {
+	const wipe = async () => {
+		const db = await openLocalDb();
+		const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
+		const tx = db.transaction(stores, 'readwrite');
+		for (const name of stores) tx.objectStore(name).delete(accountRange(account));
+		await done(tx);
+	};
+	const locks = globalThis.navigator?.locks;
+	await (locks ? locks.request(syncLock(account), { signal }, wipe) : wipe());
 }
 
 const SYNC_EVERY_MS = 5 * 60_000;
@@ -433,7 +459,8 @@ export async function keepAppShell(): Promise<void> {
 	if (!globalThis.caches) return;
 	const shell = resolve('/offline-app');
 	const response = await fetch(shell);
-	if (!response.ok || response.redirected) return;
+	// The app's own page only, not a captive portal's or proxy's 200.
+	if (!response.ok || response.redirected || !response.headers.has('x-codex-app')) return;
 	await (await caches.open(APP_SHELL_CACHE)).put(shell, response);
 }
 

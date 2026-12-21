@@ -38,6 +38,7 @@ import * as schema from '../lib/server/db/schema.ts';
 import { backupConfig, effectiveBackupConfig } from '../lib/server/backups.ts';
 import { createHandlers } from './handlers.ts';
 import { registerSchedules } from './schedules.ts';
+import { legacyQueueJobs } from './legacy-queues.ts';
 import { stopWorker } from './shutdown.ts';
 import { resolveOrigin } from '../lib/server/origin-rule.ts';
 import { errorFields, logEvent } from '../lib/server/log.ts';
@@ -94,10 +95,8 @@ await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
 await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 // Digests releases before 4.4.0 queued, which no worker sends any more: said
 // in the log, so one left there (4.4.0 ran too briefly) is not lost unseen.
-for (const name of ['notification-digest', 'reviewer-digest']) {
-	const left = await boss.getQueue(name).catch(() => null);
-	const jobs = left ? left.queuedCount + left.activeCount : 0;
-	if (jobs > 0) logEvent('warn', 'worker.legacy_queue_jobs', { queue: name, jobs });
+for (const { queue, jobs } of await legacyQueueJobs(boss).catch(() => [])) {
+	logEvent('warn', 'worker.legacy_queue_jobs', { queue, jobs });
 }
 
 // Each Assistant queue runs several jobs at once, but one per writer (the job's

@@ -933,7 +933,10 @@ Updating to 5.0.0 from a release older than 4.4.0? Update to 4.4.0 first,
 then update to 5.0.0. Whichever way you reached 4.4.0, let it run for at
 least ten minutes before updating to 5.0.0 (its migrations apply and its
 worker sends email digests older releases queued). 5.0.0 refuses to start on
-a database older than 4.4.0 and says so.
+a database older than 4.4.0 and says so. If the 5.0.0 worker logs
+`worker.legacy_queue_jobs` when it starts, some of those digests were still
+waiting and will not be sent; the notifications they list are still in Codex.
+Do not start 4.4.0 again to send them (see below).
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
@@ -947,6 +950,29 @@ dump you noted (past `BACKUP_KEEP_RECENT_HOURS` only the newest dump of each
 day stays), so copy it out of the bucket if you may need it later. A 5.x release refuses to start on a database a later release
 updated and says so, but 4.4.0 does not notice a 5.0 database, so do not
 start 4.4.0 on one.
+
+Without off-site backups (no `BACKUP_S3_*` settings) `run-backup.ts` has
+nowhere to put a dump. Take one on the host instead, right before updating:
+
+```sh
+docker compose exec -T db pg_dump -U codex -Fc codex > codex-before-update.dump
+```
+
+To go back with it, set the image tag to the earlier release, then restore it
+into an empty database:
+
+```sh
+docker compose stop app worker
+docker compose exec db dropdb -U codex codex
+docker compose exec db createdb -U codex codex
+docker compose exec -T db pg_restore -U codex -d codex --no-owner < codex-before-update.dump
+docker compose up -d
+```
+
+Going back loses everything written after the dump, including text a device
+kept offline on 5.0 and has not sent yet: the earlier release cannot take it.
+Before going back, ask writers to copy out what they wrote since the update,
+and go back before anyone works offline on 5.0.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images

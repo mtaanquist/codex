@@ -20,7 +20,9 @@ import { scenes } from '#lib/server/db/schema';
 // the answer leaves the text out. source, seq and sent: a device copy's save
 // it never heard back from and its text's fingerprint (sentTitle: its
 // title's); the answer says whether that save landed (savedLanded).
-export const GET: RequestHandler = async ({ params, url, locals }) => {
+export const GET: RequestHandler = async ({ params, url, locals, setHeaders }) => {
+	// The scene's text: never kept in the browser's cache, which sign-out does not wipe.
+	setHeaders({ 'cache-control': 'no-store' });
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
 		if (await sceneInTrash(db, locals.user!.id, params.id))

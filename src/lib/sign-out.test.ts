@@ -3,11 +3,17 @@ import { confirmPrompt } from './confirm.svelte';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
-import { SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
+import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
-vi.mock('./local-copies', () => ({ openLocalDb: vi.fn(), stopKeeping: vi.fn() }));
+vi.mock('$app/navigation', () => ({ replaceState: vi.fn(async () => {}) }));
+vi.mock('./local-copies', () => ({
+	LANDING_PARAM: 'signed-out',
+	openLocalDb: vi.fn(),
+	signOutLanded: vi.fn(),
+	stopKeeping: vi.fn()
+}));
 vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
 	wipeAccount: vi.fn(async () => {}),
@@ -166,6 +172,19 @@ describe('signOutSubmit', () => {
 		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
+	it('does not ask to connect while online', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.stubGlobal('navigator', { onLine: true });
+		submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.body).toContain('have not reached the server yet');
+		expect(confirmPrompt.pending?.body).not.toContain('connect to the internet');
+		confirmPrompt.pending?.answer(false);
+		await settle();
+	});
+
 	it('says the session ended when what waits could not be sent for it', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
 		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
@@ -197,10 +216,120 @@ describe('signOutSubmit', () => {
 		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
 		const sent = submit();
 		await settle();
-		expect(stopKeeping).toHaveBeenLastCalledWith(expect.any(String));
+		expect(stopKeeping).toHaveBeenLastCalledWith('a1', expect.any(String));
 		confirmPrompt.pending?.answer(false);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
 		expect(stopKeeping).toHaveBeenLastCalledWith(false);
+	});
+
+	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		const field = { value: '' };
+		const form = {
+			requestSubmit: vi.fn(),
+			elements: { namedItem: (name: string) => (name === 'signed-out' ? field : null) }
+		} as unknown as HTMLFormElement;
+		deleteAccountSubmit({ title: 'Delete your account?', body: '', confirmLabel: 'Delete' })({
+			target: form,
+			submitter: null,
+			preventDefault() {}
+		} as unknown as SubmitEvent);
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe('Delete your account?');
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe(
+			'Delete your account and remove changes from this device?'
+		);
+		expect(confirmPrompt.pending?.body).toMatch(
+			/^1 note: changes only on this device\. Deleting your account removes them\./
+		);
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		// The sign-in page the deletion lands on wipes it (signOutLanded); a
+		// refused password lands signed in and wipes nothing.
+		// The form carries the token the tab keeps, for the page it lands on.
+		expect(stopKeeping).toHaveBeenLastCalledWith('a1', field.value);
+		expect(field.value).toMatch(/^[0-9a-f-]{36}$/);
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(form.requestSubmit).toHaveBeenCalled();
+	});
+});
+
+describe('landAfterSignOut', () => {
+	// Once per page load: a fresh module each time.
+	async function landing(address: string, landed: string | null) {
+		vi.resetModules();
+		vi.stubGlobal('location', { href: address });
+		const localCopies = await import('./local-copies');
+		const offline = await import('./offline-copy');
+		const navigation = await import('$app/navigation');
+		const confirm = await import('./confirm.svelte');
+		const signOut = await import('./sign-out');
+		vi.mocked(localCopies.signOutLanded).mockReturnValue(landed);
+		return { signOut, offline, navigation, confirm, signOutLanded: localCopies.signOutLanded };
+	}
+
+	it('wipes on the page this tab’s sign-out landed on, and takes the token out of the address', async () => {
+		const { signOut, offline, navigation, signOutLanded } = await landing(
+			'https://codex.test/login?signed-out=tok',
+			'a1'
+		);
+		await signOut.landAfterSignOut(false);
+		expect(signOutLanded).toHaveBeenCalledWith(false, 'tok');
+		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(String(vi.mocked(navigation.replaceState).mock.calls[0][0])).toBe(
+			'https://codex.test/login'
+		);
+		// The provider sign-out page waits on the same wipe.
+		await signOut.landAfterSignOut(false);
+		expect(offline.wipeAccount).toHaveBeenCalledTimes(1);
+	});
+
+	it('wipes nothing on any other landing', async () => {
+		const { signOut, offline, signOutLanded } = await landing('https://codex.test/login', null);
+		await signOut.landAfterSignOut(false);
+		expect(signOutLanded).toHaveBeenCalledWith(false, null);
+		expect(offline.wipeAccount).not.toHaveBeenCalled();
+	});
+
+	it('tells the writer when the wipe does not finish in time', async () => {
+		vi.useFakeTimers();
+		try {
+			const { signOut, offline, confirm } = await landing(
+				'https://codex.test/login?signed-out=tok',
+				'a1'
+			);
+			vi.mocked(offline.wipeAccount).mockImplementationOnce(() => new Promise(() => {}));
+			const landed = signOut.landAfterSignOut(false);
+			await vi.advanceTimersByTimeAsync(STOP_TIMEOUT_MS);
+			expect(confirm.confirmPrompt.pending?.title).toBe(
+				'Could not remove your data from this device'
+			);
+			confirm.confirmPrompt.pending?.answer(true);
+			await landed;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('stops a wipe still waiting once someone signs in on the page, without a word', async () => {
+		const { signOut, offline, confirm } = await landing(
+			'https://codex.test/login?signed-out=tok',
+			'a1'
+		);
+		vi.mocked(offline.wipeAccount).mockImplementationOnce(
+			(_account, signal) =>
+				new Promise((_, reject) =>
+					signal?.addEventListener('abort', () => reject(new Error('aborted')))
+				)
+		);
+		const landed = signOut.landAfterSignOut(false);
+		signOut.stopLandingWipe();
+		await landed;
+		expect(confirm.confirmPrompt.pending).toBeNull();
 	});
 });

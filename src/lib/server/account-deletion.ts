@@ -10,7 +10,9 @@ import {
 	notifications,
 	pendingObjectDeletions,
 	publications,
+	reviewComments,
 	reviewers,
+	reviewSuggestions,
 	sceneAudioChunks,
 	sessions,
 	syncDeletions,
@@ -192,10 +194,23 @@ export async function purgeAccount(
 
 			// Reviews this account left on other people's stories: the author keeps
 			// the thread, but the identity is erased.
-			await tx
+			const erased = await tx
 				.update(reviewers)
 				.set({ userId: null, displayName: 'Deleted account', email: null })
-				.where(eq(reviewers.userId, userId));
+				.where(eq(reviewers.userId, userId))
+				.returning({ id: reviewers.id });
+			// Stamped (sync_stamp), so the authors' offline copies lose the name too.
+			const reviewerIds = erased.map((row) => row.id);
+			if (reviewerIds.length > 0) {
+				await tx
+					.update(reviewComments)
+					.set({ authorReviewerId: sql`${reviewComments.authorReviewerId}` })
+					.where(inArray(reviewComments.authorReviewerId, reviewerIds));
+				await tx
+					.update(reviewSuggestions)
+					.set({ reviewerId: sql`${reviewSuggestions.reviewerId}` })
+					.where(inArray(reviewSuggestions.reviewerId, reviewerIds));
+			}
 
 			// Assistant chat transcripts the user holds anywhere (their own stories'
 			// transcripts already went with the universes above; this is the
