@@ -72,13 +72,12 @@
 	// What SyncStatus says, for the one live region below.
 	let syncLabel = $state('');
 	const liveLabel = $derived(
-		saving
-			? SAVE_LABEL[saveStatus]
-			: syncShown
-				? syncLabel
-				: saveStatus === 'saved'
-					? SAVE_LABEL.saved
-					: ''
+		[
+			saving ? SAVE_LABEL[saveStatus] : '',
+			syncShown ? syncLabel : !saving && saveStatus === 'saved' ? SAVE_LABEL.saved : ''
+		]
+			.filter(Boolean)
+			.join('. ')
 	);
 
 	const onHelp = $derived(page.url.pathname.startsWith('/docs'));
@@ -163,9 +162,13 @@
 		<span class="visually-hidden" aria-live="polite" aria-atomic="true">{liveLabel}</span>
 		{#if saving}
 			<span class="saved"><span class="dot"></span> {SAVE_LABEL[saveStatus]}</span>
-		{:else if syncShown}
+		{/if}
+		<!-- Kept mounted while the pill shows, so its notices button and panel
+		     (and focus in them) stay. -->
+		{#if syncShown}
 			<SyncStatus
 				fallback={saveStatus === 'saved' ? SAVE_LABEL.saved : ''}
+				pill={saving}
 				bind:label={syncLabel}
 			/>
 		{:else if saveStatus === 'saved'}
