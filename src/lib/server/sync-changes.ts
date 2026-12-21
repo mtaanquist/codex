@@ -32,7 +32,7 @@ import { SYNC_EPOCH_KEY } from './backups.ts';
 // next sync asks for rows stamped at or past it. Some rows come twice; none is
 // missed. A first fill (no cursor) reads everything and is paged like any other
 // sync, the pages keyed by kind and id.
-// Each table has an (owner or story, sync_xid) index (migration 0166), and the
+// Each table has an (owner or story, sync_xid) index (migration 0165), and the
 // route is on a per-user budget (syncLimit).
 // shortcut: each page re-runs its kind's id query from the start, and the
 // sync_deleted trigger loads whole rows (to_jsonb(OLD)) on bulk purges. Fine at
