@@ -200,20 +200,13 @@ export async function replayOutbox(
 	const recreated = new Set<string>();
 	// Scenes merged into another elsewhere: their text goes there (mergedInto).
 	const merged = new Map<string, string>();
-	// The bases of scenes whose offline text holds an accepted suggestion: the
-	// text an accept left (applied), or the device's own text alone (skipped:
-	// it lands only where the server holds exactly it, else waits as a copy).
-	const accepted = new Map<string, [base: string, body: string][]>();
-	const ownBase = new Set<string>();
 	let kept = false;
 	// Every scene with text on the device, an open editor's too.
 	const texts = new Set(all.map(sceneOf));
-	// Applied trash ops, and accepts, whose scene's text is still to go (sent
-	// again, each is answered as before, so a replay cut short still knows), and
-	// scenes whose text stays (an open editor sends its own).
-	// An op kept tells its notice once dropped, so a later replay's answer
-	// does not tell it again.
-	const textWaits: { seq: number; sceneId: string; told?: Notice }[] = [];
+	// Applied trash ops whose scene's text is still to go (sent again, each is
+	// answered as before, so a replay cut short still knows), and scenes whose
+	// text stays (an open editor sends its own).
+	const textWaits: { seq: number; sceneId: string }[] = [];
 	const textLeft = new Set(all.filter(open).map(sceneOf));
 	for (const { seq, op } of queued) {
 		const result = results.get(op.id);
@@ -225,12 +218,6 @@ export async function replayOutbox(
 			}
 			kept = true;
 			continue;
-		}
-		if (op.type === 'suggestion.accept' && typeof result.sceneId === 'string') {
-			if (typeof result.bodyHash === 'string' && typeof result.baseHash === 'string') {
-				const pair: [string, string] = [result.baseHash, result.bodyHash];
-				accepted.set(result.sceneId, [...(accepted.get(result.sceneId) ?? []), pair]);
-			} else if (result.status === 'skipped') ownBase.add(result.sceneId);
 		}
 		const told =
 			result.status === 'applied'
@@ -245,14 +232,6 @@ export async function replayOutbox(
 			texts.has(op.sceneId)
 		) {
 			textWaits.push({ seq, sceneId: op.sceneId });
-			continue;
-		}
-		if (
-			op.type === 'suggestion.accept' &&
-			typeof result.sceneId === 'string' &&
-			texts.has(result.sceneId)
-		) {
-			textWaits.push({ seq, sceneId: result.sceneId, told });
 			continue;
 		}
 		if (told) await store.notice(account, told);
@@ -291,15 +270,14 @@ export async function replayOutbox(
 			continue;
 		}
 		const into = merged.get(sceneId);
+		// An accept queued offline is not in the device's text: built on its own
+		// bases, the copy meets the conflict check and the accepted text stays.
 		let outcome = await sendText(
 			copy,
 			recreated.has(sceneId),
 			fetcher,
 			(fields) => store.saved(account, sceneId, fields),
-			into,
-			ownBase.has(sceneId)
-				? [textHash(copy.data.bodyMd)]
-				: withAccepts(copy.baseHashes, accepted.get(sceneId) ?? [])
+			into
 		);
 		// Kept as a copy in the merged scene, as the keep's notice said.
 		if (into && outcome === 'conflict') outcome = 'saved';
@@ -318,24 +296,14 @@ export async function replayOutbox(
 		}
 		await store.dropCopy(copy);
 	}
-	for (const { seq, sceneId, told } of textWaits) {
+	for (const { seq, sceneId } of textWaits) {
 		if (textLeft.has(sceneId)) {
 			kept = true;
 			continue;
 		}
-		if (told) await store.notice(account, told);
 		await store.dropOp(account, seq);
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
-}
-
-// The text an accept left counts as a base only where the accept was applied
-// to a text the copy was built on: otherwise the scene changed elsewhere first,
-// and the copy must meet the conflict check.
-function withAccepts(bases: string[], accepts: [base: string, body: string][]): string[] {
-	const all = [...bases];
-	for (const [base, body] of accepts) if (all.includes(base)) all.push(body);
-	return all;
 }
 
 const stuckNotice = (what: string, why: string) =>
@@ -356,14 +324,12 @@ const TEXT_NOTICE = {
 // One scene's text through the scene save, built on what it was built on
 // (on an empty scene when scene.keep made it again). into: the scene it was
 // merged into, which takes the text, without the title, as a partial copy.
-// bases: what the text is built on, if more or other than the copy's own.
 async function sendText(
 	copy: SceneCopy,
 	remade: boolean,
 	fetcher: typeof fetch,
 	onSaved: (fields: SavedScene) => Promise<void>,
-	into?: string,
-	bases = copy.baseHashes
+	into?: string
 ): Promise<
 	| 'saved'
 	| 'conflict'
@@ -385,7 +351,7 @@ async function sendText(
 	const recreated = remade || (stored?.bodyMd === '' && !stored.title && !stored.landed);
 	const titleBases = recreated ? empty : copy.titleHashes;
 	let bodyMd = copy.data.bodyMd;
-	let baseHashes = recreated ? empty : bases;
+	let baseHashes = recreated ? empty : copy.baseHashes;
 	// The title goes only where this page changed it and the server did not
 	// take it from this page's saves (the rule editedFields applies), so a
 	// rename made elsewhere is not undone by an unchanged one, and one whose

@@ -414,21 +414,19 @@ describe('sync ops: when the server moved on', () => {
 			op('suggestion.accept', { suggestionId: decided, stamp: suggestionStamp('slow') }),
 			op('suggestion.accept', { suggestionId: waiting, stamp: suggestionStamp('hare') })
 		]);
-		expect(results[0]).toMatchObject({ status: 'skipped', sceneId: s1 });
-		// The device's text holding the skipped accept is kept as a conflict copy.
-		const offline = 'The slow fox.';
+		expect(results[0]).toMatchObject({ status: 'skipped' });
+		expect(results[1]).toMatchObject({ status: 'applied' });
+		// Offline text edited beside the accept, sent on the bases the device had:
+		// kept as a conflict copy, and the accepted text stays on the scene.
 		const saved = await saveSceneBody(db, s1, {
-			bodyMd: offline,
+			bodyMd: 'The quick fox ran.',
 			anchors: null,
-			baseHashes: [textHash(offline)],
+			baseHashes: [textHash('The quick fox.')],
 			overwrite: false
 		});
 		expect(saved).toMatchObject({ ok: false, keptId: expect.any(String) });
-		expect(results[1]).toMatchObject({
-			status: 'applied',
-			baseHash: textHash('The quick fox.'),
-			bodyHash: textHash('The quick hare.')
-		});
+		const [scene] = await db.select().from(scenes).where(eq(scenes.id, s1));
+		expect(scene.bodyMd).toBe('The quick hare.');
 		const rows = await db
 			.select({ id: reviewSuggestions.id, status: reviewSuggestions.status })
 			.from(reviewSuggestions);

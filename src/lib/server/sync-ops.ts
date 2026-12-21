@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Database } from './auth.ts';
-import { chapters, reviewSuggestions, scenes, stories, syncOps } from './db/schema.ts';
+import { chapters, scenes, stories, syncOps } from './db/schema.ts';
 import {
 	createChapter,
 	createScene,
@@ -24,7 +24,6 @@ import { notifySuggestionDiscussion, notifyThreadReviewers } from './notify.ts';
 import { errorFields, logEvent } from './log.ts';
 import { isTransientDbError } from './db-errors.ts';
 import { teaser } from '../notifications.ts';
-import { textHash } from '../text-hash.ts';
 import { isUuid } from '../slug.ts';
 import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 
@@ -89,21 +88,11 @@ export type OpResult = {
 	// scene.keep of a scene merged into this one: send its text there with
 	// partial: true, and no title; it waits as a copy to take from.
 	mergedInto?: string;
-	// suggestion.accept applied: the fingerprint of the scene text the accept
-	// left, in sceneId. The device's text of that scene holds the accept, so it
-	// is built on that text too, if it was built on baseHash, the text the
-	// accept was applied to (else the scene changed elsewhere meanwhile).
-	bodyHash?: string;
-	baseHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
 	// A reply, rename or new chapter not applied: its words, whole.
 	body?: string;
 	title?: string;
-	// suggestion.accept: the scene. Skipped: the scene whose offline text holds the
-	// accept. Send that text with baseHashes [textHash(that text)]: the save
-	// keeps it as a conflict copy unless the server already holds it.
-	sceneId?: string;
 };
 
 type Field = 'id' | 'id?' | 'text' | 'text?';
@@ -477,36 +466,16 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				accept ? op.stamp : undefined
 			);
 			if (!decided.ok) {
-				if (!accept) {
-					return outcome('skipped', `A suggestion you rejected was not changed: ${decided.reason}`);
-				}
-				// The device's text already holds the accept. Saved with its own
-				// fingerprint as the base, it lands only where the server already
-				// has exactly it; anything else is kept as a conflict copy (#2051)
-				// for the writer to compare, rather than landing unasked.
-				const [row] = await tx
-					.select({ sceneId: reviewSuggestions.sceneId })
-					.from(reviewSuggestions)
-					.where(
-						and(eq(reviewSuggestions.id, op.suggestionId), eq(reviewSuggestions.storyId, storyId))
-					);
 				return outcome(
 					'skipped',
-					`A suggestion you accepted was not applied: ${decided.reason} Your offline text of the scene, if it holds the accept, is kept to compare.`,
-					row ? { sceneId: row.sceneId } : {}
+					`A suggestion you ${accept ? 'accepted' : 'rejected'} was not ${accept ? 'applied' : 'changed'}: ${decided.reason}`
 				);
 			}
-			if (!decided.sceneId || decided.bodyMd === null) return applied;
+			// The device's text never holds an offline accept: its scene text, sent
+			// next on its own bases, meets the conflict check against the accept.
 			const sceneId = decided.sceneId;
-			return {
-				result: {
-					status: 'applied',
-					bodyHash: textHash(decided.bodyMd),
-					baseHash: decided.baseHash ?? undefined,
-					sceneId
-				},
-				after: () => queueSceneMentions(sceneId)
-			};
+			if (!sceneId || decided.bodyMd === null) return applied;
+			return { ...applied, after: () => queueSceneMentions(sceneId) };
 		}
 	}
 }
