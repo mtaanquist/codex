@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { localCopyKeeper } from '#lib/local-copies';
+	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import { EditorView } from '@codemirror/view';
 	import { EditorState } from '@codemirror/state';
 	import { proseExtensions } from '#lib/editor';
@@ -56,7 +56,7 @@
 				: null
 	});
 	// svelte-ignore state_referenced_locally
-	const held = localCopyKeeper<NoteFields>({
+	const held: LocalKeeper<NoteFields> = localCopyKeeper({
 		account: page.data.user?.id,
 		target: `note:${note.id}:held`,
 		snapshot: () => flow.heldCopy()

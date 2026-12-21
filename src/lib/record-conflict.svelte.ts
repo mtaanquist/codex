@@ -1,5 +1,5 @@
 import type { Autosave, NotSent } from './autosave';
-import type { LocalKeeper } from './local-copies';
+import type { LocalKeeper, SavePosition } from './local-copies';
 import type { RecordSaver } from './record-saver';
 import { holdEdits, keptFields, type HeldEdits } from './record-fields';
 
@@ -112,7 +112,7 @@ export class RecordConflict<F extends object> {
 	};
 
 	// The held version as its device copy keeps it.
-	heldCopy = () => {
+	heldCopy = (): (SavePosition & { data: F; base: F }) | null => {
 		if (!this.kept) return null;
 		return { data: this.kept.mine, base: this.kept.base, ...this.#editor().saver.position() };
 	};

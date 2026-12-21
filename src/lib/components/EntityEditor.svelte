@@ -19,7 +19,7 @@
 	import { createAutosave, worstSaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { page } from '$app/state';
-	import { localCopyKeeper } from '#lib/local-copies';
+	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import {
 		entityFields,
 		entityFieldsText,
@@ -415,7 +415,7 @@
 				: null
 	});
 	// svelte-ignore state_referenced_locally
-	const held = localCopyKeeper<EntityFields>({
+	const held: LocalKeeper<EntityFields> = localCopyKeeper({
 		account: page.data.user?.id,
 		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}:held`,
 		snapshot: () => flow.heldCopy()
