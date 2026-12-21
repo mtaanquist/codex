@@ -220,7 +220,9 @@ let signingOutOf: string | null = null;
 let staysKeeping = true;
 const STAYS = ['keydown', 'pointerdown'];
 let armedAt = 0;
+let armed = false;
 function disarm() {
+	armed = false;
 	window.removeEventListener('pagehide', stopOnHide, { capture: true });
 	for (const type of STAYS) window.removeEventListener(type, stayed, { capture: true });
 	window.removeEventListener('pageshow', back);
@@ -233,6 +235,24 @@ function stayed(event: Event) {
 	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
 	keeping = staysKeeping;
 	disarm();
+	forgetSignOut();
+}
+// Stayed and still signed in: the sign-out did not land, so the flag goes and
+// a session that ends later (it expired) wipes nothing without asking.
+function forgetSignOut() {
+	if (armed) return;
+	fetch('/api/jobs', { cache: 'no-store' }).then(
+		(response) => {
+			if (armed || !response.ok || response.redirected) return;
+			try {
+				sessionStorage.removeItem(SIGNING_OUT);
+			} catch {
+				// No storage: no flag either.
+			}
+		},
+		// Offline: once the connection is back.
+		() => window.addEventListener('online', forgetSignOut, { once: true })
+	);
 }
 // Back from the back-forward cache: the sign-out may have landed (and its
 // page wiped the device and the flag), so the flag is set again and the page
@@ -255,6 +275,7 @@ export function stopKeeping(account: string | false): void {
 	signingOutOf = account || null;
 	disarm();
 	if (account) {
+		armed = true;
 		armedAt = performance.now();
 		window.addEventListener('pagehide', stopOnHide, { capture: true });
 		for (const type of STAYS) window.addEventListener(type, stayed, { capture: true });

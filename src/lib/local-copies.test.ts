@@ -530,12 +530,30 @@ describe('stopKeeping', () => {
 		clock = 9000;
 		key(false);
 		expect(await iKeep()).toBe(false);
-		// A key pressed later: the writer stayed at the leave prompt.
+		// A key pressed later: the writer stayed at the leave prompt. The session
+		// check finds the tab signed out (the sign-out landed): the flag stays.
+		const answer = { ok: true, redirected: true };
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => answer)
+		);
 		signingOut.stopKeeping('user-1');
 		clock = 10_000;
 		key(false);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(true);
+		await told();
+		expect(session.get('codex-signing-out')).toBe('user-1');
+		// Stayed and still signed in: a session that ends later (it expired)
+		// lands on a page with no one signed in, and wipes nothing.
+		answer.redirected = false;
+		signingOut.stopKeeping('user-1');
+		clock = 20_000;
+		key(false);
+		await told();
+		expect(signingOut.signOutLanded(false)).toBeNull();
+		await told();
+		expect(await keeps()).toBe(true);
 		vi.mocked(performance.now).mockRestore();
 		// Signed out: the next page has no one signed in, and wipes the account again.
 		signingOut.stopKeeping('user-1');
