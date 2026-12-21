@@ -243,7 +243,7 @@ export async function replayOutbox(
 		if (!result || result.status === 'failed') held.add(op.sceneId);
 		// Not kept (the story is in the trash, or gone): its text still goes, and
 		// the save says whether it lands, in the trash's History, or not at all.
-		else if (result.status === 'changed') {
+		else if (result.status === 'changed' || result.status === 'skipped') {
 			if (result.recreated) recreated.add(op.sceneId);
 			if (typeof result.mergedInto === 'string') merged.set(op.sceneId, result.mergedInto);
 			await store.notice(account, notice(result.message ?? 'A scene changed elsewhere.'));
@@ -270,11 +270,12 @@ export async function replayOutbox(
 			continue;
 		}
 		const into = merged.get(sceneId);
-		// Text not changed here is already in the merged scene: only a rename goes
-		// nowhere (the merged scene keeps its own name), so its words are told.
-		if (into && copy.baseHashes.includes(textHash(copy.data.bodyMd))) {
+		// Text that is still its base (the unedited rule: not a save whose outcome
+		// is unknown) is already in the merged scene: only a rename goes nowhere
+		// (the merged scene keeps its own name), so its words are told.
+		if (into && copy.baseHashes[0] === textHash(copy.data.bodyMd)) {
 			const title = copy.data.title?.trim();
-			if (title && !copy.titleHashes?.includes(textHash(title))) {
+			if (title && copy.titleHashes?.[0] !== textHash(title)) {
 				const why = `${titled(copy)} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
 				await store.notice(account, notice(why, title));
 			}

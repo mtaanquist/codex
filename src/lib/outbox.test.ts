@@ -306,6 +306,29 @@ describe('replayOutbox', () => {
 		expect(kept.copies).toEqual([]);
 	});
 
+	it('sends to the merged scene text whose save may never have landed', async () => {
+		// 'typed' went in a save with no answer: in the bases, but not the base.
+		const unsure = { ...copy(S1, 'typed'), baseHashes: [textHash('before'), textHash('typed')] };
+		const { kept, store } = memoryOutbox([], [unsure], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1]).toMatchObject({ url: `/api/scenes/${S2}`, body: { bodyMd: 'typed' } });
+		expect(kept.notices.map((n) => n.message)).toEqual(['merged into Two']);
+	});
+
+	it('tells a scene.keep that was skipped', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		const { fetcher } = server(
+			() => ({ status: 'skipped', message: 'merged, now in the trash' }),
+			() => Response.json({ message: 'in the trash' }, { status: 410 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(kept.notices[0].message).toBe('merged, now in the trash');
+	});
+
 	it('sends offline text after an offline accept on its own bases, so it meets the conflict check', async () => {
 		// The accept is only queued: the device's text never holds it.
 		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
