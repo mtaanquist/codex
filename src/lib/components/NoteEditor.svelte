@@ -103,16 +103,19 @@
 		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (title !== (note.title ?? '')) scheduleSave();
+		let tornDown = false;
 		void restoreLocalCopy({
 			local,
 			saver,
 			autosave,
 			text: noteFieldsText,
-			shown: () => (view ? noteFields(title, view.state.doc.toString()) : null),
+			// Not once torn down: a copy read late stays for the next open.
+			shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
 			show
 		});
 		void flow.restoreHeld();
 		return () => {
+			tornDown = true;
 			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
