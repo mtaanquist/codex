@@ -72,14 +72,21 @@ describe('scene save text', () => {
 });
 
 describe('scene text check', () => {
+	const headers: Record<string, string> = {};
 	const get = async (known: string) =>
 		await (
 			(await GET({
 				params: { id: 'scene' },
 				url: new URL(`http://localhost/api/scenes/scene?known=${known}`),
-				locals: { user: { id: 'user' } }
+				locals: { user: { id: 'user' } },
+				setHeaders: (set: Record<string, string>) => Object.assign(headers, set)
 			} as never)) as Response
 		).json();
+
+	it('is never kept in the browser cache', async () => {
+		await get('');
+		expect(headers['cache-control']).toBe('no-store');
+	});
 
 	it('leaves the text out when the editor already holds it', async () => {
 		expect(await get(storedFingerprint('Gate', 'Words.'))).toEqual({ unchanged: true });

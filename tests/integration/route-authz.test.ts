@@ -314,7 +314,8 @@ function event(
 		request: new Request(url, init),
 		locals: { user, session: null },
 		cookies: { get: vi.fn(), set: vi.fn(), delete: vi.fn(), getAll: vi.fn(() => []) },
-		getClientAddress: () => '127.0.0.1'
+		getClientAddress: () => '127.0.0.1',
+		setHeaders: vi.fn()
 	};
 }
 

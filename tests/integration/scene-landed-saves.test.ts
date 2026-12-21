@@ -36,7 +36,8 @@ async function ask(source: string, seq: number, sent: string, user = ownerId, se
 		const response = await route.GET({
 			params: { id: sceneId },
 			url: new URL(`http://localhost/api/scenes/${sceneId}?${query}`),
-			locals: { user: { id: user }, session: null }
+			locals: { user: { id: user }, session: null },
+			setHeaders: () => {}
 		} as never);
 		return { status: response.status, ...(await response.json()) };
 	} catch (thrown) {

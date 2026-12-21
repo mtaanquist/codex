@@ -13,7 +13,9 @@ import {
 // clears the cookie, then sends the visitor to the sign-in page, or, for a
 // session that signed in through the provider with OIDC_PROVIDER_LOGOUT on,
 // to the page that signs out at the provider too.
-export const POST: RequestHandler = async ({ locals, cookies, url }) => {
+export const POST: RequestHandler = async ({ locals, cookies, url, setHeaders }) => {
+	// Pages and answers the browser cached may hold the account's text.
+	setHeaders({ 'clear-site-data': '"cache"' });
 	const issuer = locals.session ? await revokeSession(db, locals.session.id) : null;
 	cookies.delete(SESSION_COOKIE, { path: '/' });
 	if (await providerLogoutUrl(issuer, publicOrigin(url))) {

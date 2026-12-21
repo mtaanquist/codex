@@ -45,7 +45,8 @@ function event(url: string, cookies: Jar, session: { id: string } | null = null)
 		cookies,
 		getClientAddress: () => '203.0.113.50',
 		locals: { user: null, session },
-		request: { headers: new Headers({ 'user-agent': 'vitest' }) }
+		request: { headers: new Headers({ 'user-agent': 'vitest' }) },
+		setHeaders: () => {}
 	};
 }
 
