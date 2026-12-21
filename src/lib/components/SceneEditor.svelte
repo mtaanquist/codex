@@ -336,7 +336,7 @@
 	// Skipped once the writer has typed here: the copy stays for the next open.
 	async function restoreLocalCopy() {
 		const copy = await local.read(() => void restoreLocalCopy());
-		if (!copy || !view || tornDown || autosave.hasUnsaved()) return;
+		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const before = storedText(view.state).text;
 		// A save of this text or title its page never heard back about may have
@@ -345,7 +345,13 @@
 			copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim()
 				? await storedScene(sceneId, copy)
 				: null;
-		if (!view || tornDown || autosave.hasUnsaved() || storedText(view.state).text !== before)
+		if (
+			!view ||
+			tornDown ||
+			leaving ||
+			autosave.hasUnsaved() ||
+			storedText(view.state).text !== before
+		)
 			return;
 		const { bodyMd, title: keptTitle } = editedFields(
 			copy,
@@ -354,9 +360,11 @@
 		);
 		// Unless the server already holds it (a page-hide save that landed).
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
+			view.dispatch({ changes: changeTo(view.state, bodyMd) });
+			// A filtered dispatch would leave the copy as the only place its text is.
+			if (storedText(view.state).text !== bodyMd) return;
 			saver.resume(copy);
 			titleValue = keptTitle;
-			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			scheduleSave();
 			local.writeNow();
 		}
