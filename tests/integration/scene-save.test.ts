@@ -566,7 +566,7 @@ describe('conflict copies (#2051)', () => {
 		]);
 	});
 
-	it('lists no copy of the text the scene already holds', async () => {
+	it('settles a copy of the text the scene already holds', async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
 		const id = await refused('Typed offline on the phone.');
 		expect(await waiting()).toEqual([id]);
@@ -580,6 +580,16 @@ describe('conflict copies (#2051)', () => {
 			})
 		);
 		expect(await waiting()).toEqual([]);
+		// Settled, not hidden: it stays out once the scene moves on.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Later.', baseHashes: [textHash('Typed offline on the phone.')] })
+		);
+		expect(await waiting()).toEqual([]);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: false }
+		]);
 	});
 
 	it("lists only the writer's own copies of live scenes, and no save into the trash", async () => {

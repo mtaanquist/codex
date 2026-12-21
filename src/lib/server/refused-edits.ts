@@ -33,6 +33,8 @@ const waiting = () =>
 // When a refused edit came to rest in History, for its order there, its age
 // and the count prune: a copy that waited counts from when it was settled, so
 // one settled by the cap (likely the first, genuine one) is kept like a new one.
+// The count prune keeps saves into the trash before any conflict copy: such a
+// save may be the only copy of its text.
 const inHistorySince = () =>
 	sql<Date>`coalesce(${refusedEdits.settledAt}, ${refusedEdits.createdAt})`;
 
@@ -105,7 +107,7 @@ export async function pruneRefusedEdits(
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
-			order by ${inHistorySince()} desc, id desc
+			order by save_source is not null desc, ${inHistorySince()} desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
 	`);
@@ -167,6 +169,16 @@ export async function listChangedElsewhere(
 	ownerId: string,
 	storyId: string
 ): Promise<ChangedElsewhereRow[]> {
+	// A copy of the text its scene holds now (sent twice, or kept another way)
+	// is no conflict: it is settled into History.
+	await db.execute(sql`
+		update refused_edits set settled_at = clock_timestamp()
+		from scenes
+		where scenes.id = refused_edits.entity_id and scenes.story_id = ${storyId}
+			and refused_edits.owner_id = ${ownerId} and ${waiting()}
+			and refused_edits.body_md = scenes.body_md
+			and coalesce(refused_edits.title, scenes.title, '') = coalesce(scenes.title, '')
+	`);
 	return await db
 		.select({
 			id: refusedEdits.id,
@@ -183,8 +195,6 @@ export async function listChangedElsewhere(
 				waiting(),
 				eq(scenes.storyId, storyId),
 				isNull(scenes.deletedAt),
-				// A copy of the text the scene holds now (a save sent twice) is no conflict.
-				sql`not (${refusedEdits.bodyMd} = ${scenes.bodyMd} and coalesce(${refusedEdits.title}, ${scenes.title}, '') = coalesce(${scenes.title}, ''))`,
 				inLiveStory(scenes.storyId)
 			)
 		)

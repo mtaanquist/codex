@@ -145,7 +145,32 @@ describe('refused edits per item', () => {
 		expect(await db.select().from(refusedEdits)).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
 	});
 
-	it('keeps the first copies, settled by the cap, over older History', async () => {
+	it('keeps a save into the trash through a flood of copies settled by the cap', async () => {
+		const flood = WAITING_COPIES_PER_SCENE + REFUSED_EDITS_PER_ITEM + 5;
+		await db.insert(refusedEdits).values([
+			...Array.from({ length: flood }, (_, i) => ({
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: `Copy ${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+			})),
+			{
+				ownerId,
+				entityType: 'scene' as const,
+				entityId,
+				bodyMd: 'Typed into the trash.',
+				saveSource: 'copy-a',
+				createdAt: new Date(Date.UTC(2026, 1, 1))
+			}
+		]);
+		await pruneRefusedEdits(db, 'scene', entityId);
+		await pruneRefusedEdits(db, 'scene', entityId);
+		const bodies = (await db.select().from(refusedEdits)).map((row) => row.bodyMd);
+		expect(bodies).toContain('Typed into the trash.');
+	});
+
+	it('keeps the first copies, settled by the cap, over copies settled before', async () => {
 		await db.insert(refusedEdits).values([
 			...Array.from({ length: WAITING_COPIES_PER_SCENE + 2 }, (_, i) => ({
 				ownerId,
@@ -158,9 +183,9 @@ describe('refused edits per item', () => {
 				ownerId,
 				entityType: 'scene' as const,
 				entityId,
-				bodyMd: `Typed into the trash ${i}.`,
-				saveSource: `copy-${i}`,
-				createdAt: new Date(Date.UTC(2026, 1, 1, 0, i))
+				bodyMd: `Chosen on ${i}.`,
+				createdAt: new Date(Date.UTC(2026, 1, 1, 0, i)),
+				settledAt: new Date(Date.UTC(2026, 1, 2, 0, i))
 			}))
 		]);
 		// Settled by the first prune, ranked by when they were settled by the next.
@@ -169,7 +194,7 @@ describe('refused edits per item', () => {
 		const bodies = (await db.select().from(refusedEdits)).map((row) => row.bodyMd);
 		expect(bodies).toContain('Copy 0');
 		expect(bodies).toContain('Copy 1');
-		expect(bodies).not.toContain('Typed into the trash 0.');
+		expect(bodies).not.toContain('Chosen on 0.');
 	});
 });
 
