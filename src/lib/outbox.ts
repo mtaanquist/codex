@@ -270,17 +270,22 @@ export async function replayOutbox(
 			continue;
 		}
 		const into = merged.get(sceneId);
-		// Text that is still its base (the unedited rule: not a save whose outcome
-		// is unknown) is already in the merged scene: only a rename goes nowhere
-		// (the merged scene keeps its own name), so its words are told.
-		if (into && copy.baseHashes[0] === textHash(copy.data.bodyMd)) {
+		if (into) {
+			// Unchanged only when every save this copy may have made held the same
+			// text: one with no answer may have landed, and the text typed back since.
+			const same = (hashes: string[] | undefined, text: string) =>
+				!!hashes?.length && hashes.every((hash) => hash === textHash(text));
+			// The merged scene keeps its own name, so a rename made here goes nowhere.
 			const title = copy.data.title?.trim();
-			if (title && copy.titleHashes?.[0] !== textHash(title)) {
+			if (title && !same(copy.titleHashes, title)) {
 				const why = `${titled(copy)} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
 				await store.notice(account, notice(why, title));
 			}
-			await store.dropCopy(copy);
-			continue;
+			// Text not changed here is already in the merged scene.
+			if (same(copy.baseHashes, copy.data.bodyMd)) {
+				await store.dropCopy(copy);
+				continue;
+			}
 		}
 		// An accept queued offline is not in the device's text: built on its own
 		// bases, the copy meets the conflict check and the accepted text stays.

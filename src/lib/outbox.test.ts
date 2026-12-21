@@ -319,6 +319,30 @@ describe('replayOutbox', () => {
 		expect(kept.notices.map((n) => n.message)).toEqual(['merged into Two']);
 	});
 
+	it('sends to the merged scene text typed back to its base after a save with no answer', async () => {
+		// 'typed' went with no answer and may have landed; the writer then typed back.
+		const back = { ...copy(S1, 'before'), baseHashes: [textHash('before'), textHash('typed')] };
+		const { store } = memoryOutbox([], [back], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1]).toMatchObject({ url: `/api/scenes/${S2}`, body: { bodyMd: 'before' } });
+	});
+
+	it('tells a rename lost to a merge when the text goes there too', async () => {
+		const both = { ...copy(S1, 'mine'), data: { bodyMd: 'mine', title: 'New name' } };
+		const { kept, store } = memoryOutbox([], [both], [S1]);
+		const { calls, fetcher } = server(
+			() => ({ status: 'changed', message: 'merged into Two', mergedInto: S2 }),
+			() => Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls[1].body).toMatchObject({ bodyMd: 'mine', partial: true });
+		expect(kept.notices.at(-1)).toMatchObject({ text: 'New name' });
+	});
+
 	it('tells a scene.keep that was skipped', async () => {
 		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
 		const { fetcher } = server(

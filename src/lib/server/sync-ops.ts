@@ -415,7 +415,7 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			if (merged) {
 				return outcome(
 					'changed',
-					`A scene you changed offline was merged into ${merged.title ? `“${merged.title}”` : 'another scene'} elsewhere. Your offline text waits there as a second version: open the story to copy what you need from it.`,
+					`A scene you changed offline was merged into ${merged.title ? `“${merged.title}”` : 'another scene'} elsewhere. If you changed its text offline, that text waits there as a second version: open the story to copy what you need from it.`,
 					{ mergedInto: merged.id }
 				);
 			}
