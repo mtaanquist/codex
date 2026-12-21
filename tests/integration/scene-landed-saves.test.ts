@@ -155,8 +155,9 @@ describe('landed saves', () => {
 			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
 			body: JSON.stringify({ bodyMd: 'A part.', partial: true })
 		});
-		const status = await route
-			.PUT({ params: { id: sceneId }, request, locals: { user: { id: ownerId } } } as never)
+		const status = await Promise.resolve(
+			route.PUT({ params: { id: sceneId }, request, locals: { user: { id: ownerId } } } as never)
+		)
 			.then((response) => response.status)
 			.catch((thrown: { status?: number }) => thrown.status);
 		expect(status).toBe(400);
