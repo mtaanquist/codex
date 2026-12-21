@@ -238,7 +238,9 @@ set `APP_BIND=0.0.0.0` and `ADDRESS_HEADER` empty.
 
 The app sets its own security headers (`Content-Security-Policy`,
 `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`), so the proxy
-does not need to add them. When `ORIGIN` starts with `https://` it also sends
+does not need to add them. A 502, 503 or 504 without the app's
+`X-Codex-App` header is read as the proxy saying the app is down: an open page
+then switches to the offline app. When `ORIGIN` starts with `https://` it also sends
 `Strict-Transport-Security` for one year, after which browsers refuse plain
 HTTP for that host.
 
@@ -669,6 +671,11 @@ database; adjust the user and database names to yours):
 docker compose exec db psql -U codex -d codex -c "INSERT INTO app_settings (key, value) VALUES ('sync_epoch', to_jsonb(gen_random_uuid()::text)) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();"
 ```
 
+Promoting a standby (a failover) or a point-in-time recovery starts a new
+database timeline. Every device then fetches its offline copy again once, a
+little after the switch (the timeline is read from the latest checkpoint);
+nothing is lost and nothing needs doing.
+
 1. Stop the app and worker so nothing writes during the restore:
 
    ```bash
@@ -930,12 +937,14 @@ a database older than 4.4.0 and says so.
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
-forward-only, so take a backup before updating if you are not running the
-scheduled ones; with
-`BACKUP_S3_*` set the worker already keeps hourly dumps, and
-`node scripts/restore-backup.ts latest` brings the newest one back. That is
-also the only way back to an earlier release: restore a backup taken before
-the update. A 5.x release refuses to start on a database a later release
+forward-only, so take a dump right before updating
+(`docker compose exec app node scripts/run-backup.ts`) and note the object key
+it prints; when it says nothing changed, note the key of the newest dump in the
+bucket instead. Restoring that dump by its key is the only way back to an
+earlier release. Do not restore `latest` for this: after the update the newest
+dump may be an hourly one of the updated database. Retention can delete the
+dump you noted (past `BACKUP_KEEP_RECENT_HOURS` only the newest dump of each
+day stays), so copy it out of the bucket if you may need it later. A 5.x release refuses to start on a database a later release
 updated and says so, but 4.4.0 does not notice a 5.0 database, so do not
 start 4.4.0 on one.
 

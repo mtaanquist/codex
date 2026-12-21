@@ -593,6 +593,32 @@ describe('the copy kept on the device', () => {
 		expect(local.clear).toHaveBeenCalledWith(1);
 	});
 
+	it('is not written back on page-hide or teardown while the server keeps the held text', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local, held: () => true });
+		autosave.schedule();
+		const settling = autosave.settle();
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
+		expect(await settling).toBe(true);
+		autosave.flushOnPageHide();
+		await autosave.teardown();
+		expect(calls).toHaveLength(1);
+		expect(local.writeNow).toHaveBeenCalledTimes(1);
+		// A new edit is not on the server: it goes, and stays on the device.
+		const again = createAutosave({ debounceMs: 100, save, local, held: () => true });
+		again.schedule();
+		const settled = again.settle();
+		await tick();
+		calls[1].reject(new ConflictSaveError('changed elsewhere', true));
+		await settled;
+		again.schedule();
+		again.flushOnPageHide();
+		expect(calls).toHaveLength(3);
+		expect(calls[2].keepalive).toBe(true);
+	});
+
 	it('is kept after a conflict whose refused text the server may prune', async () => {
 		const { calls, save } = manualSave();
 		const local = keeper();

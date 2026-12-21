@@ -22,6 +22,8 @@ const checked = new WeakSet<HTMLFormElement>();
 // writer is told, rather than the sign-out hanging without a word.
 const REACH_TIMEOUT_MS = 10_000;
 export const SEND_TIMEOUT_MS = 30_000;
+// How long a send stopped at its timeout may take to end, and the wipe may take.
+export const STOP_TIMEOUT_MS = 5000;
 
 const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
 	let timer: ReturnType<typeof setTimeout> | undefined;
@@ -76,19 +78,29 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 	try {
 		await openLocalDb();
 		let sent: string | undefined;
+		let late = false;
 		if (navigator.onLine) {
 			// In the lock the tabs' syncs take, so no other tab sends the same ops at once.
 			// Not sent in time (a stuck lock or a stalled request): what still waits
 			// is counted below, and the writer asked before it goes.
-			const replay = () => replayNow(account);
+			const stop = new AbortController();
+			const replay = () => replayNow(account, stop.signal);
 			const locks = navigator.locks;
-			const signal = AbortSignal.timeout(SEND_TIMEOUT_MS);
-			sent = await within(
-				(locks ? locks.request(syncLock(account), { signal }, replay) : replay()).catch(
-					() => undefined
-				),
-				SEND_TIMEOUT_MS
-			);
+			let ended = false;
+			const sending = (
+				locks ? locks.request(syncLock(account), { signal: stop.signal }, replay) : replay()
+			)
+				.catch(() => undefined)
+				.finally(() => (ended = true));
+			sent = await within(sending, SEND_TIMEOUT_MS);
+			if (!ended) {
+				late = true;
+				// Stopped, and ended before anything is counted or wiped: a late
+				// answer must not write a notice or a scene back after the wipe.
+				stop.abort();
+				await within(sending, STOP_TIMEOUT_MS);
+				if (!ended) throw new Error('the last send did not stop');
+			}
 		}
 		const [queued, copies, kept, opened] = await Promise.all([
 			idbOutbox.ops(account),
@@ -110,7 +122,9 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 				body: `${what}: changes only on this device. Signing out removes them. ${
 					sent === 'signed-out'
 						? 'Your session has already ended, so they could not be sent. To keep them, cancel, sign in again in another tab and come back here, or copy your text first.'
-						: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
+						: late
+							? 'Sending them took too long. To keep them, cancel and try again in a moment, or copy your text first.'
+							: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
 				}`,
 				confirmLabel: 'Sign out and remove them',
 				danger: true
@@ -119,11 +133,19 @@ async function mayDropDeviceCopy(account: string): Promise<boolean> {
 		}
 		stopKeeping(account);
 		await dropAppShell().catch(() => {});
-		await wipeAccount(account);
+		// A wipe that never ends (another tab blocks the database) is a failed one.
+		if (
+			!(await within(
+				wipeAccount(account).then(() => true),
+				STOP_TIMEOUT_MS
+			))
+		) {
+			throw new Error('the device data was not removed in time');
+		}
 	} catch {
 		const anyway = await askConfirm({
 			title: 'Could not remove your data from this device',
-			body: 'Your stories and any changes not yet sent may still be stored in this browser. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
+			body: 'Your stories and any changes not yet sent may still be stored in this browser, and removing them may still finish later. Try again, or sign out anyway and clear this site’s data in the browser’s settings.',
 			confirmLabel: 'Sign out anyway',
 			danger: true
 		});

@@ -90,6 +90,26 @@ describe('localCopyKeeper', () => {
 		expect(await keeper.kept()).toBe(false);
 	});
 
+	it('clears its copy once the snapshot is gone, as a held version is', async () => {
+		const { rows, store } = memoryStore();
+		let held = true;
+		const keeper = localCopyKeeper<{ bodyMd: string }>({
+			account: 'user-1',
+			target: 'note:1:held',
+			store,
+			snapshot: () =>
+				held
+					? { data: { bodyMd: 'old' }, baseHashes: [], order: { source: 'sourceAAAA', seq: 2 } }
+					: null
+		});
+		keeper.writeNow();
+		await flush();
+		held = false;
+		keeper.clear();
+		await flush();
+		expect(rows.size).toBe(0);
+	});
+
 	it('does not clear for a save of older text than it kept since', async () => {
 		const { rows, store } = memoryStore();
 		const { keeper, type } = keeperFor(store, 'user-1');

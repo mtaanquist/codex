@@ -10,7 +10,13 @@
 	// waits. Notices open a list with the words they kept, whatever else shows.
 	// fallback: the editor's "Saved just now", shown when nothing else is.
 	// label: everything it says, for the app bar's one live region.
-	let { fallback = '', label = $bindable('') }: { fallback?: string; label?: string } = $props();
+	// pill: the editor's save pill shows (saving, offline, an error): it speaks
+	// for the text, so only notices and a sign-in link show here.
+	let {
+		fallback = '',
+		label = $bindable(''),
+		pill = false
+	}: { fallback?: string; label?: string; pill?: boolean } = $props();
 
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement>();
@@ -24,6 +30,7 @@
 	);
 	const waitingLabel = $derived.by((): string | null => {
 		if (count === 0) return null;
+		if (pill && !syncStatus.signedOut) return null;
 		if (syncStatus.signedOut) return `Signed out, ${things} waiting`;
 		if (syncStatus.wrongAccount) return `${things} waiting for another account`;
 		if (!syncStatus.online) return `Offline, ${things} waiting`;
@@ -36,6 +43,7 @@
 	);
 	// Said only when nothing waits and no notice shows.
 	const quiet = $derived.by((): string | null => {
+		if (pill) return null;
 		const kept = inWords([
 			[syncStatus.notes, ...NOTE_WORDS],
 			[syncStatus.entries, ...ENTRY_WORDS]

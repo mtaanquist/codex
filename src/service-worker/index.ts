@@ -4,6 +4,7 @@ import { version } from '$app/env';
 import {
 	APP_SHELL,
 	APP_SHELL_CACHE,
+	gatewayDown,
 	handling,
 	shellAddress,
 	OFFLINE_PAGE,
@@ -55,17 +56,26 @@ self.addEventListener('fetch', (event) => {
 			caches.match(request, { ignoreVary: true }).then((hit) => hit ?? fetch(request))
 		);
 	} else if (how === 'page') {
-		// Only a failed connection falls back; a server error is shown as sent.
-		event.respondWith(fetch(request).catch((error: unknown) => offline(request, error)));
+		// A failed connection or a gateway's "app down" falls back; the app's own
+		// errors are shown as sent.
+		event.respondWith(
+			fetch(request).then(
+				(response) => (gatewayDown(response) ? offline(request, response) : response),
+				(error: unknown) => offline(request, error)
+			)
+		);
 	}
 });
 
 // The app shell, at its own address (its links and built files are relative
 // to it), told which page was asked for; else the static offline page.
-async function offline(request: Request, error: unknown): Promise<Response> {
+// Without either, the gateway's answer as sent, or the connection error.
+async function offline(request: Request, failed: unknown): Promise<Response> {
 	const shell = await caches.match(appShell, { cacheName: APP_SHELL_CACHE, ignoreVary: true });
 	const url = new URL(request.url);
 	if (shell && url.pathname === appShell) return shell;
 	if (shell) return Response.redirect(shellAddress(appShell, url), 302);
-	return (await caches.match(offlinePage)) ?? Promise.reject(error);
+	const page = await caches.match(offlinePage);
+	if (page) return page;
+	return failed instanceof Response ? failed : Promise.reject(failed);
 }

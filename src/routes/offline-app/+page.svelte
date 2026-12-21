@@ -190,7 +190,7 @@
 
 	// Back online: hand over to the page this one stands for, with a full load.
 	// Its editor restores the unsaved copy and the layout sends the outbox, as
-	// on any page. Stays while a reply is half written, so it is not lost.
+	// on any page. Stays while a reply or a chapter name is half written, so it is not lost.
 	let leaving = false;
 	async function back({ say = false } = {}) {
 		if (!account || leaving) return;
@@ -199,7 +199,8 @@
 			return;
 		}
 		if (drafting()) {
-			news = 'Back online. Post or clear your reply, then open the story.';
+			news =
+				'Back online. Post or clear your reply, or save the chapter name, then open the story.';
 			return;
 		}
 		leaving = true;
@@ -240,7 +241,8 @@
 	});
 
 	let reply = $state<Record<string, string>>({});
-	const drafting = () => Object.values(reply).some((text) => text?.trim());
+	// A half-written reply, or an open chapter name field.
+	const drafting = () => renaming !== null || Object.values(reply).some((text) => text?.trim());
 	const review = $derived(scene && story ? story.reviews.get(scene.id) : undefined);
 	const crumbs = $derived([
 		{ kind: 'link' as const, label: 'Library', href: here({}) },

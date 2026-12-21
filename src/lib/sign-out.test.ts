@@ -3,14 +3,14 @@ import { confirmPrompt } from './confirm.svelte';
 import { openLocalDb, stopKeeping } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
-import { SEND_TIMEOUT_MS, signOutSubmit } from './sign-out';
+import { SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({ openLocalDb: vi.fn(), stopKeeping: vi.fn() }));
 vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
-	wipeAccount: vi.fn(),
+	wipeAccount: vi.fn(async () => {}),
 	syncLock: (account: string) => `codex-sync:${account}`,
 	keepSavedScene: vi.fn(),
 	signedOut: vi.fn()
@@ -76,17 +76,56 @@ describe('signOutSubmit', () => {
 		expect(sent).toHaveBeenCalled();
 	});
 
-	it('asks before it goes when the last send does not finish in time', async () => {
+	it('stops the last send when it does not finish in time, then asks before it goes', async () => {
 		vi.useFakeTimers();
 		try {
 			vi.stubGlobal('navigator', { onLine: true });
-			vi.mocked(replayNow).mockImplementationOnce(() => new Promise(() => {}));
+			let stopped = false;
+			vi.mocked(replayNow).mockImplementationOnce(
+				(_, signal) =>
+					new Promise((resolve) =>
+						signal?.addEventListener('abort', () => {
+							stopped = true;
+							resolve('offline');
+						})
+					)
+			);
 			vi.mocked(idbOutbox.copies).mockResolvedValueOnce([
 				{ target: 'scene:s1' } as Awaited<ReturnType<typeof idbOutbox.copies>>[number]
 			]);
 			const sent = submit();
 			await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
+			expect(stopped).toBe(true);
 			expect(confirmPrompt.pending?.title).toBe('Sign out and remove changes from this device?');
+			expect(confirmPrompt.pending?.body).toContain('Sending them took too long');
+			expect(confirmPrompt.pending?.body).not.toContain('connect to the internet');
+			expect(sent).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('wipes nothing while a send that would not stop could still write', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal('navigator', { onLine: true });
+			vi.mocked(replayNow).mockImplementationOnce(() => new Promise(() => {}));
+			submit();
+			await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS + STOP_TIMEOUT_MS);
+			expect(confirmPrompt.pending?.title).toBe('Could not remove your data from this device');
+			expect(wipeAccount).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('does not hang on a wipe that never ends', async () => {
+		vi.useFakeTimers();
+		try {
+			vi.mocked(wipeAccount).mockImplementationOnce(() => new Promise(() => {}));
+			const sent = submit();
+			await vi.advanceTimersByTimeAsync(STOP_TIMEOUT_MS);
+			expect(confirmPrompt.pending?.title).toBe('Could not remove your data from this device');
 			expect(sent).not.toHaveBeenCalled();
 		} finally {
 			vi.useRealTimers();

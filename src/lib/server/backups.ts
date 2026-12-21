@@ -475,7 +475,9 @@ export const SYNC_EPOCH_KEY = 'sync_epoch';
 // Sync starts over: every device fills again under the new epoch, so the
 // deletions recorded before are no use, and a stamp from another cluster's
 // later transactions would send its row with every sync until this cluster's
-// ids pass it; it is cleared (the row is sent with the first fill).
+// ids pass it; it is cleared (the row is sent with the first fill). The review
+// tables' stamp triggers fire on any update, so theirs is set to this
+// restore's own id instead, which the first fill passes just the same.
 const NEW_SYNC_EPOCH = `SET LOCAL search_path TO public;
 DO $$
 DECLARE

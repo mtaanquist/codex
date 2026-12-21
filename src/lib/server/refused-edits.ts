@@ -11,7 +11,7 @@ import type { RefusedEntityFields } from '#lib/entity-snapshot';
 // where the writer can preview and restore them (refused-edit-restore.ts).
 // They never enter revisions, which hold only text the item really had.
 // A scene's refused edit is its conflict copy (#2051): it waits in the
-// story's "Changed elsewhere" list until the writer picks a version.
+// story's "Scenes with two versions" list until the writer picks a version.
 
 export type RefusedEntityType = 'scene' | 'character' | 'place' | 'lore_entry' | 'note';
 
@@ -194,7 +194,7 @@ export async function listChangedElsewhere(
 
 /**
  * The writer kept the stored text over a conflict copy: the copy leaves the
- * "Changed elsewhere" list and stays in History. False when it is not kept.
+ * "Scenes with two versions" list and stays in History. False when it is not kept.
  */
 export async function settleRefusedEdit(
 	db: Database,

@@ -130,7 +130,14 @@ async function keepTrashedSave(
 		// Its created_at moves too, so it counts as the newest for the prune.
 		await tx
 			.update(refusedEdits)
-			.set({ bodyMd: save.bodyMd, title, saveSeq: order.seq, createdAt: sql`clock_timestamp()` })
+			.set({
+				bodyMd: save.bodyMd,
+				title,
+				saveSeq: order.seq,
+				createdAt: sql`clock_timestamp()`,
+				// Ages from this write, not from a settled_at set before (migration 0161).
+				settledAt: null
+			})
 			.where(eq(refusedEdits.id, mine.id));
 	} else {
 		await tx.insert(refusedEdits).values({

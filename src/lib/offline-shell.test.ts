@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	APP_SHELL_CACHE,
+	gatewayDown,
 	handling,
 	oldShellCaches,
 	precachePaths,
@@ -51,6 +52,24 @@ describe('handling', () => {
 			handling({ method: 'POST', mode: 'navigate', url: `${origin}/login` }, origin, precached)
 		).toBe('network');
 		expect(get('https://elsewhere.example/_app/immutable/a.js')).toBe('network');
+	});
+});
+
+describe('gatewayDown', () => {
+	const answer = (status: number, headers: Record<string, string> = {}) => ({
+		status,
+		headers: new Headers(headers)
+	});
+	it('falls back on a gateway error page, not on the app’s own', () => {
+		expect([502, 503, 504].map((status) => gatewayDown(answer(status)))).toEqual([
+			true,
+			true,
+			true
+		]);
+		expect(gatewayDown(answer(503, { 'x-codex-app': '1' }))).toBe(false);
+		// A proxy may add security headers to its own error pages.
+		expect(gatewayDown(answer(502, { 'x-frame-options': 'DENY' }))).toBe(true);
+		expect(gatewayDown(answer(500))).toBe(false);
 	});
 });
 

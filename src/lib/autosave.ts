@@ -89,10 +89,9 @@ export type Autosave = {
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
 	// The editor now shows what the server holds (the newer version loaded
-	// after a conflict), so the edit waiting to be saved is dropped. keepCopy:
-	// the device copy stays, holding the writer's version until they are done
-	// with it (a note's or entry's refused edits can be pruned on the server).
-	discard: (keepCopy?: boolean) => void;
+	// after a conflict), so the edit waiting to be saved and its device copy
+	// are dropped.
+	discard: () => void;
 };
 
 // A save the timer must not repeat, because sending the same text again would
@@ -203,6 +202,12 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let lastError: unknown = null;
 	// Counts edits, so settle can tell one was typed while its save was out.
 	let edits = 0;
+	// The edit count the server kept as a conflict copy (ConflictSaveError kept).
+	let keptEdits: number | null = null;
+	// Held, and the server keeps this exact text as a conflict copy: sending it
+	// again (closing the tab) would only write the device copy back, which the
+	// next open restores over a choice made elsewhere.
+	const keptByServer = () => keptEdits === edits && options.held?.() === true;
 	let chain: Promise<void> = Promise.resolve();
 
 	const local = options.local;
@@ -237,6 +242,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		// timer that fired after a queued flush landed).
 		if (!dirty) return;
 		if (!stopped && !forcing && options.held?.()) return;
+		if (!forcing && keptByServer()) return;
 		dirty = false;
 		inFlight = true;
 		setStatus('saving');
@@ -249,6 +255,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			await saving;
 			failures = 0;
 			lastError = null;
+			keptEdits = null;
 			// A keystroke during the await re-dirtied the doc; another save is
 			// already scheduled, so keep showing "saving".
 			setStatus(dirty ? 'saving' : 'saved');
@@ -264,6 +271,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			// replaying it on the next open would only bring a settled copy back.
 			if (err instanceof ConflictSaveError && err.kept && edits === sentEdits) {
 				local?.clear(written);
+				keptEdits = edits;
 			}
 			showFailed(err);
 			retryLater(err);
@@ -326,6 +334,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		flushOnPageHide() {
 			// An in-flight regular request dies with the page, so resend it too.
 			if (!dirty && !inFlight) return;
+			if (!inFlight && keptByServer()) return;
 			clearTimeout(timer);
 			dirty = false;
 			pageHideSaves++;
@@ -389,10 +398,11 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 				return 'refused';
 			return 'offline';
 		},
-		discard(keepCopy = false) {
+		discard() {
 			clearTimeout(timer);
-			if (!keepCopy) local?.clear();
+			local?.clear();
 			dirty = false;
+			keptEdits = null;
 			failures = 0;
 			if (!inFlight) setStatus('saved');
 		},

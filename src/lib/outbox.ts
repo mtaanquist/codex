@@ -305,7 +305,7 @@ const TEXT_NOTICE = {
 // (on an empty scene when scene.keep made it again).
 async function sendText(
 	copy: SceneCopy,
-	recreated: boolean,
+	remade: boolean,
 	fetcher: typeof fetch,
 	onSaved: (fields: SavedScene) => Promise<void>
 ): Promise<
@@ -322,10 +322,13 @@ async function sendText(
 > {
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
+	const stored = remade ? null : await storedScene(sceneOf(copy), copy, fetcher);
+	// An empty scene is built on as one scene.keep made again: a past replay's
+	// keep may have, and its text never went. Lands only on an empty scene.
+	const recreated = remade || (stored?.bodyMd === '' && !stored.title && !stored.landed);
 	const titleBases = recreated ? empty : copy.titleHashes;
 	let bodyMd = copy.data.bodyMd;
 	let baseHashes = recreated ? empty : copy.baseHashes;
-	const stored = recreated ? null : await storedScene(sceneOf(copy), copy, fetcher);
 	// The title goes only where this page changed it and the server did not
 	// take it from this page's saves (the rule editedFields applies), so a
 	// rename made elsewhere is not undone by an unchanged one, and one whose
@@ -334,7 +337,10 @@ async function sendText(
 		title !== undefined &&
 		titleBases !== undefined &&
 		!stored?.titleLanded &&
-		!unedited(titleBases, title, stored ? (stored.title ?? '').trim() : '');
+		// Not read: a title one of this page's saves held may have landed.
+		(stored
+			? !unedited(titleBases, title, (stored.title ?? '').trim())
+			: !titleBases.includes(textHash(title)));
 	// Text the copy did not change (only its title did), or a save of it that
 	// landed after all (see storedScene), is not sent over newer text: the
 	// stored text goes instead, so only the title can meet the conflict check.
@@ -363,11 +369,14 @@ async function sendText(
 	}
 	if (signedOut(response)) return 'signed-out';
 	if (outdatedApp(response)) return 'outdated';
-	if (response.status === 409) return 'conflict';
-	if (response.status === 410) return 'trash';
+	// Only the app's own answers end the copy: a proxy's or a gateway's 2xx,
+	// 409 or 410 (a login page, an HTML error) took nothing, and the copy waits.
+	const body = await appJson(response);
+	if (response.status === 409) return body?.conflict === true ? 'conflict' : 409;
+	if (response.status === 410) return typeof body?.message === 'string' ? 'trash' : 410;
 	if (response.status === 404) return 'gone';
 	if (await refusedAsSent(response)) return 'refused';
-	if (!response.ok) return response.status;
+	if (!response.ok || typeof body?.savedAt !== 'string') return response.status;
 	const fields: SavedScene = { bodyMd };
 	if (sendTitle) fields.title = title || null;
 	else if (recreated) fields.title = null;
@@ -380,12 +389,17 @@ async function sendText(
 // HTML page, a 403 challenge) is not, and keeps everything for the next try.
 async function refusedAsSent(response: Response): Promise<boolean> {
 	if (![400, 413, 422].includes(response.status)) return false;
-	if (!response.headers.get('content-type')?.includes('application/json')) return false;
+	return typeof (await appJson(response))?.message === 'string';
+}
+
+// The JSON body of an answer that says it is JSON, or null.
+async function appJson(response: Response): Promise<Record<string, unknown> | null> {
+	if (!response.headers.get('content-type')?.includes('application/json')) return null;
 	const body = await response
 		.clone()
 		.json()
 		.catch(() => null);
-	return typeof body?.message === 'string';
+	return body && typeof body === 'object' ? body : null;
 }
 
 // Sends ops: the answers, 'invalid' when the server refused them as sent, the
@@ -439,11 +453,11 @@ export function waiting(
 		if ('sceneId' in op) scenes.add(op.sceneId);
 		else other++;
 	}
-	const notes = new Set(opened.filter((target) => target.startsWith('note:'))).size;
-	// An entry's copy is kept per story it was opened in: count the entry once.
-	const entries = new Set(
-		opened.filter((target) => !target.startsWith('note:')).map((t) => t.split(':', 2).join(':'))
-	).size;
+	// An entry's copy is kept per story it was opened in, and a held version
+	// apart: count each note or entry once.
+	const items = new Set(opened.map((target) => target.split(':', 2).join(':')));
+	const notes = [...items].filter((item) => item.startsWith('note:')).length;
+	const entries = items.size - notes;
 	return { scenes: scenes.size, other, notes, entries };
 }
 
@@ -595,7 +609,14 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 	});
 }
 
-/** Sends what waits, leaving alone the copies of editors open in any tab. */
-export async function replayNow(account: string): Promise<ReplayResult> {
-	return replayOutbox(account, idbOutbox, fetch, new Set([...(await heldLocks()), ...openTargets]));
+/** Sends what waits, leaving alone the copies of editors open in any tab.
+ * signal: stops the sends (a sign-out that waited long enough). */
+export async function replayNow(account: string, signal?: AbortSignal): Promise<ReplayResult> {
+	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+	return replayOutbox(
+		account,
+		idbOutbox,
+		fetcher,
+		new Set([...(await heldLocks()), ...openTargets])
+	);
 }

@@ -50,6 +50,14 @@ export function handling(
 	return precached.has(url.pathname) ? 'cached' : 'network';
 }
 
+// A proxy's or gateway's answer that the app is down (the bundled Caddy gives
+// 502): a page load falls back as with no connection. The app's own pages,
+// error pages too, carry X-Codex-App (hooks.server.ts), a header no proxy adds;
+// without that check an app 503 would bounce between the page and the offline app.
+export function gatewayDown(response: { status: number; headers: Headers }): boolean {
+	return [502, 503, 504].includes(response.status) && !response.headers.has('x-codex-app');
+}
+
 // Where a page load that found no connection goes: the app shell, with the
 // address asked for, which it opens from the copy on the device if it can.
 export function shellAddress(shell: string, asked: URL): string {

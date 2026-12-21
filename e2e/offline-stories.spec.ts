@@ -294,7 +294,9 @@ test('a reply half written keeps the page open on reconnect, then lands', async 
 	});
 
 	await context.setOffline(false);
-	await expect(page.getByText('Post or clear your reply, then open the story.')).toBeVisible();
+	await expect(
+		page.getByText('Post or clear your reply, or save the chapter name, then open the story.')
+	).toBeVisible();
 	await expect(page).toHaveURL(/\/offline-app/);
 	await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeVisible();
 	expect(await page.getByLabel('Reply').inputValue()).toBe('Half a thought');

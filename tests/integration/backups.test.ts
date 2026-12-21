@@ -23,7 +23,7 @@ import {
 	ensureTestDatabase,
 	TEST_DATABASE_URL
 } from './test-db';
-import { seedStory, seedUser } from './seed';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -287,6 +287,13 @@ describe('pg_dump round trip', () => {
 					far,
 					story.id
 				]);
+				// A review row's stamp trigger fires on any update, so the clear
+				// stamps it with the restore's own id, which the first fill passes.
+				const scene = await seedScene(restored, story.id);
+				await restoredPool.query(
+					'insert into review_threads (story_id, scene_id, sync_xid) values ($1, $2, $3::xid8)',
+					[story.id, scene.id, far]
+				);
 				await restoredPool.query(
 					`insert into sync_deletions (owner_id, kind, row_id, sync_xid)
 					values ($1, 'scene', gen_random_uuid(), $2::xid8)`,
@@ -301,10 +308,19 @@ describe('pg_dump round trip', () => {
 					[story.id]
 				);
 				expect(stamps.rows).toEqual([{ sync_xid: null }]);
+				const [review] = (
+					await restoredPool.query(
+						'select sync_xid <= pg_current_xact_id() as passed from review_threads'
+					)
+				).rows;
+				expect(review.passed).toBe(true);
 				// Sent with the first fill, then not again with every sync.
 				const first = await readChanges(restored, writer.id, null);
 				expect(first.stories.map((row) => row.id)).toEqual([story.id]);
-				expect((await readChanges(restored, writer.id, first.cursor)).stories).toEqual([]);
+				expect(first.reviews.map((row) => row.sceneId)).toEqual([scene.id]);
+				const next = await readChanges(restored, writer.id, first.cursor);
+				expect(next.stories).toEqual([]);
+				expect(next.reviews).toEqual([]);
 
 				// A broken dump leaves the database exactly as it was.
 				const dump = objects.get(dumpKey)!;

@@ -19,7 +19,7 @@
 	import { createAutosave, worstSaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { page } from '$app/state';
-	import { localCopyKeeper } from '#lib/local-copies';
+	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import {
 		entityFields,
 		entityFieldsText,
@@ -374,6 +374,7 @@
 		autosave,
 		shown: () => (view ? editorFields(view.state.doc.toString()) : null),
 		show,
+		held,
 		// A rename made elsewhere is not the writer's to spread.
 		adopting: (fields, on) => {
 			if (on === 'load' || fields.name !== name.trim()) renameFrom = fields.name;
@@ -412,6 +413,12 @@
 						...saver.position()
 					}
 				: null
+	});
+	// svelte-ignore state_referenced_locally
+	const held: LocalKeeper<EntityFields> = localCopyKeeper({
+		account: page.data.user?.id,
+		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}:held`,
+		snapshot: () => flow.heldCopy()
 	});
 	const autosave = createAutosave({
 		local,
@@ -670,7 +677,9 @@
 			shown: () => (view ? editorFields(view.state.doc.toString()) : null),
 			show
 		});
+		void flow.restoreHeld();
 		return () => {
+			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
 				view?.destroy();

@@ -105,6 +105,8 @@ function setSecurityHeaders(headers: Headers, url: URL) {
 	headers.set('X-Content-Type-Options', 'nosniff');
 	headers.set('Referrer-Policy', 'same-origin');
 	headers.set('X-Frame-Options', 'DENY');
+	// Marks the app's own answers: a 502-504 without it is a gateway's (offline-shell.ts).
+	headers.set('X-Codex-App', '1');
 	if (new URL(publicOrigin(url)).protocol === 'https:') {
 		headers.set('Strict-Transport-Security', 'max-age=31536000');
 	}

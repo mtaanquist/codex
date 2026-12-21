@@ -310,7 +310,10 @@ export function localCopyKeeper<T>(opts: {
 	let latest: Promise<boolean> = Promise.resolve(false);
 	// This page's last put, if it made one.
 	let lastPut: Promise<boolean> | null = null;
-	const source = () => (account ? opts.snapshot()?.order.source : undefined);
+	// The source of this page's last put: a held version's snapshot is gone by
+	// the time it is cleared, but its copy is not.
+	let putSource: string | undefined;
+	const source = () => (account ? (opts.snapshot()?.order.source ?? putSource) : undefined);
 	// Releases this editor's lock; set once it holds one.
 	let unlock: (() => void) | null = null;
 	function hold(name: string) {
@@ -336,6 +339,7 @@ export function localCopyKeeper<T>(opts: {
 		// the copy would not read back.
 		const order = { ...now.order, seq: Math.max(now.order.seq, 1) };
 		const copy = { ...now, order, account, target, source: order.source, savedAt: Date.now() };
+		putSource = order.source;
 		latest = lastPut = store.put(copy).then(
 			() => true,
 			() => false

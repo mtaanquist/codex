@@ -220,9 +220,11 @@
 
 	// Text this account left unsaved on this device goes out again as an edit,
 	// built on what it was built on (see SceneEditor's restoreLocalCopy).
+	// Set as the editor goes: a copy read late is not put into it.
+	let tornDown = false;
 	async function restoreLocalCopy() {
 		const copy = await local.read(() => void restoreLocalCopy());
-		if (!copy || !view || paused || autosave.hasUnsaved()) return;
+		if (!copy || !view || tornDown || paused || autosave.hasUnsaved()) return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;
 		// A copy that changed nothing would only meet a newer text as a conflict.
@@ -230,7 +232,8 @@
 		// Nor one whose save landed after all (see SceneEditor's restoreLocalCopy).
 		const edited = bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now);
 		const landed = edited && (await storedScene(scene.id, copy))?.landed === true;
-		if (!view || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now) return;
+		if (!view || tornDown || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now)
+			return;
 		if (edited && !landed) {
 			saver.resume(copy);
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
@@ -716,6 +719,7 @@
 			}
 		});
 		return () => {
+			tornDown = true;
 			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
