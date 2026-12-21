@@ -385,7 +385,7 @@ test('keeping a kept copy while another scene holds a conflict asks nothing more
 		.click();
 	const compare = page.getByRole('dialog');
 	await expect(compare).toContainText('It was late.');
-	await compare.getByRole('button', { name: 'Keep the kept copy' }).click();
+	await compare.getByRole('button', { name: 'Keep the conflict copy' }).click();
 	await expect(compare).toHaveCount(0);
 	await expect(page).toHaveURL(firstUrl);
 	await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -451,7 +451,7 @@ test('a copy from before a merge is only copied from, then settled', async ({ pa
 	await page.getByRole('button', { name: /Compare and choose/ }).click();
 	const compare = page.getByRole('dialog');
 	await expect(compare).toContainText('holds the text from before that');
-	await expect(compare.getByRole('button', { name: 'Keep the kept copy' })).toHaveCount(0);
+	await expect(compare.getByRole('button', { name: 'Keep the conflict copy' })).toHaveCount(0);
 
 	await compare.getByRole('button', { name: 'Copy its text' }).click();
 	await expect(compare.getByRole('button', { name: 'Copied' })).toBeVisible();
