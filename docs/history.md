@@ -42,7 +42,11 @@ epoch that a restore from a backup writes, so a device that synced before a
 restore fills again; the new cursor form makes every device fill once after
 the deploy. A scene trashed offline
 whose text had not gone yet came back on a later replay (its scene.keep); the
-applied trash now stays queued until that text is through. Left open (#2672): plain HTTP has no Web Locks, so two tabs can send
+applied trash now stays queued until that text is through. A copy left
+with a save its page never heard back from guessed from History whether that
+save landed, and an autosave merged into the copy's base made a landed copy a
+needless conflict copy (#2692); the scene now keeps each editor copy's last
+landed save (`landed_saves`, migration 0166) and the device asks exactly. Left open (#2672): plain HTTP has no Web Locks, so two tabs can send
 one copy twice. Known limits: no entity mentions in the offline editor; a scene made
 offline does not open on reconnect until the outbox has sent it; an accepted
 suggestion changes the device text only after reconnect.

@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { ownedScene, sceneInTrash } from '#lib/server/scene-access';
@@ -9,16 +10,16 @@ import { checkNoNull, checkProseLength, readBaseHashes, readJson } from '#lib/se
 import { saveSceneBody } from '#lib/server/scene-save';
 import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
-import { parseSaveOrder } from '#lib/save-order';
+import { parseSaveOrder, savedLanded } from '#lib/save-order';
 import { storedFingerprint } from '#lib/scene-saver';
-import { sentTextState } from '#lib/server/revisions';
+import { scenes } from '#lib/server/db/schema';
 
 // The stored text and title, for an editor coming back into view to check
 // whether the scene changed elsewhere meanwhile. known: the fingerprint of the
 // title and text the editor holds (see watchStoredScene); when they match,
-// the answer leaves the text out. sent and base: the fingerprints of a text a
-// device copy sent without hearing back and of the text it was built on; the
-// answer says what became of that save (sentTextState).
+// the answer leaves the text out. source, seq and sent: a device copy's save
+// it never heard back from and its text's fingerprint; the answer says
+// whether that save landed (savedLanded).
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const row = await ownedScene(db, locals.user!.id, params.id);
 	if (!row) {
@@ -28,9 +29,17 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 	}
 	const sent = url.searchParams.get('sent');
 	if (sent !== null) {
-		const base = url.searchParams.get('base') ?? '';
-		const state = await sentTextState(db, row.id, row.bodyMd, sent, base);
-		return Response.json({ bodyMd: row.bodyMd, title: row.title, sent: state });
+		const order = parseSaveOrder({
+			source: url.searchParams.get('source'),
+			seq: Number(url.searchParams.get('seq'))
+		});
+		if (!order || order === 'invalid') error(400, 'source and seq must name a save');
+		const [{ landedSaves }] = await db
+			.select({ landedSaves: scenes.landedSaves })
+			.from(scenes)
+			.where(eq(scenes.id, row.id));
+		const landed = savedLanded(landedSaves, order, sent);
+		return Response.json({ bodyMd: row.bodyMd, title: row.title, landed });
 	}
 	if (url.searchParams.get('known') === storedFingerprint(row.title, row.bodyMd)) {
 		return Response.json({ unchanged: true });

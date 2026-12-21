@@ -422,6 +422,10 @@ describe('stopKeeping', () => {
 		window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
 		expect(reload).toHaveBeenCalled();
 		expect(await iKeep()).toBe(false);
+		// The writer stays at the reload's leave prompt and types on: kept again.
+		clock = 7000;
+		key(false);
+		expect(await iKeep()).toBe(true);
 		// A key pressed later: the writer stayed at the leave prompt.
 		signingOut.stopKeeping('user-1');
 		clock = 10_000;

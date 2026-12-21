@@ -6,7 +6,7 @@ import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
 import { inLiveStory, storyLive } from './universe-scope.ts';
-import { supersededSave, type SaveOrder } from '#lib/save-order';
+import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
 import { wordCount } from '#lib/word-count';
 
@@ -168,7 +168,8 @@ export async function saveSceneBody(
 					title: scenes.title,
 					storyId: scenes.storyId,
 					saveSource: scenes.saveSource,
-					saveSeq: scenes.saveSeq
+					saveSeq: scenes.saveSeq,
+					landedSaves: scenes.landedSaves
 				})
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
@@ -198,6 +199,8 @@ export async function saveSceneBody(
 			};
 		}
 		const order = save.order;
+		// This save's text is the scene's from here on (see savedLanded).
+		const landed = order ? withLanded(current.landedSaves, order, textHash(save.bodyMd)) : null;
 		const bodyChanged = current.bodyMd !== save.bodyMd;
 		const title = save.title === undefined ? current.title : save.title;
 		const titleChanged = current.title !== title;
@@ -239,7 +242,8 @@ export async function saveSceneBody(
 			// query builder, which would stamp updated_at, the prose clock.
 			if (order && !titleChanged) {
 				await tx.execute(sql`
-					update scenes set save_source = ${order.source}, save_seq = ${order.seq}
+					update scenes set save_source = ${order.source}, save_seq = ${order.seq},
+						landed_saves = ${JSON.stringify(landed)}::jsonb
 					where id = ${sceneId}
 				`);
 			}
@@ -258,6 +262,7 @@ export async function saveSceneBody(
 						title = ${title},
 						save_source = coalesce(${order?.source ?? null}, scenes.save_source),
 						save_seq = coalesce(${order?.seq ?? null}::integer, scenes.save_seq),
+						landed_saves = coalesce(${landed && JSON.stringify(landed)}::jsonb, scenes.landed_saves),
 						updated_at = t.at,
 						touched_at = t.at,
 						mentions_indexed_at = case
@@ -281,12 +286,12 @@ export async function saveSceneBody(
 				title,
 				bodyMd: save.bodyMd,
 				wordCount: count,
-				...(order ? { saveSource: order.source, saveSeq: order.seq } : {})
+				...(order && landed
+					? { saveSource: order.source, saveSeq: order.seq, landedSaves: landed }
+					: {})
 			})
 			.where(eq(scenes.id, sceneId));
-		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave', {
-			split: !!order && current.saveSource !== null && order.source !== current.saveSource
-		});
+		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave');
 		if (titleChanged) await recordRename(tx, sceneId, current.title);
 		// The Write editor sends anchors only for the markers it highlights. Any
 		// other anchored marker (one the worker's sweep placed after the editor

@@ -13,7 +13,6 @@ import {
 	stories
 } from './db/schema.ts';
 import { wordCount } from '#lib/word-count';
-import { textHash } from '#lib/text-hash';
 import {
 	snapshotsEqual,
 	type EntitySnapshot,
@@ -77,9 +76,7 @@ export async function recordRevision(
 	entityId: string,
 	bodyMd: string,
 	reason: RevisionReason = 'autosave',
-	// split: an autosave from another editor copy than the latest one's starts
-	// its own entry, so the text that copy left stays in History (sentTextHeld).
-	options: { label?: string; snapshot?: EntitySnapshot | null; split?: boolean } = {}
+	options: { label?: string; snapshot?: EntitySnapshot | null } = {}
 ): Promise<{ recorded: boolean; id?: string }> {
 	const snapshot = options.snapshot ?? null;
 	const words = wordCount(bodyMd);
@@ -123,7 +120,6 @@ export async function recordRevision(
 		}
 		if (
 			latest &&
-			!options.split &&
 			latest.reason === 'autosave' &&
 			Date.now() - latest.createdAt.getTime() < AUTOSAVE_COALESCE_MS &&
 			!(entityType === 'scene' && (await isPinnedBaseRevision(tx, latest.id)))
@@ -146,36 +142,6 @@ export async function recordRevision(
 		});
 		return { recorded: true };
 	});
-}
-
-/** What became of a save its page never heard back from (the page closed
- * first), by its text's fingerprint (sent) and the one it was built on (base):
- * 'landed' when the scene holds it now, or one of its newest revisions holds it
- * newer than any holding the base; 'held' when History holds it otherwise (an
- * undo to an older text, or text put back to the base since), so it must go
- * again only as a conflict; 'absent' when History does not hold it.
- * shortcut: the newest 50 only, so an older one reads as absent and meets the
- * conflict check, which keeps it; search further if that shows up. */
-export async function sentTextState(
-	db: Database,
-	sceneId: string,
-	current: string,
-	sent: string,
-	base: string
-): Promise<'landed' | 'held' | 'absent'> {
-	if (textHash(current) === sent) return 'landed';
-	const rows = await db
-		.select({ bodyMd: revisions.bodyMd })
-		.from(revisions)
-		.where(and(eq(revisions.entityType, 'scene'), eq(revisions.entityId, sceneId)))
-		.orderBy(desc(revisions.createdAt))
-		.limit(50);
-	// Newest first.
-	const hashes = rows.map((row) => textHash(row.bodyMd));
-	const at = hashes.indexOf(sent);
-	if (at < 0) return 'absent';
-	const baseAt = hashes.indexOf(base);
-	return baseAt >= 0 && at < baseAt ? 'landed' : 'held';
 }
 
 // A scene text change made outside the editor (a review accept, a restore),

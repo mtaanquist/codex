@@ -44,3 +44,27 @@ export function supersededSave(
 		order.seq <= stored.saveSeq
 	);
 }
+
+// The editor copies' saves a scene took, newest copy first: [source, seq,
+// textHash of the text], one per copy. A device copy left behind with a save
+// its page never heard back from asks whether that save landed (savedLanded),
+// rather than guessing from History.
+export type LandedSave = [source: string, seq: number, hash: string];
+// shortcut: the 50 newest copies only; an older copy reads as not landed and
+// goes again as built, where the conflict check keeps its words. Raise it if
+// writers report needless conflict copies after many sessions on one scene.
+export const LANDED_SAVES = 50;
+
+// The record once this save of that text landed.
+export function withLanded(saves: LandedSave[], order: SaveOrder, hash: string): LandedSave[] {
+	const others = saves.filter(([source]) => source !== order.source);
+	return [[order.source, order.seq, hash] as LandedSave, ...others].slice(0, LANDED_SAVES);
+}
+
+// Whether the server holds a device copy's text through its own copy's saves:
+// that copy landed a later save (its text is newer than the copy's), or this
+// save with this very text (not one the writer typed over after it went).
+export function savedLanded(saves: LandedSave[], order: SaveOrder, hash: string): boolean {
+	const mine = saves.find(([source]) => source === order.source);
+	return !!mine && (mine[1] > order.seq || (mine[1] === order.seq && mine[2] === hash));
+}

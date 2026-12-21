@@ -1,0 +1,122 @@
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { asc, eq } from 'drizzle-orm';
+import { refusedEdits, scenes } from '../../src/lib/server/db/schema';
+import { saveSceneBody } from '../../src/lib/server/scene-save';
+import { textHash } from '../../src/lib/text-hash';
+import type { Database } from '../../src/lib/server/auth';
+import { ensureTestDatabase } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
+
+// A device copy left with a save its page never heard back from asks the
+// scene route whether that save landed, then drops the copy or sends it as built.
+
+vi.mock('#lib/server/db', () => import('./mock-db'));
+const { db } = (await import('#lib/server/db')) as unknown as { db: Database };
+const route = await import('../../src/routes/api/scenes/[id=uuid]/+server');
+
+let ownerId: string;
+let otherId: string;
+let sceneId: string;
+
+const save = (bodyMd: string, before: string[], source: string, seq: number) =>
+	saveSceneBody(db, sceneId, {
+		bodyMd,
+		anchors: null,
+		baseHashes: before.map(textHash),
+		overwrite: false,
+		order: { source, seq }
+	});
+
+// What the route answers for this copy's save of sent, as the user.
+async function ask(source: string, seq: number, sent: string, user = ownerId) {
+	const query = new URLSearchParams({ source, seq: String(seq), sent: textHash(sent) });
+	try {
+		const response = await route.GET({
+			params: { id: sceneId },
+			url: new URL(`http://localhost/api/scenes/${sceneId}?${query}`),
+			locals: { user: { id: user }, session: null }
+		} as never);
+		return { status: response.status, ...(await response.json()) };
+	} catch (thrown) {
+		const status = (thrown as { status?: number }).status;
+		if (typeof status !== 'number') throw thrown;
+		return { status };
+	}
+}
+
+const text = async () =>
+	(await db.select({ bodyMd: scenes.bodyMd }).from(scenes).where(eq(scenes.id, sceneId)))[0].bodyMd;
+const kept = async () =>
+	(
+		await db
+			.select({ bodyMd: refusedEdits.bodyMd })
+			.from(refusedEdits)
+			.where(eq(refusedEdits.entityId, sceneId))
+			.orderBy(asc(refusedEdits.createdAt))
+	).map((row) => row.bodyMd);
+
+beforeAll(async () => {
+	await ensureTestDatabase();
+	await migrate(db, { migrationsFolder: 'drizzle' });
+	ownerId = (await seedUser(db)).id;
+	otherId = (await seedUser(db)).id;
+});
+
+beforeEach(async () => {
+	const story = await seedStory(db, ownerId);
+	sceneId = (await seedScene(db, story.id, { bodyMd: 'Start.' })).id;
+});
+
+describe('landed saves', () => {
+	it('tells a landed save, its base merged away in History', async () => {
+		await save('Base.', ['Start.'], 'copy-a-page', 1);
+		// Moments later, so History rolls both into one entry.
+		await save('Sent.', ['Base.'], 'copy-a-page', 2);
+		await save('Newer elsewhere.', ['Sent.'], 'copy-b-page', 1);
+		expect(await ask('copy-a-page', 2, 'Sent.')).toMatchObject({
+			status: 200,
+			bodyMd: 'Newer elsewhere.',
+			landed: true
+		});
+		// Typed over after that save went: those words are not on the server.
+		expect(await ask('copy-a-page', 2, 'Sent, and more.')).toMatchObject({ landed: false });
+	});
+
+	it('keeps a save that never landed as a conflict copy when sent as built', async () => {
+		await save('Base.', ['Start.'], 'copy-a-page', 1);
+		// copy-a's "Sent." (seq 2) never arrived; newer text was saved over its base.
+		await save('Newer elsewhere.', ['Base.'], 'copy-b-page', 1);
+		expect(await ask('copy-a-page', 2, 'Sent.')).toMatchObject({ landed: false });
+		const result = await save('Sent.', ['Base.', 'Sent.'], 'copy-c-page', 1);
+		expect(result).toMatchObject({ ok: false, keptId: expect.any(String) });
+		expect(await text()).toBe('Newer elsewhere.');
+		expect(await kept()).toEqual(['Sent.']);
+	});
+
+	it('drops a landed copy whose base was restored elsewhere since', async () => {
+		await save('Base.', ['Start.'], 'copy-a-page', 1);
+		await save('Sent.', ['Base.'], 'copy-a-page', 2);
+		await save('Base.', ['Sent.'], 'copy-b-page', 1);
+		expect(await ask('copy-a-page', 2, 'Sent.')).toMatchObject({ bodyMd: 'Base.', landed: true });
+	});
+
+	it('tells an undo to older text apart, landed or not', async () => {
+		await save('Yesterday.', ['Start.'], 'copy-old-page', 1);
+		await save('Today.', ['Yesterday.'], 'copy-new-page', 1);
+		// Not landed: sent as built on Today, the undo goes through.
+		expect(await ask('copy-new-page', 2, 'Yesterday.')).toMatchObject({ landed: false });
+		await save('Yesterday.', ['Today.', 'Yesterday.'], 'copy-new-page', 2);
+		// Landed, then newer text on top: the copy is dropped, not put back.
+		await save('Later.', ['Yesterday.'], 'copy-x-page', 1);
+		expect(await ask('copy-new-page', 2, 'Yesterday.')).toMatchObject({ landed: true });
+		expect(await text()).toBe('Later.');
+	});
+
+	it("answers only the scene's owner, and only a well-formed save", async () => {
+		await save('Sent.', ['Start.'], 'copy-a-page', 1);
+		expect(await ask('copy-a-page', 1, 'Sent.', otherId)).toEqual({ status: 404 });
+		expect(await ask('bad', 1, 'Sent.')).toEqual({ status: 400 });
+		expect(await ask('copy-a-page', 0, 'Sent.')).toEqual({ status: 400 });
+	});
+});

@@ -29,6 +29,7 @@ import { NOTIFICATION_KINDS, type NotificationPayload } from '../../notification
 import { SCENE_STATUSES } from '../../scene-status.ts';
 import { CHAPTER_ROLES } from '../../chapter-role.ts';
 import { ACTIVITY_ACTIONS, ACTIVITY_ACTORS, ACTIVITY_ITEM_KINDS } from '../../activity-log.ts';
+import type { LandedSave } from '../../save-order.ts';
 
 // Case-insensitive text, used for the public handle. The citext extension is
 // created in the first migration.
@@ -697,7 +698,10 @@ export const scenes = pgTable(
 		// a later save from that copy that arrives after an earlier one is not
 		// undone by it.
 		saveSource: text('save_source'),
-		saveSeq: integer('save_seq')
+		saveSeq: integer('save_seq'),
+		// The editor copies' saves the scene took, newest copy first (see
+		// LandedSave), so a device copy can ask whether its save landed.
+		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([])
 	},
 	(table) => [
 		index('scenes_characters_present_gin').using('gin', table.charactersPresent),

@@ -22,13 +22,7 @@
 	import { textHash } from '#lib/text-hash';
 	import { refreshAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import {
-		asConflict,
-		editedFields,
-		localCopyKeeper,
-		sentUnanswered,
-		storedScene
-	} from '#lib/local-copies';
+	import { editedFields, localCopyKeeper, storedScene } from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
@@ -347,20 +341,18 @@
 		const before = storedText(view.state).text;
 		// A save of this text its page never heard back about may have landed,
 		// and newer text been saved on top of it: then it is not put back.
-		const sent =
-			copy.data.bodyMd !== before && sentUnanswered(copy)
-				? (await storedScene(sceneId, copy))?.sent
-				: undefined;
+		const landed =
+			copy.data.bodyMd !== before && (await storedScene(sceneId, copy))?.landed === true;
 		if (!view || tornDown || autosave.hasUnsaved() || storedText(view.state).text !== before)
 			return;
 		const { bodyMd, title: keptTitle } = editedFields(
 			copy,
 			{ bodyMd: before, title: titleValue },
-			sent === 'landed'
+			landed
 		);
 		// Unless the server already holds it (a page-hide save that landed).
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
-			saver.resume(sent === 'held' ? asConflict(copy) : copy);
+			saver.resume(copy);
 			titleValue = keptTitle;
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			scheduleSave();
