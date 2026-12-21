@@ -92,6 +92,13 @@ await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
 await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
 await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+// Digests releases before 4.4.0 queued, which no worker sends any more: said
+// in the log, so one left there (4.4.0 ran too briefly) is not lost unseen.
+for (const name of ['notification-digest', 'reviewer-digest']) {
+	const left = await boss.getQueue(name).catch(() => null);
+	const jobs = left ? left.queuedCount + left.activeCount : 0;
+	if (jobs > 0) logEvent('warn', 'worker.legacy_queue_jobs', { queue: name, jobs });
+}
 
 // Each Assistant queue runs several jobs at once, but one per writer (the job's
 // group), so one writer's slow or hung endpoint does not hold up anyone else.

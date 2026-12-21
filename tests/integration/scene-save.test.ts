@@ -636,6 +636,24 @@ describe('a save to a scene in the trash', () => {
 		expect(await kept()).toEqual([]);
 	});
 
+	it("ages a copy's row from its latest save, whatever settled it before", async () => {
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		const typed = (bodyMd: string, seq: number) =>
+			saveSceneBody(db, sceneId, save({ bodyMd, order: { source: 'trash-tab-1', seq } }));
+		await typed('First.', 1);
+		// As migration 0161 left rows written before it.
+		await db
+			.update(refusedEdits)
+			.set({ settledAt: sql`now() - interval '80 days'` })
+			.where(eq(refusedEdits.entityId, sceneId));
+		await typed('Second.', 2);
+		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
+		expect(row).toMatchObject({ bodyMd: 'Second.', settledAt: null });
+	});
+
 	it('takes the save as usual for a scene restored while it waited on the lock', async () => {
 		await db
 			.update(scenes)
