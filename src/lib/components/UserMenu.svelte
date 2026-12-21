@@ -107,7 +107,6 @@
 				<div class="avatar-dd-sep"></div>
 				<div class="avatar-dd-group">
 					<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
-						<input type="hidden" name="signed-out" />
 						<button class="avatar-dd-item danger" role="menuitem" type="submit">
 							<Icon name="logout" size={16} />
 							<span class="lbl">Sign out</span>

@@ -192,110 +192,63 @@ const WRITE_AFTER_MS = 300;
 // Typing without a pause still writes this often, so a crash loses little.
 const WRITE_AT_LEAST_EVERY_MS = 2000;
 
-// Set when the writer signs out and agreed to drop what is only on this
-// device: editors flushing as the page goes must not write it back. Other tabs
-// are told only once the sign-out has landed (signOutLanded), so one that
-// failed leaves them signed in and keeping.
-let keeping = true;
-// Accounts another tab's sign-out landed for, with the session that ended:
-// this tab (same cookies) keeps nothing for them until a page signed in to
-// that account in another session loads in some tab (not one of the ended
-// session, rendered before the sign-out and hydrating late).
-const stopped = new Map<string, unknown>();
-const tabs =
-	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
-		? new BroadcastChannel('codex-local-keeping')
-		: null;
-tabs?.addEventListener('message', ({ data }) => {
-	// A tab of the previous build names no account.
-	if (data === 'stop') keeping = false;
-	else if (typeof data?.stop === 'string') stopped.set(data.stop, data.session);
-	else if (typeof data?.keep === 'string' && stopped.get(data.keep) !== data.session)
-		stopped.delete(data.keep);
-});
-// This tab's sign-out (or account deletion): the account and a one-time token
-// the form sends, which the server puts in the address of the page it lands on
-// (LANDING_PARAM). Only that page, in this tab, wipes the device again: a
-// session that ends any other way, or another tab's sign-out, wipes nothing.
-const SIGNING_OUT = 'codex-signing-out';
-export const LANDING_PARAM = 'signed-out';
-// This tab stops as the page goes, before the editors' page-hide flush (a
-// capture listener on window runs first): until then the writer may still stay
-// at the leave prompt, and the editors keep on. A copy written meanwhile is
-// wiped again by the page the sign-out lands on (signOutLanded).
-const stopOnHide = () => {
-	keeping = false;
-	staysKeeping = false;
-};
-// Whether staying keeps copies again: only while the landing page is due to
-// wipe them should the sign-out land.
-let staysKeeping = true;
-const STAYS = ['keydown', 'pointerdown'];
-let armedAt = 0;
-function disarm() {
-	window.removeEventListener('pagehide', stopOnHide, { capture: true });
-	for (const type of STAYS) window.removeEventListener(type, stayed, { capture: true });
-	window.removeEventListener('pageshow', back);
-}
-// Typing or clicking again: the writer stayed. Not a held key repeating, nor
-// what follows the confirming click or Enter at once.
-function stayed(event: Event) {
-	if ((event as KeyboardEvent).repeat || performance.now() - armedAt < 1000) return;
-	keeping = staysKeeping;
-	disarm();
-}
-// Back from the back-forward cache: the page went, so the sign-out may have
-// landed; it loads again to ask the server, keeping nothing meanwhile (no
-// later page is due to wipe it).
-function back(event: Event) {
-	if (!(event as PageTransitionEvent).persisted) return;
-	staysKeeping = false;
-	window.location.reload();
-}
-/** account and token: stop keeping copies for this sign-out, whose form sends
- * the token, of the session session; false: it was cancelled. */
-export function stopKeeping(account: string | false, token?: string, session?: string): void {
-	keeping = true;
-	staysKeeping = true;
-	disarm();
-	if (account) {
-		armedAt = performance.now();
-		window.addEventListener('pagehide', stopOnHide, { capture: true });
-		for (const type of STAYS) window.addEventListener(type, stayed, { capture: true });
-		window.addEventListener('pageshow', back);
-	}
+// Accounts whose writer agreed to remove their data from this device, signing
+// out or deleting the account, each with the session that was ending. Recorded
+// as the signing-out page goes; from then on no tab keeps copies for them, and
+// every page load removes their data (checkDeviceData in sign-out.ts) until the
+// account is signed in again in another session.
+const RELEASED = 'codex-released';
+export type Release = { account: string; session?: string };
+
+export function releases(): Release[] {
 	try {
-		if (account) sessionStorage.setItem(SIGNING_OUT, JSON.stringify({ account, token, session }));
-		else sessionStorage.removeItem(SIGNING_OUT);
+		const list: unknown = JSON.parse(localStorage.getItem(RELEASED) ?? '[]');
+		return Array.isArray(list)
+			? list.filter((entry): entry is Release => typeof entry?.account === 'string')
+			: [];
 	} catch {
-		// No storage: no page will wipe what is kept, so staying keeps nothing.
-		staysKeeping = false;
+		return [];
 	}
 }
 
-/** Each page load, with the account signed in (signedIn) and its session if any: the page
- * this tab's sign-out landed on (signed out, its token in the address, token)
- * means every other tab (same cookies, so signed out too) stops keeping for
- * that account; a signed-in page has them keep for its account again. Returns
- * the account signed out of, whose data the caller wipes again: another tab
- * may have kept a copy after the first wipe. Any other load drops this tab's
- * sign-out. */
-export function signOutLanded(
-	signedIn: string | false,
-	token: string | null,
-	session?: string
-): string | null {
-	if (signedIn) tabs?.postMessage({ keep: signedIn, session });
-	let mine: { account?: unknown; token?: unknown; session?: unknown } | null;
+export const released = (account: string) => releases().some((entry) => entry.account === account);
+
+function storeReleases(list: Release[]): boolean {
 	try {
-		mine = JSON.parse(sessionStorage.getItem(SIGNING_OUT) ?? 'null');
-		sessionStorage.removeItem(SIGNING_OUT);
+		localStorage.setItem(RELEASED, JSON.stringify(list));
+		return true;
 	} catch {
-		return null;
+		return false;
 	}
-	if (signedIn || !token || mine?.token !== token || typeof mine.account !== 'string') return null;
-	tabs?.postMessage({ stop: mine.account, session: mine.session });
-	return mine.account;
+}
+
+/** The account's data is its own again: it signed in in another session, or
+ * the server still holds the session its sign-out was to end. */
+export const keepFor = (account: string) =>
+	void storeReleases(releases().filter((entry) => entry.account !== account));
+
+let onLeave: (() => void) | null = null;
+// Back from the back-forward cache after the page went: the sign-out may have
+// landed, so the page loads again for the check every load makes.
+function back(event: Event) {
+	if ((event as PageTransitionEvent).persisted) window.location.reload();
+}
+
+/** account and session: the sign-out (or deletion) form is going out; once
+ * the page goes (not when the writer stays at the leave prompt), the account's
+ * device data is released. A capture listener on window, so it runs before the
+ * editors' page-hide flush, which then keeps nothing. false: cancelled.
+ * Returns whether this device can record it. */
+export function releaseOnLeave(account: string | false, session?: string): boolean {
+	if (onLeave) window.removeEventListener('pagehide', onLeave, { capture: true });
+	window.removeEventListener('pageshow', back);
+	onLeave = null;
+	if (!account) return true;
+	const others = () => releases().filter((entry) => entry.account !== account);
+	onLeave = () => void storeReleases([...others(), { account, session }]);
+	window.addEventListener('pagehide', onLeave, { capture: true });
+	window.addEventListener('pageshow', back);
+	return storeReleases(releases());
 }
 
 /**
@@ -345,7 +298,7 @@ export function localCopyKeeper<T>(opts: {
 		clearTimeout(timer);
 		dirtySince = null;
 		const mine = ++generation;
-		const now = account && keeping && !stopped.has(account) ? opts.snapshot() : null;
+		const now = account && !released(account) ? opts.snapshot() : null;
 		if (!account || !now) {
 			// Nothing written: an earlier put does not hold this text.
 			latest = Promise.resolve(false);

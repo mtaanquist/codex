@@ -508,14 +508,13 @@ describe('a form sent on a provider confirmation', () => {
 		}
 	);
 
-	it('deleteAccount sends the tab to the sign-in page with its token, clearing the cache', async () => {
+	it('deleteAccount sends the tab to the sign-in page, clearing the cache', async () => {
 		const who = await account(true);
 		await enrol(who);
-		const token = '0b5e6f4c-8d0a-4b8e-9c1f-2a3b4c5d6e7f';
 		const headers: Record<string, string> = {};
 		const landed = await Promise.resolve(
 			actions.deleteAccount({
-				request: { formData: async () => form({ password: PASSWORD, 'signed-out': token }) },
+				request: { formData: async () => form({ password: PASSWORD }) },
 				locals: {
 					user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
 					session: { id: who.sessionId }
@@ -525,7 +524,7 @@ describe('a form sent on a provider confirmation', () => {
 				setHeaders: (set: Record<string, string>) => Object.assign(headers, set)
 			} as never)
 		).catch((err: unknown) => (isRedirect(err) ? err.location : err));
-		expect(landed).toBe(`/login?signed-out=${token}`);
+		expect(landed).toBe('/login');
 		expect(headers['clear-site-data']).toBe('"cache"');
 	});
 

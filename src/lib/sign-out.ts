@@ -3,15 +3,12 @@ import { page } from '$app/state';
 import { askConfirm, type ConfirmOptions } from './confirm.svelte';
 import { flushOpenEditors } from './autosave';
 import { dropAllDraftForms } from './draft-forms';
-import { replaceState } from '$app/navigation';
-import { untrack } from 'svelte';
-import { LANDING_PARAM, openLocalDb, signOutLanded, stopKeeping } from './local-copies';
-import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
+import { keepFor, openLocalDb, releaseOnLeave, releases } from './local-copies';
+import { dropAppShell, signedOut, syncLock, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
 	inWords,
-	newId,
 	NOTE_WORDS,
 	notices,
 	openedOnly,
@@ -44,7 +41,7 @@ export const signOutSubmit = leaveSubmit();
 
 /** The account deletion form's onsubmit: asked first (confirm), then the same
  * as signing out, except the device is wiped only once the deletion lands (the
- * sign-in page, signOutLanded), so a refused password removes nothing. */
+ * next page load, checkDeviceData), so a refused password removes nothing. */
 export const deleteAccountSubmit = (confirm: ConfirmOptions) => leaveSubmit(confirm);
 
 // The words of each way out.
@@ -104,11 +101,8 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 			});
 			return;
 		}
-		// Sent with the form: the page it lands on in this tab wipes the device again.
-		const token = newId();
-		if (account && !(await mayDropDeviceCopy(account, words, !confirm, token))) return;
-		const field = form.elements?.namedItem(LANDING_PARAM) as HTMLInputElement | null;
-		if (field) field.value = token;
+		const session = page.data.user?.sessionId;
+		if (account && !(await mayDropDeviceCopy(account, session, words, !confirm))) return;
 		dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
@@ -117,9 +111,9 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 
 async function mayDropDeviceCopy(
 	account: string,
+	session: string | undefined,
 	words: Words,
-	wipeNow: boolean,
-	token: string
+	wipeNow: boolean
 ): Promise<boolean> {
 	// No device database (some private windows): nothing is kept here. One that
 	// fails to open (another tab blocks it) may hold text, so it is asked about below.
@@ -185,9 +179,14 @@ async function mayDropDeviceCopy(
 			});
 			if (!ok) return false;
 		}
-		stopKeeping(account, token, page.data.user?.sessionId);
-		if (!wipeNow) return true;
+		// Recorded as the page goes: from then on no tab keeps copies for the
+		// account, and every page load removes its data, so no one page has to.
+		const recorded = releaseOnLeave(account, session);
+		// The shell holds the account: without it, a failed load lands on the
+		// static offline page rather than the account's library.
 		await dropAppShell().catch(() => {});
+		// A device that cannot record it removes it now, deleting too.
+		if (!wipeNow && recorded) return true;
 		// A wipe that never ends (another tab blocks the database, or holds the
 		// sync lock) is a failed one, and one still waiting for the lock stops:
 		// a writer who stays keeps what they type next.
@@ -205,51 +204,87 @@ async function mayDropDeviceCopy(
 			confirmLabel: words.goAnyway,
 			danger: true
 		});
-		// Staying signed in: the editors keep their unsaved text again. Going on:
-		// armed here too (a failure before the count skipped it), so the landing
-		// page wipes again and the other tabs stop keeping.
-		stopKeeping(anyway && account, token, page.data.user?.sessionId);
+		// Staying signed in: nothing is released. Going on: released here too (a
+		// failure before the count skipped it), so the next page load wipes again.
+		releaseOnLeave(anyway && account, session);
 		return anyway;
 	}
 	return true;
 }
 
-let landing: Promise<void> | null = null;
-const stopLanding = new AbortController();
+let lastCheck: { key: string; done: Promise<void>; stop: AbortController } | null = null;
 
-/** Once per page load (the layout and the provider sign-out page both wait on
- * it): on the page this tab's sign-out or account deletion landed on, wipes
- * the account's device data again, in the time sign-out gives its own wipe,
- * and tells the writer when it could not. */
-export function landAfterSignOut(signedIn: string | false, session?: string): Promise<void> {
-	landing ??= (async () => {
-		const url = new URL(location.href);
-		const token = url.searchParams.get(LANDING_PARAM);
-		const account = signOutLanded(signedIn, token, session);
-		if (token !== null) {
-			url.searchParams.delete(LANDING_PARAM);
-			// Untracked: a caller's effect must not re-run when the address changes.
-			const state = untrack(() => page.state);
-			// The router may not be up yet: the address then keeps a used-up token.
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's own address
-			replaceState(url, state).catch(() => {});
-		}
-		if (!account) return;
-		const wiping = wipeAccount(account, stopLanding.signal).then(() => true);
-		const wiped = await within(wiping, STOP_TIMEOUT_MS).catch(() => false);
-		// Stopped because someone signed in on this page: what they write stays.
-		if (wiped || stopLanding.signal.aborted) return;
-		stopLanding.abort();
-		wiping.catch(() => {});
-		await askConfirm({
-			title: 'Could not remove your data from this device',
-			body: 'Your stories and any changes not yet sent may still be stored in this browser. To remove them, clear this site’s data in the browser’s settings.',
-			confirmLabel: 'OK'
-		});
-	})();
-	return landing;
+/** Each page load, and each change of who is signed in on it (the layout; the
+ * provider sign-out page waits on it): removes the device data of every
+ * account released on this device (see releaseOnLeave) but the one signed in
+ * now, in the time sign-out gives its own wipe, and tells the writer when it
+ * could not. */
+export function checkDeviceData(signedIn: string | false, session?: string): Promise<void> {
+	const key = JSON.stringify([signedIn, session]);
+	if (lastCheck?.key === key) return lastCheck.done;
+	// Someone signed in on this page: a wipe still waiting for the sync lock
+	// stops, and what they write stays unless this check removes it again.
+	lastCheck?.stop.abort();
+	const stop = new AbortController();
+	lastCheck = { key, stop, done: checkReleases(signedIn, session, stop) };
+	return lastCheck.done;
 }
 
-/** Someone signed in on the landing page: a wipe still waiting for the sync
- * lock must not remove what they write next. */
-export const stopLandingWipe = () => stopLanding.abort();
+async function checkReleases(
+	signedIn: string | false,
+	session: string | undefined,
+	stop: AbortController
+) {
+	for (const release of releases()) {
+		if (release.account !== signedIn) {
+			if (!(await wipe(release.account, stop))) return;
+			continue;
+		}
+		// Signed in again since: the account's data is its own.
+		if (release.session !== session) {
+			keepFor(signedIn);
+			continue;
+		}
+		// This page holds the session the sign-out was to end: the server says
+		// whether it did (a refused deletion, a request that never went, or the
+		// app shell or a page rendered before it landed).
+		const now = await sessionNow();
+		if (now === undefined) continue;
+		if (now === session) {
+			keepFor(signedIn);
+			continue;
+		}
+		await dropAppShell().catch(() => {});
+		if (await wipe(release.account, stop)) window.location.reload();
+		return;
+	}
+}
+
+// The session the server holds for this browser: null when signed out,
+// undefined when it cannot be asked (offline, a gateway error).
+async function sessionNow(): Promise<string | null | undefined> {
+	try {
+		const response = await fetch(resolve('/api/session'), { cache: 'no-store' });
+		if (signedOut(response)) return null;
+		if (!response.ok) return undefined;
+		const { session } = (await response.json()) as { session?: unknown };
+		return typeof session === 'string' ? session : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+async function wipe(account: string, stop: AbortController): Promise<boolean> {
+	const wiping = wipeAccount(account, stop.signal).then(() => true);
+	const wiped = await within(wiping, STOP_TIMEOUT_MS).catch(() => false);
+	// Stopped because someone signed in on this page: the next check decides.
+	if (wiped || stop.signal.aborted) return wiped === true;
+	stop.abort();
+	wiping.catch(() => {});
+	await askConfirm({
+		title: 'Could not remove your data from this device',
+		body: 'Your stories and any changes not yet sent may still be stored in this browser. To remove them, clear this site’s data in the browser’s settings.',
+		confirmLabel: 'OK'
+	});
+	return false;
+}

@@ -1,14 +1,14 @@
 <script lang="ts">
 	import AuthShell from '#lib/components/AuthShell.svelte';
-	import { landAfterSignOut } from '#lib/sign-out';
+	import { checkDeviceData } from '#lib/sign-out';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
 	// Replace, so going back from the provider does not land here again. Once
-	// this tab's device data is wiped, if this is where its sign-out landed.
+	// the device data the sign-out released is wiped.
 	$effect(() => {
-		void landAfterSignOut(false).then(() => window.location.replace(data.continueTo));
+		void checkDeviceData(false).then(() => window.location.replace(data.continueTo));
 	});
 </script>
 

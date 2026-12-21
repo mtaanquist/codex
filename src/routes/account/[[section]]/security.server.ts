@@ -25,8 +25,6 @@ import {
 	verifyUserTotp
 } from '#lib/server/two-factor';
 import { removePasskey } from '#lib/server/passkeys';
-import { LANDING_PARAM } from '#lib/local-copies';
-import { landingPath } from '#lib/server/provider-logout';
 import {
 	checkReauth,
 	REAUTH_GRANT_COOKIE,
@@ -361,10 +359,9 @@ export const securityActions = {
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
 		// The account is now deactivated; end the current session.
 		cookies.delete(SESSION_COOKIE, { path: '/' });
-		// As signing out does: pages the browser cached may hold the account's
-		// text, and the page it lands on in this tab wipes the device data.
+		// As signing out does: pages the browser cached may hold the account's text.
 		setHeaders({ 'clear-site-data': '"cache"' });
-		redirect(303, landingPath('/login', data.get(LANDING_PARAM)));
+		redirect(303, '/login');
 	},
 	// Connected apps: the account's own switch for outside apps, and
 	// disconnecting one. Turning the switch off disconnects them all.
