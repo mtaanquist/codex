@@ -304,6 +304,13 @@ async function mergedEnd(
 	return null;
 }
 
+// A lifecycle helper's own check failed: the item changed between this op's
+// checks and its write. Thrown, so the op rolls back and is answered failed;
+// sent again, its checks see the new state.
+function changedMeanwhile(): never {
+	throw new Error('the item changed while the op was applied');
+}
+
 // db: for what runs after the commit, when tx is done.
 async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): Promise<Outcome> {
 	const [story] = await tx
@@ -329,8 +336,9 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 		case 'chapter.create': {
 			const state = await chapterState(tx, storyId, op.chapterId);
 			if (state === 'other') return outcome('refused', NOT_FOUND);
-			if (state === 'gone') await createChapter(tx, uid, storyId, op.chapterId);
-			if (op.title) await renameChapter(tx, uid, op.chapterId, op.title);
+			if (state === 'gone' && !(await createChapter(tx, uid, storyId, op.chapterId)))
+				changedMeanwhile();
+			if (op.title && !(await renameChapter(tx, uid, op.chapterId, op.title))) changedMeanwhile();
 			return applied;
 		}
 		case 'chapter.rename': {
@@ -346,7 +354,7 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				.select({ title: chapters.title })
 				.from(chapters)
 				.where(eq(chapters.id, op.chapterId));
-			await renameChapter(tx, uid, op.chapterId, op.title);
+			if (!(await renameChapter(tx, uid, op.chapterId, op.title))) changedMeanwhile();
 			// Renamed elsewhere meanwhile: the offline name wins, and the writer is told.
 			if (op.seen !== undefined && (was ?? '') !== op.seen && (was ?? '') !== op.title) {
 				return outcome(
@@ -378,7 +386,14 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			if (state !== 'gone') return applied;
 			const chapterGone =
 				op.chapterId !== null && (await chapterState(tx, storyId, op.chapterId)) !== 'live';
-			await createScene(tx, uid, storyId, chapterGone ? null : op.chapterId, op.sceneId);
+			const made = await createScene(
+				tx,
+				uid,
+				storyId,
+				chapterGone ? null : op.chapterId,
+				op.sceneId
+			);
+			if (!made) changedMeanwhile();
 			return chapterGone
 				? outcome(
 						'changed',
@@ -391,7 +406,7 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 		case 'scene.trash': {
 			const state = await sceneState(tx, storyId, op.sceneId);
 			if (state === 'other') return outcome('refused', NOT_FOUND);
-			if (state === 'live') await trashScene(tx, uid, op.sceneId);
+			if (state === 'live' && !(await trashScene(tx, uid, op.sceneId))) changedMeanwhile();
 			return applied;
 		}
 		case 'scene.restore': {
@@ -401,7 +416,7 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				return outcome('skipped', 'A scene you restored was deleted for good elsewhere.');
 			}
 			if (state === 'live') return applied;
-			await restoreScene(tx, uid, op.sceneId);
+			if (!(await restoreScene(tx, uid, op.sceneId))) changedMeanwhile();
 			return { ...applied, after: () => queueSceneMentions(op.sceneId) };
 		}
 		case 'scene.keep': {
@@ -429,7 +444,7 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				);
 			}
 			if (state === 'trash') {
-				await restoreScene(tx, uid, op.sceneId);
+				if (!(await restoreScene(tx, uid, op.sceneId))) changedMeanwhile();
 				return {
 					...outcome(
 						'changed',
@@ -440,7 +455,14 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			}
 			const chapterLive =
 				op.chapterId !== null && (await chapterState(tx, storyId, op.chapterId)) === 'live';
-			await createScene(tx, uid, storyId, chapterLive ? op.chapterId : null, op.sceneId);
+			const made = await createScene(
+				tx,
+				uid,
+				storyId,
+				chapterLive ? op.chapterId : null,
+				op.sceneId
+			);
+			if (!made) changedMeanwhile();
 			return outcome(
 				'changed',
 				'A scene you changed offline was deleted elsewhere. It was made again from your offline text.',
