@@ -295,6 +295,7 @@ describe('replayOutbox', () => {
 	it('sends nothing to the merged scene for a title-only offline edit, and tells the name', async () => {
 		const renamed = { ...copy(S1, 'before'), data: { bodyMd: 'before', title: 'New name' } };
 		const { kept, store } = memoryOutbox([], [renamed], [S1]);
+		store.scene = async () => ({ storyId: STORY, chapterId: null, title: 'Old name' });
 		const { calls, fetcher } = server(() => ({
 			status: 'changed',
 			message: 'merged into Two',
@@ -302,7 +303,10 @@ describe('replayOutbox', () => {
 		}));
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		expect(calls).toHaveLength(1);
-		expect(kept.notices.at(-1)).toMatchObject({ text: 'New name' });
+		expect(kept.notices.at(-1)).toMatchObject({
+			message: expect.stringMatching(/^“Old name” was merged/),
+			text: 'New name'
+		});
 		expect(kept.copies).toEqual([]);
 	});
 

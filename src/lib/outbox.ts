@@ -278,7 +278,9 @@ export async function replayOutbox(
 			// The merged scene keeps its own name, so a rename made here goes nowhere.
 			const title = copy.data.title?.trim();
 			if (title && !same(copy.titleHashes, title)) {
-				const why = `${titled(copy)} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
+				// By the name it had, not the one that was not kept.
+				const was = names.get(sceneId);
+				const why = `${was ? `“${was}”` : 'A scene'} was merged into another scene elsewhere, so the name you gave it offline was not kept.`;
 				await store.notice(account, notice(why, title));
 			}
 			// Text not changed here is already in the merged scene.
