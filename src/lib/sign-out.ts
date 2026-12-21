@@ -20,7 +20,7 @@ const checked = new WeakSet<HTMLFormElement>();
 
 // How long the reachability check and the last send may take; past that the
 // writer is told, rather than the sign-out hanging without a word.
-export const REACH_TIMEOUT_MS = 10_000;
+const REACH_TIMEOUT_MS = 10_000;
 export const SEND_TIMEOUT_MS = 30_000;
 
 const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
