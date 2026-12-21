@@ -426,6 +426,7 @@ describe('sync ops: when the server moved on', () => {
 		expect(saved).toMatchObject({ ok: false, keptId: expect.any(String) });
 		expect(results[1]).toMatchObject({
 			status: 'applied',
+			baseHash: textHash('The quick fox.'),
 			bodyHash: textHash('The quick hare.')
 		});
 		const rows = await db

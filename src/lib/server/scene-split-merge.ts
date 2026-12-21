@@ -96,7 +96,7 @@ export async function splitScene(
 
 		await tx
 			.update(scenes)
-			.set({ bodyMd: head, wordCount: wordCount(head) })
+			.set({ bodyMd: head, wordCount: wordCount(head), restructuredAt: sql`now()` })
 			.where(eq(scenes.id, scene.id));
 
 		// Markers whose text starts in the second half move with it (one
@@ -436,7 +436,7 @@ export async function mergeScenes(
 
 		await tx
 			.update(scenes)
-			.set({ bodyMd: merged, wordCount: wordCount(merged) })
+			.set({ bodyMd: merged, wordCount: wordCount(merged), restructuredAt: sql`now()` })
 			.where(eq(scenes.id, target.id));
 		// A checkpoint, so it never coalesces into the autosave that holds the
 		// target's text from before the merge.

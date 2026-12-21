@@ -701,6 +701,9 @@ export const scenes = pgTable(
 		// it: a save that arrives late waits there as a copy (scene-save.ts).
 		// No foreign key: a target deleted for good just stops counting.
 		mergedInto: uuid('merged_into'),
+		// When a merge or split last changed which text this scene holds: a save
+		// built on text from before then holds only part of it (scene-save.ts).
+		restructuredAt: timestamp('restructured_at', { withTimezone: true }),
 		// The editor copy that saved last and its save's number (see save-order):
 		// a later save from that copy that arrives after an earlier one is not
 		// undone by it.

@@ -1,6 +1,6 @@
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
+import { refusedEdits, revisions, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
@@ -45,7 +45,13 @@ export type SceneSaveResult =
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
 	// keptId: the refused text, kept as the scene's conflict copy (refused-edits);
 	// null for alreadyKept text, whose row holds it already.
-	| { ok: false; conflict: { bodyMd: string; title: string | null }; keptId: string | null }
+	// setAside: that copy repeats one the writer set aside; it stays in History.
+	| {
+			ok: false;
+			conflict: { bodyMd: string; title: string | null };
+			keptId: string | null;
+			setAside?: true;
+	  }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
@@ -158,6 +164,33 @@ async function keepTrashedSave(
 	return 'kept';
 }
 
+// Whether text built on bases predates the scene's last merge or split (since),
+// so it holds only part of the scene now: no base is a text the scene had since.
+// shortcut: checks the newest 200 revisions since, and autosaves coalesce, so a
+// copy built on a passing autosave is marked partial needlessly (it can still be
+// copied from); record each base's time if writers meet that.
+async function builtBefore(
+	tx: Database,
+	sceneId: string,
+	since: Date | null,
+	bases: string[] | null | undefined
+): Promise<boolean> {
+	if (!since || !bases) return false;
+	const texts = await tx
+		.select({ bodyMd: revisions.bodyMd })
+		.from(revisions)
+		.where(
+			and(
+				eq(revisions.entityType, 'scene'),
+				eq(revisions.entityId, sceneId),
+				gte(revisions.createdAt, since)
+			)
+		)
+		.orderBy(desc(revisions.createdAt))
+		.limit(200);
+	return !texts.some((row) => bases.includes(textHash(row.bodyMd)));
+}
+
 // The autosave write for one scene. The check, the update and the revision
 // share one transaction under the scene's row lock, so two tabs cannot
 // interleave and History always ends on the stored text. The row lock comes
@@ -179,7 +212,8 @@ export async function saveSceneBody(
 					storyId: scenes.storyId,
 					saveSource: scenes.saveSource,
 					saveSeq: scenes.saveSeq,
-					landedSaves: scenes.landedSaves
+					landedSaves: scenes.landedSaves,
+					restructuredAt: scenes.restructuredAt
 				})
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
@@ -237,12 +271,22 @@ export async function saveSceneBody(
 						// Only a title the save sent: null when it sent none, '' when it
 						// cleared the title.
 						title: save.title === undefined ? null : (save.title ?? ''),
-						partial: save.partial
+						partial:
+							save.partial ||
+							(await builtBefore(tx, sceneId, current.restructuredAt, save.baseHashes))
 					});
+			// The same text as a copy the writer already set aside: it is not asked about again.
+			const [kept] = keptId
+				? await tx
+						.select({ declined: refusedEdits.declined })
+						.from(refusedEdits)
+						.where(eq(refusedEdits.id, keptId))
+				: [];
 			return {
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title },
-				keptId
+				keptId,
+				...(kept?.declined ? { setAside: true as const } : {})
 			};
 		}
 		const count = wordCount(save.bodyMd);

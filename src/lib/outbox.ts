@@ -203,7 +203,7 @@ export async function replayOutbox(
 	// The bases of scenes whose offline text holds an accepted suggestion: the
 	// text an accept left (applied), or the device's own text alone (skipped:
 	// it lands only where the server holds exactly it, else waits as a copy).
-	const accepted = new Map<string, string[]>();
+	const accepted = new Map<string, [base: string, body: string][]>();
 	const ownBase = new Set<string>();
 	let kept = false;
 	// Every scene with text on the device, an open editor's too.
@@ -224,8 +224,9 @@ export async function replayOutbox(
 			continue;
 		}
 		if (op.type === 'suggestion.accept' && typeof result.sceneId === 'string') {
-			if (typeof result.bodyHash === 'string') {
-				accepted.set(result.sceneId, [...(accepted.get(result.sceneId) ?? []), result.bodyHash]);
+			if (typeof result.bodyHash === 'string' && typeof result.baseHash === 'string') {
+				const pair: [string, string] = [result.baseHash, result.bodyHash];
+				accepted.set(result.sceneId, [...(accepted.get(result.sceneId) ?? []), pair]);
 			} else if (result.status === 'skipped') ownBase.add(result.sceneId);
 		}
 		if (result.status !== 'applied') {
@@ -285,7 +286,7 @@ export async function replayOutbox(
 			into,
 			ownBase.has(sceneId)
 				? [textHash(copy.data.bodyMd)]
-				: [...copy.baseHashes, ...(accepted.get(sceneId) ?? [])]
+				: withAccepts(copy.baseHashes, accepted.get(sceneId) ?? [])
 		);
 		// Kept as a copy in the merged scene, as the keep's notice said.
 		if (into && outcome === 'conflict') outcome = 'saved';
@@ -311,11 +312,22 @@ export async function replayOutbox(
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
 
+// The text an accept left counts as a base only where the accept was applied
+// to a text the copy was built on: otherwise the scene changed elsewhere first,
+// and the copy must meet the conflict check.
+function withAccepts(bases: string[], accepts: [base: string, body: string][]): string[] {
+	const all = [...bases];
+	for (const [base, body] of accepts) if (all.includes(base)) all.push(body);
+	return all;
+}
+
 const stuckNotice = (what: string, why: string) =>
 	notice(`Could not send ${what} (${why}). It stays on this device and will be tried again.`);
 const TEXT_NOTICE = {
 	conflict: (titled: string) =>
 		`${titled} was also changed elsewhere while you were offline. Both versions are kept: open the story to compare them and choose.`,
+	setAside: (titled: string) =>
+		`${titled} was also changed elsewhere while you were offline. Your offline text is the same as a version you already set aside, so it stays in the scene’s History and is not asked about again.`,
 	trash: (titled: string) =>
 		`${titled} is in the trash, or its story is. Your offline text is kept in the scene’s History.`,
 	refused: (titled: string) =>
@@ -338,6 +350,7 @@ async function sendText(
 ): Promise<
 	| 'saved'
 	| 'conflict'
+	| 'setAside'
 	| 'trash'
 	| 'gone'
 	| 'refused'
@@ -401,7 +414,8 @@ async function sendText(
 	// Only the app's own answers end the copy: a proxy's or a gateway's 2xx,
 	// 409 or 410 (a login page, an HTML error) took nothing, and the copy waits.
 	const body = await appJson(response);
-	if (response.status === 409) return body?.conflict === true ? 'conflict' : 409;
+	if (response.status === 409)
+		return body?.conflict !== true ? 409 : body.setAside === true ? 'setAside' : 'conflict';
 	if (response.status === 410) return typeof body?.message === 'string' ? 'trash' : 410;
 	if (response.status === 404) return typeof body?.message === 'string' ? 'gone' : 404;
 	if (await refusedAsSent(response)) return 'refused';

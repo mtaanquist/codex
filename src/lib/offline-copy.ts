@@ -55,11 +55,16 @@ export type PageWrite = {
 	// with unsaved changes that the fill did not bring is gone for good, and
 	// its changes become a notice (a fill records no deletions).
 	sweep?: boolean;
+	// Such a fill is still under way after this page: kept, so a fill cut
+	// short (offline, throttled, the tab closed) still sweeps when it ends.
+	filling?: boolean;
 };
 
 // What the sync needs of the device database, so tests can use a Map.
 export type CopyStore = {
 	cursor: (account: string) => Promise<string | null>;
+	// Whether a fill that dropped the copy is still under way (PageWrite filling).
+	filling: (account: string) => Promise<boolean>;
 	// One page, all or nothing, with its cursor.
 	apply: (account: string, write: PageWrite) => Promise<void>;
 	list: (account: string, kind: SyncKind) => Promise<CopyRow[]>;
@@ -135,7 +140,7 @@ export async function syncDown(
 	fetcher: typeof fetch = fetch
 ): Promise<void> {
 	let cursor = await store.cursor(account);
-	let cleared = false;
+	let filling = await store.filling(account);
 	for (;;) {
 		// The account names whose copy this fills: a tab of another account's
 		// session gets a 409 (thrown below) and writes nothing.
@@ -149,8 +154,13 @@ export async function syncDown(
 		const page = (await response.json()) as ChangesPage;
 		if (typeof page.cursor !== 'string') throw new Error('sync answer without a cursor');
 		const write = pageWrite(account, page, cursor === null);
-		cleared ||= write.clear;
-		await store.apply(account, { ...write, sweep: cleared && !page.more });
+		filling ||= write.clear;
+		await store.apply(account, {
+			...write,
+			sweep: filling && !page.more,
+			filling: filling && page.more
+		});
+		filling &&= page.more;
 		cursor = page.cursor;
 		if (!page.more) return;
 	}
@@ -244,6 +254,13 @@ export const idbCopyStore: CopyStore = {
 		);
 		return (row as { value?: string } | undefined)?.value ?? null;
 	},
+	async filling(account) {
+		const db = await openLocalDb();
+		const row = await request(
+			db.transaction(META_STORE).objectStore(META_STORE).get([account, 'filling'])
+		);
+		return row !== undefined;
+	},
 	async apply(account, write) {
 		const db = await openLocalDb();
 		const tx = db.transaction([ROWS_STORE, META_STORE, UNSAVED_STORE], 'readwrite');
@@ -299,6 +316,8 @@ export const idbCopyStore: CopyStore = {
 					};
 				}
 			};
+		if (write.filling) meta.put({ account, key: 'filling', value: true });
+		else meta.delete([account, 'filling']);
 		meta.put({ account, key: 'cursor', value: write.cursor });
 		await done(tx);
 	},

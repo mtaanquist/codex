@@ -497,7 +497,9 @@ describe('conflict copies (#2051)', () => {
 		]);
 		// Refused again (a replay sent twice): still one copy, and not asked
 		// about again, since the writer already kept the scene's text over it.
-		expect(await refused('Typed offline on the phone.')).toBe(id);
+		expect(
+			await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed offline on the phone.' }))
+		).toMatchObject({ ok: false, keptId: id, setAside: true });
 		expect(await waiting()).toEqual([]);
 	});
 
@@ -575,6 +577,42 @@ describe('conflict copies (#2051)', () => {
 		expect((await stored(first.id)).bodyMd).toBe(merged.bodyMd);
 		expect(await settleRefusedEdit(db, ownerId, id)).toBe(true);
 		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ ok: true });
+	});
+
+	it('marks a save refused after a merge or split as partial when built on text from before', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One. Two.' }));
+		const partialOf = async (id: string) =>
+			(await db.select().from(refusedEdits).where(eq(refusedEdits.id, id)))[0].partial;
+		expect(await splitScene(db, ownerId, sceneId, 'One.'.length, undefined)).toMatchObject({
+			ok: true
+		});
+		// An open tab or a device still on the text from before the split.
+		const stale = await refused('One. Two. Typed.');
+		expect(await partialOf(stale)).toBe(true);
+		// Built on the scene as it is since: an ordinary copy.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'One, later.', baseHashes: [textHash('One.')] })
+		);
+		const fresh = await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'One, mine.', baseHashes: [textHash('One.')] })
+		);
+		expect(fresh).toMatchObject({ ok: false, keptId: expect.any(String) });
+		expect(await partialOf((fresh as { keptId: string }).keptId)).toBe(false);
+		// A merge does the same for the scene that takes the others' text.
+		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
+			ok: true
+		});
+		const merged = await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'One, mine again.', baseHashes: [textHash('One, later.')] })
+		);
+		expect(await partialOf((merged as { keptId: string }).keptId)).toBe(true);
 	});
 
 	it("marks the merged scene's own copies, and a split scene's, as holding part of it", async () => {

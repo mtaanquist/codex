@@ -91,8 +91,10 @@ export type OpResult = {
 	mergedInto?: string;
 	// suggestion.accept applied: the fingerprint of the scene text the accept
 	// left, in sceneId. The device's text of that scene holds the accept, so it
-	// is built on that text too.
+	// is built on that text too, if it was built on baseHash, the text the
+	// accept was applied to (else the scene changed elsewhere meanwhile).
 	bodyHash?: string;
+	baseHash?: string;
 	// suggestion.reply: the discussion thread the reply went into.
 	threadId?: string;
 	// A reply, rename or new chapter not applied: its words, whole.
@@ -497,7 +499,12 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			if (!decided.sceneId || decided.bodyMd === null) return applied;
 			const sceneId = decided.sceneId;
 			return {
-				result: { status: 'applied', bodyHash: textHash(decided.bodyMd), sceneId },
+				result: {
+					status: 'applied',
+					bodyHash: textHash(decided.bodyMd),
+					baseHash: decided.baseHash ?? undefined,
+					sceneId
+				},
 				after: () => queueSceneMentions(sceneId)
 			};
 		}

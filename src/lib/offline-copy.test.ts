@@ -19,9 +19,11 @@ import {
 function memoryStore() {
 	const rows = new Map<string, CopyRow>();
 	const cursors = new Map<string, string>();
+	const filling = new Set<string>();
 	const key = (account: string, kind: string, id: string) => `${account}|${kind}|${id}`;
 	const store: CopyStore = {
 		cursor: async (account) => cursors.get(account) ?? null,
+		filling: async (account) => filling.has(account),
 		apply: async (account, write) => {
 			const mine = () => [...rows.entries()].filter(([, row]) => row.account === account);
 			if (write.clear) for (const [k] of mine()) rows.delete(k);
@@ -30,6 +32,8 @@ function memoryStore() {
 			for (const storyId of write.dropStories)
 				for (const [k, row] of mine()) if (row.storyId === storyId) rows.delete(k);
 			cursors.set(account, write.cursor);
+			if (write.filling) filling.add(account);
+			else filling.delete(account);
 		},
 		list: async (account, kind) =>
 			[...rows.values()].filter((row) => row.account === account && row.kind === kind),
@@ -157,7 +161,11 @@ describe('syncDown', () => {
 		await syncDown('a', store, server([page({ cursor: 'p3' })]).fetcher);
 		const reset = [page({ cursor: 'p4', more: true, reset: true }), page({ cursor: 'p5' })];
 		await syncDown('a', store, server(reset).fetcher);
-		expect(sweeps).toEqual([false, true, false, false, true]);
+		// A fill cut short sweeps when a later sync finishes it.
+		const cut = server([page({ cursor: 'p6', more: true, reset: true })]);
+		await expect(syncDown('a', store, cut.fetcher)).rejects.toThrow();
+		await syncDown('a', store, server([page({ cursor: 'p7' })]).fetcher);
+		expect(sweeps).toEqual([false, true, false, false, true, false, true]);
 	});
 
 	it('keeps the pages it got when a later one fails, and goes on from there', async () => {

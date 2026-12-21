@@ -131,7 +131,12 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		// editor open loses nothing; an editor offers to load that version or
 		// keep its own.
 		return Response.json(
-			{ conflict: true, ...result.conflict, keptId: result.keptId },
+			{
+				conflict: true,
+				...result.conflict,
+				keptId: result.keptId,
+				...(result.setAside ? { setAside: true } : {})
+			},
 			{ status: 409 }
 		);
 	}

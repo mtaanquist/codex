@@ -561,6 +561,12 @@ describe('stopKeeping', () => {
 		expect(session.size).toBe(0);
 		await told();
 		expect(await keeps()).toBe(false);
+		// A page rendered signed in before the sign-out, hydrating only now: its
+		// session is the one that ended, so nothing is kept again.
+		expect(signingOut.signOutLanded('user-1', null)).toBeNull();
+		await told();
+		expect(await keeps()).toBe(false);
+		Object.defineProperty(performance, 'timeOrigin', { value: Date.now(), configurable: true });
 		// Another account signs in in some tab: still nothing kept for this one.
 		expect(signingOut.signOutLanded('user-2', null)).toBeNull();
 		await told();

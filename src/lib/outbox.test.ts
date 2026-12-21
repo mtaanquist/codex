@@ -255,6 +255,16 @@ describe('replayOutbox', () => {
 		expect(kept.copies).toEqual([]);
 	});
 
+	it('says when offline text repeats a version the writer already set aside', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const put = () => Response.json({ conflict: true, setAside: true }, { status: 409 });
+		expect(await replayOutbox('a', store, server(applied, put).fetcher)).toBe('done');
+		expect(kept.notices.map((n) => n.message)).toEqual([
+			expect.stringContaining('already set aside')
+		]);
+		expect(kept.copies).toEqual([]);
+	});
+
 	it('still sends the text of a scene whose keep was refused: a story in the trash keeps it', async () => {
 		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
 		const { calls, fetcher } = server(
@@ -288,8 +298,19 @@ describe('replayOutbox', () => {
 		const accept = queued({ type: 'suggestion.accept', suggestionId: S2, stamp: 'x' });
 		for (const [result, bases] of [
 			[
-				{ status: 'applied', bodyHash: 'after-accept', sceneId: S1 },
+				{
+					status: 'applied',
+					baseHash: copy(S1, 'mine').baseHashes[0],
+					bodyHash: 'after-accept',
+					sceneId: S1
+				},
 				[...copy(S1, 'mine').baseHashes, 'after-accept']
+			],
+			// Applied over text another device changed first: the offline text
+			// is not built on that, so it meets the conflict check.
+			[
+				{ status: 'applied', baseHash: 'edited-elsewhere', bodyHash: 'after', sceneId: S1 },
+				copy(S1, 'mine').baseHashes
 			],
 			[{ status: 'skipped', message: 'decided elsewhere', sceneId: S1 }, [textHash('mine')]]
 		] as const) {

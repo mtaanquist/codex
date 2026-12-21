@@ -164,7 +164,7 @@ export async function listRefusedEdits(
 }
 
 // The most rows the story's "Scenes with two versions" list loads.
-export const CHANGED_ELSEWHERE_SHOWN = 200;
+const CHANGED_ELSEWHERE_SHOWN = 200;
 
 export type ChangedElsewhereRow = {
 	id: string;

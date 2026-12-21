@@ -197,9 +197,11 @@ const WRITE_AT_LEAST_EVERY_MS = 2000;
 // are told only once the sign-out has landed (signOutLanded), so one that
 // failed leaves them signed in and keeping.
 let keeping = true;
-// Accounts another tab's sign-out landed for: this tab (same cookies) keeps
-// nothing for them until a page signed in to that account loads in some tab.
-const stopped = new Set<string>();
+// Accounts another tab's sign-out landed for, and when: this tab (same cookies)
+// keeps nothing for them until a page signed in to that account, whose load
+// began after that (not one rendered before the sign-out, hydrating late),
+// loads in some tab.
+const stopped = new Map<string, number>();
 const tabs =
 	typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
 		? new BroadcastChannel('codex-local-keeping')
@@ -207,8 +209,9 @@ const tabs =
 tabs?.addEventListener('message', ({ data }) => {
 	// A tab of the previous build names no account.
 	if (data === 'stop') keeping = false;
-	else if (typeof data?.stop === 'string') stopped.add(data.stop);
-	else if (typeof data?.keep === 'string') stopped.delete(data.keep);
+	else if (typeof data?.stop === 'string') stopped.set(data.stop, Date.now());
+	else if (typeof data?.keep === 'string' && data.since > (stopped.get(data.keep) ?? 0))
+		stopped.delete(data.keep);
 });
 // This tab's sign-out (or account deletion): the account and a one-time token
 // the form sends, which the server puts in the address of the page it lands on
@@ -278,7 +281,7 @@ export function stopKeeping(account: string | false, token?: string): void {
  * may have kept a copy after the first wipe. Any other load drops this tab's
  * sign-out. */
 export function signOutLanded(signedIn: string | false, token: string | null): string | null {
-	if (signedIn) tabs?.postMessage({ keep: signedIn });
+	if (signedIn) tabs?.postMessage({ keep: signedIn, since: performance.timeOrigin });
 	let mine: { account?: unknown; token?: unknown } | null;
 	try {
 		mine = JSON.parse(sessionStorage.getItem(SIGNING_OUT) ?? 'null');
