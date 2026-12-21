@@ -30,11 +30,9 @@ export const WAITING_COPIES_PER_SCENE = 200;
 const waiting = () =>
 	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
 
-// When a refused edit came to rest in History, for its order there and its
-// age: a copy that waited counts from when it was settled, so one settled by
-// the cap is kept like a new one. The count prune ranks by when each was
-// typed instead, so a flood of copies settled by the cap never pushes out a
-// save into the trash typed after them (40 typed later do, like any other kind).
+// When a refused edit came to rest in History, for its order there, its age
+// and the count prune: a copy that waited counts from when it was settled, so
+// one settled by the cap (likely the first, genuine one) is kept like a new one.
 const inHistorySince = () =>
 	sql<Date>`coalesce(${refusedEdits.settledAt}, ${refusedEdits.createdAt})`;
 
@@ -96,8 +94,7 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 /**
  * Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits, besides
  * conflict copies still waiting for the writer's choice, which are never
- * dropped: past WAITING_COPIES_PER_SCENE the oldest stop waiting and join History,
- * ranked by when they were typed.
+ * dropped: past WAITING_COPIES_PER_SCENE the oldest stop waiting and join History.
  */
 export async function pruneRefusedEdits(
 	db: Database,
@@ -108,7 +105,7 @@ export async function pruneRefusedEdits(
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
-			order by created_at desc, id desc
+			order by ${inHistorySince()} desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
 	`);
@@ -141,8 +138,8 @@ export async function listRefusedEdits(
 		.select({
 			id: refusedEdits.id,
 			title: refusedEdits.title,
-			// When it came to rest in History, as History orders it.
-			createdAt: inHistorySince().mapWith(refusedEdits.createdAt),
+			// When it was typed; History orders by when it came to rest there.
+			createdAt: refusedEdits.createdAt,
 			waiting: waiting()
 		})
 		.from(refusedEdits)
@@ -186,6 +183,8 @@ export async function listChangedElsewhere(
 				waiting(),
 				eq(scenes.storyId, storyId),
 				isNull(scenes.deletedAt),
+				// A copy of the text the scene holds now (a save sent twice) is no conflict.
+				sql`not (${refusedEdits.bodyMd} = ${scenes.bodyMd} and coalesce(${refusedEdits.title}, ${scenes.title}, '') = coalesce(${scenes.title}, ''))`,
 				inLiveStory(scenes.storyId)
 			)
 		)
@@ -204,7 +203,15 @@ export async function settleRefusedEdit(
 	const rows = await db
 		.update(refusedEdits)
 		.set({ settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())` })
-		.where(and(eq(refusedEdits.id, id), eq(refusedEdits.ownerId, ownerId)))
+		.where(
+			and(
+				eq(refusedEdits.id, id),
+				eq(refusedEdits.ownerId, ownerId),
+				// Conflict copies only: a save into the trash keeps its place in History.
+				eq(refusedEdits.entityType, 'scene'),
+				isNull(refusedEdits.saveSource)
+			)
+		)
 		.returning({ id: refusedEdits.id });
 	return rows.length > 0;
 }
@@ -229,6 +236,18 @@ export async function getRefusedEdit(
 			)
 		);
 	return row ?? null;
+}
+
+/** Scenes merged into another: their copies still waiting for a choice wait
+ * in the merged scene's list, so trashing (and later deleting) the merged-away
+ * scenes takes none of them. */
+export async function moveWaitingCopies(db: Database, fromIds: string[], toId: string) {
+	await db
+		.update(refusedEdits)
+		.set({ entityId: toId })
+		.where(
+			and(eq(refusedEdits.entityType, 'scene'), inArray(refusedEdits.entityId, fromIds), waiting())
+		);
 }
 
 /** Drops the refused edits of items that are deleted for good. */

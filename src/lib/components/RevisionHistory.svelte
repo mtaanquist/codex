@@ -105,7 +105,7 @@
 							{/if}
 						</div>
 						<div class="hist-actions">
-							{#if onCompare}
+							{#if onCompare && row.waiting}
 								<button
 									class="btn btn-sm btn-secondary"
 									type="button"

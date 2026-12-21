@@ -128,8 +128,8 @@ describe('refused edits per item', () => {
 		expect(rows).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
 		const settledBodies = rows.filter((row) => row.settledAt !== null).map((row) => row.bodyMd);
 		expect(settledBodies.sort()).toEqual(['Copy 0', 'Copy 1']);
-		// Kept in History like a new one: listed with the time it was settled,
-		// and not purged for its age.
+		// Kept in History like a new one: listed first, with the time it was
+		// typed, and not purged for its age.
 		const listed = await listRefusedEdits(db, ownerId, 'scene', entityId);
 		const settled = rows.filter((row) => row.settledAt !== null);
 		expect(
@@ -138,33 +138,38 @@ describe('refused edits per item', () => {
 				.map((row) => row.id)
 				.sort()
 		).toEqual(settled.map((row) => row.id).sort());
-		expect(listed[0].createdAt.getTime()).toBe(settled[0].settledAt!.getTime());
+		expect(listed.slice(0, 2).map((row) => row.createdAt.getTime())).toContain(
+			Date.UTC(2026, 0, 1, 0, 0)
+		);
 		await purgeRefusedEdits(db);
 		expect(await db.select().from(refusedEdits)).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
 	});
 
-	it('keeps a save into the trash through a flood of copies settled by the cap', async () => {
-		const flood = WAITING_COPIES_PER_SCENE + REFUSED_EDITS_PER_ITEM + 5;
+	it('keeps the first copies, settled by the cap, over older History', async () => {
 		await db.insert(refusedEdits).values([
-			...Array.from({ length: flood }, (_, i) => ({
+			...Array.from({ length: WAITING_COPIES_PER_SCENE + 2 }, (_, i) => ({
 				ownerId,
 				entityType: 'scene' as const,
 				entityId,
 				bodyMd: `Copy ${i}`,
 				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
 			})),
-			{
+			...Array.from({ length: REFUSED_EDITS_PER_ITEM }, (_, i) => ({
 				ownerId,
 				entityType: 'scene' as const,
 				entityId,
-				bodyMd: 'Typed into the trash.',
-				saveSource: 'copy-a',
-				createdAt: new Date(Date.UTC(2026, 1, 1))
-			}
+				bodyMd: `Typed into the trash ${i}.`,
+				saveSource: `copy-${i}`,
+				createdAt: new Date(Date.UTC(2026, 1, 1, 0, i))
+			}))
 		]);
+		// Settled by the first prune, ranked by when they were settled by the next.
+		await pruneRefusedEdits(db, 'scene', entityId);
 		await pruneRefusedEdits(db, 'scene', entityId);
 		const bodies = (await db.select().from(refusedEdits)).map((row) => row.bodyMd);
-		expect(bodies).toContain('Typed into the trash.');
+		expect(bodies).toContain('Copy 0');
+		expect(bodies).toContain('Copy 1');
+		expect(bodies).not.toContain('Typed into the trash 0.');
 	});
 });
 

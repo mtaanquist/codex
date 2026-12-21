@@ -1306,7 +1306,7 @@ export const refusedEdits = pgTable(
 			.notNull()
 			.default(sql`clock_timestamp()`),
 		// When the writer chose between a scene's conflict copy and the stored
-		// text. Null while it waits in the story's "Changed elsewhere" list.
+		// text. Null while it waits in the story's "Scenes with two versions" list.
 		settledAt: timestamp('settled_at', { withTimezone: true })
 	},
 	(table) => [
