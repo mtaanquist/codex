@@ -152,6 +152,22 @@ describe('localCopyKeeper', () => {
 		expect([...rows.values()].map((row) => row.source)).toEqual(['sourceAAAA']);
 	});
 
+	it('keeps a newer copy written by the page it took one from', async () => {
+		const { rows, store } = memoryStore();
+		const other = keeperFor(store, 'user-1', 'sourceBBBB');
+		other.keeper.writeNow();
+		await flush();
+		const { keeper } = keeperFor(store, 'user-1');
+		const copy = (await keeper.read())!;
+		await vi.advanceTimersByTimeAsync(5);
+		other.type('newer');
+		other.keeper.writeNow();
+		await flush();
+		keeper.drop(copy);
+		await flush();
+		expect([...rows.values()].map((row) => row.source)).toContain('sourceBBBB');
+	});
+
 	it('keeps the copy it took when its own write fails', async () => {
 		const { rows, store } = memoryStore();
 		keeperFor(store, 'user-1', 'sourceBBBB').keeper.writeNow();
@@ -502,6 +518,8 @@ describe('stopKeeping', () => {
 		key(true);
 		window.dispatchEvent(new Event('pagehide'));
 		expect(await iKeep()).toBe(false);
+		// Nothing written: the earlier copy does not count as this text kept.
+		expect(await mine.kept()).toBe(false);
 		// The sign-out landed: its page wiped the device and took the flag.
 		session.clear();
 		// Back from the back-forward cache: it loads again, keeping nothing
@@ -560,5 +578,10 @@ describe('stopKeeping', () => {
 		expect(signingOut.signOutLanded(false)).toBe('user-1');
 		await told();
 		expect(await keeps()).toBe(false);
+		// The flag stays until that wipe is done: a page that leaves first (to
+		// the sign-in provider) leaves it to the next.
+		expect(session.get('codex-signing-out')).toBe('user-1');
+		signingOut.signOutWiped();
+		expect(session.size).toBe(0);
 	});
 });

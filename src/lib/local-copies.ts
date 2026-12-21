@@ -292,18 +292,30 @@ export function stopKeeping(account: string | false): void {
 /** Each page load: after this tab signed out, a page with no one signed in
  * means the sign-out landed, so every other tab (same cookies, so signed out
  * too) stops keeping. Returns the account signed out of, whose data the caller
- * wipes again: another tab may have kept a copy after the first wipe. */
+ * wipes again (another tab may have kept a copy after the first wipe), then
+ * calls signOutWiped: until then the flag stays, so a page that leaves first
+ * (to the sign-in provider) leaves the wipe to the next one. */
 export function signOutLanded(signedIn: boolean): string | null {
 	let account: string | null;
 	try {
 		account = sessionStorage.getItem(SIGNING_OUT);
-		sessionStorage.removeItem(SIGNING_OUT);
+		if (account === null || signedIn) {
+			sessionStorage.removeItem(SIGNING_OUT);
+			return null;
+		}
 	} catch {
 		return null;
 	}
-	if (account === null || signedIn) return null;
 	tabs?.postMessage('stop');
 	return account;
+}
+
+export function signOutWiped(): void {
+	try {
+		sessionStorage.removeItem(SIGNING_OUT);
+	} catch {
+		// No storage: no flag either.
+	}
 }
 
 /**
@@ -354,7 +366,11 @@ export function localCopyKeeper<T>(opts: {
 		dirtySince = null;
 		const mine = ++generation;
 		const now = account && keeping ? opts.snapshot() : null;
-		if (!account || !now) return mine;
+		if (!account || !now) {
+			// Nothing written: an earlier put does not hold this text.
+			latest = Promise.resolve(false);
+			return mine;
+		}
 		hold(lockName(now.order.source));
 		// Before its first save an editor's number is 0, which no save carries:
 		// the copy would not read back.
@@ -440,9 +456,17 @@ export function localCopyKeeper<T>(opts: {
 		},
 		drop(copy) {
 			// Only once this page's own copy holds the text, if it wrote one.
-			void (lastPut ?? Promise.resolve(true)).then((ok) => {
-				if (ok && account) store.delete(account, target, copy.source).catch(() => {});
-			});
+			void (lastPut ?? Promise.resolve(true))
+				.then(async (ok) => {
+					if (!ok || !account) return;
+					// Only that copy: its page may have written newer text since.
+					const now = (await store.getAll(account, target)).find(
+						(value) => (value as LocalCopy).source === copy.source
+					);
+					if ((now as LocalCopy | undefined)?.savedAt === copy.savedAt)
+						await store.delete(account, target, copy.source);
+				})
+				.catch(() => {});
 		},
 		kept: () => latest,
 		release() {

@@ -47,7 +47,7 @@
 		wipeAccount
 	} from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
-	import { signOutLanded } from '#lib/local-copies';
+	import { signOutLanded, signOutWiped } from '#lib/local-copies';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import type { Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -172,7 +172,7 @@
 		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
 	$effect(() => {
 		const signedOutOf = signOutLanded(Boolean(account));
-		if (signedOutOf) void wipeAccount(signedOutOf).catch(() => {});
+		if (signedOutOf) void wipeAccount(signedOutOf).then(signOutWiped, () => {});
 		if (!account) return dropOffline();
 		const shared = isSharedComputer();
 		const keepShell = () => void keepAppShell().catch(() => {});

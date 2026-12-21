@@ -136,7 +136,9 @@ async function mayDropDeviceCopy(account: string, wipeNow: boolean): Promise<boo
 						? 'Your session has already ended, so they could not be sent. To keep them, cancel, sign in again in another tab and come back here, or copy your text first.'
 						: late
 							? 'Sending them took too long. To keep them, cancel and try again in a moment, or copy your text first.'
-							: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
+							: navigator.onLine
+								? 'They have not reached the server yet. To keep them, cancel, open what you changed and wait until it is saved, or copy your text first.'
+								: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
 				}`,
 				confirmLabel: 'Sign out and remove them',
 				danger: true

@@ -166,6 +166,19 @@ describe('signOutSubmit', () => {
 		expect(wipeAccount).not.toHaveBeenCalled();
 	});
 
+	it('does not ask to connect while online', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.stubGlobal('navigator', { onLine: true });
+		submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.body).toContain('have not reached the server yet');
+		expect(confirmPrompt.pending?.body).not.toContain('connect to the internet');
+		confirmPrompt.pending?.answer(false);
+		await settle();
+	});
+
 	it('says the session ended when what waits could not be sent for it', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
 		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
