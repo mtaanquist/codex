@@ -5,6 +5,7 @@ import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 import { pruneRefusedEdits, recordRefusedEdit, settleCopiesOf } from './refused-edits.ts';
+import { builtBeforeRestructure, withTextSinceRestructure } from './scene-restructure.ts';
 import { inLiveStory, storyLive } from './universe-scope.ts';
 import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
@@ -186,7 +187,7 @@ export async function saveSceneBody(
 					saveSource: scenes.saveSource,
 					saveSeq: scenes.saveSeq,
 					landedSaves: scenes.landedSaves,
-					restructuredHashes: scenes.restructuredHashes
+					textsSinceRestructure: scenes.textsSinceRestructure
 				})
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
@@ -246,8 +247,7 @@ export async function saveSceneBody(
 						title: save.title === undefined ? null : (save.title ?? ''),
 						// Built on a text from before a merge or split: one part of it now.
 						partial:
-							save.partial ||
-							!!save.baseHashes?.some((hash) => current.restructuredHashes.includes(hash))
+							save.partial || builtBeforeRestructure(current.textsSinceRestructure, save.baseHashes)
 					});
 			// The same text as a copy the writer already set aside: it is not asked about again.
 			const [kept] = keptId
@@ -318,6 +318,7 @@ export async function saveSceneBody(
 				title,
 				bodyMd: save.bodyMd,
 				wordCount: count,
+				textsSinceRestructure: withTextSinceRestructure(save.bodyMd),
 				...(order && landed
 					? { saveSource: order.source, saveSeq: order.seq, landedSaves: landed }
 					: {})

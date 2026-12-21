@@ -5,6 +5,7 @@ import { dbNow } from './db-clock.ts';
 import { entityMentions, sceneMarkers, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
 import { partWaitingCopies } from './refused-edits.ts';
+import { textForms } from './scene-restructure.ts';
 import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import { BY_WRITER, recordActivityEvent, type EventActor } from './activity-events.ts';
 import { keepTimestamps, keepUpdatedAt, ownedScene } from './scene-access.ts';
@@ -99,7 +100,7 @@ export async function splitScene(
 			.set({
 				bodyMd: head,
 				wordCount: wordCount(head),
-				restructuredHashes: restructured(scene.restructuredHashes, [scene.bodyMd], head)
+				textsSinceRestructure: textForms(head)
 			})
 			.where(eq(scenes.id, scene.id));
 
@@ -152,20 +153,6 @@ export async function splitScene(
 }
 
 const GONE = { ok: false, code: 'not_found', reason: 'That scene no longer exists.' } as const;
-
-// The most fingerprints a scene keeps of texts from before its merges and splits.
-const RESTRUCTURED_HASHES = 50;
-
-// A scene's record with the bodies held just before a merge or split added, as
-// stored and as the editor counts them (plain newlines), newest first. Not the
-// text it holds now (a merge with an empty scene leaves it as it was): a save
-// built on that is whole.
-function restructured(kept: string[], bodies: string[], now: string): string[] {
-	const hashes = bodies.flatMap((body) => [textHash(body), textHash(toLf(body))]);
-	return [...new Set([...hashes, ...kept])]
-		.filter((hash) => hash !== textHash(now))
-		.slice(0, RESTRUCTURED_HASHES);
-}
 
 // Clamps a marker's range into [lo, hi]. One that covered only blank space
 // trimmed away would come out empty, which the editor cannot show; it takes
@@ -404,7 +391,6 @@ export async function mergeScenes(
 				storyId: scenes.storyId,
 				chapterId: scenes.chapterId,
 				bodyMd: scenes.bodyMd,
-				restructuredHashes: scenes.restructuredHashes,
 				globalPosition: scenes.globalPosition,
 				deletedAt: scenes.deletedAt
 			})
@@ -458,11 +444,7 @@ export async function mergeScenes(
 			.set({
 				bodyMd: merged,
 				wordCount: wordCount(merged),
-				restructuredHashes: restructured(
-					target.restructuredHashes,
-					rows.map((scene) => scene.bodyMd),
-					merged
-				)
+				textsSinceRestructure: textForms(merged)
 			})
 			.where(eq(scenes.id, target.id));
 		// A checkpoint, so it never coalesces into the autosave that holds the

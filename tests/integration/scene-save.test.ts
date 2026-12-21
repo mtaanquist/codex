@@ -598,6 +598,8 @@ describe('conflict copies (#2051)', () => {
 			const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, result.keptId));
 			return row.partial;
 		};
+		// Never merged or split: an ordinary conflict.
+		expect(await keptOn('Typed.', 'Long ago.')).toBe(false);
 		expect(await splitScene(db, ownerId, sceneId, 'One.'.length, undefined)).toMatchObject({
 			ok: true
 		});
@@ -612,13 +614,15 @@ describe('conflict copies (#2051)', () => {
 			save({ bodyMd: 'One, A2.', baseHashes: [textHash('One, A.')] })
 		);
 		expect(await keptOn('One, B.', 'One, A.')).toBe(false);
-		// A merge records the texts its scenes held: a stale tab of the merged
-		// scene is partial, an editor built on the merged text is not.
+		// After a merge, only the merged text and what followed count: a stale tab
+		// of the merged scene is partial, an editor built on the merged text is not.
 		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
 		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
 			ok: true
 		});
 		expect(await keptOn('One, A3.', 'One, A2.')).toBe(true);
+		// Any older text of the merged scene too (V1 before V2, then the merge).
+		expect(await keptOn('One, A4.', 'One, A.')).toBe(true);
 		const merged = (await stored()).bodyMd;
 		await saveSceneBody(
 			db,

@@ -1,5 +1,5 @@
 {
-	"id": "124f83c9-ad24-47ab-b711-c7cf5023de2e",
+	"id": "ba47fbf7-fe65-4c6a-8e5e-a8221b85ba33",
 	"prevId": "140ebe0b-7d65-420c-8741-caa073143e1a",
 	"version": "7",
 	"dialect": "postgresql",
@@ -7781,12 +7781,11 @@
 					"primaryKey": false,
 					"notNull": false
 				},
-				"restructured_hashes": {
-					"name": "restructured_hashes",
+				"texts_since_restructure": {
+					"name": "texts_since_restructure",
 					"type": "jsonb",
 					"primaryKey": false,
-					"notNull": true,
-					"default": "'[]'::jsonb"
+					"notNull": false
 				},
 				"save_source": {
 					"name": "save_source",
