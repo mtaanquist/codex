@@ -6,7 +6,8 @@ import {
 	entityAliasColumn,
 	entityNameColumn,
 	entityTable,
-	ownedLiveEntity
+	ownedLiveEntity,
+	ownsStoryInUniverse
 } from './entity-lookups';
 import { readStoryNotes } from './entity-story-notes';
 import { isUuid } from '#lib/slug';
@@ -118,17 +119,20 @@ export async function handleEntityLanded(
 			summaryMd: table.summaryMd,
 			bodyMd: table.bodyMd,
 			details: table.details,
-			categoryId: table.categoryId
+			categoryId: table.categoryId,
+			universeId: table.universeId
 		})
 		.from(table)
 		.where(ownedLiveEntity(table, entityId, userId));
 	const story = url.searchParams.get('story');
-	return landedAnswer(url, row?.landedSaves, async () =>
-		entityFields({
+	return landedAnswer(url, row?.landedSaves, async () => {
+		// Like the PUT: only a live story of the owner's in this universe.
+		const ownStory =
+			story && isUuid(story) && (await ownsStoryInUniverse(db, story, userId, row.universeId));
+		return entityFields({
 			...row,
 			categoryId: savedCategory(kind, row.categoryId),
-			storyNotesMd:
-				story && isUuid(story) ? await readStoryNotes(db, type, entityId, story) : undefined
-		})
-	);
+			storyNotesMd: ownStory ? await readStoryNotes(db, type, entityId, story) : undefined
+		});
+	});
 }
