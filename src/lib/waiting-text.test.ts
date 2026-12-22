@@ -68,12 +68,10 @@ describe('waitingMarkdown', () => {
 		expect(md).toContain('Downloaded 2026-12-22.');
 		expect(md).toContain('## Scene “Dawn” in “The Crossing”\n\nThe ferry left at dawn.');
 		expect(md).toContain('## Review edits of scene “Dawn” in “The Crossing”\n\nReviewed text.');
-		expect(md).toContain('## Note “Ferry”\n\nFerry\n\nAsk about the ferry.');
+		expect(md).toContain('## Note “Ferry”\n\nAsk about the ferry.');
+		expect(md).toContain('## Note “Ferry” (version kept after a conflict)\n\nOlder words.');
 		expect(md).toContain(
-			'## Note “Ferry” (version kept after a conflict)\n\nFerry\n\nOlder words.'
-		);
-		expect(md).toContain(
-			'## Character, place or lore entry “Ada” in “The Crossing”\n\nAda\n\nTall.\n\nTags: crew'
+			'## Character, place or lore entry “Ada” in “The Crossing”\n\nTall.\n\nTags: crew'
 		);
 		expect(md).toContain('## Reply to a review comment\n\nAgreed.');
 		expect(md).toContain('## Chapter name\n\nArrival');
@@ -92,7 +90,21 @@ describe('waitingMarkdown', () => {
 		expect(md).toContain('# Earlier sign-in 1 of 2');
 		expect(md).toContain('## Scene Untitled scene\n\nWords.');
 		expect(md).toContain('# Earlier sign-in 2 of 2');
+		expect(md).not.toContain('no words of their own');
 		expect(md).toContain('## Note (untitled)\n\nMore.');
+	});
+
+	it('keeps a title on its heading line, and says when nothing has words', () => {
+		const md = waitingMarkdown([
+			one({ copies: [{ target: 'note:n3', data: { title: 'Act\n# 2 \\ end', bodyMd: 'x' } }] })
+		]);
+		expect(md).toContain('## Note “Act \\# 2 \\\\ end”\n\nx');
+		const wordless = one({
+			ops: [
+				{ seq: 1, op: { id: 'o', type: 'scene.trash', sceneId: 's1' } }
+			] as AccountWaiting['ops']
+		});
+		expect(waitingMarkdown([wordless])).toContain('no words of their own');
 	});
 });
 
@@ -152,7 +164,7 @@ describe('discardWaiting', () => {
 		mocks.whose = 'signed-out';
 		for (const lock of ['codex-local:tab', 'note:n2']) {
 			mocks.locks = new Set(['codex-sync:a1', lock]);
-			expect(await discardWaiting('a1', confirmed)).toBe('busy');
+			expect(await discardWaiting('a1', confirmed)).toBe('editing');
 		}
 	});
 });

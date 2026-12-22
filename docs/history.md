@@ -18,7 +18,8 @@ earlier sign-in left (any account, since the device cannot tell a deletion
 from a session that ended) and offers Download, one Markdown file, or Discard,
 sign-out's wipe. It only reads; signing in to the same account sends it as
 before. On a browser marked as a shared computer the page does not offer a
-download (the words are still in the browser's storage). Discard checks in
+download, as a convenience only (anyone can untick the box, and the words are
+still in the browser's storage). Discard checks in
 the account's sync lock, right before deleting, that the server does not have
 it signed in, that no editor holds a lock, and, in the deleting transaction,
 that nothing waits but what the writer confirmed; otherwise nothing goes.

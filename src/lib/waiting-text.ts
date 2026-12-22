@@ -83,7 +83,9 @@ export async function gatherWaiting(signedIn?: string): Promise<AccountWaiting[]
 			if (typeof key[0] === 'string') accounts.add(key[0]);
 		}
 	const found = [...accounts].filter((account) => account !== signedIn && !released(account));
-	return Promise.all(found.map(accountWaiting));
+	// An account with nothing counted (only notices without words) is not
+	// mentioned, so Discard leaves it alone too.
+	return (await Promise.all(found.map(accountWaiting))).filter((one) => waitingWords([one]));
 }
 
 async function accountWaiting(account: string): Promise<AccountWaiting> {
@@ -140,8 +142,9 @@ export function waitingWords(all: AccountWaiting[]): string {
 const tags = (value: unknown) =>
 	Array.isArray(value) && value.length > 0 ? `Tags: ${value.join(', ')}` : '';
 
+// On one line, and a # or \ read as itself, so a title cannot break its heading.
 const quoted = (title: string | undefined | null, fallback: string) =>
-	title?.trim() ? `“${title.trim()}”` : fallback;
+	title?.trim() ? `“${title.trim().replace(/\s+/g, ' ').replace(/[\\#]/g, '\\$&')}”` : fallback;
 
 /** Every waiting text as one Markdown file, a heading for each with its title
  * and story where the device still holds them. Changes without words (a scene
@@ -177,7 +180,12 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				: `Character, place or lore entry ${quoted(name, '(unnamed)')}`;
 			section(
 				`${heading}${inStory(entryCopyStory(copy.target))}${held}`,
-				[goneEntryNotice({ ...copy, savedAt: 0 }).text, tags(copy.data.tags)]
+				// The name is in the heading already.
+				[
+					goneEntryNotice({ ...copy, data: { ...copy.data, name: null, title: null }, savedAt: 0 })
+						.text,
+					tags(copy.data.tags)
+				]
 					.filter(Boolean)
 					.join('\n\n')
 			);
@@ -191,6 +199,8 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 		for (const notice of one.notices)
 			section('Could not be saved', notice.text ? `_${notice.message}_\n\n${notice.text}` : null);
 	}
+	if (!out.some((line) => line.startsWith('## ')))
+		out.push('The changes waiting hold no words of their own (a scene moved, for example).');
 	return out.join('\n\n') + '\n';
 }
 
@@ -221,7 +231,7 @@ export const storedStamp = (now: StoredWaiting) =>
 		now.notices.map((key) => String((key as unknown[])[1]).slice('notice:'.length))
 	);
 
-export type DiscardResult = 'wiped' | 'changed' | 'busy' | 'signed-in' | 'unknown';
+export type DiscardResult = 'wiped' | 'changed' | 'editing' | 'syncing' | 'signed-in' | 'unknown';
 
 /** Discards one account's waiting things the writer confirmed (confirmed: its
  * waitingStamp then). Checked in the account's sync lock, right before the
@@ -237,7 +247,8 @@ export async function discardWaiting(account: string, confirmed: string): Promis
 		// Every lock but the syncs (this one is ours) is an editor's, holding or
 		// reading back a copy.
 		const live = [...(await heldLocks())];
-		if (live.some((name) => !name.startsWith('codex-sync:'))) return 'busy';
+		// (Its name does not say which account: any account's editor stops it.)
+		if (live.some((name) => !name.startsWith('codex-sync:'))) return 'editing';
 		const wiped = await wipeStores(account, (now) => storedStamp(now) === confirmed);
 		return wiped ? 'wiped' : 'changed';
 	};
@@ -248,12 +259,12 @@ export async function discardWaiting(account: string, confirmed: string): Promis
 	return locks
 		.request(syncLock(account), { signal: AbortSignal.timeout(5000) }, run)
 		.catch((err: unknown) => {
-			// Another tab's sync kept the lock: it is in use.
+			// Another tab's sync kept the lock: it is sending or updating.
 			if (
 				(err as DOMException)?.name === 'AbortError' ||
 				(err as DOMException)?.name === 'TimeoutError'
 			)
-				return 'busy';
+				return 'syncing';
 			throw err;
 		});
 }

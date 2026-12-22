@@ -21,6 +21,8 @@
 	let { shared }: { shared: boolean } = $props();
 	let found = $state<AccountWaiting[]>([]);
 	let done = $state('');
+	// This page was left (a sign-in elsewhere sent it on).
+	let gone = false;
 	let status = $state<HTMLElement>();
 	const what = $derived(waitingWords(found));
 
@@ -37,7 +39,10 @@
 		// Back from the back-forward cache: someone may have signed in since.
 		const back = (event: PageTransitionEvent) => event.persisted && window.location.reload();
 		window.addEventListener('pageshow', back);
-		return () => window.removeEventListener('pageshow', back);
+		return () => {
+			gone = true;
+			window.removeEventListener('pageshow', back);
+		};
 	});
 
 	const say = (words: string) => {
@@ -55,7 +60,8 @@
 			a.href = url;
 			a.download = `codex-unsent-writing-${new Date().toISOString().slice(0, 10)}.md`;
 			a.click();
-			URL.revokeObjectURL(url);
+			// Not at once: some browsers start the download after click() returns.
+			setTimeout(() => URL.revokeObjectURL(url), 60_000);
 		} catch {
 			say('Codex could not read the writing kept in this browser. Reload the page and try again.');
 		}
@@ -69,8 +75,18 @@
 			'signed-in',
 			'That account is signed in in this browser now, so its writing was kept, to be sent.'
 		],
-		['busy', 'Codex is open in another tab of this browser. Close it, then try again.'],
-		['changed', 'More writing was kept in this browser meanwhile. Check what waits and try again.'],
+		[
+			'editing',
+			'Something is open for editing in another tab of this browser. Close that tab, then try again.'
+		],
+		[
+			'syncing',
+			'Another tab of this browser is sending or updating writing just now. Try again in a moment.'
+		],
+		[
+			'changed',
+			'The writing kept in this browser changed meanwhile. Check what waits and try again.'
+		],
 		[
 			'unknown',
 			'Codex could not reach its server to check who is signed in. Try again once you are online.'
@@ -85,7 +101,7 @@
 			for (;;) {
 				const ok = await askConfirm({
 					title: 'Discard the unsent writing?',
-					body: `${waitingWords(asked)} will be removed from this browser for good. Nobody can send or download them after this.`,
+					body: `This removes ${waitingWords(asked)} from this browser for good. Nobody can send or download that writing after this.`,
 					confirmLabel: 'Discard writing',
 					danger: true
 				});
@@ -93,6 +109,8 @@
 				// Who is signed in now, as the server says; then this page load's own wipe
 				// of signed-out accounts ends, so its lock does not count as another tab's.
 				await invalidateAll();
+				// Signed in meanwhile, the page went elsewhere: nothing more happens here.
+				if (gone) return;
 				await checkDeviceData(page.data.user?.id ?? false, page.data.user?.sessionId);
 				found = fresh = await gather();
 				if (fresh.length === 0) return say('Nothing is waiting in this browser any more.');
@@ -101,7 +119,8 @@
 			}
 			// Each checked again in its own lock, right before it goes (discardWaiting).
 			const results: DiscardResult[] = [];
-			for (const one of fresh) results.push(await discardWaiting(one.account, waitingStamp(one)));
+			for (const one of fresh)
+				if (!gone) results.push(await discardWaiting(one.account, waitingStamp(one)));
 			found = await gather();
 			const kept = KEPT.find(([result]) => results.includes(result));
 			say(
