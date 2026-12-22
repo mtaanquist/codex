@@ -211,6 +211,9 @@ const WRITE_AT_LEAST_EVERY_MS = 2000;
 // and every page load removes its data (checkDeviceData in sign-out.ts) until
 // the account is signed in again in another session. A request that never went
 // (the writer stayed at the leave prompt) or failed releases nothing.
+// shortcut: another tab of the account keeps writing copies until the server's
+// answer lands, and those go with the wipe without being counted in the
+// sign-out's question (#2716); stop all tabs at the agreement if writers lose text that way.
 const RELEASED = 'codex-released';
 // Set by the server's answer to a sign-out or account deletion: the session it
 // ended. Readable by the page, and not secret (the page data names it too).
