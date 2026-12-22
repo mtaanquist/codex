@@ -11,6 +11,7 @@ import { checkProseLength, readBaseHashes, readJson } from './validation';
 import { cleanDetails } from '#lib/entity-snapshot';
 import { savedCategory } from '#lib/record-fields';
 import { parseSaveOrder } from '#lib/save-order';
+import { isUuid } from '#lib/slug';
 
 // The shared body of the character/place/lore PUT autosave endpoints: parse
 // and validate the payload, save through the one entity flow, and queue the
@@ -38,6 +39,7 @@ export async function handleEntityPut(
 		overwrite?: unknown;
 		order?: unknown;
 		account?: unknown;
+		alreadyKept?: unknown;
 	}>(request);
 	// Sent from a device copy of another account than the one signed in now:
 	// the device keeps it, rather than reading the 404 as the entry gone.
@@ -73,12 +75,19 @@ export async function handleEntityPut(
 		storyNotesMd: typeof payload.storyNotesMd === 'string' ? payload.storyNotesMd : undefined,
 		baseHashes: readBaseHashes(payload.baseHashes),
 		overwrite: payload.overwrite === true,
-		order
+		order,
+		alreadyKept:
+			typeof payload.alreadyKept === 'string' && isUuid(payload.alreadyKept)
+				? payload.alreadyKept
+				: null
 	});
 	if (!result.ok && 'conflict' in result) {
 		// Changed in another tab or device since this editor last saw it; the
 		// editor offers the stored version or keeping its own.
-		return Response.json({ conflict: true, ...result.conflict }, { status: 409 });
+		return Response.json(
+			{ conflict: true, ...result.conflict, keptId: result.keptId },
+			{ status: 409 }
+		);
 	}
 	if (!result.ok) throwActionError(result);
 	if (result.mentionsAffected) {

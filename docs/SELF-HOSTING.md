@@ -216,7 +216,7 @@ own error page instead of Codex, and writers cannot open their stories
 offline. Unsaved text is still kept in the browser and sent once the
 connection is back. Plain HTTP also lacks Web Locks, which keep one tab from sending
 another open tab's unsaved text, so two tabs can send the same text twice
-(nothing is lost; the scene may show a matching conflict copy). Browsers also
+(nothing is lost; the scene, note or entry may show a matching conflict copy). Browsers also
 ignore the `Clear-Site-Data` header on plain HTTP, so signing out there does not
 clear pages the browser cached; the copies Codex keeps on the device are still
 removed. Nothing needs configuring either way.

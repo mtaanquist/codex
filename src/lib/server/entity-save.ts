@@ -61,6 +61,8 @@ export type EntitySave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null or absent for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
+	// See RefusedEdit.alreadyKept.
+	alreadyKept?: string | null;
 };
 
 export type EntitySaveResult =
@@ -68,7 +70,7 @@ export type EntitySaveResult =
 	// older one changed nothing.
 	| { ok: true; universeId: string; mentionsAffected: boolean; superseded?: true }
 	// The stored fields, the same ones the save carries.
-	| { ok: false; conflict: EntityFields }
+	| { ok: false; conflict: EntityFields; keptId: string }
 	| ActionFailure;
 
 const NOUN: Record<EntitySaveKind, { label: string; nameNoun: string }> = {
@@ -234,14 +236,15 @@ export async function saveEntity(
 			!save.baseHashes.includes(textHash(storedText))
 		) {
 			// Kept so nothing typed in that window is lost (see refused-edits).
-			await recordRefusedEdit(tx, {
+			const keptId = await recordRefusedEdit(tx, {
+				alreadyKept: save.alreadyKept,
 				ownerId: userId,
 				entityType: type,
 				entityId: entity.id,
 				bodyMd: next.bodyMd,
 				fields: await refusedFieldsOf(tx, next, save.storyId)
 			});
-			return { ok: false as const, conflict: stored };
+			return { ok: false as const, conflict: stored, keptId };
 		}
 		if (save.overwrite) {
 			// The version being replaced, with its story notes when the save

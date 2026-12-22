@@ -132,6 +132,27 @@ describe('landed note saves', () => {
 		});
 	});
 
+	it('keeps no second conflict copy for a resend that names the one kept', async () => {
+		await saveNote('Newer elsewhere.', ['Start.'], 'copy-b-page', 1);
+		const refused = await saveNote('Mine.', ['Start.'], 'outbox-page', 1);
+		expect(refused).toMatchObject({ status: 409, keptId: expect.any(String) });
+		const kept = () => db.select().from(refusedEdits).where(eq(refusedEdits.entityId, noteId));
+		// The editor puts it back merged with what changed since: other text.
+		const resend = (alreadyKept: string) =>
+			put(noteRoute, noteId, {
+				title: 'Plan',
+				bodyMd: 'Mine, merged.',
+				baseHashes: [textHash(noteText('Start.'))],
+				order: { source: 'editor-page', seq: 1 },
+				alreadyKept
+			});
+		expect(await resend(refused.keptId)).toMatchObject({ status: 409, keptId: refused.keptId });
+		expect(await kept()).toHaveLength(1);
+		// Not this note's, or not a copy: kept as usual.
+		expect(await resend('00000000-0000-4000-8000-000000000000')).toMatchObject({ status: 409 });
+		expect(await kept()).toHaveLength(2);
+	});
+
 	it("answers only the note's owner, only a well-formed save, and no other account's send", async () => {
 		await saveNote('Sent.', ['Start.'], 'copy-a-page', 1);
 		const sent = noteText('Sent.');

@@ -53,6 +53,9 @@ export type RefusedEdit = {
 	fields?: RefusedEntityFields | null;
 	// A scene's text from before it was merged into this one (see partial).
 	partial?: boolean;
+	// The conflict copy a device already got kept of this save (a parked
+	// outbox copy, local-copies kept): while it is there, no second one.
+	alreadyKept?: string | null;
 };
 
 /**
@@ -62,6 +65,19 @@ export type RefusedEdit = {
 export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promise<string> {
 	const title = edit.title ?? null;
 	const fields = edit.fields ?? null;
+	if (edit.alreadyKept) {
+		const [kept] = await db
+			.select({ id: refusedEdits.id })
+			.from(refusedEdits)
+			.where(
+				and(
+					eq(refusedEdits.id, edit.alreadyKept),
+					eq(refusedEdits.entityType, edit.entityType),
+					eq(refusedEdits.entityId, edit.entityId)
+				)
+			);
+		if (kept) return kept.id;
+	}
 	const [same] = await db
 		.select({ id: refusedEdits.id })
 		.from(refusedEdits)

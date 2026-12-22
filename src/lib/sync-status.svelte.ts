@@ -21,8 +21,9 @@ export const syncStatus = $state({
 	// Of all these, those no open editor sends itself, not held versions nor
 	// parked copies: what the next send takes, shown while online.
 	unsent: 0,
-	// Everything that goes out on its own, open editors' too (not held or
-	// parked copies, which wait for their editor): what "All changes saved" waits on.
+	// Everything that goes out on its own, open editors' too (not held note or
+	// entry versions nor parked copies, which wait for their editor; scenes have
+	// no held versions): what "All changes saved" waits on.
 	pending: 0,
 	notices: [] as Notice[],
 	online: true,

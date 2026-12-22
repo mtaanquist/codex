@@ -70,6 +70,18 @@ describe('createRecordSaver', () => {
 		expect(saver.saved()).toEqual(noteFields('Plan', 'Newer.'));
 	});
 
+	it('names in its next answered save the conflict copy a resumed copy already has', async () => {
+		const sent = mockFetch([ok, ok]);
+		const saver = noteSaver();
+		saver.resume({ baseHashes: [hashOf(noteFields('Plan', 'Old.'))], kept: 'kept-1' });
+		await saver.save(save('Plan', 'New.'));
+		await saver.save(save('Plan', 'Newer.'));
+		expect(sent.map((body) => (body as { alreadyKept?: string }).alreadyKept)).toEqual([
+			'kept-1',
+			undefined
+		]);
+	});
+
 	it('numbers its saves, so the server can drop an older one that arrives late', async () => {
 		const sent = mockFetch([ok, ok]);
 		const saver = noteSaver();
@@ -446,6 +458,37 @@ describe('restoreLocalCopy', () => {
 		// the text too until the writer chooses.
 		await vi.waitFor(() => expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline.')));
 		expect(editor.rows.size).toBe(1);
+	});
+
+	it('puts the copy back at once, and sends it once typed on even if a save of it landed', async () => {
+		let answer!: (landed: boolean) => void;
+		const asked = new Promise<boolean>((resolve) => (answer = resolve));
+		const sent: Sent[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				if (init.method === undefined) return Response.json({ landed: await asked });
+				sent.push(JSON.parse(String(init.body)));
+				return ok();
+			})
+		);
+		const copy = noteFields('Plan', 'Typed offline.');
+		const editor = editorWith(copy, [hashOf(noteFields('Plan', 'Old.'))], {
+			shown: noteFields('Plan', 'Newer elsewhere.')
+		});
+		const restoring = editor.restore();
+		await vi.waitFor(() => expect(editor.shown()).toEqual(copy));
+		// Its save waits for the answer.
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(sent).toEqual([]);
+		editor.autosave.schedule();
+		answer(true);
+		await restoring;
+		expect(editor.shown()).toEqual(copy);
+		await vi.waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]).toMatchObject({ bodyMd: 'Typed offline.' });
+		// Done before the next test stubs fetch.
+		await editor.autosave.settle();
 	});
 
 	it('drops a copy whose save landed, its answer lost, over newer fields', async () => {

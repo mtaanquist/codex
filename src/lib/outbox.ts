@@ -63,8 +63,9 @@ export type OutboxStore = {
 	// when it was written again since it was read, and waits for the next replay.
 	sending: (copy: LocalCopy) => Promise<SaveOrder | null>;
 	// The server answered a note's or entry's copy but did not take it: the
-	// copy stays, no longer sent, for its editor to put back (copy.parked).
-	park: (copy: LocalCopy) => Promise<boolean>;
+	// copy stays, no longer sent, for its editor to put back (copy.parked, with
+	// copy.kept). 'gone': deleted or written again since (an editor has it).
+	park: (copy: LocalCopy) => Promise<'parked' | 'gone' | 'failed'>;
 	// Where the offline copy has the scene, for scene.keep.
 	scene: (
 		account: string,
@@ -136,7 +137,7 @@ export async function replayOutbox(
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
 	// A parked copy waits for its editor (see park).
 	const records = (await store.records(account))
-		.filter((copy) => !open(copy) && !copy.parked)
+		.filter((copy) => !open(copy) && !copy.parked && !unparked.has(copyKey(copy)))
 		.sort((a, b) => a.savedAt - b.savedAt);
 	if (queued.length === 0 && copies.length === 0 && records.length === 0) return 'done';
 
@@ -395,10 +396,12 @@ export async function replayOutbox(
 		}
 		// Not dropped: every field stays for the editor, whose restore and
 		// conflict choice handle it when the writer opens the item.
-		// Not parked: written again since, its page sends it, and nothing is said.
-		if (await store.park(copy))
-			await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy))));
-		else kept = true;
+		const parked = await store.park(copy);
+		// Gone or written again since: an editor has it, and nothing is said.
+		if (parked === 'gone') continue;
+		// Not marked on the device: not sent again from this page either.
+		if (parked === 'failed') unparked.add(copyKey(copy));
+		await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy))));
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
@@ -424,7 +427,7 @@ const named = (copy: RecordCopy) =>
 		: `“${copy.data.title || 'Untitled note'}”`;
 const RECORD_NOTICE = {
 	conflict: (named: string) =>
-		`${named} was also changed elsewhere while you were offline. Your version is kept on this device: open it to compare the two and choose.`,
+		`${named} was also changed elsewhere. Your version is kept on this device: open it to compare the two and choose.`,
 	refused: (named: string) =>
 		`${named}: your offline changes could not be saved, the server did not accept them. They are kept on this device: open it to see them.`,
 	gone: (named: string) =>
@@ -502,8 +505,13 @@ async function sendRecord(
 	if (outdatedApp(response)) return 'outdated';
 	const answer = await appJson(response);
 	if (response.status === 409 && answer?.wrongAccount === true) return 'wrong-account';
-	// The server kept the refused fields as a conflict copy (see refused-edits).
-	if (response.status === 409) return answer?.conflict === true ? 'conflict' : 409;
+	// The server kept the refused fields as a conflict copy (see refused-edits):
+	// the editor's resend names it, so it is not kept twice.
+	if (response.status === 409 && answer?.conflict === true) {
+		if (typeof answer.keptId === 'string') copy.kept = answer.keptId;
+		return 'conflict';
+	}
+	if (response.status === 409) return 409;
 	if (response.status === 404) return appMessage(response, answer) ? 'gone' : 404;
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok || typeof answer?.savedAt !== 'string') return response.status;
@@ -812,7 +820,7 @@ export const idbOutbox: OutboxStore = {
 		return order;
 	},
 	park: async (copy) => {
-		let parked = false;
+		let parked: 'parked' | 'gone' | 'failed' = 'gone';
 		await run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);
 			const key = [copy.account, copy.target, copy.source];
@@ -820,10 +828,10 @@ export const idbOutbox: OutboxStore = {
 				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
 				// Written again since: its page is back and sends it itself.
 				if (now?.savedAt !== copy.savedAt) return;
-				store.put({ ...now, parked: true });
-				parked = true;
+				store.put({ ...now, parked: true, ...(copy.kept ? { kept: copy.kept } : {}) });
+				parked = 'parked';
 			};
-		}).catch(() => (parked = false));
+		}).catch(() => (parked = 'failed'));
 		return parked;
 	},
 	dropCopy: (copy) =>
@@ -936,16 +944,28 @@ export async function sessionFor(
 
 /** Sends what waits, leaving alone the copies of editors open in any tab.
  * signal: stops the sends (a sign-out that waited long enough). */
+// Aborts when either does; AbortSignal.any is missing before Safari 17.4.
+export function eitherSignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+	const both = new AbortController();
+	for (const one of [a, b]) {
+		if (one.aborted) both.abort(one.reason);
+		else one.addEventListener('abort', () => both.abort(one.reason), { once: true });
+	}
+	return both.signal;
+}
+
+// Copies the server did not take whose park could not be written: this page
+// sends them no more, so a failing device store does not resend each replay.
+const unparked = new Set<string>();
+const copyKey = (copy: LocalCopy) =>
+	JSON.stringify([copy.account, copy.target, copy.source, copy.savedAt]);
+
 export async function replayNow(account: string, signal?: AbortSignal): Promise<ReplayResult> {
 	// Both stop it: the sign-out's signal and a request's own (a time cap).
 	const fetcher: typeof fetch = (input, init) =>
 		fetch(input, {
 			...init,
-			// shortcut: a browser without AbortSignal.any (Safari before 17.4) keeps only the sign-out's; fine until writers report slow replays there.
-			signal:
-				signal && init?.signal && typeof AbortSignal.any === 'function'
-					? AbortSignal.any([signal, init.signal])
-					: (signal ?? init?.signal)
+			signal: signal && init?.signal ? eitherSignal(signal, init.signal) : (signal ?? init?.signal)
 		});
 	return replayOutbox(
 		account,

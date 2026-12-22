@@ -169,12 +169,16 @@ export type NoteSave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null or absent for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
+	// See RefusedEdit.alreadyKept.
+	alreadyKept?: string | null;
 };
 
 // superseded: a later save from the same editor copy landed first, so this
 // older one changed nothing.
 export type NoteSaveResult =
-	{ ok: true; superseded?: true } | { ok: false; conflict: NoteFields } | ActionFailure;
+	| { ok: true; superseded?: true }
+	| { ok: false; conflict: NoteFields; keptId: string }
+	| ActionFailure;
 
 /** Saves a note's title and body, recording a body-only revision. */
 export async function saveNote(
@@ -216,14 +220,15 @@ export async function saveNote(
 			!save.baseHashes.includes(textHash(storedText))
 		) {
 			// Kept so nothing typed in that window is lost (see refused-edits).
-			await recordRefusedEdit(tx, {
+			const keptId = await recordRefusedEdit(tx, {
+				alreadyKept: save.alreadyKept,
 				ownerId: userId,
 				entityType: 'note',
 				entityId: noteId,
 				bodyMd: next.bodyMd,
 				title: next.title
 			});
-			return { ok: false as const, conflict: stored };
+			return { ok: false as const, conflict: stored, keptId };
 		}
 		if (save.overwrite) {
 			await recordRevision(tx, 'note', noteId, current.bodyMd, 'checkpoint', {
