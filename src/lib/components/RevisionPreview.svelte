@@ -49,6 +49,7 @@
 
 	let copied = $state(false);
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(copiedTimer));
 	let copyFailed = $state(false);
 	async function copyText() {
 		try {

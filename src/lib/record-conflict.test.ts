@@ -66,7 +66,9 @@ describe('RecordConflict', () => {
 		expect(autosave.discard).toHaveBeenCalled();
 
 		flow.conflict = null;
-		flow.putBack();
+		await flow.putBack();
+		// Words typed since loading went out first.
+		expect(autosave.settle).toHaveBeenCalledTimes(2);
 		// The typed body comes back; the title, not changed here, keeps the
 		// other window's rename.
 		expect(state.shown).toEqual({ title: 'Renamed log', bodyMd: 'Typed here.' });
@@ -75,6 +77,24 @@ describe('RecordConflict', () => {
 		expect(autosave.flush).toHaveBeenCalled();
 		await Promise.resolve();
 		expect(held.clear).toHaveBeenCalled();
+	});
+
+	it('puts nothing back while words typed since Load newer version cannot be sent', async () => {
+		const { state, saver, autosave, flow } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		await flow.loadNewer();
+		flow.conflict = null;
+		state.shown = { title: null, bodyMd: 'Written elsewhere. Typed after.' };
+		vi.mocked(autosave.settle).mockResolvedValueOnce(false);
+		vi.mocked(autosave.notSentReason).mockReturnValueOnce('offline');
+		await flow.putBack();
+		expect(state.shown.bodyMd).toBe('Written elsewhere. Typed after.');
+		expect(flow.kept?.mine.bodyMd).toBe('Typed here.');
+		expect(flow.notSent).toBe('offline');
+		expect(saver.keepMine).not.toHaveBeenCalled();
 	});
 
 	it('lets the device copy go once the writer closes the held version', async () => {

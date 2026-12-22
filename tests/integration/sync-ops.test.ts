@@ -52,8 +52,13 @@ vi.mock('#lib/server/notify', async (importOriginal) => ({
 vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
 // Arms the next trash to throw, to see what a failing op does to the batch.
 // refuseCreate: the next scene create finds its chapter gone, as when it is
-// deleted between the op's check and the insert.
-const failNext = vi.hoisted(() => ({ error: null as unknown, refuseCreate: false }));
+// deleted between the op's check and the insert. refusePlace: the next chapter
+// move finds its chapter gone, deleted between the op's check and the move.
+const failNext = vi.hoisted(() => ({
+	error: null as unknown,
+	refuseCreate: false,
+	refusePlace: false
+}));
 vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../../src/lib/server/scene-lifecycle')>();
 	return {
@@ -68,6 +73,11 @@ vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
 			const refuse = failNext.refuseCreate;
 			failNext.refuseCreate = false;
 			return refuse ? null : await actual.createScene(...args);
+		},
+		placeChapter: async (...args: Parameters<typeof actual.placeChapter>) => {
+			const refuse = failNext.refusePlace;
+			failNext.refusePlace = false;
+			return refuse ? null : await actual.placeChapter(...args);
 		}
 	};
 });
@@ -176,6 +186,11 @@ describe('sync ops: requests', () => {
 		expect((await send([trash], saveProtocolHeaders, otherId)).status).toBe(409);
 		expect(await liveOrder()).toContainEqual([s1, chapterId]);
 		expect((await send([trash], saveProtocolHeaders, writer.id)).status).toBe(200);
+		// An empty send only asks whose session it is (sign-out checks it first).
+		expect((await send([], saveProtocolHeaders, otherId)).status).toBe(409);
+		// Even from an outdated page.
+		expect((await send([], { [SAVE_PROTOCOL_HEADER]: '0' }, otherId)).status).toBe(409);
+		expect((await send([], saveProtocolHeaders, writer.id)).status).toBe(200);
 	});
 });
 
@@ -443,6 +458,47 @@ describe('sync ops: when the server moved on', () => {
 			op('chapter.rename', { chapterId, title: 'Third', seen: 'Offline name' })
 		]));
 		expect(results[0].status).toBe('applied');
+	});
+
+	it('answers failed when its chapter goes while it is moved', async () => {
+		const [two] = await db.insert(chapters).values({ storyId, position: 2 }).returning();
+		failNext.refusePlace = true;
+		const move = op('chapter.move', { chapterId: two.id, afterId: null });
+		expect((await send([move])).results[0].status).toBe('failed');
+		expect((await send([move])).results[0].status).toBe('applied');
+	});
+
+	it("refuses a scene made offline into another story's chapter", async () => {
+		const theirs = await seedStory(db, writer.id, { title: 'Other' });
+		const [elsewhere] = await db
+			.insert(chapters)
+			.values({ storyId: theirs.id, position: 1 })
+			.returning();
+		const sceneId = crypto.randomUUID();
+		const { results } = await send([op('scene.create', { sceneId, chapterId: elsewhere.id })]);
+		expect(results[0]).toMatchObject({ status: 'refused' });
+		expect(results[0].message).toContain('not in this story');
+		expect(await db.select().from(scenes).where(eq(scenes.id, sceneId))).toEqual([]);
+	});
+
+	it('applies the same op sent twice at once only once', async () => {
+		const created = await createThread(db, {
+			storyId,
+			sceneId: s1,
+			anchor: null,
+			author: { userId: writer.id },
+			body: 'Note'
+		});
+		if (!created.ok) throw new Error(created.reason);
+		const reply = op('thread.reply', { threadId: created.threadId, body: 'Sent twice' });
+		const [first, second] = await Promise.all([send([reply]), send([reply])]);
+		expect(first.status).toBe(200);
+		expect(second.results).toEqual(first.results);
+		const comments = await db
+			.select()
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, created.threadId));
+		expect(comments.map((c) => c.bodyMd)).toEqual(['Note', 'Sent twice']);
 	});
 
 	it('puts a moved chapter at the end when the chapter it followed is gone', async () => {

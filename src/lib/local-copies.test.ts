@@ -19,7 +19,10 @@ function memoryStore() {
 		getAll: async (account, target) =>
 			[...rows.values()].filter((row) => row.account === account && row.target === target),
 		put: async (copy) => void rows.set(key(copy.account, copy.target, copy.source), copy),
-		delete: async (account, target, source) => void rows.delete(key(account, target, source))
+		delete: async (account, target, source, savedAt) => {
+			const at = key(account, target, source);
+			if (savedAt === undefined || rows.get(at)?.savedAt === savedAt) rows.delete(at);
+		}
 	};
 	return { rows, store };
 }
@@ -547,6 +550,34 @@ describe('agreeToRelease', () => {
 		// Signed in again: every tab keeps for it again.
 		other.keepFor('user-1');
 		expect(await keeps(mine)).toBe(true);
+
+		// Wiped for an ended release: it goes a day after that wipe, counted from
+		// the first wipe this device saw (a release from before has no time).
+		const day = 24 * 60 * 60 * 1000;
+		const t0 = Date.now();
+		signingOut.agreeToRelease('user-1', 'session-1');
+		page.cookie = 'codex-signed-out=session-1';
+		other.releaseWiped('user-1', t0);
+		other.releaseWiped('user-1', t0 + day / 2);
+		expect(other.releases()).toMatchObject([{ account: 'user-1', ended: true, wiped: t0 }]);
+		other.releaseWiped('user-1', t0 + day + 1);
+		page.cookie = '';
+		expect(other.releases()).toEqual([]);
+		// Past 20, only the oldest wiped go; one not yet ended or wiped stays.
+		for (let i = 0; i < 25; i++) signingOut.agreeToRelease(`user-${i}`, `session-${i}`);
+		page.cookie = 'codex-signed-out=session-3';
+		other.releaseWiped('user-3', t0);
+		page.cookie = 'codex-signed-out=session-4';
+		other.releaseWiped('user-4', t0 + 1);
+		page.cookie = '';
+		const left = other.releases().map((entry) => entry.account);
+		expect(left).toHaveLength(23);
+		expect(left).not.toContain('user-3');
+		expect(left).not.toContain('user-4');
+		// Under the cap, wiped ones stay their day.
+		other.storeReleases([{ account: 'a', ended: true, wiped: t0 }, { account: 'b' }]);
+		other.releaseWiped('a', t0 + 1);
+		expect(other.releases()).toEqual([{ account: 'a', ended: true, wiped: t0 }, { account: 'b' }]);
 
 		// No storage: the caller removes the data at once instead.
 		vi.stubGlobal('localStorage', {

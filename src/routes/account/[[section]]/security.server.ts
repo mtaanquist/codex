@@ -1,6 +1,6 @@
 // The Account page's Security actions, and the re-confirmation they ask for.
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
-import { markSignedOut } from '#lib/server/provider-logout';
+import { AGREED_ELSEWHERE, agreedElsewhere, markSignedOut } from '#lib/server/provider-logout';
 import { AGREED_FIELD } from '#lib/local-copies';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions } from './$types';
@@ -355,6 +355,8 @@ export const securityActions = {
 	},
 	deleteAccount: async ({ request, locals, url, cookies, setHeaders }) => {
 		const data = await request.formData();
+		if (await agreedElsewhere(db, locals.user!.id, locals.session?.id, data.get(AGREED_FIELD)))
+			return fail(409, { scope: 'delete', message: AGREED_ELSEWHERE });
 		const refused = await reconfirm({ locals, cookies }, data, 'delete', { acknowledge: true });
 		if (refused) return refused;
 		const tokenId = await scheduleAccountDeletion(db, locals.user!.id);

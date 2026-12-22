@@ -100,17 +100,28 @@ export class RecordConflict<F extends object> {
 	};
 
 	// The held version replaces the newer one, which stays in History. Only
-	// the fields changed in this window go back; the rest stay as shown.
-	putBack = () => {
+	// the fields changed in this window go back; the rest stay as shown. Edits
+	// typed since Load newer version go out first, or they would be replaced unsent.
+	putBack = async () => {
 		const { saver, autosave, shown, show, held } = this.#editor();
-		const now = shown();
-		if (!this.kept || !now) return;
-		show(keptFields(this.kept.mine, this.kept.base, now));
-		this.kept = null;
-		saver.keepMine();
-		autosave.schedule();
-		// Once the save wrote the editor's own copy, which holds it now.
-		void autosave.flush().then(() => held.clear());
+		if (!this.kept || !shown() || this.#settling) return;
+		this.#settling = true;
+		try {
+			const delivered = await autosave.settle();
+			const now = shown();
+			// A save refused again shows its own conflict; the held version waits.
+			if (!this.kept || !now || this.conflict) return;
+			this.notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			show(keptFields(this.kept.mine, this.kept.base, now));
+			this.kept = null;
+			saver.keepMine();
+			autosave.schedule();
+			// Once the save wrote the editor's own copy, which holds it now.
+			void autosave.flush().then(() => held.clear());
+		} finally {
+			this.#settling = false;
+		}
 	};
 
 	// The held version as its device copy keeps it.

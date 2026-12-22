@@ -453,6 +453,11 @@ test('a copy from before a merge is only copied from, then settled', async ({ pa
 	await expect(compare).toContainText('holds the text from before that');
 	await expect(compare.getByRole('button', { name: 'Keep the conflict copy' })).toHaveCount(0);
 
+	// Copied by hand, the text comes without the labels read to screen readers.
+	await compare.getByRole('region', { name: "The conflict copy's text" }).selectText();
+	await page.keyboard.press('ControlOrMeta+c');
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('One part, offline.');
+
 	await compare.getByRole('button', { name: 'Copy its text' }).click();
 	await expect(compare.getByRole('button', { name: 'Copied' })).toBeVisible();
 	await expect(compare.getByRole('status')).toHaveText('Copied');

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+	signedInElsewhere,
 	inWords,
 	replayOutbox,
 	waiting,
@@ -656,6 +657,30 @@ describe('replayOutbox', () => {
 		// Left by a page now gone, for an editor open in this tab to put back.
 		expect(await replayOutbox('a', store, fetcher, new Set([open.target]))).toBe('done');
 		expect(calls).toHaveLength(0);
+	});
+});
+
+describe('signedInElsewhere', () => {
+	it("asks with an empty send, and says so only for another account's session", async () => {
+		const bodies: unknown[] = [];
+		const answer = (response: Response | Error) =>
+			vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => {
+				bodies.push(JSON.parse(String(init.body)));
+				if (response instanceof Error) throw response;
+				return response;
+			});
+		try {
+			answer(Response.json({ wrongAccount: true }, { status: 409 }));
+			expect(await signedInElsewhere('a')).toBe(true);
+			expect(bodies).toEqual([{ account: 'a', ops: [] }]);
+			answer(Response.json({ results: [] }));
+			expect(await signedInElsewhere('a')).toBe(false);
+			// Cannot tell: as before the check.
+			answer(new TypeError('offline'));
+			expect(await signedInElsewhere('a')).toBe(false);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });
 

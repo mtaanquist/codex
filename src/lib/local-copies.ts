@@ -40,7 +40,9 @@ export type LocalStore = {
 	// Every page's copy for this account and target.
 	getAll: (account: string, target: string) => Promise<unknown[]>;
 	put: (copy: LocalCopy) => Promise<void>;
-	delete: (account: string, target: string, source: string) => Promise<void>;
+	// savedAt: only while that copy is the one stored, checked and deleted in
+	// one transaction, so a newer one written meanwhile stays.
+	delete: (account: string, target: string, source: string, savedAt?: number) => Promise<void>;
 };
 
 const DB_NAME = 'codex-local';
@@ -117,8 +119,15 @@ const idbStore: LocalStore = {
 			request.onsuccess = () => done(request.result);
 		}),
 	put: (copy) => inStore<void>('readwrite', (store) => void store.put(copy)),
-	delete: (account, target, source) =>
-		inStore<void>('readwrite', (store) => void store.delete([account, target, source]))
+	delete: (account, target, source, savedAt) =>
+		inStore<void>('readwrite', (store) => {
+			const key = [account, target, source];
+			if (savedAt === undefined) return void store.delete(key);
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
+				if (now?.savedAt === savedAt) store.delete(key);
+			};
+		})
 };
 
 // A stored value read back as a copy for this account and target, or null
@@ -209,7 +218,15 @@ export const SIGNED_OUT_COOKIE = 'codex-signed-out';
 // The sign-out and deletion forms' field naming the session the page recorded
 // an agreement for: the server sets SIGNED_OUT_COOKIE only when it matches.
 export const AGREED_FIELD = 'agreed-session';
-export type Release = { account: string; session?: string; ended?: boolean };
+// Said when the page names another account than the browser's session.
+export const AGREED_FOR_ANOTHER =
+	'Another account is signed in in this browser, so nothing was changed. Reload this page to see which account it is.';
+// wiped: when this device first wiped the account's data for its ended release.
+export type Release = { account: string; session?: string; ended?: boolean; wiped?: number };
+// A wiped release outlives its wipe this long, so a tab of the account still
+// open stops keeping copies meanwhile. Past MAX_RELEASES, the oldest wiped go.
+const RELEASE_KEEP_MS = 24 * 60 * 60 * 1000;
+const MAX_RELEASES = 20;
 
 function endedSession(): string | null {
 	const cookie = globalThis.document?.cookie ?? '';
@@ -267,6 +284,23 @@ export function agreeToRelease(account: string, session?: string, agreed = true)
 		...others.filter((entry) => entry.account !== account),
 		{ account, session }
 	]);
+}
+
+/** The account's data was wiped for its ended release (checkDeviceData):
+ * records when, the first time, and forgets releases wiped over a day ago,
+ * and past MAX_RELEASES the oldest wiped. A release not yet ended or wiped stays. */
+export function releaseWiped(account: string, now = Date.now()) {
+	const list = releases()
+		.map((entry) =>
+			entry.account === account && entry.ended && entry.wiped === undefined
+				? { ...entry, wiped: now }
+				: entry
+		)
+		.filter((entry) => entry.wiped === undefined || now - entry.wiped <= RELEASE_KEEP_MS);
+	const wiped = list.filter((entry) => entry.wiped !== undefined);
+	wiped.sort((a, b) => a.wiped! - b.wiped!);
+	const extra = new Set(wiped.slice(0, Math.max(0, list.length - MAX_RELEASES)));
+	storeReleases(list.filter((entry) => !extra.has(entry)));
 }
 
 /**
@@ -412,11 +446,7 @@ export function localCopyKeeper<T>(opts: {
 				.then(async (ok) => {
 					if (!ok || !account) return;
 					// Only that copy: its page may have written newer text since.
-					const now = (await store.getAll(account, target)).find(
-						(value) => (value as LocalCopy).source === copy.source
-					);
-					if ((now as LocalCopy | undefined)?.savedAt === copy.savedAt)
-						await store.delete(account, target, copy.source);
+					await store.delete(account, target, copy.source, copy.savedAt);
 				})
 				.catch(() => {});
 		},

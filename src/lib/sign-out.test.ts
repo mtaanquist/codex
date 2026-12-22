@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
-import { openLocalDb, agreeToRelease } from './local-copies';
+import { openLocalDb, agreeToRelease, releases } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox, openedOnly, replayNow } from './outbox';
+import { idbOutbox, openedOnly, replayNow, signedInElsewhere } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1' } } } }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({
 	AGREED_FIELD: 'agreed-session',
+	AGREED_FOR_ANOTHER: 'Another account is signed in in this browser',
 	keepFor: vi.fn(),
+	releaseWiped: vi.fn(),
 	storeReleases: vi.fn(),
 	openLocalDb: vi.fn(),
 	agreeToRelease: vi.fn(() => true),
@@ -29,7 +31,8 @@ vi.mock('./outbox', async (actual) => ({
 	idbOutbox: { ops: vi.fn(async () => []), copies: vi.fn(async () => []) },
 	notices: vi.fn(async () => []),
 	openedOnly: vi.fn(async () => []),
-	replayNow: vi.fn(async () => 'done')
+	replayNow: vi.fn(async () => 'done'),
+	signedInElsewhere: vi.fn(async () => false)
 }));
 
 function submit() {
@@ -128,9 +131,23 @@ describe('signOutSubmit', () => {
 		}
 	});
 
-	it('does not hang on a wipe that never ends', async () => {
+	it('removes nothing before the server has signed out, and leaves the brief forms to it', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(releases).mockReturnValueOnce([{ account: 'a1', session: 's1' }]);
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1');
+		expect(sent).toHaveBeenCalled();
+		// The next page load does, once the server named the session it ended.
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
+	});
+
+	it('does not hang on a wipe that never ends, on a device that cannot record the sign-out', async () => {
 		vi.useFakeTimers();
 		try {
+			vi.mocked(agreeToRelease).mockReturnValueOnce(false);
 			vi.mocked(wipeAccount).mockImplementationOnce(() => new Promise(() => {}));
 			const sent = submit();
 			await vi.advanceTimersByTimeAsync(STOP_TIMEOUT_MS);
@@ -202,6 +219,42 @@ describe('signOutSubmit', () => {
 		await settle();
 	});
 
+	it('asks the server whose session it is first, even with nothing queued', async () => {
+		vi.mocked(signedInElsewhere).mockResolvedValueOnce(true);
+		vi.stubGlobal('navigator', { onLine: true });
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(signedInElsewhere).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		// Nothing of this page's account is flushed, counted, agreed to or wiped.
+		expect(openLocalDb).not.toHaveBeenCalled();
+		expect(replayNow).not.toHaveBeenCalled();
+		expect(sent).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
+	});
+
+	it('stops there too when another account signs in during the last send', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(replayNow).mockResolvedValueOnce('wrong-account');
+		vi.stubGlobal('navigator', { onLine: true });
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
+		expect(openedOnly).not.toHaveBeenCalled();
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
+	});
+
 	it('asks before signing out when the device data could not be removed', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
 		vi.mocked(idbOutbox.ops).mockRejectedValueOnce(new Error('broken'));
@@ -219,6 +272,7 @@ describe('signOutSubmit', () => {
 
 	it('keeps unsaved text again when the writer stays after the device data could not be removed', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(agreeToRelease).mockReturnValueOnce(false);
 		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
 		const sent = submit();
 		await settle();
@@ -231,6 +285,7 @@ describe('signOutSubmit', () => {
 
 	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(releases).mockReturnValueOnce([{ account: 'a1', session: 's1' }]);
 		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
 		const field = { value: '' };
 		const form = {
@@ -280,6 +335,8 @@ describe('signOutSubmit', () => {
 		await settle();
 		await settle();
 		expect(wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		// No release to wait on: the tab's brief forms go now.
+		expect(dropAllDraftForms).toHaveBeenCalled();
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 });
@@ -298,14 +355,23 @@ describe('checkDeviceData', () => {
 		const confirm = await import('./confirm.svelte');
 		const signOut = await import('./sign-out');
 		const { dropAllDraftForms } = await import('./draft-forms');
-		return { signOut, offline, confirm, keepFor: localCopies.keepFor, reload, dropAllDraftForms };
+		return {
+			signOut,
+			offline,
+			confirm,
+			keepFor: localCopies.keepFor,
+			releaseWiped: localCopies.releaseWiped,
+			reload,
+			dropAllDraftForms
+		};
 	}
 	const ended = { account: 'a1', session: 's1', ended: true };
 
 	it('wipes every released account but the one signed in, and the provider page waits on the same', async () => {
-		const { signOut, offline, dropAllDraftForms } = await load([ended]);
+		const { signOut, offline, dropAllDraftForms, releaseWiped } = await load([ended]);
 		await signOut.checkDeviceData(false);
 		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
+		expect(releaseWiped).toHaveBeenCalledWith('a1');
 		// The tab's brief forms go with it, once the sign-out or deletion landed.
 		expect(dropAllDraftForms).toHaveBeenCalled();
 		await signOut.checkDeviceData(false);

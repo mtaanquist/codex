@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { pausedExtension } from '#lib/editor-paused';
 	import type { ResolvedPathname } from '$app/types';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { createAutosave, PAGE_HIDE_WAIT_MS } from '#lib/autosave';
 	import {
 		createSceneSaver,
@@ -334,8 +334,11 @@
 	// offline) goes out again as an edit, built on what it was built on: a
 	// change made elsewhere since meets the conflict check.
 	// Skipped once the writer has typed here: the copy stays for the next open.
+	let restoreSkipped = false;
 	async function restoreLocalCopy() {
 		const copy = await local.read(() => void restoreLocalCopy());
+		// While the page swaps scenes: again if the swap is called off (see below).
+		if (copy && leaving) restoreSkipped = true;
 		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const before = storedText(view.state).text;
@@ -345,6 +348,7 @@
 			copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim()
 				? await storedScene(sceneId, copy)
 				: null;
+		if (leaving) restoreSkipped = true;
 		if (
 			!view ||
 			tornDown ||
@@ -362,7 +366,7 @@
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			// A filtered dispatch would leave the copy as the only place its text is.
-			if (storedText(view.state).text !== bodyMd) return;
+			if (storedText(view.state).text !== view.state.toText(bodyMd).toString()) return;
 			saver.resume(copy);
 			titleValue = keptTitle;
 			scheduleSave();
@@ -413,17 +417,28 @@
 		}
 	}
 
-	// The held version replaces the newer one, which stays in History.
-	function putBack() {
-		if (!view || !kept || leaving) return;
-		const mine = kept;
-		kept = null;
-		markError = null;
-		if (mine.titleEdited) titleValue = mine.title;
-		if (mine.bodyEdited) showNewerText(view, mine.bodyMd, historyCompartment);
-		saver.keepMine();
-		scheduleSave();
-		void autosave.flush();
+	// The held version replaces the newer one, which stays in History. Words
+	// typed since Load newer version go out first, or they would be replaced unsent.
+	async function putBack() {
+		if (!view || !kept || leaving || settling) return;
+		settling = true;
+		try {
+			const delivered = await autosave.settle();
+			// A save refused again shows its own conflict; the held version waits.
+			if (!view || !kept || leaving || conflict) return;
+			notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			const mine = kept;
+			kept = null;
+			markError = null;
+			if (mine.titleEdited) titleValue = mine.title;
+			if (mine.bodyEdited) showNewerText(view, mine.bodyMd, historyCompartment);
+			saver.keepMine();
+			scheduleSave();
+			void autosave.flush();
+		} finally {
+			settling = false;
+		}
 	}
 
 	// Undo history is cleared (see showNewerText), so nothing from before can
@@ -817,6 +832,12 @@
 		if (!view) return;
 		view.dispatch({ effects: leavingCompartment.reconfigure(extension) });
 	});
+	// A scene switch called off leaves this editor in place: the copy it skipped goes back now.
+	$effect(() => {
+		if (leaving || !restoreSkipped) return;
+		restoreSkipped = false;
+		untrack(() => void restoreLocalCopy());
+	});
 	$effect(() => {
 		const extension = commandMarkerExtensions(commandMarkers);
 		if (!view) return;
@@ -1083,6 +1104,7 @@
 		{:else if kept}
 			<ConflictBanner
 				onPutBack={putBack}
+				{notSent}
 				onDismiss={() => {
 					kept = null;
 					saver.releaseHeld();
@@ -1155,6 +1177,7 @@
 				{:else if kept}
 					<ConflictBanner
 						onPutBack={putBack}
+						{notSent}
 						onDismiss={() => {
 							kept = null;
 							saver.releaseHeld();

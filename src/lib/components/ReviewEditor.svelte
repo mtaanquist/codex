@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 	import { localCopyKeeper, storedScene, unedited } from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
@@ -222,8 +222,11 @@
 	// built on what it was built on (see SceneEditor's restoreLocalCopy).
 	// Set as the editor goes: a copy read late is not put into it.
 	let tornDown = false;
+	let restoreSkipped = false;
 	async function restoreLocalCopy() {
 		const copy = await local.read(() => void restoreLocalCopy());
+		// While typing is paused: again once it is not (see below).
+		if (copy && paused) restoreSkipped = true;
 		if (!copy || !view || tornDown || paused || autosave.hasUnsaved()) return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;
@@ -232,12 +235,13 @@
 		// Nor one whose save landed after all (see SceneEditor's restoreLocalCopy).
 		const edited = bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now);
 		const landed = edited && (await storedScene(scene.id, copy))?.landed === true;
+		if (paused) restoreSkipped = true;
 		if (!view || tornDown || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now)
 			return;
 		if (edited && !landed) {
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			// A filtered dispatch would leave the copy as the only place its text is.
-			if (view.state.doc.toString() !== bodyMd) return;
+			if (view.state.doc.toString() !== view.state.toText(bodyMd).toString()) return;
 			saver.resume(copy);
 			local.writeNow();
 		}
@@ -281,15 +285,26 @@
 		}
 	}
 
-	// The held text replaces the newer one, which stays in History.
-	function putBack() {
-		if (!view || kept === null || paused) return;
-		const mine = kept;
-		kept = null;
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
-		saver.keepMine();
-		autosave.schedule();
-		void autosave.flush();
+	// The held text replaces the newer one, which stays in History. Words
+	// typed since Load newer version go out first, or they would be replaced unsent.
+	async function putBack() {
+		if (!view || kept === null || paused || settling) return;
+		settling = true;
+		try {
+			const delivered = await autosave.settle();
+			// A save refused again shows its own conflict; the held version waits.
+			if (!view || kept === null || paused || conflict) return;
+			notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			const mine = kept;
+			kept = null;
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
+			saver.keepMine();
+			autosave.schedule();
+			void autosave.flush();
+		} finally {
+			settling = false;
+		}
 	}
 
 	function keepMine() {
@@ -650,6 +665,13 @@
 		if (!view) return;
 		view.dispatch({ effects: pausedCompartment.reconfigure(extension) });
 	});
+	// A copy skipped while typing was paused (the editor mounted during a
+	// merge or a scene switch called off) goes back once it is not.
+	$effect(() => {
+		if (paused || !restoreSkipped) return;
+		restoreSkipped = false;
+		untrack(() => void restoreLocalCopy());
+	});
 
 	// Bring the focused passage into view when focus arrives from the panel/nav.
 	// A whole-scene comment has no anchor, so take the reader to the scene start.
@@ -753,6 +775,7 @@
 			{:else if kept !== null}
 				<ConflictBanner
 					onPutBack={putBack}
+					{notSent}
 					onDismiss={() => {
 						kept = null;
 						saver.releaseHeld();

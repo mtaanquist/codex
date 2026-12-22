@@ -83,6 +83,7 @@
 	}
 	let copied = $state(false);
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(copiedTimer));
 	async function copyText() {
 		try {
 			await navigator.clipboard.writeText(copy!.bodyMd);
@@ -136,7 +137,7 @@
 					<p>
 						Compare them below, and copy what you need from the conflict copy into the scene. When
 						you are done, choose "I'm done with this copy". It then stays in the scene's History for
-						90 days.
+						up to 90 days.
 					</p>
 				{:else}
 					<p>
@@ -147,7 +148,7 @@
 					<p>
 						Compare them below: the parts only one version has are marked. You can select and copy
 						text from either side. Then choose the version to keep. The other one stays in the
-						scene's History for 90 days, so you can go back to it.
+						scene's History for up to 90 days, so you can go back to it.
 					</p>
 				{/if}
 			</div>

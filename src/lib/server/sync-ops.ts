@@ -375,7 +375,9 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 				return outcome('skipped', 'A chapter you moved was deleted elsewhere.');
 			}
 			const placed = await placeChapter(tx, uid, op.chapterId, op.afterId);
-			if (placed?.atEnd) {
+			// Deleted between the check and the move: failed, and the next try says so.
+			if (!placed) changedMeanwhile();
+			if (placed.atEnd) {
 				return outcome(
 					'changed',
 					'A chapter you moved is now at the end of the story: the chapter it followed was deleted elsewhere.'
@@ -387,8 +389,9 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			const state = await sceneState(tx, storyId, op.sceneId);
 			if (state === 'other') return outcome('refused', NOT_FOUND);
 			if (state !== 'gone') return applied;
-			const chapterGone =
-				op.chapterId !== null && (await chapterState(tx, storyId, op.chapterId)) !== 'live';
+			const chapter = op.chapterId === null ? null : await chapterState(tx, storyId, op.chapterId);
+			if (chapter === 'other') return outcome('refused', NOT_FOUND);
+			const chapterGone = chapter === 'gone';
 			const made = await createScene(
 				tx,
 				uid,
