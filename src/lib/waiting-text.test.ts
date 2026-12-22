@@ -99,11 +99,16 @@ describe('waitingMarkdown', () => {
 		const md = waitingMarkdown([
 			one({ copies: [{ target: 'note:n3', data: { title: 'Act\n# 2 \\ end', bodyMd: 'x' } }] })
 		]);
-		expect(md).toContain('## Note “Act \\# 2 \\\\ end”\n\nx');
+		expect(md).toContain('## Note “Act # 2 \\\\ end”\n\nx');
 		const marked = waitingMarkdown([
 			one({ copies: [{ target: 'note:n4', data: { title: '*a* _b_ <i> `c` [d]', bodyMd: 'y' } }] })
 		]);
 		expect(marked).toContain('## Note “\\*a\\* \\_b\\_ \\<i\\> \\`c\\` \\[d\\]”');
+		const plain = waitingMarkdown([
+			one({ copies: [{ target: 'note:n5', data: { title: "Ada's notes. (1)", bodyMd: 'z' } }] })
+		]);
+		expect(plain).toContain("## Note “Ada's notes. (1)”");
+		expect(waitingMarkdown([])).toContain('Nothing is waiting');
 		const wordless = one({
 			ops: [
 				{ seq: 1, op: { id: 'o', type: 'scene.trash', sceneId: 's1' } }
@@ -195,6 +200,16 @@ describe('discardWaiting', () => {
 		for (const lock of ['codex-local:tab', 'note:n2']) {
 			mocks.locks = new Set(['codex-sync:a1', lock]);
 			expect(await discardWaiting('a1', confirmed)).toBe('editing');
+		}
+	});
+
+	it('keeps it all when another tab holds the sync lock too long', async () => {
+		const request = () => Promise.reject(new DOMException('slow', 'TimeoutError'));
+		vi.stubGlobal('navigator', { locks: { request } });
+		try {
+			expect(await discardWaiting('a1', confirmed)).toBe('syncing');
+		} finally {
+			vi.unstubAllGlobals();
 		}
 	});
 });

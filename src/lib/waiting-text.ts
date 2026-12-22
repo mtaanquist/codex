@@ -144,14 +144,14 @@ export function waitingWords(all: AccountWaiting[]): string {
 const tags = (value: unknown) =>
 	Array.isArray(value) && value.length > 0 ? `Tags: ${value.join(', ')}` : '';
 
-// On one line, and every ASCII punctuation mark escaped so Markdown shows it as
-// typed: a title cannot break its heading or turn into formatting or HTML.
+// On one line, with the inline Markdown characters escaped so it shows as typed:
+// after the opening quote no block construct can start, so others stay readable.
 const quoted = (title: string | undefined | null, fallback: string) =>
 	title?.trim()
 		? `“${title
 				.trim()
 				.replace(/\s+/g, ' ')
-				.replace(/[!-/:-@[-`{-~]/g, '\\$&')}”`
+				.replace(/[\\`*_[\]<>&~]/g, '\\$&')}”`
 		: fallback;
 
 /** Every waiting text as one Markdown file, a heading for each with its title
@@ -211,7 +211,8 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 		for (const notice of one.notices)
 			section('Could not be saved', notice.text ? `_${notice.message}_\n\n${notice.text}` : null);
 	}
-	if (sections === 0)
+	if (all.length === 0) out.push('Nothing is waiting in this browser any more.');
+	else if (sections === 0)
 		out.push('The changes waiting hold no words of their own (a scene moved, for example).');
 	return out.join('\n\n') + '\n';
 }
