@@ -117,6 +117,9 @@ export async function pruneRefusedEdits(
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
+				-- A copy the writer just set aside stays a day at least, whatever the count:
+				-- each one is a writer's choice, so they cannot flood it.
+				and not (declined and settled_at > now() - interval '1 day')
 			order by save_source is not null desc, ${inHistorySince()} desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
@@ -145,6 +148,8 @@ export type RefusedEditRow = {
 	waiting: boolean;
 	// Typed into the scene while it was in the trash, not a conflict.
 	inTrash: boolean;
+	// Holds only part of the scene: copied from, never kept over it.
+	partial: boolean;
 };
 
 /** The item's refused edits, newest first, for its History panel: every
@@ -173,7 +178,8 @@ export async function listRefusedEdits(
 			// When it was typed; History orders by when it came to rest there.
 			createdAt: refusedEdits.createdAt,
 			waiting: waiting(),
-			inTrash: sql<boolean>`${refusedEdits.saveSource} is not null`
+			inTrash: sql<boolean>`${refusedEdits.saveSource} is not null`,
+			partial: refusedEdits.partial
 		})
 		.from(refusedEdits)
 		// A waiting copy is never cut: it may be the only place its text is.
@@ -186,6 +192,7 @@ export type ChangedElsewhereRow = {
 	sceneId: string;
 	sceneTitle: string | null;
 	createdAt: Date;
+	partial: boolean;
 };
 
 /** The story's scene conflict copies still waiting for the writer's choice,
@@ -202,7 +209,8 @@ export async function listChangedElsewhere(
 			id: refusedEdits.id,
 			sceneId: scenes.id,
 			sceneTitle: scenes.title,
-			createdAt: refusedEdits.createdAt
+			createdAt: refusedEdits.createdAt,
+			partial: refusedEdits.partial
 		})
 		.from(refusedEdits)
 		.innerJoin(scenes, eq(scenes.id, refusedEdits.entityId))

@@ -482,7 +482,7 @@ test('edits built before a merge cannot replace the merged scene', async ({ page
 	await expect(editor).toContainText('Merged text.');
 	await expect(page.getByRole('button', { name: 'Put my edits back' })).toHaveCount(0);
 	// The edits wait on the story's list, to copy from.
-	await expect(page.getByRole('button', { name: /Compare and/ })).toHaveCount(1);
+	await expect(page.getByRole('button', { name: /Compare and copy/ })).toHaveCount(1);
 });
 
 test('a copy from before a merge is only copied from, then settled', async ({ page, context }) => {
@@ -502,7 +502,7 @@ test('a copy from before a merge is only copied from, then settled', async ({ pa
 		return rows[0].id;
 	});
 	await gotoReady(page, `/stories/${slug}?scene=${sceneId}`);
-	await page.getByRole('button', { name: /Compare and choose/ }).click();
+	await page.getByRole('button', { name: /Compare and copy/ }).click();
 	const compare = page.getByRole('dialog');
 	await expect(compare).toContainText('written on a text from before the scene was merged');
 	await expect(compare.getByRole('button', { name: 'Keep the conflict copy' })).toHaveCount(0);
@@ -519,7 +519,7 @@ test('a copy from before a merge is only copied from, then settled', async ({ pa
 
 	await compare.getByRole('button', { name: "I'm done with this copy" }).click();
 	await expect(compare).toHaveCount(0);
-	await expect(page.getByRole('button', { name: /Compare and choose/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Compare and copy/ })).toHaveCount(0);
 	const row = await withDb(async (pool) => {
 		const { rows } = await pool.query<{ settled: boolean; body: string }>(
 			`select r.settled_at is not null as settled, s.body_md as body

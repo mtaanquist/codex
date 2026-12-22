@@ -14,6 +14,7 @@
 		createdAt: Date;
 		waiting?: boolean;
 		inTrash?: boolean;
+		partial?: boolean;
 	};
 
 	// The History tab: the open item's timeline, newest first, with a
@@ -102,7 +103,11 @@
 					<span class="revision-dot revision-dot-refused"></span>
 					<div class="hist-main">
 						<div class="hist-label">
-							{(row.inTrash ? 'Typed in the trash' : 'Conflict copy') +
+							{(row.inTrash
+								? 'Typed in the trash'
+								: row.partial
+									? 'Conflict copy, part of the scene'
+									: 'Conflict copy') +
 								(row.title === ''
 									? ' (title cleared)'
 									: row.title

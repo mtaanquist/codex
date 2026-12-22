@@ -488,7 +488,7 @@ describe('conflict copies (#2051)', () => {
 		const id = await refused('Typed offline on the phone.');
 		expect((await stored()).bodyMd).toBe('Typed on the laptop.');
 		expect(await listChangedElsewhere(db, ownerId, storyId)).toEqual([
-			{ id, sceneId, sceneTitle: null, createdAt: expect.any(Date) }
+			{ id, sceneId, sceneTitle: null, createdAt: expect.any(Date), partial: false }
 		]);
 		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
 			{ id, waiting: true, inTrash: false }
@@ -902,6 +902,32 @@ describe('a save to a scene in the trash', () => {
 		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: 'Newer.', order: order(3) }));
 		await saveSceneBody(db, sceneId, save({ title: 'Gate', bodyMd: START, order: order(2) }));
 		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Newer.']);
+	});
+
+	// #2727 item 6: "stays in History" holds for a copy just set aside.
+	it('keeps a copy the writer just set aside however many saves into the trash follow', async () => {
+		const declined = (await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Set aside.', baseHashes: ['x'.repeat(32)] })
+		)) as { keptId: string };
+		expect(await settleRefusedEdit(db, ownerId, declined.keptId, true)).toBe(true);
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		for (let copy = 0; copy <= REFUSED_EDITS_PER_ITEM; copy++) {
+			const order = { source: `flood-${copy}`, seq: 1 };
+			await saveSceneBody(db, sceneId, save({ bodyMd: `Trash ${copy}.`, order }));
+		}
+		const ids = (
+			await db
+				.select({ id: refusedEdits.id })
+				.from(refusedEdits)
+				.where(eq(refusedEdits.entityId, sceneId))
+		).map((row) => row.id);
+		expect(ids).toContain(declined.keptId);
+		expect(ids).toHaveLength(REFUSED_EDITS_PER_ITEM + 1);
 	});
 
 	it('keeps the newest refused edits of every kind, and History lists them all', async () => {
