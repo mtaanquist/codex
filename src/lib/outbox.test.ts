@@ -49,7 +49,7 @@ function memoryOutbox(
 			kept.copies = kept.copies.filter((c) => c !== copy);
 			kept.records = kept.records.filter((c) => c !== copy);
 		},
-		park: async (copy) => void (copy.parked = true),
+		park: async (copy) => (copy.parked = true),
 		sending: async (copy) =>
 			(copy.sent = { source: copy.sent?.source ?? 'outboxsrc', seq: (copy.sent?.seq ?? 0) + 1 }),
 		scene: async (_, sceneId) =>
@@ -284,7 +284,11 @@ describe('replayOutbox', () => {
 				op.type === 'scene.keep'
 					? { status: 'refused', message: 'story deleted' }
 					: { status: 'skipped', message: 'thread gone', body: 'My reply' },
-			() => Response.json({ message: 'Scene not found' }, { status: 404 })
+			() =>
+				Response.json(
+					{ message: 'Scene not found' },
+					{ status: 404, headers: { 'x-codex-app': '1' } }
+				)
 		);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		// The keep was refused; the save says the scene cannot take the text.
@@ -894,6 +898,25 @@ describe('replayOutbox, notes and entries', () => {
 			expect(calls).toHaveLength(1);
 			expect(kept.notices).toHaveLength(1);
 		}
+	});
+
+	it('says nothing and keeps sending a copy written again before it could be parked', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [note()]);
+		store.park = async () => false;
+		const { fetcher } = recordServer(() => Response.json({ conflict: true }, { status: 409 }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.records).toHaveLength(1);
+		expect(kept.notices).toEqual([]);
+	});
+
+	it('takes a scene’s JSON 404 without the app’s mark for a proxy’s, and keeps its text', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const { fetcher } = server(applied, () =>
+			Response.json({ message: 'Not found' }, { status: 404 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.notices).toEqual([]);
 	});
 
 	it('takes a JSON 404 without the app’s mark for a proxy’s, and keeps sending', async () => {

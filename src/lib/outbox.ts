@@ -64,7 +64,7 @@ export type OutboxStore = {
 	sending: (copy: LocalCopy) => Promise<SaveOrder | null>;
 	// The server answered a note's or entry's copy but did not take it: the
 	// copy stays, no longer sent, for its editor to put back (copy.parked).
-	park: (copy: LocalCopy) => Promise<void>;
+	park: (copy: LocalCopy) => Promise<boolean>;
 	// Where the offline copy has the scene, for scene.keep.
 	scene: (
 		account: string,
@@ -395,8 +395,10 @@ export async function replayOutbox(
 		}
 		// Not dropped: every field stays for the editor, whose restore and
 		// conflict choice handle it when the writer opens the item.
-		await store.park(copy);
-		await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy))));
+		// Not parked: written again since, its page sends it, and nothing is said.
+		if (await store.park(copy))
+			await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy))));
+		else kept = true;
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
@@ -426,7 +428,7 @@ const RECORD_NOTICE = {
 	refused: (named: string) =>
 		`${named}: your offline changes could not be saved, the server did not accept them. They are kept on this device: open it to see them.`,
 	gone: (named: string) =>
-		`${named} could not be saved: it, its category, or the story or universe it is in is in the trash or was deleted. Your changes are kept on this device: open it once it is back to save them.`
+		`${named} could not be saved just now: it, its category, or the story or universe it is in may be in the trash. Your changes are kept on this device: open it once it is back to save them.`
 };
 
 // The editor and item a note or entry copy's target names: "note:<id>", or
@@ -502,11 +504,7 @@ async function sendRecord(
 	if (response.status === 409 && answer?.wrongAccount === true) return 'wrong-account';
 	// The server kept the refused fields as a conflict copy (see refused-edits).
 	if (response.status === 409) return answer?.conflict === true ? 'conflict' : 409;
-	// Only the app's own 404 (a proxy's may be JSON too).
-	if (response.status === 404)
-		return typeof answer?.message === 'string' && response.headers.has('x-codex-app')
-			? 'gone'
-			: 404;
+	if (response.status === 404) return appMessage(response, answer) ? 'gone' : 404;
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok || typeof answer?.savedAt !== 'string') return response.status;
 	return 'saved';
@@ -600,7 +598,7 @@ async function sendText(
 	if (response.status === 409)
 		return body?.conflict !== true ? 409 : body.setAside === true ? 'setAside' : 'conflict';
 	if (response.status === 410) return typeof body?.message === 'string' ? 'trash' : 410;
-	if (response.status === 404) return typeof body?.message === 'string' ? 'gone' : 404;
+	if (response.status === 404) return appMessage(response, body) ? 'gone' : 404;
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok || typeof body?.savedAt !== 'string') return response.status;
 	const fields: SavedScene = { bodyMd };
@@ -617,6 +615,10 @@ async function refusedAsSent(response: Response): Promise<boolean> {
 	if (![400, 413, 422].includes(response.status)) return false;
 	return typeof (await appJson(response))?.message === 'string';
 }
+
+// Whether a 404 is the app's own word that the item is gone: a proxy's may be JSON too.
+const appMessage = (response: Response, body: Record<string, unknown> | null) =>
+	typeof body?.message === 'string' && response.headers.has('x-codex-app');
 
 // The JSON body of an answer that says it is JSON, or null.
 async function appJson(response: Response): Promise<Record<string, unknown> | null> {
@@ -809,16 +811,21 @@ export const idbOutbox: OutboxStore = {
 		}).catch(() => (order = { source: newSaveSource(), seq: 1 }));
 		return order;
 	},
-	park: (copy) =>
-		run([UNSAVED_STORE], 'readwrite', (tx) => {
+	park: async (copy) => {
+		let parked = false;
+		await run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);
 			const key = [copy.account, copy.target, copy.source];
 			store.get(key).onsuccess = (event) => {
 				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
 				// Written again since: its page is back and sends it itself.
-				if (now?.savedAt === copy.savedAt) store.put({ ...now, parked: true });
+				if (now?.savedAt !== copy.savedAt) return;
+				store.put({ ...now, parked: true });
+				parked = true;
 			};
-		}),
+		}).catch(() => (parked = false));
+		return parked;
+	},
 	dropCopy: (copy) =>
 		run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);
@@ -930,7 +937,16 @@ export async function sessionFor(
 /** Sends what waits, leaving alone the copies of editors open in any tab.
  * signal: stops the sends (a sign-out that waited long enough). */
 export async function replayNow(account: string, signal?: AbortSignal): Promise<ReplayResult> {
-	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+	// Both stop it: the sign-out's signal and a request's own (a time cap).
+	const fetcher: typeof fetch = (input, init) =>
+		fetch(input, {
+			...init,
+			// shortcut: a browser without AbortSignal.any (Safari before 17.4) keeps only the sign-out's; fine until writers report slow replays there.
+			signal:
+				signal && init?.signal && typeof AbortSignal.any === 'function'
+					? AbortSignal.any([signal, init.signal])
+					: (signal ?? init?.signal)
+		});
 	return replayOutbox(
 		account,
 		idbOutbox,

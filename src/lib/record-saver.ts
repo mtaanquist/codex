@@ -193,7 +193,8 @@ export async function restoreLocalCopy<F extends object>(editor: {
 }): Promise<void> {
 	const { local, saver, autosave, text } = editor;
 	const copy = await local.read(() => void restoreLocalCopy(editor));
-	if (!copy) return;
+	// Typed here already: kept for the next open, without asking anything.
+	if (!copy || autosave.hasUnsaved() || autosave.edits() > 0) return;
 	// A save of it landed, its page closed before the answer (#2698): the server
 	// holds it, and anything since is newer.
 	if (await recordLanded(saver.url, copy, text(copy.data))) return local.drop(copy);

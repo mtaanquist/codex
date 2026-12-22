@@ -5,8 +5,9 @@ import { updated } from '$app/state';
 // shape changes in a way an older page would get wrong; a deploy that leaves it
 // alone keeps open pages saving. Pages send it on every save; the scene save
 // and the offline ops refuse a different one with 412 and APP_OUTDATED_HEADER
-// (other 412s mean something else). Other saves (notes, entries) do not check
-// it: a bump for a change to their shape must add the check there too. The page counts that save as not made yet, keeps the text
+// (other 412s mean something else). The note and entry saves refuse it too when
+// it is sent, which only the outbox does (their editors do not): a bump for a
+// change to their shape must make their editors send it. The page counts that save as not made yet, keeps the text
 // and tries again, and asks SvelteKit to look for the new build, which shows
 // the update prompt.
 export const SAVE_PROTOCOL = 1;

@@ -570,7 +570,8 @@ export async function recordLanded(
 	text: string,
 	fetcher: typeof fetch = fetch
 ): Promise<boolean> {
-	for (const order of savesOf(copy)) {
+	// At once, so an editor waits for one answer at most.
+	const asked = savesOf(copy).map(async (order) => {
 		const query = new URLSearchParams({
 			source: order.source,
 			seq: String(order.seq),
@@ -580,13 +581,13 @@ export async function recordLanded(
 			// An editor opening waits on this before it shows the copy.
 			const signal = AbortSignal.timeout(LANDED_WAIT_MS);
 			const response = await fetcher(`${url}?${query}`, { cache: 'no-store', signal });
-			if (response.ok && (await response.json())?.landed === true) return true;
+			return response.ok && (await response.json())?.landed === true;
 		} catch {
-			// Not known: asked no further.
+			// Not known: as not landed.
 			return false;
 		}
-	}
-	return false;
+	});
+	return (await Promise.all(asked)).includes(true);
 }
 
 /** Whether a copy left one text (mine) as it was built on: it holds its base
