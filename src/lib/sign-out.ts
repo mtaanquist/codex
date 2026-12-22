@@ -322,8 +322,15 @@ async function checkReleases(
 	}
 }
 
-async function wipe(account: string, stop: AbortController): Promise<boolean> {
-	const wiping = wipeAccount(account, stop.signal, true).then(() => true);
+/** Removes everything the account keeps on this device, in the time sign-out
+ * gives its own wipe, and tells the writer when it could not. ifReleased: only
+ * while the account's release still stands (see wipeAccount). */
+export async function wipe(
+	account: string,
+	stop: AbortController,
+	ifReleased = true
+): Promise<boolean> {
+	const wiping = wipeAccount(account, stop.signal, ifReleased).then(() => true);
 	const wiped = await within(wiping, STOP_TIMEOUT_MS).catch(() => false);
 	// Stopped because someone signed in on this page: the next check decides.
 	if (wiped || stop.signal.aborted) return wiped === true;

@@ -1,0 +1,168 @@
+import { META_STORE, openLocalDb, OPS_STORE, released, UNSAVED_STORE } from './local-copies';
+import { entryCopyStory, goneEntryNotice, idbCopyStore } from './offline-copy';
+import {
+	ENTRY_WORDS,
+	idbOutbox,
+	inWords,
+	NOTE_WORDS,
+	notices,
+	waiting,
+	type Notice,
+	type QueuedOp,
+	type SceneCopy
+} from './outbox';
+
+// For the sign-in page (#2703): what this browser still holds that never
+// reached the server, from any earlier sign-in. The device cannot tell an
+// account deleted elsewhere from a session that ended, so it says what waits,
+// and lets the writer download it or discard it. Read only: signing in to the
+// same account still sends it as before (outbox.ts).
+
+// An unsaved copy as stored (local-copies.ts), read leniently: a copy an
+// older version wrote is the writer's words all the same.
+export type KeptCopy = { target: string; data: Record<string, unknown> };
+
+// One account's waiting things, and the titles the device still holds.
+export type AccountWaiting = {
+	account: string;
+	copies: KeptCopy[];
+	ops: QueuedOp[];
+	notices: Notice[];
+	scenes: Record<string, { title?: string; storyId?: string }>;
+	stories: Record<string, string>;
+};
+
+const SCENE_TEXT = /^(scene|review):([^:]+)(:held)?$/;
+const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
+
+/** Every account but signedIn with text or changes waiting on this device;
+ * accounts whose writer agreed to remove their data (signed out, deleted
+ * here) are being wiped, so not listed. */
+export async function gatherWaiting(signedIn?: string): Promise<AccountWaiting[]> {
+	const db = await openLocalDb();
+	const tx = db.transaction([UNSAVED_STORE, OPS_STORE, META_STORE]);
+	const keys = await Promise.all(
+		[UNSAVED_STORE, OPS_STORE, META_STORE].map(
+			(name) =>
+				new Promise<IDBValidKey[]>((resolve, reject) => {
+					const request = tx.objectStore(name).getAllKeys();
+					request.onsuccess = () => resolve(request.result);
+					request.onerror = () => reject(request.error);
+				})
+		)
+	);
+	const accounts = new Set<string>();
+	for (const [i, list] of keys.entries())
+		for (const key of list as [unknown, unknown][]) {
+			// The meta store also holds each account's sync cursor: only notices wait.
+			if (i === 2 && !String(key[1]).startsWith('notice:')) continue;
+			if (typeof key[0] === 'string') accounts.add(key[0]);
+		}
+	const found = [...accounts].filter((account) => account !== signedIn && !released(account));
+	return Promise.all(found.map(accountWaiting));
+}
+
+async function accountWaiting(account: string): Promise<AccountWaiting> {
+	const db = await openLocalDb();
+	const values = await new Promise<unknown[]>((resolve, reject) => {
+		const request = db
+			.transaction(UNSAVED_STORE)
+			.objectStore(UNSAVED_STORE)
+			.getAll(IDBKeyRange.bound([account], [account, []]));
+		request.onsuccess = () => resolve(request.result);
+		request.onerror = () => reject(request.error);
+	});
+	const copies = values.filter(
+		(value): value is KeptCopy =>
+			typeof (value as KeptCopy)?.target === 'string' &&
+			!!(value as KeptCopy).data &&
+			typeof (value as KeptCopy).data === 'object'
+	);
+	const [ops, kept, storyRows] = await Promise.all([
+		idbOutbox.ops(account),
+		notices(account),
+		idbCopyStore.list(account, 'stories').catch(() => [])
+	]);
+	const scenes: AccountWaiting['scenes'] = {};
+	for (const copy of copies) {
+		const id = SCENE_TEXT.exec(copy.target)?.[2];
+		if (id) scenes[id] = (await idbOutbox.scene(account, id).catch(() => null)) ?? {};
+	}
+	const stories = Object.fromEntries(
+		storyRows.map((row) => [row.id, String(row.value.title ?? '')])
+	);
+	return { account, copies, ops, notices: kept, scenes, stories };
+}
+
+/** What waits, in words ("2 scenes and 1 note"), counted as signing out counts it. */
+export function waitingWords(all: AccountWaiting[]): string {
+	const total = { scenes: 0, notes: 0, entries: 0, other: 0 };
+	for (const one of all) {
+		const sceneCopies = one.copies.filter((copy) => SCENE_TEXT.test(copy.target));
+		const opened = one.copies.filter((copy) => !SCENE_TEXT.test(copy.target));
+		const counts = waiting(
+			one.ops,
+			sceneCopies as SceneCopy[],
+			opened.map((copy) => copy.target)
+		);
+		total.scenes += counts.scenes;
+		total.notes += counts.notes;
+		total.entries += counts.entries;
+		total.other += counts.other + one.notices.filter((notice) => notice.text).length;
+	}
+	return inWords([
+		[total.scenes, 'scene', 'scenes'],
+		[total.notes, ...NOTE_WORDS],
+		[total.entries, ...ENTRY_WORDS],
+		[total.other, 'other change', 'other changes']
+	]);
+}
+
+const quoted = (title: string | undefined | null, fallback: string) =>
+	title?.trim() ? `“${title.trim()}”` : fallback;
+
+/** Every waiting text as one Markdown file, a heading for each with its title
+ * and story where the device still holds them. Changes without words (a scene
+ * moved) are counted on the page but have nothing to download. */
+export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string {
+	const out = [
+		'# Writing kept in this browser',
+		`Downloaded ${now.toISOString().slice(0, 10)}. This writing never reached the Codex server.`
+	];
+	for (const [i, one] of all.entries()) {
+		if (all.length > 1) out.push(`# Earlier sign-in ${i + 1} of ${all.length}`);
+		const inStory = (storyId: string | null | undefined) =>
+			storyId && one.stories[storyId] ? ` in ${quoted(one.stories[storyId], '')}` : '';
+		const section = (heading: string, body: string | null) =>
+			body && out.push(`## ${heading}`, body.trim());
+		for (const copy of one.copies) {
+			const held = copy.target.endsWith(':held') ? ' (version kept after a conflict)' : '';
+			const scene = SCENE_TEXT.exec(copy.target);
+			if (scene) {
+				const row = one.scenes[scene[2]] ?? {};
+				const title = quoted(text(copy.data.title) ?? row.title, 'Untitled scene');
+				const what = scene[1] === 'review' ? `Review edits of scene ${title}` : `Scene ${title}`;
+				section(`${what}${inStory(row.storyId)}${held}`, text(copy.data.bodyMd));
+				continue;
+			}
+			const note = copy.target.startsWith('note:');
+			const name = text(copy.data.name) ?? text(copy.data.title);
+			const heading = note
+				? `Note ${quoted(name, '(untitled)')}`
+				: `Character, place or lore entry ${quoted(name, '(unnamed)')}`;
+			section(
+				`${heading}${inStory(entryCopyStory(copy.target))}${held}`,
+				goneEntryNotice({ ...copy, savedAt: 0 }).text
+			);
+		}
+		for (const { op } of one.ops) {
+			if (op.type === 'thread.reply' || op.type === 'suggestion.reply')
+				section('Reply to a review comment', text(op.body));
+			if (op.type === 'chapter.create' || op.type === 'chapter.rename')
+				section('Chapter name', text(op.title));
+		}
+		for (const notice of one.notices)
+			section('Could not be saved', notice.text ? `_${notice.message}_\n\n${notice.text}` : null);
+	}
+	return out.join('\n\n') + '\n';
+}
