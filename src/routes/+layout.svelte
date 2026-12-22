@@ -42,6 +42,7 @@
 	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
 	import { isSharedComputer } from '#lib/shared-computer';
 	import { checkDeviceData } from '#lib/sign-out';
+	import { keepEarlySelection } from '#lib/early-selection';
 	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
@@ -63,8 +64,11 @@
 	// is clickable before its handlers are attached, so a test that clicks
 	// straight after a navigation can hit a button that does nothing; this gives
 	// the end-to-end suite something to wait for. Effects only run in the
-	// browser, and only once the component tree is mounted.
+	// browser, and only once the component tree is mounted. The root layout's
+	// script runs before any page field hydrates, so it notes the selection then.
+	const restoreSelection = browser ? keepEarlySelection() : null;
 	$effect(() => {
+		restoreSelection?.();
 		document.documentElement.dataset.hydrated = 'true';
 	});
 

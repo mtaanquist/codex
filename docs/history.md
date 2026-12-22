@@ -78,7 +78,10 @@ digest of the catalog that matches the old migrations' result. The tests of
 one-off data migrations (0068, 0080, 0083, 0094, 0125, 0127, 0158 to 0160)
 went with them, as did the "Old database image upgrade" CI job: its musl
 reindex (0131) now runs only on the way through 4.4.0. The old digest queue
-drain went too; 4.4.0's worker empties those queues.
+drain went too; 4.4.0's worker empties those queues. CI's
+`scripts/check-baseline.ts` (#2708) diffs `pg_dump --schema-only` and the
+seeded rows of a database built from the baseline against one migrated by the
+v4.4.0 tag's own `drizzle` folder.
 
 Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
 A writer's Assistant, embeddings and narration connections became saved
