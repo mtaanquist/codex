@@ -36,6 +36,9 @@ const PUBLIC_PATHS = new Set([
 	// Connecting the provider to an existing account at its first sign-in;
 	// it guards itself on the sealed pending-link cookie.
 	'/login/oidc/link',
+	// Signing out of a session that already ended (run out, revoked elsewhere):
+	// the route still marks it ended, so its device data goes as agreed.
+	'/logout',
 	// After a sign-out, on the way to the provider's own sign-out page.
 	'/logout/provider',
 	'/signup',

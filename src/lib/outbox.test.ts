@@ -678,6 +678,9 @@ describe('signedInElsewhere', () => {
 			// Cannot tell: as before the check.
 			answer(new TypeError('offline'));
 			expect(await signedInElsewhere('a')).toBe(false);
+			// A proxy's 409 does not say another account is signed in.
+			answer(new Response('<html>Conflict</html>', { status: 409 }));
+			expect(await signedInElsewhere('a')).toBe(false);
 		} finally {
 			vi.unstubAllGlobals();
 		}

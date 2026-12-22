@@ -486,7 +486,9 @@ async function postOps(
 	}
 	if (signedOut(response)) return 'signed-out';
 	if (outdatedApp(response)) return 'outdated';
-	if (response.status === 409) return 'wrong-account';
+	// A proxy's 409 is not the app saying another account is signed in.
+	if (response.status === 409 && (await appJson(response))?.wrongAccount === true)
+		return 'wrong-account';
 	if (await refusedAsSent(response)) return 'invalid';
 	if (!response.ok) return response.status;
 	const body = (await response.json().catch(() => null)) as { results?: OpResult[] } | null;

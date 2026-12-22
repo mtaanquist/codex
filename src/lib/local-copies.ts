@@ -221,6 +221,9 @@ export const AGREED_FIELD = 'agreed-session';
 // Said when the page names another account than the browser's session.
 export const AGREED_FOR_ANOTHER =
 	'Another account is signed in in this browser, so nothing was changed. Reload this page to see which account it is.';
+// Said when the server refuses such a form (a sign-out lands on /logout/refused).
+export const AGREED_ELSEWHERE =
+	'This page was from an earlier sign-in, and this browser may be signed in to another account now, so nothing was changed. Go to your library to see which account is signed in.';
 // wiped: when this device first wiped the account's data for its ended release.
 export type Release = { account: string; session?: string; ended?: boolean; wiped?: number };
 // A wiped release outlives its wipe this long, so a tab of the account still
