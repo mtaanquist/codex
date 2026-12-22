@@ -681,6 +681,19 @@ describe('entity routes refuse another user', () => {
 		});
 	}
 
+	it('GET /api/{characters,places,lore,notes}/[id] (whether a save landed)', async () => {
+		const path = '/?source=copy-a-page&seq=1&sent=x';
+		for (const [route, id] of [
+			[characterRoute, s.charA1.id],
+			[placeRoute, s.placeA.id],
+			[loreRoute, s.loreA.id],
+			[noteRoute, s.noteA.id]
+		] as const) {
+			await expectRefused(route.GET, event(B, { method: 'GET', params: { id }, path }));
+			await expectAllowed(route.GET, event(A, { method: 'GET', params: { id }, path }));
+		}
+	});
+
 	it('PUT /api/characters/[id] refuses B attaching story notes to A story', async () => {
 		await expectRefused(
 			characterRoute.PUT,

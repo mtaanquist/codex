@@ -32,6 +32,13 @@ export type LocalCopy<T = unknown> = SavePosition & {
 	// tells the fields the writer changed from the rest (record-saver).
 	base?: T;
 	savedAt: number;
+	// The outbox's last send of this copy, recorded before it went, so a
+	// landed send whose answer was lost is known (#2698). Its own source: the
+	// copy's would make its page's later saves look superseded.
+	sent?: SaveOrder;
+	// The server answered the outbox's send of it but did not take it
+	// (changed elsewhere, refused, gone): only its editor puts it back.
+	parked?: boolean;
 };
 
 // The few operations the keeper needs, so tests can swap in a memory store
@@ -132,6 +139,11 @@ const idbStore: LocalStore = {
 
 // A stored value read back as a copy for this account and target, or null
 // when it is not shaped as one (written by another version).
+const isOrder = (value: unknown) => {
+	const order = parseSaveOrder(value);
+	return !!order && order !== 'invalid';
+};
+
 export function parseLocalCopy<T>(
 	value: unknown,
 	account: string,
@@ -139,14 +151,15 @@ export function parseLocalCopy<T>(
 ): LocalCopy<T> | null {
 	if (!value || typeof value !== 'object') return null;
 	const copy = value as LocalCopy<T>;
-	const order = parseSaveOrder(copy.order);
 	if (copy.account !== account || copy.target !== target) return null;
-	if (!order || order === 'invalid' || copy.source !== order.source) return null;
+	if (!isOrder(copy.order) || copy.source !== copy.order.source) return null;
 	if (!isBaseHashList(copy.baseHashes)) return null;
 	if (copy.titleHashes !== undefined && !isBaseHashList(copy.titleHashes)) return null;
 	if (!copy.data || typeof copy.data !== 'object') return null;
 	if (copy.base !== undefined && (!copy.base || typeof copy.base !== 'object')) return null;
 	if (typeof copy.savedAt !== 'number') return null;
+	if (copy.sent !== undefined && !isOrder(copy.sent)) return null;
+	if (copy.parked !== undefined && typeof copy.parked !== 'boolean') return null;
 	return copy;
 }
 
@@ -507,32 +520,74 @@ export function editedFields(
 	};
 }
 
+// The saves a copy's text may have landed through: its editor's last, and
+// the outbox's last send of it.
+const savesOf = (copy: LocalCopy) => (copy.sent ? [copy.order, copy.sent] : [copy.order]);
+
 /** The scene as the server holds it, and whether it holds the copy's text
- * (landed) and title (titleLanded) through the copy's own saves (a save its
- * page never heard back from, the page closed first; see savedLanded). Null
- * when it cannot be read: the copy then goes out as it is, and the conflict
- * check keeps its text if the scene moved on. */
+ * (landed) and title (titleLanded) through the copy's own saves or the
+ * outbox's sends of it (a save whose answer never came, the page closed
+ * first; see savedLanded). Null when it cannot be read: the copy then goes
+ * out as it is, and the conflict check keeps its text if the scene moved on. */
 export async function storedScene(
 	sceneId: string,
 	copy: LocalCopy<{ bodyMd: string; title?: string }>,
 	fetcher: typeof fetch = fetch
 ): Promise<{ bodyMd: string; title: string | null; landed: boolean; titleLanded: boolean } | null> {
-	const query = new URLSearchParams({
-		source: copy.order.source,
-		seq: String(copy.order.seq),
-		sent: textHash(copy.data.bodyMd)
-	});
-	if (typeof copy.data.title === 'string') query.set('sentTitle', textHash(copy.data.title.trim()));
-	try {
-		const response = await fetcher(`/api/scenes/${sceneId}?${query}`, { cache: 'no-store' });
-		if (!response.ok) return null;
-		const scene = await response.json();
-		return typeof scene?.bodyMd === 'string' && typeof scene.landed === 'boolean'
-			? { ...scene, titleLanded: scene.titleLanded === true }
-			: null;
-	} catch {
-		return null;
+	let found: { bodyMd: string; title: string | null } | null = null;
+	let landed = false;
+	let titleLanded = false;
+	for (const order of savesOf(copy)) {
+		const query = new URLSearchParams({
+			source: order.source,
+			seq: String(order.seq),
+			sent: textHash(copy.data.bodyMd)
+		});
+		if (typeof copy.data.title === 'string')
+			query.set('sentTitle', textHash(copy.data.title.trim()));
+		try {
+			const response = await fetcher(`/api/scenes/${sceneId}?${query}`, { cache: 'no-store' });
+			const scene = response.ok ? await response.json() : null;
+			if (typeof scene?.bodyMd !== 'string' || typeof scene.landed !== 'boolean') break;
+			found = scene;
+			landed ||= scene.landed;
+			titleLanded ||= scene.titleLanded === true;
+		} catch {
+			break;
+		}
 	}
+	return found && { ...found, landed, titleLanded };
+}
+
+/** Whether the server holds a note's or entry's copy (its fields' text)
+ * through the copy's own saves or the outbox's sends of it (see storedScene).
+ * False when it cannot tell: the copy then goes as built. */
+const LANDED_WAIT_MS = 10_000;
+
+export async function recordLanded(
+	url: string,
+	copy: LocalCopy,
+	text: string,
+	fetcher: typeof fetch = fetch
+): Promise<boolean> {
+	// At once, so an editor waits for one answer at most.
+	const asked = savesOf(copy).map(async (order) => {
+		const query = new URLSearchParams({
+			source: order.source,
+			seq: String(order.seq),
+			sent: textHash(text)
+		});
+		try {
+			// An editor opening waits on this before it shows the copy.
+			const signal = AbortSignal.timeout(LANDED_WAIT_MS);
+			const response = await fetcher(`${url}?${query}`, { cache: 'no-store', signal });
+			return response.ok && (await response.json())?.landed === true;
+		} catch {
+			// Not known: as not landed.
+			return false;
+		}
+	});
+	return (await Promise.all(asked)).includes(true);
 }
 
 /** Whether a copy left one text (mine) as it was built on: it holds its base

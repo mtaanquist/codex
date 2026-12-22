@@ -45,9 +45,9 @@ export function supersededSave(
 	);
 }
 
-// The editor copies' saves a scene took, newest copy first: [source, seq,
-// textHash of the text, textHash of the title the scene held after it], one
-// per copy. A device copy left behind with a save its page never heard back
+// The editor copies' saves a scene, note or entry took, newest copy first:
+// [source, seq, textHash of the text (a note's or entry's: of its fields, see
+// record-fields), textHash of the title a scene held after it], one per copy. A device copy left behind with a save its page never heard back
 // from asks whether that save landed (savedLanded), rather than guessing
 // from History. A record without a title hash answers not landed for it.
 export type LandedSave = [source: string, seq: number, hash: string, titleHash?: string];
@@ -61,16 +61,15 @@ export function withLanded(
 	saves: LandedSave[],
 	order: SaveOrder,
 	hash: string,
-	titleHash: string
+	titleHash?: string
 ): LandedSave[] {
 	// An older save of the copy that passed the conflict check late: the copy's
 	// later save stays its record, as savedLanded counts it.
 	if (saves.some(([source, seq]) => source === order.source && seq > order.seq)) return saves;
 	const others = saves.filter(([source]) => source !== order.source);
-	return [[order.source, order.seq, hash, titleHash] as LandedSave, ...others].slice(
-		0,
-		LANDED_SAVES
-	);
+	const save: LandedSave = [order.source, order.seq, hash];
+	if (titleHash !== undefined) save.push(titleHash);
+	return [save, ...others].slice(0, LANDED_SAVES);
 }
 
 // Whether the server holds a device copy's text through its own copy's saves:
