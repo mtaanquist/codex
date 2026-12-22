@@ -31,9 +31,11 @@ export type SceneSave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
-	// The text is a refused edit being restored, kept already: a scene in the
+	// The id of a refused edit being restored, kept already: a scene in the
 	// trash, or changed since it was compared, keeps no second copy of it.
-	alreadyKept?: true;
+	// Refused as partial when a merge or split marked that copy so before the
+	// scene's lock was taken.
+	alreadyKept?: string;
 	// The text of a scene merged into this one, sent by a device that kept it
 	// offline: refused, it waits as a copy to take from (refused-edits partial).
 	partial?: boolean;
@@ -52,6 +54,9 @@ export type SceneSaveResult =
 			conflict: { bodyMd: string; title: string | null };
 			keptId: string | null;
 			setAside?: true;
+			// The save was built on the text from before a merge or split: it holds
+			// only part of the scene now, so the editor must not offer to keep it.
+			partial?: true;
 	  }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
@@ -208,6 +213,19 @@ export async function saveSceneBody(
 				return { ok: false as const, missing: true as const, inTrash: true as const };
 			if (!current) return { ok: false as const, missing: true as const };
 		}
+		if (save.alreadyKept) {
+			const [copy] = await tx
+				.select({ partial: refusedEdits.partial })
+				.from(refusedEdits)
+				.where(eq(refusedEdits.id, save.alreadyKept));
+			if (copy?.partial)
+				return {
+					ok: false as const,
+					conflict: { bodyMd: current.bodyMd, title: current.title },
+					keptId: null,
+					partial: true as const
+				};
+		}
 		if (supersededSave(current, save.order)) {
 			return {
 				ok: true as const,
@@ -237,6 +255,9 @@ export async function saveSceneBody(
 				.select({ ownerId: stories.ownerId })
 				.from(stories)
 				.where(eq(stories.id, current.storyId));
+			// Built on a text from before a merge or split: one part of it now.
+			const partial =
+				save.partial || builtBeforeRestructure(current.textsSinceRestructure, save.baseHashes);
 			const keptId = save.alreadyKept
 				? null
 				: await recordRefusedEdit(tx, {
@@ -247,9 +268,7 @@ export async function saveSceneBody(
 						// Only a title the save sent: null when it sent none, '' when it
 						// cleared the title.
 						title: save.title === undefined ? null : (save.title ?? ''),
-						// Built on a text from before a merge or split: one part of it now.
-						partial:
-							save.partial || builtBeforeRestructure(current.textsSinceRestructure, save.baseHashes)
+						partial
 					});
 			// The same text as a copy the writer already set aside: it is not asked about again.
 			const [kept] = keptId
@@ -262,7 +281,8 @@ export async function saveSceneBody(
 				ok: false as const,
 				conflict: { bodyMd: current.bodyMd, title: current.title },
 				keptId,
-				...(kept?.declined ? { setAside: true as const } : {})
+				...(kept?.declined ? { setAside: true as const } : {}),
+				...(partial ? { partial: true as const } : {})
 			};
 		}
 		const count = wordCount(save.bodyMd);

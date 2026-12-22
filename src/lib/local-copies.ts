@@ -211,6 +211,9 @@ const WRITE_AT_LEAST_EVERY_MS = 2000;
 // and every page load removes its data (checkDeviceData in sign-out.ts) until
 // the account is signed in again in another session. A request that never went
 // (the writer stayed at the leave prompt) or failed releases nothing.
+// shortcut: another tab of the account keeps writing copies until the server's
+// answer lands, and those go with the wipe without being counted in the
+// sign-out's question (#2716); stop all tabs at the agreement if writers lose text that way.
 const RELEASED = 'codex-released';
 // Set by the server's answer to a sign-out or account deletion: the session it
 // ended. Readable by the page, and not secret (the page data names it too).
@@ -349,6 +352,21 @@ export function localCopyKeeper<T>(opts: {
 		closing.set(name, gone);
 	}
 
+	// While this editor reads, and puts back, a copy another page left: a lock
+	// named for the target, which every tab's replay treats as an open editor
+	// (replayNow), so another tab does not send that copy too (#2727).
+	let unlockTarget: (() => void) | null = null;
+	function holdTarget() {
+		const locks = globalThis.navigator?.locks;
+		if (typeof locks?.request !== 'function' || unlockTarget) return;
+		const held = new Promise<void>((resolve) => (unlockTarget = resolve));
+		void locks.request(target, () => held).catch(() => {});
+	}
+	function letGoTarget() {
+		unlockTarget?.();
+		unlockTarget = null;
+	}
+
 	function writeNow() {
 		clearTimeout(timer);
 		dirtySince = null;
@@ -404,6 +422,7 @@ export function localCopyKeeper<T>(opts: {
 		},
 		async read(later) {
 			if (!account) return null;
+			holdTarget();
 			const mine = source();
 			const all = () => store.getAll(account, target).catch(() => []);
 			let values = await all();
@@ -432,7 +451,7 @@ export function localCopyKeeper<T>(opts: {
 			// shortcut: only the newest copy left behind is restored per open; older
 			// ones wait for later opens. Restore them all, oldest first, if writers
 			// often edit one scene in several tabs offline.
-			return values
+			const found = values
 				.map((value) => parseLocalCopy<T>(value, account, target))
 				.filter(
 					(copy): copy is LocalCopy<T> =>
@@ -442,6 +461,9 @@ export function localCopyKeeper<T>(opts: {
 					(newest, copy) => (newest && newest.savedAt >= copy.savedAt ? newest : copy),
 					null
 				);
+			// Nothing to put back: others' replays may send what is left.
+			if (!found) letGoTarget();
+			return found;
 		},
 		drop(copy) {
 			// Only once this page's own copy holds the text, if it wrote one.
@@ -450,6 +472,7 @@ export function localCopyKeeper<T>(opts: {
 					if (!ok || !account) return;
 					// Only that copy: its page may have written newer text since.
 					await store.delete(account, target, copy.source, copy.savedAt);
+					letGoTarget();
 				})
 				.catch(() => {});
 		},
@@ -457,6 +480,7 @@ export function localCopyKeeper<T>(opts: {
 		release() {
 			unlock?.();
 			unlock = null;
+			letGoTarget();
 			if (open) openTargets.splice(openTargets.indexOf(target), 1);
 			open = false;
 		}

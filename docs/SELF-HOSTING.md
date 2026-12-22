@@ -939,12 +939,13 @@ below first.
 
 Updating to 5.0.0 from a release older than 4.4.0? Update to 4.4.0 first,
 then update to 5.0.0. Whichever way you reached 4.4.0, let it run for at
-least ten minutes before updating to 5.0.0 (its migrations apply and its
-worker sends email digests older releases queued). 5.0.0 refuses to start on
-a database older than 4.4.0 and says so. If the 5.0.0 worker logs
-`worker.legacy_queue_jobs` when it starts, some of those digests were still
-waiting and will not be sent; the notifications they list are still in Codex.
-Do not start 4.4.0 again to send them (see below).
+least fifteen minutes before updating to 5.0.0 (its migrations apply and its
+worker sends email digests older releases queued, some of them due ten
+minutes after they were queued). 5.0.0 refuses to start on a database older
+than 4.4.0 and says so. If the 5.0.0 worker logs `worker.legacy_queue_jobs`
+when it first starts, some of those digests were still waiting and will not
+be sent; the notifications they list are still in Codex. The worker then
+deletes those old queues. Do not start 4.4.0 again to send them (see below).
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are

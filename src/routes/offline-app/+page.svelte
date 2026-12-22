@@ -206,7 +206,14 @@
 			return;
 		}
 		leaving = true;
-		if (editor && !(await editor.keepOnDevice())) {
+		const kept = editor ? await editor.keepOnDevice() : true;
+		if (kept === 'busy') {
+			leaving = false;
+			news = 'Back online. Codex opens the page once you pause typing.';
+			setTimeout(() => void back(), 2000);
+			return;
+		}
+		if (!kept) {
 			leaving = false;
 			news =
 				'Back online, but your text could not be kept on this device, so this page stays open. Copy your text before you leave.';

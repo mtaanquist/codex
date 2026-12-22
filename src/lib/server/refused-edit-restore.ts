@@ -188,9 +188,9 @@ export async function restoreRefusedEdit(
 			baseHashes: seen?.baseHashes ?? null,
 			titleHashes: seen?.titleHashes ?? null,
 			overwrite: true,
-			alreadyKept: true
+			alreadyKept: row.id
 		});
-		if (!result.ok && 'conflict' in result) return SCENE_CHANGED;
+		if (!result.ok && 'conflict' in result) return result.partial ? PARTIAL : SCENE_CHANGED;
 		// Trashed since the check above; the row stays to restore later.
 		if (!result.ok) return 'inTrash' in result && result.inTrash ? SCENE_IN_TRASH : GONE;
 		return {

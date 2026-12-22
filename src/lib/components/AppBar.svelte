@@ -17,6 +17,7 @@
 	import { onMount } from 'svelte';
 	import type { Crumb } from '#lib/chrome';
 	import type { SaveStatus } from '#lib/autosave';
+	import { released } from '#lib/local-copies';
 
 	// The one navigation bar: brand, path, tools, in that order, on every page.
 	// Four shells share it. A shell may drop a tool; none reorders one, and
@@ -67,13 +68,19 @@
 		reload: 'Codex was updated. Reload the page to keep saving.',
 		error: 'Not saved. Retrying on your next change.'
 	} as const;
+	// Signed out in another tab of this browser: this tab keeps nothing on the
+	// device any more, so "Not saved" says why (#2716).
+	const saveLabel = (status: SaveStatus) =>
+		status === 'error' && page.data.user && released(page.data.user.id)
+			? 'Not saved: this account was signed out in another tab, so nothing typed here is kept. Copy your text.'
+			: SAVE_LABEL[status];
 	const saving = $derived(saveStatus !== 'idle' && saveStatus !== 'saved');
 	const syncShown = $derived(shell === 'author' && !!page.data.user);
 	// What SyncStatus says, for the one live region below.
 	let syncLabel = $state('');
 	const liveLabel = $derived(
 		[
-			saving ? SAVE_LABEL[saveStatus] : '',
+			saving ? saveLabel(saveStatus) : '',
 			syncShown ? syncLabel : !saving && saveStatus === 'saved' ? SAVE_LABEL.saved : ''
 		]
 			.filter(Boolean)
@@ -161,7 +168,7 @@
 		<!-- Always present, so a change in what the indicator says is announced. -->
 		<span class="visually-hidden" aria-live="polite" aria-atomic="true">{liveLabel}</span>
 		{#if saving}
-			<span class="saved"><span class="dot"></span> {SAVE_LABEL[saveStatus]}</span>
+			<span class="saved"><span class="dot"></span> {saveLabel(saveStatus)}</span>
 		{/if}
 		<!-- Kept mounted while the pill shows, so its notices button and panel
 		     (and focus in them) stay. -->

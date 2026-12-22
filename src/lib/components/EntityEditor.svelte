@@ -377,6 +377,7 @@
 		shown: () => (view && !tornDown ? editorFields(view.state.doc.toString()) : null),
 		show,
 		held,
+		local,
 		// A rename made elsewhere is not the writer's to spread.
 		adopting: (fields, on) => {
 			if (on === 'load' || fields.name !== name.trim()) renameFrom = fields.name;
@@ -428,6 +429,7 @@
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
 		onStatus: (status) => {
+			if (status === 'saved') flow.saved();
 			entryStatus = status;
 			onStatus(worstSaveStatus(entryStatus, galleryStatus));
 		},
@@ -589,6 +591,9 @@
 		});
 	}
 
+	// shortcut: a half-filled detail row (label or value still empty) is left
+	// out, here and so in the device copy, and is lost if the tab crashes before
+	// it is filled in (#2727); keep the raw rows in the copy if writers report it.
 	function editorFields(bodyMd: string): EntityFields {
 		return fieldsOf({
 			name,

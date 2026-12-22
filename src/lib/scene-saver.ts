@@ -21,7 +21,9 @@ import { saveProtocolHeaders, outdatedApp } from './save-protocol';
 // accepted suggestion), the server refuses and returns its version, and
 // onConflict hands it to the editor to offer a choice.
 
-export type SceneConflict = { bodyMd: string; title: string | null };
+// partial: the refused edits were built on the scene's text from before a
+// merge or split, so they hold only part of it now and must not replace it.
+export type SceneConflict = { bodyMd: string; title: string | null; partial?: boolean };
 
 // The scene, or its story or universe, is in the trash (or the scene was
 // merged away in another window). The server kept the text as a refused
@@ -124,15 +126,26 @@ export function createSceneSaver(
 	let settleOnLand: string[] = [];
 	// Those of edits held on screen after Load newer version (holdCopies).
 	let heldIds: string[] = [];
+	// Set by a refusal that said its edits hold only part of the scene, until
+	// the conflict ends: nothing this editor holds may replace the scene.
+	let partial = false;
 	function report(conflict: SceneConflict | null) {
 		if (!conflict) {
 			conflictSaved = null;
 			// The writer chose here (or the edits landed after all), so the copies
 			// leave the story's "Scenes with two versions" list; they stay in History.
-			settle(keptIds);
+			// Part of the scene was never a choice: those stay listed to copy from.
+			if (!partial) settle(keptIds);
+			// A held version is older still: the editor drops it, its copies stay listed.
+			else heldIds = [];
 			keptIds = [];
-		} else conflictSaved ??= { body: savedBody, title: savedTitle };
-		onConflict(conflict);
+			partial = false;
+			onConflict(null);
+			return;
+		}
+		conflictSaved ??= { body: savedBody, title: savedTitle };
+		partial ||= conflict.partial === true;
+		onConflict({ ...conflict, partial });
 	}
 	// Bumped whenever the editor settles a conflict or rebases, so a refusal
 	// for an older save does not bring the notice back.
@@ -179,7 +192,7 @@ export function createSceneSaver(
 				if (titleSave) titleBases?.answered(titleSave.hash);
 				if (response.status === 409) {
 					const answer = (await response.json().catch(() => null)) as
-						(SceneConflict & { conflict?: boolean; keptId?: unknown }) | null;
+						(SceneConflict & { conflict?: boolean; keptId?: unknown; partial?: unknown }) | null;
 					// Without the stored version there is nothing to show the writer,
 					// so the save is tried again rather than held without a notice.
 					if (!answer?.conflict || typeof answer.bodyMd !== 'string')
@@ -199,7 +212,11 @@ export function createSceneSaver(
 					keptIds = [...settleOnLand, ...keptIds].filter((id) => id !== keptId);
 					settleOnLand = [];
 					if (keptId) keptIds.push(keptId);
-					report({ bodyMd: answer.bodyMd, title: answer.title ?? null });
+					report({
+						bodyMd: answer.bodyMd,
+						title: answer.title ?? null,
+						partial: answer.partial === true
+					});
 					throw new ConflictSaveError('the scene changed somewhere else', keptId !== null);
 				}
 				if (response.status === 410) throw new SceneInTrashError('the scene is in the trash');

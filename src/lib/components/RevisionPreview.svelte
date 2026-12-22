@@ -3,7 +3,8 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { formatDateTime } from '#lib/format';
 	import DiffView from './DiffView.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { textHash } from '#lib/text-hash';
 	import Icon from './Icon.svelte';
 	import type { EntitySnapshot } from '#lib/entity-snapshot';
 	import { post } from '#lib/api';
@@ -16,6 +17,7 @@
 	let {
 		revision,
 		currentBody,
+		currentTitle,
 		entityType,
 		entityId,
 		exitHref
@@ -34,6 +36,8 @@
 			partial?: boolean;
 		};
 		currentBody: string;
+		// A scene's stored title, so a restore does not undo a rename made since.
+		currentTitle?: string | null;
 		entityType: string;
 		entityId: string;
 		exitHref: ResolvedPathname;
@@ -70,7 +74,15 @@
 			const result = revision.refused
 				? await post(
 						`/api/refused-edits/${revision.id}/restore`,
-						{},
+						// A scene changed since this page loaded is left as it is (#2727).
+						entityType === 'scene'
+							? {
+									baseHashes: [textHash(currentBody)],
+									...(currentTitle !== undefined
+										? { titleHashes: [textHash(currentTitle ?? '')] }
+										: {})
+								}
+							: {},
 						'Could not restore this version.'
 					)
 				: await post(
@@ -82,6 +94,8 @@
 				await goto(exitHref, { refreshAll: true });
 			} else {
 				alert(result.message);
+				// The scene may have changed: show its latest text to compare with.
+				if (revision.refused) await invalidateAll();
 			}
 		} catch {
 			alert('Could not restore this revision.');

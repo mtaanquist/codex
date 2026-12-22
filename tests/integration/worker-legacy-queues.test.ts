@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { PgBoss } from 'pg-boss';
-import { LEGACY_QUEUES, legacyQueueJobs } from '../../src/worker/legacy-queues';
+import { LEGACY_QUEUES, legacyQueueJobs, retireLegacyQueues } from '../../src/worker/legacy-queues';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
 let boss: PgBoss;
@@ -17,7 +17,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-	for (const queue of LEGACY_QUEUES) await boss.deleteAllJobs(queue);
+	for (const queue of LEGACY_QUEUES) await boss.deleteQueue(queue);
 	await boss.stop({ graceful: false });
 });
 
@@ -27,5 +27,17 @@ describe('legacyQueueJobs', () => {
 		await boss.send('notification-digest', {});
 		await boss.send('notification-digest', {});
 		expect(await legacyQueueJobs(boss)).toEqual([{ queue: 'notification-digest', jobs: 2 }]);
+	});
+
+	// #2713: the counts are logged, then the queues and their jobs go.
+	it('logs the waiting jobs, then deletes the legacy queues', async () => {
+		const log = vi.fn();
+		await retireLegacyQueues(boss, log);
+		expect(log).toHaveBeenCalledWith('warn', 'worker.legacy_queue_jobs', {
+			queue: 'notification-digest',
+			jobs: 2
+		});
+		expect(await legacyQueueJobs(boss)).toEqual([]);
+		for (const queue of LEGACY_QUEUES) expect(await boss.getQueue(queue)).toBeNull();
 	});
 });

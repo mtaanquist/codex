@@ -36,17 +36,21 @@ function editor(shown: NoteFields, base: NoteFields, Flow = RecordConflict) {
 		writeNow: vi.fn(() => written.push(flow.heldCopy())),
 		clear: vi.fn(),
 		read: vi.fn(async () => left),
-		drop: vi.fn()
+		drop: vi.fn(),
+		kept: vi.fn(async () => true)
 	} as unknown as LocalKeeper<NoteFields>;
+	// The editor's own device copy.
+	const local = { kept: vi.fn(async () => false) } as unknown as LocalKeeper<NoteFields>;
 	const flow = new Flow<NoteFields>(() => ({
 		saver,
 		autosave,
 		shown: () => state.shown,
 		show: (fields) => (state.shown = fields),
-		held
+		held,
+		local
 	}));
 	const leave = (copy: LocalCopy<NoteFields>) => (left = copy);
-	return { state, saver, autosave, flow, held, written, leave };
+	return { state, saver, autosave, flow, held, local, written, leave };
 }
 
 describe('RecordConflict', () => {
@@ -75,8 +79,81 @@ describe('RecordConflict', () => {
 		expect(flow.kept).toBeNull();
 		expect(saver.keepMine).toHaveBeenCalledWith();
 		expect(autosave.flush).toHaveBeenCalled();
+		await vi.waitFor(() => expect(held.clear).toHaveBeenCalled());
+	});
+
+	// #2727 item 9.
+	it('keeps the held copy while the put-back edits are neither saved nor on the device', async () => {
+		const { autosave, flow, held, local } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		await flow.loadNewer();
+		flow.conflict = null;
+		vi.mocked(autosave.hasUnsaved).mockReturnValue(true);
+		await flow.putBack();
+		await vi.waitFor(() => expect(local.kept).toHaveBeenCalled());
 		await Promise.resolve();
+		expect(held.clear).not.toHaveBeenCalled();
+		// A later save landed: the server holds them now.
+		flow.saved();
+		expect(held.clear).toHaveBeenCalledTimes(1);
+		flow.saved();
+		expect(held.clear).toHaveBeenCalledTimes(1);
+	});
+
+	it('leaves a version held again before the put-back save is known alone', async () => {
+		const { autosave, flow, held, local } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		await flow.loadNewer();
+		flow.conflict = null;
+		let answer: (kept: boolean) => void = () => {};
+		vi.mocked(autosave.hasUnsaved).mockReturnValue(true);
+		vi.mocked(local.kept).mockImplementationOnce(() => new Promise((done) => (answer = done)));
+		await flow.putBack();
+		await vi.waitFor(() => expect(local.kept).toHaveBeenCalled());
+		// Refused again, and the newer version loaded before the answer came.
+		flow.conflict = { title: null, bodyMd: 'Newer still.' };
+		await flow.loadNewer();
+		expect(flow.kept).not.toBeNull();
+		answer(true);
+		await new Promise((done) => setTimeout(done));
+		expect(held.clear).not.toHaveBeenCalled();
+	});
+
+	it('loads nothing when the held version could not be kept on the device', async () => {
+		const { state, autosave, flow, held } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		vi.mocked(held.kept).mockResolvedValueOnce(false);
+		await flow.loadNewer();
+		expect(state.shown.bodyMd).toBe('Typed here.');
+		expect(flow.kept).toBeNull();
+		expect(flow.notSent).toBe('retry');
+		expect(autosave.discard).not.toHaveBeenCalled();
+	});
+
+	it('loads nothing when the writer typed while the held copy was written', async () => {
+		const { state, autosave, flow, held } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		vi.mocked(held.kept).mockImplementationOnce(async () => {
+			state.shown = { title: null, bodyMd: 'Typed here. More.' };
+			return true;
+		});
+		await flow.loadNewer();
+		expect(state.shown.bodyMd).toBe('Typed here. More.');
+		expect(flow.kept).toBeNull();
 		expect(held.clear).toHaveBeenCalled();
+		expect(autosave.discard).not.toHaveBeenCalled();
 	});
 
 	it('puts nothing back while words typed since Load newer version cannot be sent', async () => {

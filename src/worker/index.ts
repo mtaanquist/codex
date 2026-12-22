@@ -38,7 +38,7 @@ import * as schema from '../lib/server/db/schema.ts';
 import { backupConfig, effectiveBackupConfig } from '../lib/server/backups.ts';
 import { createHandlers } from './handlers.ts';
 import { registerSchedules } from './schedules.ts';
-import { legacyQueueJobs } from './legacy-queues.ts';
+import { retireLegacyQueues } from './legacy-queues.ts';
 import { stopWorker } from './shutdown.ts';
 import { resolveOrigin } from '../lib/server/origin-rule.ts';
 import { errorFields, logEvent } from '../lib/server/log.ts';
@@ -95,13 +95,7 @@ await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
 await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 // Digests releases before 4.4.0 queued, which no worker sends any more: said
 // in the log, so one left there (4.4.0 ran too briefly) is not lost unseen.
-const legacyJobs = await legacyQueueJobs(boss).catch((err: unknown) => {
-	logEvent('warn', 'worker.legacy_queue_check_failed', errorFields(err));
-	return [];
-});
-for (const { queue, jobs } of legacyJobs) {
-	logEvent('warn', 'worker.legacy_queue_jobs', { queue, jobs });
-}
+await retireLegacyQueues(boss, logEvent);
 
 // Each Assistant queue runs several jobs at once, but one per writer (the job's
 // group), so one writer's slow or hung endpoint does not hold up anyone else.

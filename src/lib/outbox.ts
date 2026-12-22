@@ -62,6 +62,9 @@ export type OutboxStore = {
 	// returns the count so far.
 	opFailed: (account: string, seq: number) => Promise<number>;
 	copyFailed: (copy: SceneCopy) => Promise<number>;
+	// scene.keep made the copy's scene again, empty: the stored copy is built on
+	// that now, so a replay cut off before its text went still sends it there.
+	remade: (copy: SceneCopy) => Promise<void>;
 };
 
 export type ReplayResult = 'done' | 'offline' | 'signed-out' | 'outdated' | 'wrong-account';
@@ -297,6 +300,7 @@ export async function replayOutbox(
 				continue;
 			}
 		}
+		if (recreated.has(sceneId)) await store.remade(copy);
 		// An accept queued offline is not in the device's text: built on its own
 		// bases, the copy meets the conflict check and the accepted text stays.
 		let outcome = await sendText(
@@ -664,6 +668,18 @@ export const idbOutbox: OutboxStore = {
 		}),
 	opFailed: (account, seq) => countFailure(OPS_STORE, [account, seq]),
 	copyFailed: (copy) => countFailure(UNSAVED_STORE, [copy.account, copy.target, copy.source]),
+	remade: (copy) =>
+		run([UNSAVED_STORE], 'readwrite', (tx) => {
+			const store = tx.objectStore(UNSAVED_STORE);
+			const key = [copy.account, copy.target, copy.source];
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<SceneCopy | undefined>).result;
+				const empty = [textHash('')];
+				// Not one written again since: its page knows its own bases.
+				if (now?.savedAt === copy.savedAt)
+					store.put({ ...now, baseHashes: empty, titleHashes: empty });
+			};
+		}),
 	notice: (account, item) =>
 		run([META_STORE], 'readwrite', (tx) => {
 			tx.objectStore(META_STORE).put({ account, key: `notice:${item.id}`, value: item });
@@ -699,17 +715,33 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 
 /** Whose the browser's session is, asked of the server with an empty send
  * (a replay with nothing to send asks nothing, and an open editor's save names
- * no account): this account's, another's, none, or unknown for any other
- * answer (outdated, slowed, no answer), when the sign-out goes on as before:
- * it removes nothing until the server has carried it out anyway. */
+ * no account): this account's, this account's in another session than the
+ * page's (signed in again since: 'renewed'), another's, none, or unknown for
+ * any other answer (outdated, slowed, no answer), when the sign-out goes on as
+ * before: it removes nothing until the server has carried it out anyway. */
 export async function sessionFor(
 	account: string,
-	signal?: AbortSignal
-): Promise<'mine' | 'elsewhere' | 'signed-out' | 'unknown'> {
-	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+	signal?: AbortSignal,
+	pageSession?: string
+): Promise<'mine' | 'renewed' | 'elsewhere' | 'signed-out' | 'unknown'> {
+	let session: unknown;
+	const fetcher: typeof fetch = async (input, init) => {
+		const response = await fetch(input, { ...init, signal });
+		session = await response
+			.clone()
+			.json()
+			.then(
+				(body) => body?.session,
+				() => undefined
+			);
+		return response;
+	};
 	const answer = await postOps(account, [], fetcher);
 	// Only the app's answer to the send proves a live session of this account.
-	if (Array.isArray(answer)) return 'mine';
+	if (Array.isArray(answer))
+		return typeof session === 'string' && pageSession && session !== pageSession
+			? 'renewed'
+			: 'mine';
 	if (answer === 'wrong-account') return 'elsewhere';
 	return answer === 'signed-out' ? 'signed-out' : 'unknown';
 }

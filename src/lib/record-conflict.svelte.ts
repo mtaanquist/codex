@@ -16,6 +16,8 @@ type ConflictEditor<F> = {
 	// heldCopy), so the edits typed after loading the newer version, which the
 	// editor's own copy keeps, do not write over it.
 	held: LocalKeeper<F>;
+	// The editor's own device copy.
+	local: LocalKeeper<F>;
 };
 
 // A note or entry editor's answer to a save refused because the record
@@ -34,6 +36,9 @@ export class RecordConflict<F extends object> {
 	// holdEdits).
 	kept = $state.raw<HeldEdits<F> | null>(null);
 	#settling = false;
+	// Put back, but its save neither landed nor reached the device copy: the
+	// held copy stays, the only one on the device, until a save lands (saved).
+	#clearHeldOnSave = false;
 
 	#editor: () => ConflictEditor<F>;
 	constructor(editor: () => ConflictEditor<F>) {
@@ -62,14 +67,29 @@ export class RecordConflict<F extends object> {
 			if (!delivered) return;
 			// A second load keeps the writer's own version, not the newer one
 			// shown since.
-			this.kept = holdEdits(this.kept, mine, saver.base());
+			const before = this.kept;
+			this.#clearHeldOnSave = false;
+			this.kept = holdEdits(before, mine, saver.base());
+			// The held copy is on the device before the editor's own copy, which
+			// holds the same edits, goes with the discard below.
+			held.writeNow();
+			const onDevice = await held.kept();
+			// Not on the device, typed meanwhile (or settled): nothing loads, so
+			// nothing typed is dropped unsent; the writer chooses again.
+			const now = shown();
+			if (!onDevice || !now || !this.conflict || JSON.stringify(now) !== JSON.stringify(mine)) {
+				this.kept = before;
+				if (before) held.writeNow();
+				else held.clear();
+				if (!onDevice) this.notSent = 'retry';
+				return;
+			}
 			const stored = this.conflict;
 			saver.adopt(stored);
 			adopting?.(stored, 'load');
 			show(stored);
 			// What is shown now is what the server holds: nothing to save. The
 			// held copy keeps the writer's version until put back or closed.
-			held.writeNow();
 			autosave.discard();
 		} finally {
 			this.#settling = false;
@@ -103,7 +123,7 @@ export class RecordConflict<F extends object> {
 	// the fields changed in this window go back; the rest stay as shown. Edits
 	// typed since Load newer version go out first, or they would be replaced unsent.
 	putBack = async () => {
-		const { saver, autosave, shown, show, held } = this.#editor();
+		const { saver, autosave, shown, show, held, local } = this.#editor();
 		if (!this.kept || !shown() || this.#settling) return;
 		this.#settling = true;
 		try {
@@ -117,11 +137,27 @@ export class RecordConflict<F extends object> {
 			this.kept = null;
 			saver.keepMine();
 			autosave.schedule();
-			// Once the save wrote the editor's own copy, which holds it now.
-			void autosave.flush().then(() => held.clear());
+			// Once the save landed, or wrote the editor's own copy, which holds it now.
+			void autosave
+				.flush()
+				.then(async () => {
+					const safe = !autosave.hasUnsaved() || (await local.kept());
+					// A version held again since (Load newer after a refusal) has its own copy.
+					if (this.kept) return;
+					if (safe) held.clear();
+					else this.#clearHeldOnSave = true;
+				})
+				.catch(() => {});
 		} finally {
 			this.#settling = false;
 		}
+	};
+
+	// A save landed (the autosave's 'saved'): the server holds the editor's text.
+	saved = () => {
+		if (!this.#clearHeldOnSave || this.kept) return;
+		this.#clearHeldOnSave = false;
+		this.#editor().held.clear();
 	};
 
 	// The held version as its device copy keeps it.

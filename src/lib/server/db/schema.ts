@@ -280,7 +280,12 @@ export const sessions = pgTable(
 		// The issuer of the OpenID Connect provider this session signed in
 		// through, or null for any other sign-in. Signing out sends only these
 		// sessions to the provider's sign-out page (OIDC_PROVIDER_LOGOUT).
-		providerIssuer: text('provider_issuer')
+		providerIssuer: text('provider_issuer'),
+		// Set when a sign-out or account deletion its writer agreed to (leaving
+		// the device data) ended this session: the session id the page named.
+		// A later request still carrying this cookie (the answer was lost) is
+		// told it in codex-signed-out (hooks.server.ts), as the answer would have.
+		agreedEnd: text('agreed_end')
 	},
 	(table) => [index('sessions_user_idx').on(table.userId)]
 );

@@ -35,7 +35,8 @@
 		autosave,
 		shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
 		show,
-		held
+		held,
+		local
 	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<NoteFields>({
@@ -68,7 +69,10 @@
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
-		onStatus: (status) => onStatus(status),
+		onStatus: (status) => {
+			if (status === 'saved') flow.saved();
+			onStatus(status);
+		},
 		save: async ({ keepalive }) => {
 			if (!view) return;
 			const bodyMd = view.state.doc.toString();

@@ -161,7 +161,11 @@
 	const saver = createSceneSaver(
 		scene.id,
 		scene.bodyMd,
-		(next) => (conflict = next),
+		(next) => {
+			conflict = next;
+			// A held version predates the merge or split too (#2706).
+			if (next?.partial) kept = null;
+		},
 		undefined,
 		// The offline copy follows what landed (offline-copy.ts).
 		(fields) => void keepSavedScene(page.data.user?.id, scene.id, fields).catch(() => {})
@@ -280,10 +284,13 @@
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			kept ??= view.state.doc.toString();
+			// the newer one shown since. Part of the scene is not held to put
+			// back: its copy waits on the story's list to copy from.
+			if (!conflict.partial) {
+				kept ??= view.state.doc.toString();
+				saver.holdCopies();
+			}
 			const newer = conflict.bodyMd;
-			saver.holdCopies();
 			saver.adopt(newer);
 			settle(newer);
 			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: newer } });
@@ -317,7 +324,7 @@
 	}
 
 	function keepMine() {
-		if (!conflict || paused) return;
+		if (!conflict || conflict.partial || paused) return;
 		notSent = false;
 		heldBodies.add(textHash(conflict.bodyMd));
 		saver.keepMine(conflict.bodyMd);
@@ -780,7 +787,13 @@
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
 			{#if conflict}
-				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} {paused} />
+				<ConflictBanner
+					onLoadNewer={loadNewer}
+					onKeepMine={keepMine}
+					partial={conflict.partial}
+					{notSent}
+					{paused}
+				/>
 			{:else if kept !== null}
 				<ConflictBanner
 					onPutBack={putBack}

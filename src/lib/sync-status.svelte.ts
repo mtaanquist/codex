@@ -42,7 +42,11 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 		]);
 		const opened = await openedOnly(account, live);
 		const left = copies.filter(
-			(copy) => !live.has(lockName(copy.source, copy.target)) && !openTargets.includes(copy.target)
+			// As replayNow skips them: an editor's own copy, or one an editor puts back.
+			(copy) =>
+				!live.has(lockName(copy.source, copy.target)) &&
+				!live.has(copy.target) &&
+				!openTargets.includes(copy.target)
 		);
 		const sends = waiting(queued, left);
 		Object.assign(syncStatus, waiting(queued, copies, opened), {

@@ -18,12 +18,12 @@ import {
 // to the page that signs out at the provider too. Reached without a session
 // too (hooks.server.ts): the device data of one that ended still goes.
 export const POST: RequestHandler = async ({ request, locals, cookies, url, setHeaders }) => {
-	// Pages and answers the browser cached may hold the account's text.
-	setHeaders({ 'clear-site-data': '"cache"' });
 	const agreed = (await request.formData().catch(() => null))?.get(AGREED_FIELD);
 	// A page that shows why: an error thrown here would get the static error page.
 	if (await agreedElsewhere(db, locals.user?.id, locals.session?.id, agreed))
 		redirect(303, '/logout/refused');
+	// Pages and answers the browser cached may hold the account's text.
+	setHeaders({ 'clear-site-data': '"cache"' });
 	const issuer = locals.session ? await revokeSession(db, locals.session.id) : null;
 	cookies.delete(SESSION_COOKIE, { path: '/' });
 	await markSignedOut(db, cookies, locals.user?.id, locals.session?.id, agreed);

@@ -236,6 +236,9 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(reload).not.toHaveBeenCalled();
 		vi.clearAllMocks();
+		// The server names a session of this account other than the page's
+		// (#2726), on the first click too.
+		vi.mocked(sessionFor).mockResolvedValueOnce('renewed');
 		const sent = submit();
 		await settle();
 		await settle();
@@ -278,7 +281,7 @@ describe('signOutSubmit', () => {
 		const sent = submit();
 		await settle();
 		await settle();
-		expect(sessionFor).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(sessionFor).toHaveBeenCalledWith('a1', expect.any(AbortSignal), 's1');
 		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
 		confirmPrompt.pending?.answer(true);
 		await settle();

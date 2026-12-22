@@ -57,6 +57,7 @@
 	import ScenePlayer from './ScenePlayer.svelte';
 	import { deviceSpeechAvailable } from '#lib/speech-device';
 	import { loadPlayerVoice } from '#lib/speech-server';
+	import { partsGiven, withoutCopy, type HeldPart } from '#lib/held-version';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving, type ConflictHolding } from '#lib/conflict-leave';
 	import FormStatus from './FormStatus.svelte';
@@ -260,6 +261,9 @@
 		bodyEdited: boolean;
 		titleEdited: boolean;
 	} | null>(null);
+	// The conflict copies whose text kept holds, and which parts of it each gave
+	// (see loadNewer).
+	let keptCopies: HeldPart[] = [];
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(
@@ -267,6 +271,9 @@
 		body,
 		(next) => {
 			conflict = next;
+			// A held version predates the merge or split too: putting it back
+			// would replace the whole scene with part of it (#2706).
+			if (next?.partial) kept = null;
 			if (next) onConflict?.();
 		},
 		title ?? null,
@@ -402,9 +409,21 @@
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			markError = null;
+			// Part of the scene is not held to put back: its copy waits on the
+			// story's list to copy from.
+			if (conflict.partial) {
+				showServerText(view, conflict);
+				return;
+			}
 			// On a second load, the held version keeps what it held; a part it
 			// did not change but the writer has changed since is held now.
 			const now = editedHere();
+			// The copies whose text the held version holds: the newest, for the
+			// parts it gave the held version (all of them on a first load).
+			const newest = saver.copies().at(-1);
+			if (!kept) keptCopies = [];
+			const gave = partsGiven(kept, now);
+			if (newest && (gave.body || gave.title)) keptCopies.push({ id: newest, ...gave });
 			kept = !kept
 				? now
 				: {
@@ -460,7 +479,7 @@
 	}
 
 	function keepMine() {
-		if (!view || !conflict || leaving) return;
+		if (!view || !conflict || conflict.partial || leaving) return;
 		notSent = false;
 		// The text or title not changed here is not the writer's to keep: the
 		// other window's stands, so new words or a rename made there are not
@@ -713,6 +732,14 @@
 		if (view && conflict) showServerText(view, conflict);
 	}
 
+	// The writer kept the scene's version over copy id: the parts of the held
+	// version that copy gave are let go, so Put back cannot bring them back, and
+	// the held version with them once nothing of it is left. Other copies wait
+	// for their own choice (#2719).
+	export function dropKept(id: string) {
+		kept = withoutCopy(kept, keptCopies, id);
+	}
+
 	export function keptInTrash(): boolean {
 		return trashKept;
 	}
@@ -730,8 +757,9 @@
 
 	// Writes the text to this device now, for the offline page to hand over:
 	// once it is there, leaving needs no warning (the next page restores it).
+	// 'busy': the writer kept typing through every write; try again on a pause.
 	let handedOver = false;
-	export async function keepOnDevice(): Promise<boolean> {
+	export async function keepOnDevice(): Promise<boolean | 'busy'> {
 		// An edit typed during the wait is not in that write: written again, a few times at most.
 		for (let tries = 0; tries < 5; tries++) {
 			const edits = autosave.edits();
@@ -739,7 +767,7 @@
 			const kept = await local.kept();
 			if (!kept || edits === autosave.edits()) return (handedOver = kept);
 		}
-		return false;
+		return 'busy';
 	}
 
 	// The continuous view's shared formatting toolbar runs its commands on
@@ -1108,7 +1136,13 @@
 		oncontextmenu={onPaneContextMenu}
 	>
 		{#if conflict}
-			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} paused={leaving} />
+			<ConflictBanner
+				onLoadNewer={loadNewer}
+				onKeepMine={keepMine}
+				partial={conflict.partial}
+				{notSent}
+				paused={leaving}
+			/>
 		{:else if kept}
 			<ConflictBanner
 				onPutBack={putBack}
@@ -1179,6 +1213,7 @@
 					<ConflictBanner
 						onLoadNewer={loadNewer}
 						onKeepMine={keepMine}
+						partial={conflict.partial}
 						{notSent}
 						paused={leaving}
 					/>

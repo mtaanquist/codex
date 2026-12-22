@@ -31,6 +31,11 @@ export const WAITING_COPIES_PER_SCENE = 200;
 const waiting = () =>
 	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
 
+// A copy the writer set aside within the last day: spared by the count prune
+// and listed in History whatever the count.
+const justDeclined = () =>
+	sql<boolean>`(${refusedEdits.declined} and ${refusedEdits.settledAt} > now() - interval '1 day')`;
+
 // When a refused edit came to rest in History, for its order there, its age
 // and the count prune: a copy that waited counts from when it was settled, so
 // one settled by the cap is kept like a new one.
@@ -117,6 +122,9 @@ export async function pruneRefusedEdits(
 		delete from refused_edits where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
+				-- A copy the writer just set aside stays a day at least, whatever the count:
+				-- each one is a writer's choice, so they cannot flood it.
+				and not ${justDeclined()}
 			order by save_source is not null desc, ${inHistorySince()} desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
@@ -145,6 +153,8 @@ export type RefusedEditRow = {
 	waiting: boolean;
 	// Typed into the scene while it was in the trash, not a conflict.
 	inTrash: boolean;
+	// Holds only part of the scene: copied from, never kept over it.
+	partial: boolean;
 };
 
 /** The item's refused edits, newest first, for its History panel: every
@@ -173,11 +183,13 @@ export async function listRefusedEdits(
 			// When it was typed; History orders by when it came to rest there.
 			createdAt: refusedEdits.createdAt,
 			waiting: waiting(),
-			inTrash: sql<boolean>`${refusedEdits.saveSource} is not null`
+			inTrash: sql<boolean>`${refusedEdits.saveSource} is not null`,
+			partial: refusedEdits.partial
 		})
 		.from(refusedEdits)
-		// A waiting copy is never cut: it may be the only place its text is.
-		.where(and(item, or(waiting(), inArray(refusedEdits.id, newestRested))))
+		// A waiting copy is never cut: it may be the only place its text is. One
+		// just set aside is listed as long as the prune spares it.
+		.where(and(item, or(waiting(), justDeclined(), inArray(refusedEdits.id, newestRested))))
 		.orderBy(desc(inHistorySince()), desc(refusedEdits.id));
 }
 
@@ -186,10 +198,13 @@ export type ChangedElsewhereRow = {
 	sceneId: string;
 	sceneTitle: string | null;
 	createdAt: Date;
+	partial: boolean;
 };
 
 /** The story's scene conflict copies still waiting for the writer's choice,
- * newest first: all of them, so none goes unseen (pruneRefusedEdits caps each scene). */
+ * newest first: all of them, so none goes unseen (pruneRefusedEdits caps each scene).
+ * shortcut: no list limit, so the bound is the waiting cap per scene times the
+ * story's scenes; page it if a story ever holds that many waiting copies. */
 export async function listChangedElsewhere(
 	db: Database,
 	ownerId: string,
@@ -200,7 +215,8 @@ export async function listChangedElsewhere(
 			id: refusedEdits.id,
 			sceneId: scenes.id,
 			sceneTitle: scenes.title,
-			createdAt: refusedEdits.createdAt
+			createdAt: refusedEdits.createdAt,
+			partial: refusedEdits.partial
 		})
 		.from(refusedEdits)
 		.innerJoin(scenes, eq(scenes.id, refusedEdits.entityId))
@@ -254,7 +270,11 @@ export async function settleRefusedEdit(
 	const rows = await db
 		.update(refusedEdits)
 		.set({
-			settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())`,
+			// Set aside now (it was settled before, not declined): it counts from now,
+			// so the prune spares it for its day (justDeclined).
+			settledAt: declined
+				? sql`case when ${refusedEdits.declined} then coalesce(${refusedEdits.settledAt}, clock_timestamp()) else clock_timestamp() end`
+				: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())`,
 			...(declined ? { declined: true } : {})
 		})
 		.where(
@@ -293,7 +313,7 @@ export async function getRefusedEdit(
 }
 
 /** Scenes merged into toId (fromIds), or toId split: their copies still
- * waiting for a choice wait in toId's list, so trashing (and later deleting)
+ * waiting for a choice wait in toId's list (and every copy of toId is marked partial), so trashing (and later deleting)
  * the merged-away scenes takes none of them. Each holds the text of one part
  * as it was, so they are marked partial: keeping one would replace the whole
  * scene, and the writer is offered to copy from it instead. */
@@ -308,6 +328,12 @@ export async function partWaitingCopies(db: Database, fromIds: string[], toId: s
 				waiting()
 			)
 		);
+	// toId's copies already in History hold its whole text from before too:
+	// restored, one would replace the whole scene with a part of it now.
+	await db
+		.update(refusedEdits)
+		.set({ partial: true })
+		.where(and(eq(refusedEdits.entityType, 'scene'), eq(refusedEdits.entityId, toId)));
 	await pruneRefusedEdits(db, 'scene', toId);
 }
 

@@ -30,9 +30,6 @@ import {
 const checked = new WeakSet<HTMLFormElement>();
 // Forms whose check is running: a second click does not start another.
 const leaving = new WeakSet<HTMLFormElement>();
-// This page's session was found ended (the check answered signed out): once
-// the browser is signed in again, the page's session id is stale (see leave).
-let pageSessionEnded = false;
 
 // How long the reachability check and the last send may take; past that the
 // writer is told, rather than the sign-out hanging without a word.
@@ -119,13 +116,13 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 			});
 			return;
 		}
-		const whose = account ? await sessionFor(account, AbortSignal.timeout(REACH_TIMEOUT_MS)) : null;
-		if (whose === 'signed-out') pageSessionEnded = true;
+		const whose = account
+			? await sessionFor(account, AbortSignal.timeout(REACH_TIMEOUT_MS), page.data.user?.sessionId)
+			: null;
 		// Signed in again since (another tab, as the prompt below advises): the
 		// session this page would name may be purged, so the page loads afresh
 		// first, its editors' text saved (or kept on the device) before it goes.
-		else if (whose === 'mine' && pageSessionEnded) {
-			pageSessionEnded = false;
+		if (whose === 'renewed') {
 			await within(flushOpenEditors(), SEND_TIMEOUT_MS);
 			window.location.reload();
 			return;

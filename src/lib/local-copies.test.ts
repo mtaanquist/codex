@@ -253,6 +253,37 @@ describe('localCopyKeeper', () => {
 		expect(later).toHaveBeenCalledTimes(1);
 	});
 
+	// #2727 item 11: another tab's replay treats the target as an open editor.
+	it('holds a lock named for its target while it puts back a copy another page left', async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				},
+				query: async () => ({ held: [...held].map((name) => ({ name })) })
+			}
+		});
+		const { store } = memoryStore();
+		const left = keeperFor(store, 'user-1', 'sourceBBBB');
+		left.keeper.writeNow();
+		await flush();
+		left.keeper.release();
+		await flush();
+		const mine = keeperFor(store, 'user-1').keeper;
+		const copy = await mine.read();
+		expect(copy).toMatchObject({ source: 'sourceBBBB' });
+		expect(held.has('scene:1')).toBe(true);
+		mine.drop(copy!);
+		await flush();
+		expect(held.has('scene:1')).toBe(false);
+		// Nothing left to put back: no lock.
+		expect(await mine.read()).toBeNull();
+		await flush();
+		expect(held.has('scene:1')).toBe(false);
+	});
+
 	it('holds its lock only while its copy is on the device', async () => {
 		const held = new Set<string>();
 		vi.stubGlobal('navigator', {
