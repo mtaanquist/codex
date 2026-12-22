@@ -410,11 +410,7 @@
 		snapshot: () =>
 			view
 				? {
-						data: {
-							...editorFields(view.state.doc.toString()),
-							// Half-filled rows too: no save holds them, so this copy is their only place.
-							details: details.map(({ label, value }) => ({ label, value }))
-						},
+						data: editorFields(view.state.doc.toString()),
 						base: saver.saved(),
 						...saver.position()
 					}
