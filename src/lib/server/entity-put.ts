@@ -1,7 +1,9 @@
 import { error } from '@sveltejs/kit';
 import { db } from './db';
 import { throwActionError } from './action-result';
-import { saveEntity, type EntitySaveKind } from './entity-save.ts';
+import { ENTITY_TYPE, saveEntity, type EntitySaveKind } from './entity-save.ts';
+import { entityTable, ownedLiveEntity } from './entity-lookups';
+import { landedAnswer } from './landed-saves';
 import { queueUniverseMentions } from './jobs';
 import { rateLimitWrites } from './write-guard';
 import { checkProseLength, readBaseHashes, readJson } from './validation';
@@ -32,7 +34,13 @@ export async function handleEntityPut(
 		baseHashes?: unknown;
 		overwrite?: unknown;
 		order?: unknown;
+		account?: unknown;
 	}>(request);
+	// Sent from a device copy of another account than the one signed in now:
+	// the device keeps it, rather than reading the 404 as the entry gone.
+	if (payload.account !== undefined && payload.account !== userId) {
+		return Response.json({ wrongAccount: true }, { status: 409 });
+	}
 	if (typeof payload.name !== 'string' || typeof payload.bodyMd !== 'string') {
 		error(400, 'name and bodyMd must be strings');
 	}
@@ -78,4 +86,20 @@ export async function handleEntityPut(
 		// A later save from the same editor landed first; this one changed nothing.
 		...(result.superseded ? { superseded: true } : {})
 	});
+}
+
+// The shared GET of the same endpoints: whether a device copy's save landed
+// (see landedAnswer).
+export async function handleEntityLanded(
+	kind: EntitySaveKind,
+	entityId: string,
+	url: URL,
+	userId: string
+): Promise<Response> {
+	const table = entityTable(ENTITY_TYPE[kind]);
+	const [row] = await db
+		.select({ landedSaves: table.landedSaves })
+		.from(table)
+		.where(ownedLiveEntity(table, entityId, userId));
+	return landedAnswer(url, row?.landedSaves);
 }

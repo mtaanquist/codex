@@ -22,10 +22,16 @@
 	let trigger = $state<HTMLButtonElement>();
 	let heading = $state<HTMLElement>();
 
-	const count = $derived(syncStatus.scenes + syncStatus.other);
+	const count = $derived(
+		syncStatus.scenes + syncStatus.other + syncStatus.notes + syncStatus.entries
+	);
 	const things = $derived(
 		syncStatus.other === 0
-			? `${syncStatus.scenes} scene${syncStatus.scenes === 1 ? '' : 's'}`
+			? inWords([
+					[syncStatus.scenes, 'scene', 'scenes'],
+					[syncStatus.notes, ...NOTE_WORDS],
+					[syncStatus.entries, ...ENTRY_WORDS]
+				])
 			: `${count} change${count === 1 ? '' : 's'}`
 	);
 	const waitingLabel = $derived.by((): string | null => {
@@ -36,7 +42,8 @@
 		if (!syncStatus.online) return `Offline, ${things} waiting`;
 		// Online, an open editor's text is its own save pill's to show.
 		if (syncStatus.unsent === 0) return null;
-		return `${syncStatus.unsent} ${syncStatus.other === 0 ? 'scene' : 'change'}${syncStatus.unsent === 1 ? '' : 's'} waiting to send`;
+		const scenesOnly = syncStatus.other + syncStatus.notes + syncStatus.entries === 0;
+		return `${syncStatus.unsent} ${scenesOnly ? 'scene' : 'change'}${syncStatus.unsent === 1 ? '' : 's'} waiting to send`;
 	});
 	const noticesLabel = $derived(
 		syncStatus.notices.length > 0 ? `Changed elsewhere (${syncStatus.notices.length})` : null
@@ -50,7 +57,7 @@
 		]);
 		if (kept) {
 			const it = syncStatus.notes + syncStatus.entries === 1 ? 'it' : 'them';
-			return `${kept} kept on this device, sent when you open ${it}`;
+			return `${kept} kept on this device until you open ${it}`;
 		}
 		if (syncStatus.justSaved) return 'All changes saved';
 		return fallback || null;

@@ -794,6 +794,8 @@ export const characters = pgTable(
 		// as on scenes.
 		saveSource: text('save_source'),
 		saveSeq: integer('save_seq'),
+		// The editor copies' saves it took, as on scenes (see LandedSave).
+		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -931,6 +933,8 @@ export const loreEntries = pgTable(
 		// as on scenes.
 		saveSource: text('save_source'),
 		saveSeq: integer('save_seq'),
+		// The editor copies' saves it took, as on scenes (see LandedSave).
+		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1013,6 +1017,8 @@ export const places = pgTable(
 		// as on scenes.
 		saveSource: text('save_source'),
 		saveSeq: integer('save_seq'),
+		// The editor copies' saves it took, as on scenes (see LandedSave).
+		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1359,6 +1365,8 @@ export const notes = pgTable(
 		// as on scenes.
 		saveSource: text('save_source'),
 		saveSeq: integer('save_seq'),
+		// The editor copies' saves it took, as on scenes (see LandedSave).
+		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
 		syncXid: syncXid(),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })

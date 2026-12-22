@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Offline notes and entries on reconnect (v5.0.x, 2026-12-22, #2690, #2698).
+The outbox now sends note and entry copies as it sends scene text, through
+their editors' saves on the copy's bases; held versions (Load newer version)
+still wait for their editor, since sending one would undo the writer's
+choice. A note or entry refused as changed elsewhere is kept as a conflict
+copy and also in a notice with its words, because note and entry conflict
+copies are pruned and the editor kept the device copy for that reason. Notes
+and entries gained `landed_saves` (migration 0169) of their fields' hash, and
+the editor and the outbox ask it before sending a copy. The outbox's sends
+were numbered under a fresh source each time, so a landed send whose answer
+was lost could not be asked about; each copy now records the outbox's own
+source and number (`sent`) before the send goes, and the device asks for
+both the editor's last save and that send. Not the copy's own source: a page
+back from the back/forward cache would see its newer saves as superseded.
+
 Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
 #2665, #2667, #2670, #2675, #2678, #2680, #2683). The browser route the roadmap named as the
 alternative to a desktop local store; the desktop app (#850) moved to v6.0.0

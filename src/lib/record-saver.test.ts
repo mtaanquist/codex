@@ -18,11 +18,13 @@ type Sent = {
 	order: { source: string; seq: number };
 };
 
-function mockFetch(responders: (() => Response)[]) {
+// landed: what the check whether a device copy's save landed answers (a GET).
+function mockFetch(responders: (() => Response)[], landed = false) {
 	const sent: Sent[] = [];
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async (_url: string, init: RequestInit) => {
+			if (init.method === undefined) return Response.json({ landed });
 			sent.push(JSON.parse(String(init.body)));
 			const next = responders.shift();
 			if (!next) throw new Error('no response queued');
@@ -444,6 +446,21 @@ describe('restoreLocalCopy', () => {
 		// the text too until the writer chooses.
 		await vi.waitFor(() => expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline.')));
 		expect(editor.rows.size).toBe(1);
+	});
+
+	it('drops a copy whose save landed, its answer lost, over newer fields', async () => {
+		const sent = mockFetch([], true);
+		const editor = editorWith(
+			noteFields('Plan', 'Typed offline.'),
+			[hashOf(noteFields('Plan', 'Old.'))],
+			{
+				shown: noteFields('Plan', 'Newer elsewhere.')
+			}
+		);
+		await editor.restore();
+		expect(editor.shown()).toEqual(noteFields('Plan', 'Newer elsewhere.'));
+		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
+		expect(sent).toEqual([]);
 	});
 
 	it('puts back only the fields the copy changed, keeping a rename made elsewhere', async () => {

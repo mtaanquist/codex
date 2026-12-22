@@ -7,6 +7,7 @@ import {
 	openLocalDb,
 	OPS_STORE,
 	parseLocalCopy,
+	recordLanded,
 	released,
 	ROWS_STORE,
 	storedScene,
@@ -15,22 +16,30 @@ import {
 	type LocalCopy
 } from './local-copies';
 import { keepSavedScene, signedOut, type SavedScene } from './offline-copy';
-import { newSaveSource } from './save-order';
+import { newSaveSource, type SaveOrder } from './save-order';
+import {
+	entityFieldsText,
+	noteFieldsText,
+	type EntityFields,
+	type NoteFields
+} from './record-fields';
 import { outdatedApp, saveProtocolHeaders } from './save-protocol';
 import { textHash } from './text-hash';
 
 // What this device sends once it can reach the server again (#2054): the
 // structure and review changes queued offline (POST /api/sync/ops, see
-// src/lib/server/sync-ops.ts for each answer), then the text of every scene
-// edited here whose editor is closed, through the normal scene save with the
-// fingerprints it was built on. Everything is kept per account and only ever
-// sent for that account. Nothing leaves the device until the server answers
+// src/lib/server/sync-ops.ts for each answer), then the text of every scene,
+// note and entry edited here whose editor is closed, through the normal save
+// with the fingerprints it was built on. Everything is kept per account and
+// only ever sent for that account. Nothing leaves the device until the server answers
 // for it: an answer other than "applied" becomes a notice for "Changed
 // elsewhere", with any words the change carried.
 
 export type QueuedOp = { seq: number; op: SyncOp };
 type SceneFields = { bodyMd: string; title?: string };
 export type SceneCopy = LocalCopy<SceneFields>;
+// A note's or a character's, place's or lore entry's fields.
+export type RecordCopy = LocalCopy<NoteFields | EntityFields>;
 
 // Something the writer should know about a change made offline.
 export type Notice = {
@@ -46,8 +55,13 @@ export type OutboxStore = {
 	dropOp: (account: string, seq: number) => Promise<void>;
 	// The scene text left on this device, every page's copy.
 	copies: (account: string) => Promise<SceneCopy[]>;
+	// The note and entry fields left on this device (not held versions).
+	records: (account: string) => Promise<RecordCopy[]>;
 	// Deletes the copy unless it was written again since it was read.
-	dropCopy: (copy: SceneCopy) => Promise<void>;
+	dropCopy: (copy: LocalCopy) => Promise<void>;
+	// Records on the copy the order of the send about to go (copy.sent), unless
+	// it was written again since it was read; null when not recorded.
+	sending: (copy: LocalCopy) => Promise<SaveOrder | null>;
 	// Where the offline copy has the scene, for scene.keep.
 	scene: (
 		account: string,
@@ -61,7 +75,7 @@ export type OutboxStore = {
 	// Counts a send the server answered but did not take, on the stored item;
 	// returns the count so far.
 	opFailed: (account: string, seq: number) => Promise<number>;
-	copyFailed: (copy: SceneCopy) => Promise<number>;
+	copyFailed: (copy: LocalCopy) => Promise<number>;
 	// scene.keep made the copy's scene again, empty: the stored copy is built on
 	// that now, so a replay cut off before its text went still sends it there.
 	remade: (copy: SceneCopy) => Promise<void>;
@@ -114,10 +128,11 @@ export async function replayOutbox(
 ): Promise<ReplayResult> {
 	const queued = await store.ops(account);
 	const all = await store.copies(account);
-	const open = (copy: SceneCopy) =>
+	const open = (copy: LocalCopy) =>
 		live.has(lockName(copy.source, copy.target)) || live.has(copy.target);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
-	if (queued.length === 0 && copies.length === 0) return 'done';
+	const records = (await store.records(account)).filter((copy) => !open(copy));
+	if (queued.length === 0 && copies.length === 0 && records.length === 0) return 'done';
 
 	const made = new Set(
 		queued.flatMap(({ op }) => (op.type === 'scene.create' ? [op.sceneId] : []))
@@ -309,6 +324,7 @@ export async function replayOutbox(
 			recreated.has(sceneId),
 			fetcher,
 			(fields) => store.saved(account, sceneId, fields),
+			() => store.sending(copy),
 			into
 		);
 		// Kept as a copy in the merged scene, as the keep's notice said.
@@ -322,8 +338,8 @@ export async function replayOutbox(
 			for (const message of skipped.values()) await store.notice(account, notice(message));
 			return outcome;
 		}
-		if (typeof outcome === 'number') {
-			if ((await store.copyFailed(copy)) === TELL_AFTER) {
+		if (outcome === 'kept' || typeof outcome === 'number') {
+			if (outcome !== 'kept' && (await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
 			}
 			kept = true;
@@ -351,6 +367,28 @@ export async function replayOutbox(
 		}
 		await store.dropOp(account, seq);
 	}
+	for (const copy of records) {
+		const outcome = await sendRecord(account, copy, fetcher, () => store.sending(copy));
+		if (
+			outcome === 'offline' ||
+			outcome === 'signed-out' ||
+			outcome === 'outdated' ||
+			outcome === 'wrong-account'
+		)
+			return outcome;
+		if (outcome === 'kept' || typeof outcome === 'number') {
+			if (outcome !== 'kept' && (await store.copyFailed(copy)) === TELL_AFTER) {
+				await store.notice(account, stuckNotice(named(copy), `HTTP ${outcome}`));
+			}
+			kept = true;
+			continue;
+		}
+		// The words stay on the device in the notice too, even after a conflict:
+		// a note's or entry's conflict copies are pruned on the server.
+		if (outcome !== 'saved')
+			await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy)), recordWords(copy)));
+		await store.dropCopy(copy);
+	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
 
@@ -369,6 +407,104 @@ const TEXT_NOTICE = {
 		`${titled} was deleted for good, so your offline text could not be saved to it. It is kept here: copy it into a scene.`
 };
 
+const named = (copy: RecordCopy) =>
+	'name' in copy.data
+		? `“${copy.data.name || 'An entry'}”`
+		: `“${copy.data.title || 'Untitled note'}”`;
+const recordWords = (copy: RecordCopy) => {
+	const data = copy.data as Partial<NoteFields & EntityFields>;
+	return [data.title ?? data.name, data.summaryMd, data.bodyMd, data.storyNotesMd]
+		.filter(Boolean)
+		.join('\n\n');
+};
+const RECORD_NOTICE = {
+	conflict: (named: string) =>
+		`${named} was also changed elsewhere while you were offline. Both versions are kept: yours is here, and in its History under “Conflict copies: changed elsewhere”.`,
+	refused: (named: string) =>
+		`${named}: your offline text could not be saved, the server did not accept it. It is kept here: copy it back in.`,
+	gone: (named: string) =>
+		`${named} could not be saved: it, or the story or universe it is in, was deleted or is in the trash. Your offline text is kept here: copy it back in.`
+};
+
+// The editor and item a note or entry copy's target names: "note:<id>", or
+// "<characters|places|lore>:<id>:<story id, or none at universe scope>".
+const RECORD = /^(?:note:([^:]+)|(characters|places|lore):([^:]+):([^:]*))$/;
+
+// The save a note's or entry's editor would make of the copy's fields.
+function recordSave(copy: RecordCopy): {
+	url: string;
+	text: string;
+	body: Record<string, unknown>;
+} {
+	const [, noteId, endpoint, entityId, storyId] = RECORD.exec(copy.target) ?? [];
+	if (noteId) {
+		const fields = copy.data as NoteFields;
+		return {
+			url: `/api/notes/${noteId}`,
+			text: noteFieldsText(fields),
+			body: { title: fields.title, bodyMd: fields.bodyMd }
+		};
+	}
+	const fields = copy.data as EntityFields;
+	return {
+		url: `/api/${endpoint}/${entityId}`,
+		text: entityFieldsText(fields),
+		body: {
+			name: fields.name,
+			[endpoint === 'lore' ? 'keywords' : 'aliases']: fields.tags,
+			summaryMd: fields.summaryMd,
+			bodyMd: fields.bodyMd,
+			details: fields.details,
+			// Lore's empty category is left out of the fields; the server leaves it out too.
+			categoryId: fields.categoryId ?? null,
+			...(storyId ? { storyId, storyNotesMd: fields.storyNotesMd ?? '' } : {})
+		}
+	};
+}
+
+// One note's or entry's fields through its editor's save, built on what the
+// copy was built on. Not sent when one of its saves landed after all.
+async function sendRecord(
+	account: string,
+	copy: RecordCopy,
+	fetcher: typeof fetch,
+	sending: () => Promise<SaveOrder | null>
+): Promise<
+	| 'saved'
+	| 'conflict'
+	| 'gone'
+	| 'refused'
+	| 'kept'
+	| Exclude<ReplayResult, 'done'>
+	// An answer that took nothing (a 5xx, a proxy's page): this copy waits.
+	| number
+> {
+	const { url, text, body } = recordSave(copy);
+	if (await recordLanded(url, copy, text, fetcher)) return 'saved';
+	const order = await sending();
+	if (!order) return 'kept';
+	let response: Response;
+	try {
+		response = await fetcher(url, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
+			body: JSON.stringify({ ...body, baseHashes: copy.baseHashes, order, account })
+		});
+	} catch {
+		return 'offline';
+	}
+	if (signedOut(response)) return 'signed-out';
+	if (outdatedApp(response)) return 'outdated';
+	const answer = await appJson(response);
+	if (response.status === 409 && answer?.wrongAccount === true) return 'wrong-account';
+	// The server kept the refused fields as a conflict copy (see refused-edits).
+	if (response.status === 409) return answer?.conflict === true ? 'conflict' : 409;
+	if (response.status === 404) return typeof answer?.message === 'string' ? 'gone' : 404;
+	if (await refusedAsSent(response)) return 'refused';
+	if (!response.ok || typeof answer?.savedAt !== 'string') return response.status;
+	return 'saved';
+}
+
 // One scene's text through the scene save, built on what it was built on
 // (on an empty scene when scene.keep made it again). into: the scene it was
 // merged into, which takes the text, without the title, as a partial copy.
@@ -380,9 +516,12 @@ async function sendText(
 	remade: boolean,
 	fetcher: typeof fetch,
 	onSaved: (fields: SavedScene) => Promise<void>,
+	sending: () => Promise<SaveOrder | null>,
 	into?: string
 ): Promise<
 	| 'saved'
+	// The copy changed since it was read, or its send could not be recorded: it waits.
+	| 'kept'
 	| 'conflict'
 	| 'setAside'
 	| 'trash'
@@ -424,6 +563,8 @@ async function sendText(
 			baseHashes = [textHash(bodyMd)];
 		}
 	}
+	const order = await sending();
+	if (!order) return 'kept';
 	let response: Response;
 	try {
 		response = await fetcher(`/api/scenes/${into ?? sceneOf(copy)}`, {
@@ -434,7 +575,7 @@ async function sendText(
 				title: sendTitle ? title : undefined,
 				titleHashes: sendTitle ? titleBases : undefined,
 				baseHashes,
-				order: { source: newSaveSource(), seq: 1 },
+				order,
 				partial: into ? true : undefined,
 				// Another account signed in since (another tab) must not take this text.
 				account
@@ -520,12 +661,12 @@ function invalidResult(op: SyncOp): OpResult {
 }
 
 /** How much waits on this device: scenes with unsent text or queued changes,
- * other changes, and the notes and entries (characters, places, lore) whose
- * text is sent when they are opened again (opened: their copies' targets). */
+ * other changes, and the notes and entries (characters, places, lore) with
+ * fields kept here (records: their copies' targets, see recordTargets). */
 export function waiting(
 	queued: QueuedOp[],
 	copies: SceneCopy[],
-	opened: string[] = []
+	records: string[] = []
 ): { scenes: number; other: number; notes: number; entries: number } {
 	const scenes = new Set(copies.map(sceneOf));
 	let other = 0;
@@ -535,7 +676,7 @@ export function waiting(
 	}
 	// An entry's copy is kept per story it was opened in, and a held version
 	// apart: count each note or entry once.
-	const items = new Set(opened.map((target) => target.split(':', 2).join(':')));
+	const items = new Set(records.map((target) => target.split(':', 2).join(':')));
 	const notes = [...items].filter((item) => item.startsWith('note:')).length;
 	const entries = items.size - notes;
 	return { scenes: scenes.size, other, notes, entries };
@@ -581,9 +722,9 @@ const unsaved = (account: string) =>
 		tx.objectStore(UNSAVED_STORE).getAll(range(account))
 	);
 
-/** The targets of copies only their own editor sends, once opened again
- * (notes, entries): their saves need the editor's fields and checks. */
-export async function openedOnly(
+/** The targets of the note and entry copies on the device, held versions
+ * too (those wait for their editor, to put back or dismiss). */
+export async function recordTargets(
 	account: string,
 	// Lock names of editors open now, whose copies are theirs to send.
 	live: Set<string> = new Set()
@@ -638,12 +779,33 @@ export const idbOutbox: OutboxStore = {
 			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
 		}),
 
+	records: async (account) =>
+		(await unsaved(account)).flatMap((value) => {
+			const target = (value as { target?: unknown }).target;
+			if (typeof target !== 'string' || !RECORD.test(target)) return [];
+			const copy = parseLocalCopy<NoteFields | EntityFields>(value, account, target);
+			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
+		}),
+	sending: async (copy) => {
+		let order: SaveOrder | null = null;
+		await run([UNSAVED_STORE], 'readwrite', (tx) => {
+			const store = tx.objectStore(UNSAVED_STORE);
+			const key = [copy.account, copy.target, copy.source];
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
+				if (now?.savedAt !== copy.savedAt) return;
+				order = { source: now.sent?.source ?? newSaveSource(), seq: (now.sent?.seq ?? 0) + 1 };
+				store.put({ ...now, sent: order });
+			};
+		}).catch(() => (order = null));
+		return order;
+	},
 	dropCopy: (copy) =>
 		run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);
 			const key = [copy.account, copy.target, copy.source];
 			store.get(key).onsuccess = (event) => {
-				const now = (event.target as IDBRequest<SceneCopy | undefined>).result;
+				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
 				if (now?.savedAt === copy.savedAt) store.delete(key);
 			};
 		}),

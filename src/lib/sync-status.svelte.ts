@@ -2,7 +2,7 @@ import { heldLocks, lockName, openTargets } from './local-copies';
 import {
 	idbOutbox,
 	notices,
-	openedOnly,
+	recordTargets,
 	replayNow,
 	waiting,
 	type Notice,
@@ -15,11 +15,11 @@ import {
 export const syncStatus = $state({
 	scenes: 0,
 	other: 0,
-	// Notes and entries whose text is sent once they are opened again.
+	// Notes and entries with fields kept here, held versions too.
 	notes: 0,
 	entries: 0,
-	// Of scenes and other, those no open editor sends itself: what the next
-	// send takes, shown while online.
+	// Of all these, those no open editor sends itself and not held versions:
+	// what the next send takes, shown while online.
 	unsent: 0,
 	notices: [] as Notice[],
 	online: true,
@@ -40,7 +40,7 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 			notices(account),
 			heldLocks()
 		]);
-		const opened = await openedOnly(account, live);
+		const records = await recordTargets(account, live);
 		const left = copies.filter(
 			// As replayNow skips them: an editor's own copy, or one an editor puts back.
 			(copy) =>
@@ -48,10 +48,16 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 				!live.has(copy.target) &&
 				!openTargets.includes(copy.target)
 		);
-		const sends = waiting(queued, left);
-		Object.assign(syncStatus, waiting(queued, copies, opened), {
+		const sends = waiting(
+			queued,
+			left,
+			records.filter(
+				(target) => !target.endsWith(':held') && !live.has(target) && !openTargets.includes(target)
+			)
+		);
+		Object.assign(syncStatus, waiting(queued, copies, records), {
 			notices: list,
-			unsent: sends.scenes + sends.other
+			unsent: sends.scenes + sends.other + sends.notes + sends.entries
 		});
 	} catch {
 		// No device database (a private window): nothing is kept, nothing waits.
@@ -64,15 +70,16 @@ export async function replayAndRefresh(
 	account: string
 ): Promise<{ result: ReplayResult; sent: boolean }> {
 	await refreshSyncStatus(account);
-	const before = syncStatus.scenes + syncStatus.other;
+	const total = () => syncStatus.scenes + syncStatus.other + syncStatus.notes + syncStatus.entries;
+	const before = total();
 	const result = await replayNow(account).catch(() => 'offline' as const);
 	syncStatus.signedOut = result === 'signed-out';
 	syncStatus.wrongAccount = result === 'wrong-account';
 	await refreshSyncStatus(account);
-	if (result === 'done' && before > 0 && syncStatus.scenes + syncStatus.other === 0) {
+	if (result === 'done' && before > 0 && total() === 0) {
 		syncStatus.justSaved = true;
 		clearTimeout(savedTimer);
 		savedTimer = setTimeout(() => (syncStatus.justSaved = false), 5000);
 	}
-	return { result, sent: syncStatus.scenes + syncStatus.other < before };
+	return { result, sent: total() < before };
 }

@@ -22,7 +22,7 @@ import { readStoryNotes, upsertStoryNotes } from './entity-story-notes';
 import type { EntityDetail } from '#lib/entity-snapshot';
 import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
-import { supersededSave, type SaveOrder } from '#lib/save-order';
+import { supersededSave, withLanded, type LandedSave, type SaveOrder } from '#lib/save-order';
 import type { ActionFailure } from './action-result.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
 
@@ -77,7 +77,7 @@ const NOUN: Record<EntitySaveKind, { label: string; nameNoun: string }> = {
 	lore: { label: 'lore entry', nameNoun: 'title' }
 };
 
-const ENTITY_TYPE = { character: 'character', place: 'place', lore: 'lore_entry' } as const;
+export const ENTITY_TYPE = { character: 'character', place: 'place', lore: 'lore_entry' } as const;
 
 function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: string) {
 	const type = ENTITY_TYPE[kind];
@@ -102,11 +102,15 @@ function adapter(db: Database, kind: EntitySaveKind, entityId: string, userId: s
 			tx: Database,
 			id: string,
 			save: EntitySave
-		): Promise<{ fields: EntityFields; order: Parameters<typeof supersededSave>[0] } | null> {
+		): Promise<{
+			fields: EntityFields;
+			order: Parameters<typeof supersededSave>[0] & { landedSaves: LandedSave[] };
+		} | null> {
 			const [row] = await tx
 				.select({
 					saveSource: table.saveSource,
 					saveSeq: table.saveSeq,
+					landedSaves: table.landedSaves,
 					name: entityNameColumn(table),
 					tags: entityAliasColumn(table),
 					summaryMd: table.summaryMd,
@@ -257,7 +261,18 @@ export async function saveEntity(
 			bodyMd: next.bodyMd,
 			...(next.details !== undefined ? { details: next.details } : {}),
 			...(save.categoryId !== undefined ? { categoryId: save.categoryId } : {}),
-			...(save.order ? { saveSource: save.order.source, saveSeq: save.order.seq } : {})
+			...(save.order
+				? {
+						saveSource: save.order.source,
+						saveSeq: save.order.seq,
+						// These fields are the entry's from here on (see savedLanded).
+						landedSaves: withLanded(
+							locked.order.landedSaves,
+							save.order,
+							textHash(entityFieldsText(next))
+						)
+					}
+				: {})
 		});
 		if (save.storyId !== undefined) {
 			await rows.upsertNotes(tx, entity.id, save.storyId, save.storyNotesMd ?? '');
