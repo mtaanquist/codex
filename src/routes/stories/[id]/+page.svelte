@@ -589,6 +589,8 @@
 				'Could not keep this version.'
 			);
 			if (!result.ok) return { message: result.message };
+			// A version held after Load newer version holds this copy's text: let go in place.
+			for (const editor of editorsOf(copy.sceneId)) editor.dropKept(copy.id);
 			// Only an editor whose edits this copy holds: another's wait for their own choice.
 			const settled = held.filter((editor) => editor.heldCopies().includes(copy.id));
 			if (settled.length > 0) {
@@ -1037,6 +1039,7 @@
 				sendHeld: () => Promise<boolean>;
 				heldCopies: () => string[];
 				dropHeld: () => void;
+				dropKept: (id: string) => void;
 		  }
 		| undefined
 	> = $state({});

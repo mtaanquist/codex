@@ -431,6 +431,60 @@ test('keeping the scene’s version over a held editor settles the copy for good
 	await expect(page.locator('.ce-list li')).toHaveCount(0);
 });
 
+// #2719: the held version held that copy's text, so Put back must not bring it back.
+test('keeping the scene’s version over a held version lets the held version go', async ({
+	page
+}) => {
+	test.slow();
+	await refusedScene(page, `Strand ${Date.now()}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toBeVisible();
+	await page
+		.locator('.ce-list li')
+		.getByRole('button', { name: /Compare and choose/ })
+		.click();
+	const compare = page.getByRole('dialog');
+	await expect(compare).toContainText('It was late.');
+	await compare.getByRole('button', { name: "Keep the scene's version" }).click();
+	await expect(compare).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toHaveCount(0);
+	await expect(editor).toContainText('Rain. The ferry left at dawn.');
+	await expect(editor).not.toContainText('It was late.');
+});
+
+// #2706: a tab still on the text from before a merge offers no Keep mine.
+test('edits built before a merge cannot replace the merged scene', async ({ page }) => {
+	test.slow();
+	const universe = await seedUniverse(`Ness ${Date.now()}vale`);
+	const { slug, sceneId } = await seedStory(universe.id, `Ness ${Date.now()} Book`, {
+		scene: true
+	});
+	await gotoReady(page, `/stories/${slug}?scene=${sceneId}`);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await expect(editor).toBeVisible();
+	// Merged elsewhere meanwhile: the scene's record starts with the merged text.
+	await withDb((pool) =>
+		pool.query(
+			`update scenes set body_md = 'Merged text.', texts_since_restructure = '[]' where id = $1`,
+			[sceneId]
+		)
+	);
+	const refused = page.waitForResponse(
+		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
+	);
+	await editor.click();
+	await page.keyboard.type('Typed in the old tab.');
+	await refused;
+	await expect(page.getByText('so your latest edits here may hold only part of it')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Keep mine' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(editor).toContainText('Merged text.');
+	await expect(page.getByRole('button', { name: 'Put my edits back' })).toHaveCount(0);
+	// The edits wait on the story's list, to copy from.
+	await expect(page.getByRole('button', { name: /Compare and/ })).toHaveCount(1);
+});
+
 test('a copy from before a merge is only copied from, then settled', async ({ page, context }) => {
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	const universe = await seedUniverse(`Weir ${Date.now()}vale`);

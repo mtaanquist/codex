@@ -260,6 +260,8 @@
 		bodyEdited: boolean;
 		titleEdited: boolean;
 	} | null>(null);
+	// The conflict copies whose text kept holds (see loadNewer).
+	let keptCopies: string[] = [];
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(
@@ -414,6 +416,15 @@
 			// On a second load, the held version keeps what it held; a part it
 			// did not change but the writer has changed since is held now.
 			const now = editedHere();
+			// The copies whose text the held version holds: the newest, when it
+			// gave the held version a part (all of it on a first load).
+			const newest = saver.copies().at(-1);
+			if (!kept) keptCopies = [];
+			if (
+				newest &&
+				(!kept || (!kept.bodyEdited && now.bodyEdited) || (!kept.titleEdited && now.titleEdited))
+			)
+				keptCopies.push(newest);
 			kept = !kept
 				? now
 				: {
@@ -720,6 +731,13 @@
 	// as it closes, which would make a copy wait for a choice again.
 	export function dropHeld() {
 		if (view && conflict) showServerText(view, conflict);
+	}
+
+	// The writer kept the scene's version over copy id: a held version holding
+	// its text is let go, so Put back cannot bring it back. Other copies wait
+	// for their own choice (#2719).
+	export function dropKept(id: string) {
+		if (kept && keptCopies.includes(id)) kept = null;
 	}
 
 	export function keptInTrash(): boolean {
