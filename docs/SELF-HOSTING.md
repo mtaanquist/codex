@@ -953,6 +953,22 @@ your objects across before switching, or uploaded images will not load:
 4. Once images load, remove the old volume with
    `docker volume rm codex_minio-data`.
 
+### Going back from 5.x: use 4.4.1
+
+To go back from 5.x, restore the dump you took before updating (5.x's
+"Updating" section says how) and set the image tag to 4.4.1, not 4.4.0. 4.4.1
+is 4.4.0 plus one fix: on each browser's next visit it removes the offline app
+5.x installed there (its service worker and the app files it kept), which
+4.4.0 leaves in place. It does not remove the stories 5.x kept on the device
+or text written offline and not yet sent: those stay in the browser, unused,
+until the device reaches a 5.x server again. Ask writers to copy out what they
+wrote since the update before going back. On shared computers, also ask them
+to clear this site's data in the browser (its site settings, "Clear data" or
+"Delete data").
+
+4.4.x patches never add database migrations, so 4.4.1 runs on a 4.4.0
+database and 5.x updates a 4.4.1 database the same way as a 4.4.0 one.
+
 ### Updating to 4.2.x: ID token signatures are checked
 
 From 4.2.1, Codex checks the signature of the ID token the provider sends at

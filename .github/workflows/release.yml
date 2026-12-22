@@ -1,6 +1,7 @@
 name: Release
 
-# Tags a released version on main and publishes the GitHub release. Exists so
+# Tags a released version on main, or a patch on a staging/vX.Y.x branch
+# (dispatched from that branch), and publishes the GitHub release. Exists so
 # a remote session that cannot push tags can finish
 # the release flow; run it once CI has passed on the commit to release, which
 # it checks before tagging. The image takes its version from the tag. The tag is
@@ -14,7 +15,7 @@ on:
         description: 'Version to tag, X.Y.Z'
         required: true
       sha:
-        description: 'Full SHA of the commit on main to tag; left empty, the head of main when the run starts'
+        description: 'Full SHA of the commit on the dispatched branch to tag; left empty, its head when the run starts'
         required: false
         default: ''
       notes:
@@ -29,14 +30,16 @@ permissions:
 jobs:
   tag-and-release:
     name: Tag and publish
+    # Old release lines get patches from their staging branch; nothing else ships.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/staging/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.ref }}
           fetch-depth: 0
       # Resolved once, so every later step checks and tags the same commit
-      # even if main moves during the run.
+      # even if the branch moves during the run.
       - name: Resolve the commit to tag
         id: commit
         env:
@@ -49,6 +52,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           SHA: ${{ steps.commit.outputs.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Version must be X.Y.Z, got $VERSION"
@@ -58,8 +62,14 @@ jobs:
             echo "SHA must be the full 40-character commit SHA, got $SHA"
             exit 1
           fi
+          # A patch branch (staging/vX.Y.x) ships only X.Y.* versions, so a typo
+          # cannot publish old code as the newest release and move `latest`.
+          if [[ "$BRANCH" != main && ! ( "$BRANCH" =~ ^staging/v([0-9]+\.[0-9]+)\.x$ && "$VERSION" == "${BASH_REMATCH[1]}".* ) ]]; then
+            echo "$BRANCH can only release its own X.Y.* line, got $VERSION"
+            exit 1
+          fi
           if ! git merge-base --is-ancestor "$SHA" HEAD 2>/dev/null; then
-            echo "$SHA is not a commit on main"
+            echo "$SHA is not a commit on $BRANCH"
             exit 1
           fi
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
@@ -70,14 +80,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.commit.outputs.sha }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          # Newest CI run for the push of this commit to main; a re-run
+          # Newest CI run for the push of this commit to the branch; a re-run
           # updates the same run, so its conclusion is the current verdict.
           result="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f head_sha="$SHA" -f event=push -f branch=main \
+            -f head_sha="$SHA" -f event=push -f branch="$BRANCH" \
             --jq '.workflow_runs | sort_by(.created_at) | last | if . == null then "" else "\(.status) \(.conclusion)" end')"
           if [ "$result" != "completed success" ]; then
-            echo "CI on main for $SHA is '${result:-not found}', not 'completed success'; wait for it or fix it first"
+            echo "CI on $BRANCH for $SHA is '${result:-not found}', not 'completed success'; wait for it or fix it first"
             exit 1
           fi
       - name: Tag the commit and publish the release
@@ -86,15 +97,19 @@ jobs:
           VERSION: ${{ inputs.version }}
           SHA: ${{ steps.commit.outputs.sha }}
           NOTES: ${{ inputs.notes }}
+          BRANCH: ${{ github.ref_name }}
         run: |
           tag="v$VERSION"
+          # A patch to an older line must not become the repository's Latest release.
+          flags=()
+          [ "$BRANCH" = main ] || flags+=(--latest=false)
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$tag" "$SHA" -m "$tag"
           git push origin "$tag"
           if [ -n "$NOTES" ]; then
-            gh release create "$tag" --verify-tag --title "$tag" --notes "$NOTES"
+            gh release create "$tag" --verify-tag --title "$tag" "${flags[@]}" --notes "$NOTES"
           else
-            gh release create "$tag" --verify-tag --title "$tag" --generate-notes
+            gh release create "$tag" --verify-tag --title "$tag" "${flags[@]}" --generate-notes
           fi
           gh workflow run release-image.yml --ref "$tag"
