@@ -450,7 +450,7 @@ test('a copy from before a merge is only copied from, then settled', async ({ pa
 	await gotoReady(page, `/stories/${slug}?scene=${sceneId}`);
 	await page.getByRole('button', { name: /Compare and choose/ }).click();
 	const compare = page.getByRole('dialog');
-	await expect(compare).toContainText('holds the text from before that');
+	await expect(compare).toContainText('written on a text from before the scene was merged');
 	await expect(compare.getByRole('button', { name: 'Keep the conflict copy' })).toHaveCount(0);
 
 	// Copied by hand, the text comes without the labels read to screen readers.

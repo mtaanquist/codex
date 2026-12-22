@@ -1,6 +1,22 @@
-<script lang="ts">
-	import { diffLines, diffWordsWithSpace } from 'diff';
+<script module lang="ts">
+	import { diffLines, diffWordsWithSpace, type Change } from 'diff';
 
+	// Side by side, by word, so a changed word does not mark its whole
+	// paragraph; by line when two long texts differ too much to compare in time.
+	// The two columns of one compare share the last answer: diffed once, and alike.
+	let last: { from: string; to: string; parts: Change[] } | null = null;
+	function sideParts(from: string, to: string): Change[] {
+		if (last?.from !== from || last.to !== to)
+			last = {
+				from,
+				to,
+				parts: diffWordsWithSpace(from, to, { timeout: 200 }) ?? diffLines(from, to)
+			};
+		return last.parts;
+	}
+</script>
+
+<script lang="ts">
 	// Two versions of a text, line by line: what `to` added over `from` and
 	// what it took out. Used wherever an older text is compared with a newer.
 	// Most screen readers do not announce ins and del, so each part also says
@@ -13,11 +29,9 @@
 		class: className = ''
 	}: { from: string; to: string; side?: 'from' | 'to'; class?: string } = $props();
 
-	// Side by side, by word, so a changed word does not mark its whole
-	// paragraph; by line when two long texts differ too much to compare in time.
 	const parts = $derived(
-		((side && diffWordsWithSpace(from, to, { timeout: 200 })) || diffLines(from, to)).filter(
-			(part) => (side === 'from' ? !part.added : side === 'to' ? !part.removed : true)
+		(side ? sideParts(from, to) : diffLines(from, to)).filter((part) =>
+			side === 'from' ? !part.added : side === 'to' ? !part.removed : true
 		)
 	);
 </script>
