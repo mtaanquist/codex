@@ -617,6 +617,8 @@ describe('conflict copies (#2051)', () => {
 			if (result.ok || !('keptId' in result) || !result.keptId)
 				throw new Error('expected a conflict');
 			const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, result.keptId));
+			// The answer says so too, so the editor offers no Keep mine (#2706).
+			expect('partial' in result && result.partial === true).toBe(row.partial);
 			return row.partial;
 		};
 		// Never merged or split: an ordinary conflict.

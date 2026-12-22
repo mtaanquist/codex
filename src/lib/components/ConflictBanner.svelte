@@ -10,6 +10,8 @@
 	// still held, so the banner offers to put them back instead. notSent: the
 	// edits typed since the refusal (or since loading the newer version) could
 	// not be sent, so the newer version was not loaded (or nothing put back).
+	// partial: the scene was merged or split since this editor loaded it, so
+	// its edits hold only part of it and Keep mine is not offered.
 	let {
 		noun = 'scene',
 		onLoadNewer,
@@ -17,7 +19,8 @@
 		onPutBack,
 		onDismiss,
 		paused = false,
-		notSent = false
+		notSent = false,
+		partial = false
 	}: {
 		noun?: string;
 		onLoadNewer?: () => void;
@@ -26,6 +29,7 @@
 		onDismiss?: () => void;
 		paused?: boolean;
 		notSent?: NotSent;
+		partial?: boolean;
 	} = $props();
 	const again = $derived(onPutBack ? 'Put my edits back' : 'Load newer version');
 
@@ -77,6 +81,14 @@
 				Your edits from this window are kept here until you close this message, and in History. Put
 				them back to replace the newer version; it stays in History too.
 			</div>
+		{:else if partial}
+			<div class="revision-banner-title">This {noun} was changed in another window</div>
+			<div class="revision-banner-sub">
+				It was merged with another {noun}, split in two, or changed many times since this window
+				loaded it, so your latest edits here may hold only part of it and cannot replace it. They
+				are kept as a second version you can copy from, listed under "Scenes with two versions" in
+				the story and in this {noun}'s History. Load the newer version to go on writing.
+			</div>
 		{:else}
 			<div class="revision-banner-title">This {noun} was changed in another window</div>
 			<div class="revision-banner-sub">
@@ -93,7 +105,9 @@
 				Your latest edits could not be saved as they are, for example because a text is too long.
 				Change them first, then select {onPutBack
 					? '"Put my edits back"'
-					: '"Load newer version" or "Keep mine"'}
+					: partial
+						? '"Load newer version"'
+						: '"Load newer version" or "Keep mine"'}
 				again.
 			</div>
 		{:else if notSent === 'reload'}
@@ -126,9 +140,11 @@
 			>
 				Load newer version
 			</button>
-			<button class="btn btn-sm btn-primary" type="button" disabled={paused} onclick={onKeepMine}>
-				Keep mine
-			</button>
+			{#if !partial}
+				<button class="btn btn-sm btn-primary" type="button" disabled={paused} onclick={onKeepMine}>
+					Keep mine
+				</button>
+			{/if}
 		</div>
 	{/if}
 </div>

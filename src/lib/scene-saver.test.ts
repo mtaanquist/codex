@@ -252,6 +252,36 @@ describe('createSceneSaver', () => {
 		expect(settles()).toEqual(['/api/refused-edits/k1/settle', '/api/refused-edits/k2/settle']);
 	});
 
+	it('reports edits built before a merge or split as partial and leaves their copy listed', async () => {
+		const urls: string[] = [];
+		let partial = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				const id = partial ? 'k2' : 'k1';
+				return new Response(
+					JSON.stringify({ conflict: true, bodyMd: 'merged', title: null, keptId: id, partial }),
+					{ status: 409 }
+				);
+			})
+		);
+		const reported: unknown[] = [];
+		const saver = createSceneSaver('s', 'a', (next) => reported.push(next));
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(reported.at(-1)).toMatchObject({ partial: false });
+		saver.holdCopies();
+		partial = true;
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		expect(reported.at(-1)).toMatchObject({ bodyMd: 'merged', partial: true });
+		// Loading the newer text ends the conflict without settling the copies,
+		// and a later Keep mine does not settle the held one either.
+		saver.adopt('merged');
+		saver.keepMine('merged');
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
+	});
+
 	it('lists its conflict copies, the one holding the latest refused text last', async () => {
 		const ids = ['k1', 'k2', 'k1'];
 		vi.stubGlobal(

@@ -145,7 +145,8 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 				conflict: true,
 				...result.conflict,
 				keptId: result.keptId,
-				...(result.setAside ? { setAside: true } : {})
+				...(result.setAside ? { setAside: true } : {}),
+				...(result.partial ? { partial: true } : {})
 			},
 			{ status: 409 }
 		);

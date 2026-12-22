@@ -267,6 +267,9 @@
 		body,
 		(next) => {
 			conflict = next;
+			// A held version predates the merge or split too: putting it back
+			// would replace the whole scene with part of it (#2706).
+			if (next?.partial) kept = null;
 			if (next) onConflict?.();
 		},
 		title ?? null,
@@ -402,6 +405,12 @@
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			markError = null;
+			// Part of the scene is not held to put back: its copy waits on the
+			// story's list to copy from.
+			if (conflict.partial) {
+				showServerText(view, conflict);
+				return;
+			}
 			// On a second load, the held version keeps what it held; a part it
 			// did not change but the writer has changed since is held now.
 			const now = editedHere();
@@ -460,7 +469,7 @@
 	}
 
 	function keepMine() {
-		if (!view || !conflict || leaving) return;
+		if (!view || !conflict || conflict.partial || leaving) return;
 		notSent = false;
 		// The text or title not changed here is not the writer's to keep: the
 		// other window's stands, so new words or a rename made there are not
@@ -1108,7 +1117,13 @@
 		oncontextmenu={onPaneContextMenu}
 	>
 		{#if conflict}
-			<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} paused={leaving} />
+			<ConflictBanner
+				onLoadNewer={loadNewer}
+				onKeepMine={keepMine}
+				partial={conflict.partial}
+				{notSent}
+				paused={leaving}
+			/>
 		{:else if kept}
 			<ConflictBanner
 				onPutBack={putBack}
@@ -1179,6 +1194,7 @@
 					<ConflictBanner
 						onLoadNewer={loadNewer}
 						onKeepMine={keepMine}
+						partial={conflict.partial}
 						{notSent}
 						paused={leaving}
 					/>
