@@ -413,17 +413,28 @@
 		}
 	}
 
-	// The held version replaces the newer one, which stays in History.
-	function putBack() {
-		if (!view || !kept || leaving) return;
-		const mine = kept;
-		kept = null;
-		markError = null;
-		if (mine.titleEdited) titleValue = mine.title;
-		if (mine.bodyEdited) showNewerText(view, mine.bodyMd, historyCompartment);
-		saver.keepMine();
-		scheduleSave();
-		void autosave.flush();
+	// The held version replaces the newer one, which stays in History. Words
+	// typed since Load newer version go out first, or they would be replaced unsent.
+	async function putBack() {
+		if (!view || !kept || leaving || settling) return;
+		settling = true;
+		try {
+			const delivered = await autosave.settle();
+			// A save refused again shows its own conflict; the held version waits.
+			if (!view || !kept || leaving || conflict) return;
+			notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			const mine = kept;
+			kept = null;
+			markError = null;
+			if (mine.titleEdited) titleValue = mine.title;
+			if (mine.bodyEdited) showNewerText(view, mine.bodyMd, historyCompartment);
+			saver.keepMine();
+			scheduleSave();
+			void autosave.flush();
+		} finally {
+			settling = false;
+		}
 	}
 
 	// Undo history is cleared (see showNewerText), so nothing from before can
@@ -1083,6 +1094,7 @@
 		{:else if kept}
 			<ConflictBanner
 				onPutBack={putBack}
+				{notSent}
 				onDismiss={() => {
 					kept = null;
 					saver.releaseHeld();
@@ -1155,6 +1167,7 @@
 				{:else if kept}
 					<ConflictBanner
 						onPutBack={putBack}
+						{notSent}
 						onDismiss={() => {
 							kept = null;
 							saver.releaseHeld();

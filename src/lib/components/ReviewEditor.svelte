@@ -281,15 +281,26 @@
 		}
 	}
 
-	// The held text replaces the newer one, which stays in History.
-	function putBack() {
-		if (!view || kept === null || paused) return;
-		const mine = kept;
-		kept = null;
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
-		saver.keepMine();
-		autosave.schedule();
-		void autosave.flush();
+	// The held text replaces the newer one, which stays in History. Words
+	// typed since Load newer version go out first, or they would be replaced unsent.
+	async function putBack() {
+		if (!view || kept === null || paused || settling) return;
+		settling = true;
+		try {
+			const delivered = await autosave.settle();
+			// A save refused again shows its own conflict; the held version waits.
+			if (!view || kept === null || paused || conflict) return;
+			notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			const mine = kept;
+			kept = null;
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
+			saver.keepMine();
+			autosave.schedule();
+			void autosave.flush();
+		} finally {
+			settling = false;
+		}
 	}
 
 	function keepMine() {
@@ -753,6 +764,7 @@
 			{:else if kept !== null}
 				<ConflictBanner
 					onPutBack={putBack}
+					{notSent}
 					onDismiss={() => {
 						kept = null;
 						saver.releaseHeld();

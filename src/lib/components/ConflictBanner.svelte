@@ -8,8 +8,8 @@
 	// saving and swapping the scene, so neither choice can apply yet.
 	// onPutBack: the writer loaded the newer version and their own edits are
 	// still held, so the banner offers to put them back instead. notSent: the
-	// edits typed since the refusal could not be sent, so the newer version
-	// was not loaded.
+	// edits typed since the refusal (or since loading the newer version) could
+	// not be sent, so the newer version was not loaded (or nothing put back).
 	let {
 		noun = 'scene',
 		onLoadNewer,
@@ -27,6 +27,7 @@
 		paused?: boolean;
 		notSent?: NotSent;
 	} = $props();
+	const again = $derived(onPutBack ? 'Put my edits back' : 'Load newer version');
 
 	// Each choice takes this banner away, and the button with it. Focus that was
 	// in the banner goes to the banner that replaces it, or to the text.
@@ -69,14 +70,44 @@
 	onfocusout={focusOut}
 >
 	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
-	{#if onPutBack}
-		<div class="revision-banner-main">
+	<div class="revision-banner-main">
+		{#if onPutBack}
 			<div class="revision-banner-title">Showing the newer version of this {noun}</div>
 			<div class="revision-banner-sub">
 				Your edits from this window are kept here until you close this message, and in History. Put
 				them back to replace the newer version; it stays in History too.
 			</div>
-		</div>
+		{:else}
+			<div class="revision-banner-title">This {noun} was changed in another window</div>
+			<div class="revision-banner-sub">
+				Your latest edits here are not saved yet. Load the newer version, or keep yours. Keeping
+				yours puts the newer version in History.
+			</div>
+		{/if}
+		{#if notSent === 'offline'}
+			<div class="revision-banner-sub">
+				Your latest edits could not be sent. Check your connection, then select "{again}" again.
+			</div>
+		{:else if notSent === 'refused'}
+			<div class="revision-banner-sub">
+				Your latest edits could not be saved as they are, for example because a text is too long.
+				Change them first, then select {onPutBack
+					? '"Put my edits back"'
+					: '"Load newer version" or "Keep mine"'}
+				again.
+			</div>
+		{:else if notSent === 'reload'}
+			<div class="revision-banner-sub">
+				Your latest edits were not saved yet, because Codex has been updated. Reload the page to
+				keep saving; your edits are kept until then.
+			</div>
+		{:else if notSent === 'retry'}
+			<div class="revision-banner-sub">
+				Your latest edits were not saved yet. Select "{again}" again in a moment.
+			</div>
+		{/if}
+	</div>
+	{#if onPutBack}
 		<div class="revision-banner-actions">
 			<button class="btn btn-sm btn-secondary" type="button" disabled={paused} onclick={onDismiss}>
 				Close
@@ -86,33 +117,6 @@
 			</button>
 		</div>
 	{:else}
-		<div class="revision-banner-main">
-			<div class="revision-banner-title">This {noun} was changed in another window</div>
-			<div class="revision-banner-sub">
-				Your latest edits here are not saved yet. Load the newer version, or keep yours. Keeping
-				yours puts the newer version in History.
-			</div>
-			{#if notSent === 'offline'}
-				<div class="revision-banner-sub">
-					Your latest edits could not be sent. Check your connection, then select "Load newer
-					version" again.
-				</div>
-			{:else if notSent === 'refused'}
-				<div class="revision-banner-sub">
-					Your latest edits could not be saved as they are, for example because a text is too long.
-					Change them first, then select "Load newer version" or "Keep mine" again.
-				</div>
-			{:else if notSent === 'reload'}
-				<div class="revision-banner-sub">
-					Your latest edits were not saved yet, because Codex has been updated. Reload the page to
-					keep saving; your edits are kept until then.
-				</div>
-			{:else if notSent === 'retry'}
-				<div class="revision-banner-sub">
-					Your latest edits were not saved yet. Select "Load newer version" again in a moment.
-				</div>
-			{/if}
-		</div>
 		<div class="revision-banner-actions">
 			<button
 				class="btn btn-sm btn-secondary"
