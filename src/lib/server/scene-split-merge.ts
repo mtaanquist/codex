@@ -393,6 +393,7 @@ export async function mergeScenes(
 				storyId: scenes.storyId,
 				chapterId: scenes.chapterId,
 				bodyMd: scenes.bodyMd,
+				title: scenes.title,
 				globalPosition: scenes.globalPosition,
 				deletedAt: scenes.deletedAt
 			})
