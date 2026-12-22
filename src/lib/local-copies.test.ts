@@ -19,7 +19,10 @@ function memoryStore() {
 		getAll: async (account, target) =>
 			[...rows.values()].filter((row) => row.account === account && row.target === target),
 		put: async (copy) => void rows.set(key(copy.account, copy.target, copy.source), copy),
-		delete: async (account, target, source) => void rows.delete(key(account, target, source))
+		delete: async (account, target, source, savedAt) => {
+			const at = key(account, target, source);
+			if (savedAt === undefined || rows.get(at)?.savedAt === savedAt) rows.delete(at);
+		}
 	};
 	return { rows, store };
 }

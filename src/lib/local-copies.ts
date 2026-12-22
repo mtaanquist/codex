@@ -40,7 +40,9 @@ export type LocalStore = {
 	// Every page's copy for this account and target.
 	getAll: (account: string, target: string) => Promise<unknown[]>;
 	put: (copy: LocalCopy) => Promise<void>;
-	delete: (account: string, target: string, source: string) => Promise<void>;
+	// savedAt: only while that copy is the one stored, checked and deleted in
+	// one transaction, so a newer one written meanwhile stays.
+	delete: (account: string, target: string, source: string, savedAt?: number) => Promise<void>;
 };
 
 const DB_NAME = 'codex-local';
@@ -117,8 +119,15 @@ const idbStore: LocalStore = {
 			request.onsuccess = () => done(request.result);
 		}),
 	put: (copy) => inStore<void>('readwrite', (store) => void store.put(copy)),
-	delete: (account, target, source) =>
-		inStore<void>('readwrite', (store) => void store.delete([account, target, source]))
+	delete: (account, target, source, savedAt) =>
+		inStore<void>('readwrite', (store) => {
+			const key = [account, target, source];
+			if (savedAt === undefined) return void store.delete(key);
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
+				if (now?.savedAt === savedAt) store.delete(key);
+			};
+		})
 };
 
 // A stored value read back as a copy for this account and target, or null
@@ -415,11 +424,7 @@ export function localCopyKeeper<T>(opts: {
 				.then(async (ok) => {
 					if (!ok || !account) return;
 					// Only that copy: its page may have written newer text since.
-					const now = (await store.getAll(account, target)).find(
-						(value) => (value as LocalCopy).source === copy.source
-					);
-					if ((now as LocalCopy | undefined)?.savedAt === copy.savedAt)
-						await store.delete(account, target, copy.source);
+					await store.delete(account, target, copy.source, copy.savedAt);
 				})
 				.catch(() => {});
 		},
