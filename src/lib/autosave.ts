@@ -215,6 +215,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let lastError: unknown = null;
 	// Counts edits, so settle can tell one was typed while its save was out.
 	let edits = 0;
+	let discards = 0;
 	// The edit count the server kept as a conflict copy (ConflictSaveError kept).
 	let keptEdits: number | null = null;
 	// Held, and the server keeps this exact text as a conflict copy: sending it
@@ -260,6 +261,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		inFlight = true;
 		setStatus('saving');
 		const sentEdits = edits;
+		const sentDiscards = discards;
 		let written: number | undefined;
 		try {
 			const saving = options.save({ keepalive: false });
@@ -278,8 +280,13 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 				options.onSettled?.();
 			}
 		} catch (err) {
+			if (err instanceof SaveAgainError) {
+				// Discarded meanwhile with nothing typed since: there is nothing left to send.
+				if (discards !== sentDiscards && edits === sentEdits) return setStatus('saved');
+				dirty = true;
+				return enqueue();
+			}
 			dirty = true;
-			if (err instanceof SaveAgainError) return enqueue();
 			lastError = err;
 			// The server kept this text as a conflict copy, the durable record now;
 			// replaying it on the next open would only bring a settled copy back.
@@ -426,6 +433,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			return 'offline';
 		},
 		discard() {
+			discards++;
 			clearTimeout(timer);
 			local?.clear();
 			dirty = false;

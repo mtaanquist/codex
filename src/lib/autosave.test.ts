@@ -65,6 +65,23 @@ describe('createAutosave', () => {
 		expect(statuses.at(-1)).toBe('saved');
 	});
 
+	it('sends nothing more when the held save was discarded with nothing typed since', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const autosave = createAutosave({ debounceMs: 100, save, onStatus: (s) => statuses.push(s) });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		autosave.discard();
+		calls[0].reject(new SaveAgainError('moved'));
+		await tick();
+		await tick();
+		vi.advanceTimersByTime(5000);
+		await tick();
+		expect(calls).toHaveLength(1);
+		expect(statuses.at(-1)).toBe('saved');
+	});
+
 	it('chains saves so an earlier one settles before the next starts', async () => {
 		const { calls, save } = manualSave();
 		const autosave = createAutosave({ debounceMs: 100, save });

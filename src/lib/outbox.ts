@@ -400,8 +400,9 @@ export async function replayOutbox(
 		// Gone or written again since: an editor has it, and nothing is said.
 		if (parked === 'gone') continue;
 		// Not marked on the device: not sent again from this page either.
-		if (parked === 'failed') unparked.add(copyKey(copy));
 		await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy))));
+		// Only once the writer has been told: a failed notice keeps it counted and retried.
+		if (parked === 'failed') unparked.add(copyKey(copy));
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
