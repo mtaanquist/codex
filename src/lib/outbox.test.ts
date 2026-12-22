@@ -44,7 +44,13 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 		saved: async (_, sceneId, fields) => void kept.saved.push([sceneId, fields]),
 		forget: async (_, sceneId) => void kept.forgotten.push(sceneId),
 		opFailed: (_, seq) => fail(seq),
-		copyFailed: (copy) => fail(copy.target)
+		copyFailed: (copy) => fail(copy.target),
+		remade: async (copy) => {
+			const empty = [textHash('')];
+			kept.copies = kept.copies.map((c) =>
+				c === copy ? { ...c, baseHashes: empty, titleHashes: empty } : c
+			);
+		}
 	};
 	return { kept, store };
 }
@@ -226,6 +232,26 @@ describe('replayOutbox', () => {
 		expect(calls[1].body.baseHashes).toEqual([textHash('')]);
 		expect(calls[1].body.title).toBe('Old');
 		expect(kept.notices.map((n) => n.message)).toEqual(['made again']);
+	});
+
+	// #2711 item 2: cut off after the keep, before the text.
+	it('sends a scene made again on an empty base in the next replay too', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+		let puts = 0;
+		let keeps = 0;
+		const { calls, fetcher } = server(
+			() =>
+				keeps++ === 0 ? { status: 'changed', message: 'made again', recreated: true } : applied(),
+			() => {
+				if (puts++ === 0) throw new TypeError('offline');
+				return Response.json({ savedAt: 'now' });
+			},
+			{ bodyMd: '', title: null, landed: false }
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.copies[0].baseHashes).toEqual([textHash('')]);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls.at(-1)?.body).toMatchObject({ bodyMd: 'mine', baseHashes: [textHash('')] });
 	});
 
 	it('sends to an empty scene it did not make again on its own bases, so an emptying elsewhere is kept', async () => {

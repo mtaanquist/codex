@@ -62,6 +62,9 @@ export type OutboxStore = {
 	// returns the count so far.
 	opFailed: (account: string, seq: number) => Promise<number>;
 	copyFailed: (copy: SceneCopy) => Promise<number>;
+	// scene.keep made the copy's scene again, empty: the stored copy is built on
+	// that now, so a replay cut off before its text went still sends it there.
+	remade: (copy: SceneCopy) => Promise<void>;
 };
 
 export type ReplayResult = 'done' | 'offline' | 'signed-out' | 'outdated' | 'wrong-account';
@@ -297,6 +300,7 @@ export async function replayOutbox(
 				continue;
 			}
 		}
+		if (recreated.has(sceneId)) await store.remade(copy);
 		// An accept queued offline is not in the device's text: built on its own
 		// bases, the copy meets the conflict check and the accepted text stays.
 		let outcome = await sendText(
@@ -664,6 +668,18 @@ export const idbOutbox: OutboxStore = {
 		}),
 	opFailed: (account, seq) => countFailure(OPS_STORE, [account, seq]),
 	copyFailed: (copy) => countFailure(UNSAVED_STORE, [copy.account, copy.target, copy.source]),
+	remade: (copy) =>
+		run([UNSAVED_STORE], 'readwrite', (tx) => {
+			const store = tx.objectStore(UNSAVED_STORE);
+			const key = [copy.account, copy.target, copy.source];
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<SceneCopy | undefined>).result;
+				const empty = [textHash('')];
+				// Not one written again since: its page knows its own bases.
+				if (now?.savedAt === copy.savedAt)
+					store.put({ ...now, baseHashes: empty, titleHashes: empty });
+			};
+		}),
 	notice: (account, item) =>
 		run([META_STORE], 'readwrite', (tx) => {
 			tx.objectStore(META_STORE).put({ account, key: `notice:${item.id}`, value: item });
