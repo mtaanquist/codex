@@ -154,6 +154,43 @@ describe('RecordConflict', () => {
 		expect(flow.kept).toBeNull();
 		expect(held.clear).toHaveBeenCalled();
 		expect(autosave.discard).not.toHaveBeenCalled();
+		// #2729 item 3: the click is not silent.
+		expect(flow.notSent).toBe('retry');
+	});
+
+	it('asks for nothing again when the conflict settled while the held copy was written', async () => {
+		const { flow, held } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		vi.mocked(held.kept).mockImplementationOnce(async () => {
+			flow.conflict = null;
+			return true;
+		});
+		await flow.loadNewer();
+		expect(flow.kept).toBeNull();
+		expect(flow.notSent).toBe(false);
+	});
+
+	// #2729 item 2.
+	it('lets the held copy go when the put-back save lands while the device copy is checked', async () => {
+		const { autosave, flow, held, local } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		await flow.loadNewer();
+		flow.conflict = null;
+		vi.mocked(autosave.hasUnsaved).mockReturnValue(true);
+		vi.mocked(local.kept).mockImplementationOnce(async () => {
+			flow.saved();
+			return false;
+		});
+		await flow.putBack();
+		await vi.waitFor(() => expect(held.clear).toHaveBeenCalledTimes(1));
+		await new Promise((done) => setTimeout(done));
+		expect(held.clear).toHaveBeenCalledTimes(1);
 	});
 
 	it('puts nothing back while words typed since Load newer version cannot be sent', async () => {
