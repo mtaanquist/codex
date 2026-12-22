@@ -85,6 +85,10 @@ export async function replayAndRefresh(
 ): Promise<{ result: ReplayResult; sent: boolean }> {
 	await refreshSyncStatus(account);
 	const before = syncStatus.pending;
+	// Everything kept, parked copies too: parking one leaves it, and only a
+	// send that went makes this smaller.
+	const held = () => syncStatus.scenes + syncStatus.other + syncStatus.notes + syncStatus.entries;
+	const heldBefore = held();
 	const result = await replayNow(account).catch(() => 'offline' as const);
 	syncStatus.signedOut = result === 'signed-out';
 	syncStatus.wrongAccount = result === 'wrong-account';
@@ -94,5 +98,5 @@ export async function replayAndRefresh(
 		clearTimeout(savedTimer);
 		savedTimer = setTimeout(() => (syncStatus.justSaved = false), 5000);
 	}
-	return { result, sent: syncStatus.pending < before };
+	return { result, sent: held() < heldBefore };
 }

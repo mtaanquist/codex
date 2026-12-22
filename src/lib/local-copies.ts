@@ -563,17 +563,20 @@ export async function storedScene(
 	return found && { ...found, landed, titleLanded };
 }
 
-/** Whether the server holds a note's or entry's copy (its fields' text)
- * through the copy's own saves or the outbox's sends of it (see storedScene).
- * False when it cannot tell: the copy then goes as built. */
 const LANDED_WAIT_MS = 5_000;
 
+/** Whether the server holds a note's or entry's copy (its fields' text)
+ * through the copy's own saves or the outbox's sends of it (see storedScene):
+ * then its answer, with the item's fields as they are now (fields; story: the
+ * story an entry editor is opened in, for its notes there). Null when not, or
+ * when it cannot tell: the copy then goes as built. */
 export async function recordLanded(
 	url: string,
 	copy: LocalCopy,
 	text: string,
-	fetcher: typeof fetch = fetch
-): Promise<boolean> {
+	fetcher: typeof fetch = fetch,
+	story?: string
+): Promise<{ fields?: unknown } | null> {
 	// At once, so an editor waits for one answer at most.
 	const asked = savesOf(copy).map(async (order) => {
 		const query = new URLSearchParams({
@@ -581,17 +584,19 @@ export async function recordLanded(
 			seq: String(order.seq),
 			sent: textHash(text)
 		});
+		if (story) query.set('story', story);
 		try {
 			// The put-back copy's save waits on this.
 			const signal = AbortSignal.timeout(LANDED_WAIT_MS);
 			const response = await fetcher(`${url}?${query}`, { cache: 'no-store', signal });
-			return response.ok && (await response.json())?.landed === true;
+			const answer = response.ok ? await response.json() : null;
+			return answer?.landed === true ? (answer as { fields?: unknown }) : null;
 		} catch {
 			// Not known: as not landed.
-			return false;
+			return null;
 		}
 	});
-	return (await Promise.all(asked)).includes(true);
+	return (await Promise.all(asked)).find((answer) => answer) ?? null;
 }
 
 /** Whether a copy left one text (mine) as it was built on: it holds its base

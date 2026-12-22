@@ -79,6 +79,15 @@ describe('replayAndRefresh', () => {
 		expect(syncStatus.justSaved).toBe(true);
 	});
 
+	it('says nothing went when a replay only parked a copy', async () => {
+		device.copies = [];
+		device.replay = async () => {
+			device.records = device.records.map((left) => ({ ...left, parked: true }));
+			return 'done';
+		};
+		expect(await replayAndRefresh('a')).toEqual({ result: 'done', sent: false });
+	});
+
 	it('says neither when nothing went', async () => {
 		device.replay = async () => 'offline';
 		expect(await replayAndRefresh('a')).toEqual({ result: 'offline', sent: false });

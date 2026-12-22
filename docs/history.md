@@ -10,6 +10,16 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 2 (v5.0.x, 2026-12-22, #2746). The landed take-back
+put back the fields the page had read, which can be older than the save that
+landed; the landed answer now carries the fields the server holds, and only
+those go back, and only while the editor still shows what the restore put back
+(an Assistant suggestion applied meanwhile is not an edit, so it was being
+wiped). The outbox asks for open editors again right before each send, counts
+a copy an editor took as handled; the restore drops the old copy only once
+the landed answer is in, so its send record is not lost during the wait. The sync status says something went
+only when copies left the device, not when they were parked.
+
 Offline replay follow-ups (v5.0.x, 2026-12-22, #2743). Opening a note or
 entry waited on the network (the landed check) before putting its device copy
 back, and typing in that wait skipped the put-back; the copy now goes back at

@@ -10,15 +10,16 @@ import { landedAnswer } from '#lib/server/landed-saves';
 import { outdatedApp } from '#lib/server/outdated-app';
 import { noteIsLive } from '#lib/server/universe-scope';
 import { notes } from '#lib/server/db/schema';
+import { noteFields } from '#lib/record-fields';
 import { and, eq } from 'drizzle-orm';
 
 // Whether a device copy's save landed (see landedAnswer).
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const [row] = await db
-		.select({ landedSaves: notes.landedSaves })
+		.select({ landedSaves: notes.landedSaves, title: notes.title, bodyMd: notes.bodyMd })
 		.from(notes)
 		.where(and(eq(notes.id, params.id), eq(notes.ownerId, locals.user!.id), noteIsLive()));
-	return landedAnswer(url, row?.landedSaves);
+	return landedAnswer(url, row?.landedSaves, async () => noteFields(row.title, row.bodyMd));
 };
 
 // Debounced autosave target for the note editor.

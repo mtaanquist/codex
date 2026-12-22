@@ -2,14 +2,22 @@ import { error } from '@sveltejs/kit';
 import { db } from './db';
 import { throwActionError } from './action-result';
 import { ENTITY_TYPE, saveEntity, type EntitySaveKind } from './entity-save.ts';
-import { entityTable, ownedLiveEntity } from './entity-lookups';
+import {
+	entityAliasColumn,
+	entityNameColumn,
+	entityTable,
+	ownedLiveEntity,
+	ownsStoryInUniverse
+} from './entity-lookups';
+import { readStoryNotes } from './entity-story-notes';
+import { isUuid } from '#lib/slug';
 import { landedAnswer } from './landed-saves';
 import { outdatedApp } from './outdated-app';
 import { queueUniverseMentions } from './jobs';
 import { rateLimitWrites } from './write-guard';
 import { checkProseLength, readBaseHashes, readJson } from './validation';
 import { cleanDetails } from '#lib/entity-snapshot';
-import { savedCategory } from '#lib/record-fields';
+import { entityFields, savedCategory } from '#lib/record-fields';
 import { parseSaveOrder } from '#lib/save-order';
 
 // The shared body of the character/place/lore PUT autosave endpoints: parse
@@ -94,17 +102,37 @@ export async function handleEntityPut(
 }
 
 // The shared GET of the same endpoints: whether a device copy's save landed
-// (see landedAnswer).
+// (see landedAnswer), with the fields as the editor opened in ?story= loads them.
 export async function handleEntityLanded(
 	kind: EntitySaveKind,
 	entityId: string,
 	url: URL,
 	userId: string
 ): Promise<Response> {
-	const table = entityTable(ENTITY_TYPE[kind]);
+	const type = ENTITY_TYPE[kind];
+	const table = entityTable(type);
 	const [row] = await db
-		.select({ landedSaves: table.landedSaves })
+		.select({
+			landedSaves: table.landedSaves,
+			name: entityNameColumn(table),
+			tags: entityAliasColumn(table),
+			summaryMd: table.summaryMd,
+			bodyMd: table.bodyMd,
+			details: table.details,
+			categoryId: table.categoryId,
+			universeId: table.universeId
+		})
 		.from(table)
 		.where(ownedLiveEntity(table, entityId, userId));
-	return landedAnswer(url, row?.landedSaves);
+	const story = url.searchParams.get('story');
+	return landedAnswer(url, row?.landedSaves, async () => {
+		// Like the PUT: only a live story of the owner's in this universe.
+		const ownStory =
+			story && isUuid(story) && (await ownsStoryInUniverse(db, story, userId, row.universeId));
+		return entityFields({
+			...row,
+			categoryId: savedCategory(kind, row.categoryId),
+			storyNotesMd: ownStory ? await readStoryNotes(db, type, entityId, story) : undefined
+		});
+	});
 }

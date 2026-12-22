@@ -683,7 +683,8 @@
 			text: entityFieldsText,
 			// Not once torn down: a copy read late stays for the next open.
 			shown: () => (view && !tornDown ? editorFields(view.state.doc.toString()) : null),
-			show
+			show,
+			story: storyId ?? undefined
 		});
 		void flow.restoreHeld();
 		return () => {
