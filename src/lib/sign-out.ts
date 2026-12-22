@@ -13,7 +13,7 @@ import {
 	releases,
 	storeReleases
 } from './local-copies';
-import { dropAppShell, syncLock, wipeAccount } from './offline-copy';
+import { dropAppShell, syncLock, whileSyncYields, wipeAccount } from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
@@ -28,6 +28,11 @@ import {
 
 // Forms already through the check, submitted again.
 const checked = new WeakSet<HTMLFormElement>();
+// Forms whose check is running: a second click does not start another.
+const leaving = new WeakSet<HTMLFormElement>();
+// This page's session was found ended (a send answered signed out): once the
+// browser is signed in again, the page's session id is stale (see mayDropDeviceCopy).
+let pageSessionEnded = false;
 
 // How long the reachability check and the last send may take; past that the
 // writer is told, rather than the sign-out hanging without a word.
@@ -89,6 +94,8 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 		return;
 	}
 	event.preventDefault();
+	if (leaving.has(form)) return;
+	leaving.add(form);
 	const submitter = event.submitter as HTMLButtonElement | null;
 	void (async () => {
 		if (confirm && !(await askConfirm(confirm))) return;
@@ -138,7 +145,7 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 		if (!recorded) dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
-	})();
+	})().finally(() => leaving.delete(form));
 }
 
 async function mayDropDeviceCopy(
@@ -164,7 +171,8 @@ async function mayDropDeviceCopy(
 			const replay = () => replayNow(account, stop.signal);
 			const locks = navigator.locks;
 			let ended = false;
-			const sending = (
+			// This tab's own fill stops after its page, so a long first fill does not hold the lock.
+			const sending = whileSyncYields(() =>
 				locks ? locks.request(syncLock(account), { signal: stop.signal }, replay) : replay()
 			)
 				.catch(() => undefined)
@@ -177,6 +185,14 @@ async function mayDropDeviceCopy(
 				stop.abort();
 				await within(sending, STOP_TIMEOUT_MS);
 				if (!ended) throw new Error('the last send did not stop');
+			}
+			if (sent === 'signed-out') pageSessionEnded = true;
+			// Signed in again since (another tab, as the prompt below advises): the
+			// session this page would name is gone, so the page loads it afresh first.
+			else if (pageSessionEnded && sent === 'done') {
+				pageSessionEnded = false;
+				window.location.reload();
+				return false;
 			}
 			// Another account signed in since the check in leave: stop there too.
 			if (sent === 'wrong-account') {
@@ -208,11 +224,13 @@ async function mayDropDeviceCopy(
 				body: `${what}: changes only on this device. ${words.removes} ${
 					sent === 'signed-out'
 						? 'Your session has already ended, so they could not be sent. To keep them, cancel, sign in again in another tab and come back here, or copy your text first.'
-						: late
-							? 'Sending them took too long. To keep them, cancel and try again in a moment, or copy your text first.'
-							: navigator.onLine
-								? 'They have not reached the server yet. To keep them, cancel, open what you changed and wait until it is saved, or copy your text first.'
-								: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
+						: sent === 'outdated'
+							? 'Codex was updated, so this page cannot send them. To keep them, cancel and reload this page to send them first, or copy your text first.'
+							: late
+								? 'Sending them took too long. To keep them, cancel and try again in a moment, or copy your text first.'
+								: navigator.onLine
+									? 'They have not reached the server yet. To keep them, cancel, open what you changed and wait until it is saved, or copy your text first.'
+									: 'To keep them, connect to the internet and open what you changed until it is saved, or copy your text first.'
 				}`,
 				confirmLabel: words.go,
 				danger: true
@@ -285,8 +303,13 @@ async function checkReleases(
 		keepFor(signedIn as string);
 		list = list.filter((release) => release.account !== signedIn);
 	}
-	// This tab's brief forms go once its writer's sign-out or deletion landed.
-	if (list.some((release) => release.ended && (!signedIn || release.account === signedIn)))
+	// This tab's brief forms go once its writer's sign-out or deletion landed:
+	// not again later, when they may be another account's.
+	if (
+		list.some(
+			(release) => release.ended && !release.wiped && (!signedIn || release.account === signedIn)
+		)
+	)
 		dropAllDraftForms();
 	for (const release of list) {
 		// Not carried out (yet): the request is on its way, failed, or never went.

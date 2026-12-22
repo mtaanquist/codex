@@ -23,6 +23,7 @@ vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
 	wipeAccount: vi.fn(async () => {}),
 	syncLock: (account: string) => `codex-sync:${account}`,
+	whileSyncYields: (work: () => Promise<unknown>) => work(),
 	keepSavedScene: vi.fn(),
 	signedOut: (response: Response) => response.status === 401
 }));
@@ -219,6 +220,50 @@ describe('signOutSubmit', () => {
 		await settle();
 	});
 
+	it('loads the page afresh once signed in again after its session ended', async () => {
+		// The prompt above said to sign in again in another tab and come back:
+		// the session this page names is gone, so it would be refused.
+		const reload = vi.fn();
+		vi.stubGlobal('window', { location: { reload } });
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(replayNow).mockResolvedValueOnce('done');
+		vi.stubGlobal('navigator', { onLine: true });
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(reload).toHaveBeenCalled();
+		expect(sent).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
+	});
+
+	it('says to reload first when this page is too old to send', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(replayNow).mockResolvedValueOnce('outdated');
+		vi.stubGlobal('navigator', { onLine: true });
+		submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.body).toContain('reload this page to send them first');
+		confirmPrompt.pending?.answer(false);
+		await settle();
+	});
+
+	it('starts one check for a form clicked twice', async () => {
+		const form = { requestSubmit: vi.fn() } as unknown as HTMLFormElement;
+		const click = () =>
+			signOutSubmit({
+				target: form,
+				submitter: null,
+				preventDefault() {}
+			} as unknown as SubmitEvent);
+		click();
+		click();
+		await settle();
+		await settle();
+		expect(form.requestSubmit).toHaveBeenCalledTimes(1);
+	});
+
 	it('asks the server whose session it is first, even with nothing queued', async () => {
 		vi.mocked(signedInElsewhere).mockResolvedValueOnce(true);
 		vi.stubGlobal('navigator', { onLine: true });
@@ -342,7 +387,7 @@ describe('signOutSubmit', () => {
 });
 
 describe('checkDeviceData', () => {
-	type Release = { account: string; session?: string; ended?: boolean };
+	type Release = { account: string; session?: string; ended?: boolean; wiped?: number };
 	// Once per page load: a fresh module each time.
 	async function load(released: Release[]) {
 		vi.resetModules();
@@ -379,6 +424,13 @@ describe('checkDeviceData', () => {
 		// Another account signed in on the page: checked again.
 		await signOut.checkDeviceData('b2', 's9');
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(2);
+	});
+
+	it('leaves the brief forms of a later page alone once the release was wiped', async () => {
+		// Another account's tab after the wipe: the forms are now its own.
+		const { signOut, dropAllDraftForms } = await load([{ ...ended, wiped: Date.now() }]);
+		await signOut.checkDeviceData(false);
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
 	});
 
 	it('wipes nothing for a sign-out the server has not carried out', async () => {
