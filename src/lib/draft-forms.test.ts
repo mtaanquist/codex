@@ -55,6 +55,16 @@ describe('draft forms', () => {
 		expect(readDraftForm('chapter', 's1', hasBrief)).toEqual({ brief: 'The flight.' });
 	});
 
+	// #2726: a brief half-typed in a tab open during the update.
+	it('reads a brief kept under the key from before it named the account', () => {
+		const store = fakeStorage();
+		vi.stubGlobal('sessionStorage', store);
+		store.setItem('codex.draft-form.scene.s1', JSON.stringify({ brief: 'Before the update.' }));
+		expect(readDraftForm('scene', 's1', hasBrief)).toEqual({ brief: 'Before the update.' });
+		dropDraftForm('scene', 's1');
+		expect(store.length).toBe(0);
+	});
+
 	it('writes through to the session store, which is what a reload reads', () => {
 		const store = fakeStorage();
 		vi.stubGlobal('sessionStorage', store);

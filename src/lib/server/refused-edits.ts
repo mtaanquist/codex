@@ -189,7 +189,9 @@ export type ChangedElsewhereRow = {
 };
 
 /** The story's scene conflict copies still waiting for the writer's choice,
- * newest first: all of them, so none goes unseen (pruneRefusedEdits caps each scene). */
+ * newest first: all of them, so none goes unseen (pruneRefusedEdits caps each scene).
+ * shortcut: no list limit, so the bound is the waiting cap per scene times the
+ * story's scenes; page it if a story ever holds that many waiting copies. */
 export async function listChangedElsewhere(
 	db: Database,
 	ownerId: string,

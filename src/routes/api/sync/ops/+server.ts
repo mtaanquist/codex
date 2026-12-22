@@ -23,5 +23,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const ops = payload.ops.map(parseOp);
 	const bad = ops.findIndex((op) => op === null);
 	if (bad >= 0) error(400, `ops[${bad}] is not a change this server knows`);
-	return Response.json(await applyOps(db, locals.user!, ops as SyncOp[]));
+	// The session too, so a sign-out's check knows the page's may be an older one (sessionFor).
+	return Response.json({
+		...(await applyOps(db, locals.user!, ops as SyncOp[])),
+		session: locals.session?.id
+	});
 };

@@ -699,17 +699,33 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 
 /** Whose the browser's session is, asked of the server with an empty send
  * (a replay with nothing to send asks nothing, and an open editor's save names
- * no account): this account's, another's, none, or unknown for any other
- * answer (outdated, slowed, no answer), when the sign-out goes on as before:
- * it removes nothing until the server has carried it out anyway. */
+ * no account): this account's, this account's in another session than the
+ * page's (signed in again since: 'renewed'), another's, none, or unknown for
+ * any other answer (outdated, slowed, no answer), when the sign-out goes on as
+ * before: it removes nothing until the server has carried it out anyway. */
 export async function sessionFor(
 	account: string,
-	signal?: AbortSignal
-): Promise<'mine' | 'elsewhere' | 'signed-out' | 'unknown'> {
-	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
+	signal?: AbortSignal,
+	pageSession?: string
+): Promise<'mine' | 'renewed' | 'elsewhere' | 'signed-out' | 'unknown'> {
+	let session: unknown;
+	const fetcher: typeof fetch = async (input, init) => {
+		const response = await fetch(input, { ...init, signal });
+		session = await response
+			.clone()
+			.json()
+			.then(
+				(body) => body?.session,
+				() => undefined
+			);
+		return response;
+	};
 	const answer = await postOps(account, [], fetcher);
 	// Only the app's answer to the send proves a live session of this account.
-	if (Array.isArray(answer)) return 'mine';
+	if (Array.isArray(answer))
+		return typeof session === 'string' && pageSession && session !== pageSession
+			? 'renewed'
+			: 'mine';
 	if (answer === 'wrong-account') return 'elsewhere';
 	return answer === 'signed-out' ? 'signed-out' : 'unknown';
 }

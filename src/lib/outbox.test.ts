@@ -690,6 +690,11 @@ describe('sessionFor', () => {
 			expect(bodies).toEqual([{ account: 'a', ops: [] }]);
 			answer(Response.json({ results: [] }));
 			expect(await sessionFor('a')).toBe('mine');
+			// Signed in again since the page loaded.
+			answer(Response.json({ results: [], session: 's2' }));
+			expect(await sessionFor('a', undefined, 's2')).toBe('mine');
+			answer(Response.json({ results: [], session: 's2' }));
+			expect(await sessionFor('a', undefined, 's1')).toBe('renewed');
 			// Cannot tell: as before the check.
 			answer(new TypeError('offline'));
 			expect(await sessionFor('a')).toBe('unknown');

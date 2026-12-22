@@ -757,8 +757,9 @@
 
 	// Writes the text to this device now, for the offline page to hand over:
 	// once it is there, leaving needs no warning (the next page restores it).
+	// 'busy': the writer kept typing through every write; try again on a pause.
 	let handedOver = false;
-	export async function keepOnDevice(): Promise<boolean> {
+	export async function keepOnDevice(): Promise<boolean | 'busy'> {
 		// An edit typed during the wait is not in that write: written again, a few times at most.
 		for (let tries = 0; tries < 5; tries++) {
 			const edits = autosave.edits();
@@ -766,7 +767,7 @@
 			const kept = await local.kept();
 			if (!kept || edits === autosave.edits()) return (handedOver = kept);
 		}
-		return false;
+		return 'busy';
 	}
 
 	// The continuous view's shared formatting toolbar runs its commands on
