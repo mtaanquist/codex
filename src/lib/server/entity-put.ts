@@ -30,7 +30,6 @@ export async function handleEntityPut(
 ): Promise<Response> {
 	const outdated = outdatedApp(request);
 	if (outdated) return outdated;
-	rateLimitWrites(userId);
 	const payload = await readJson<{
 		name?: unknown;
 		aliases?: unknown;
@@ -48,9 +47,12 @@ export async function handleEntityPut(
 	}>(request);
 	// Sent from a device copy of another account than the one signed in now:
 	// the device keeps it, rather than reading the 404 as the entry gone.
-	if (payload.account !== undefined && payload.account !== userId) {
+	// A missing or unreadable account counts as none; checked before the rate
+	// limit, so another account's replay does not use up this writer's allowance.
+	if (typeof payload.account === 'string' && payload.account !== userId) {
 		return Response.json({ wrongAccount: true }, { status: 409 });
 	}
+	rateLimitWrites(userId);
 	if (typeof payload.name !== 'string' || typeof payload.bodyMd !== 'string') {
 		error(400, 'name and bodyMd must be strings');
 	}

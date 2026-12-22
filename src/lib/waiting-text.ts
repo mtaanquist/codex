@@ -19,7 +19,9 @@ import {
 	idbOutbox,
 	inWords,
 	NOTE_WORDS,
+	noticeRow,
 	notices,
+	opRow,
 	sessionFor,
 	waiting,
 	type Notice,
@@ -254,12 +256,13 @@ export const waitingStamp = (one: AccountWaiting) =>
 		one.notices.map((notice) => notice.id)
 	);
 
-/** The stamp of what is stored now, from wipeStores' read. */
+/** The stamp of what is stored now, from wipeStores' read: rows read back as
+ * gathering reads them, so a damaged one counts the same both times. */
 export const storedStamp = (now: StoredWaiting) =>
 	stamp(
 		now.copies.filter(isKept),
-		now.ops.map((key) => (key as unknown[])[1]),
-		now.notices.map((key) => String((key as unknown[])[1]).slice('notice:'.length))
+		now.ops.flatMap(opRow).map((op) => op.seq),
+		now.notices.flatMap(noticeRow).map((notice) => notice.id)
 	);
 
 export type DiscardResult = 'wiped' | 'changed' | 'editing' | 'syncing' | 'signed-in' | 'unknown';

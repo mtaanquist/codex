@@ -790,17 +790,10 @@ export async function queueOp(account: string, op: SyncOp): Promise<void> {
 export const idbOutbox: OutboxStore = {
 	ops: async (account) =>
 		(
-			await run<{ seq: number; op: SyncOp }[]>([OPS_STORE], 'readonly', (tx) =>
+			await run<unknown[]>([OPS_STORE], 'readonly', (tx) =>
 				tx.objectStore(OPS_STORE).getAll(range(account))
 			)
-		)
-			// A row not shaped as one (another version, a damaged store) is skipped,
-			// so it does not hide everything else that waits.
-			.flatMap((row) =>
-				typeof row?.seq === 'number' && row.op && typeof row.op === 'object'
-					? [{ seq: row.seq, op: row.op }]
-					: []
-			),
+		).flatMap(opRow),
 	dropOp: (account, seq) =>
 		run([OPS_STORE], 'readwrite', (tx) => void tx.objectStore(OPS_STORE).delete([account, seq])),
 	copies: async (account) =>
@@ -911,21 +904,30 @@ async function countFailure(storeName: string, key: IDBValidKey): Promise<number
 	return attempts;
 }
 
+/** A stored queued change as read back, or none for a row not shaped as one
+ * (another version, a damaged store): skipped, so it does not hide everything
+ * else that waits. */
+export function opRow(row: unknown): QueuedOp[] {
+	const { seq, op } = (row ?? {}) as { seq?: unknown; op?: unknown };
+	return typeof seq === 'number' && op && typeof op === 'object' ? [{ seq, op: op as SyncOp }] : [];
+}
+
+/** A stored notice as read back (its meta row), or none for an unreadable one. */
+export function noticeRow(row: unknown): Notice[] {
+	const v = (row as { value?: Notice } | null)?.value;
+	if (!v || typeof v !== 'object') return [];
+	if (typeof v.message === 'string') return [v];
+	// Keep words even when the message is unreadable.
+	return typeof v.text === 'string'
+		? [{ ...v, message: 'These words could not be saved.', at: Number(v.at) || 0 }]
+		: [];
+}
+
 export async function notices(account: string): Promise<Notice[]> {
-	const rows = await run<{ value: Notice }[]>([META_STORE], 'readonly', (tx) =>
+	const rows = await run<unknown[]>([META_STORE], 'readonly', (tx) =>
 		tx.objectStore(META_STORE).getAll(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']))
 	);
-	return rows
-		.flatMap((row) => {
-			const v = row?.value;
-			if (!v || typeof v !== 'object') return [];
-			if (typeof v.message === 'string') return [v];
-			// Keep words even when the message is unreadable.
-			return typeof v.text === 'string'
-				? [{ ...v, message: 'These words could not be saved.', at: Number(v.at) || 0 }]
-				: [];
-		})
-		.sort((a, b) => a.at - b.at);
+	return rows.flatMap(noticeRow).sort((a, b) => a.at - b.at);
 }
 
 export function dismissNotice(account: string, id: string): Promise<void> {

@@ -82,10 +82,10 @@ beforeEach(() => {
 		{ key: ['a1', 'note:n1', 'tab'], value: { target: 'note:n1' } },
 		{ key: ['a2', 'note:n2', 'tab'], value: { target: 'note:n2' } }
 	];
-	data.ops = [{ key: ['a1', 7], value: {} }];
+	data.ops = [{ key: ['a1', 7], value: { seq: 7 } }];
 	data.meta = [
-		{ key: ['a1', 'cursor'], value: {} },
-		{ key: ['a1', 'notice:k'], value: {} }
+		{ key: ['a1', 'cursor'], value: { key: 'cursor' } },
+		{ key: ['a1', 'notice:k'], value: { key: 'notice:k' } }
 	];
 	data.rows = [];
 	deleted.length = 0;
@@ -100,7 +100,7 @@ describe('wipeStores', () => {
 			return false;
 		});
 		expect(seen).toEqual([
-			{ copies: [{ target: 'note:n1' }], ops: [['a1', 7]], notices: [['a1', 'notice:k']] }
+			{ copies: [{ target: 'note:n1' }], ops: [{ seq: 7 }], notices: [{ key: 'notice:k' }] }
 		]);
 		expect(wiped).toBe(false);
 		expect(deleted).toEqual([]);

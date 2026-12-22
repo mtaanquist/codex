@@ -480,7 +480,7 @@ export async function wipeAccount(
 
 // What waits of one account, as stored: its unsaved copies, queued ops' keys
 // and notices' keys.
-export type StoredWaiting = { copies: unknown[]; ops: IDBValidKey[]; notices: IDBValidKey[] };
+export type StoredWaiting = { copies: unknown[]; ops: unknown[]; notices: unknown[] };
 
 /** Deletes everything the account keeps on the device, in one transaction.
  * unchanged: given what waits as read in that same transaction, whether to go
@@ -501,10 +501,10 @@ export async function wipeStores(
 	if (!unchanged) wipe();
 	else {
 		const copies = tx.objectStore(UNSAVED_STORE).getAll(accountRange(account));
-		const ops = tx.objectStore(OPS_STORE).getAllKeys(accountRange(account));
+		const ops = tx.objectStore(OPS_STORE).getAll(accountRange(account));
 		const notices = tx
 			.objectStore(META_STORE)
-			.getAllKeys(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']));
+			.getAll(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']));
 		// Requests in one transaction answer in order: the others are in by now.
 		notices.onsuccess = () => {
 			if (unchanged({ copies: copies.result, ops: ops.result, notices: notices.result })) wipe();

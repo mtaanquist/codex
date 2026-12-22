@@ -26,7 +26,6 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	const outdated = outdatedApp(request);
 	if (outdated) return outdated;
-	rateLimitWrites(locals.user!.id);
 	const payload = await readJson<{
 		title?: unknown;
 		bodyMd?: unknown;
@@ -37,9 +36,12 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	}>(request);
 	// Sent from a device copy of another account than the one signed in now:
 	// the device keeps it, rather than reading the 404 as the note gone.
-	if (payload.account !== undefined && payload.account !== locals.user!.id) {
+	// A missing or unreadable account counts as none; checked before the rate
+	// limit, so another account's replay does not use up this writer's allowance.
+	if (typeof payload.account === 'string' && payload.account !== locals.user!.id) {
 		return Response.json({ wrongAccount: true }, { status: 409 });
 	}
+	rateLimitWrites(locals.user!.id);
 	if (typeof payload.bodyMd !== 'string') {
 		error(400, 'bodyMd must be a string');
 	}

@@ -177,8 +177,12 @@ describe('discardWaiting', () => {
 	const confirmed = waitingStamp(gathered);
 	const stored = (over: Partial<StoredWaiting> = {}): StoredWaiting => ({
 		copies: [copy],
-		ops: [['a1', 7]],
-		notices: [['a1', 'notice:k']],
+		ops: [
+			{ account: 'a1', seq: 7, op: { id: 'o', type: 'thread.reply', threadId: 't', body: 'b' } }
+		],
+		notices: [
+			{ account: 'a1', key: 'notice:k', value: { id: 'k', at: 1, message: 'm', text: 't' } }
+		],
 		...over
 	});
 	beforeEach(() => {
@@ -194,13 +198,36 @@ describe('discardWaiting', () => {
 		expect(await discardWaiting('a1', confirmed)).toBe('wiped');
 	});
 
+	it('counts a damaged row the same as gathering did, so it does not block the discard', async () => {
+		// Gathering skipped these (idbOutbox.ops, notices): so does the check.
+		mocks.stored = stored({
+			ops: [
+				{ account: 'a1', seq: 7, op: { id: 'o', type: 'thread.reply', threadId: 't', body: 'b' } },
+				null,
+				{ account: 'a1', seq: 9, op: null }
+			],
+			notices: [
+				{ account: 'a1', key: 'notice:k', value: { id: 'k', at: 1, message: 'm', text: 't' } },
+				{ account: 'a1', key: 'notice:z', value: 'garbled' }
+			]
+		});
+		expect(await discardWaiting('a1', confirmed)).toBe('wiped');
+	});
+
 	it('keeps it all when anything changed, or the account may be writing', async () => {
 		mocks.stored = stored({ copies: [{ ...copy, savedAt: 6 }] });
 		expect(await discardWaiting('a1', confirmed)).toBe('changed');
 		mocks.stored = stored({
 			ops: [
-				['a1', 7],
-				['a1', 8]
+				{ account: 'a1', seq: 7, op: { id: 'o', type: 'thread.reply', threadId: 't', body: 'b' } },
+				{
+					...{
+						account: 'a1',
+						seq: 7,
+						op: { id: 'o', type: 'thread.reply', threadId: 't', body: 'b' }
+					},
+					seq: 8
+				}
 			]
 		});
 		expect(await discardWaiting('a1', confirmed)).toBe('changed');
