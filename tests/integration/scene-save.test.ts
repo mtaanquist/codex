@@ -669,6 +669,23 @@ describe('conflict copies (#2051)', () => {
 		expect(await partial()).toBe(true);
 	});
 
+	it('settles a copy of the text a split or merge leaves the scene holding', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop. Then more.' }));
+		await refused('Typed on the laptop.');
+		expect(
+			await splitScene(db, ownerId, sceneId, 'Typed on the laptop.'.length, undefined)
+		).toMatchObject({ ok: true });
+		expect(await waiting()).toEqual([]);
+		// A copy typed elsewhere as the two scenes read once merged.
+		await refused('Typed on the laptop.\n\nThree.');
+		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
+			ok: true
+		});
+		expect((await stored()).bodyMd).toBe('Typed on the laptop.\n\nThree.');
+		expect(await waiting()).toEqual([]);
+	});
+
 	it('settles a copy of the text the scene already holds', async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
 		const id = await refused('Typed offline on the phone.');
