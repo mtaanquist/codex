@@ -185,10 +185,38 @@ describe('createSceneSaver', () => {
 		saver.adopt('newer');
 		// Held only on screen: a crash now must still leave the copy to choose on.
 		expect(settles()).toEqual([]);
-		expect(saver.copies()).toEqual(['k1']);
+		expect(saver.heldCopies()).toEqual(['k1']);
+		expect(saver.copies()).toEqual([]);
 		saver.releaseHeld();
 		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
-		expect(saver.copies()).toEqual([]);
+		expect(saver.heldCopies()).toEqual([]);
+	});
+
+	it('keeps a held version’s copies apart from a newer conflict’s', async () => {
+		const urls: string[] = [];
+		const ids = ['h1', 'k2'];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				return new Response(
+					JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: ids.shift() }),
+					{ status: 409 }
+				);
+			})
+		);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.holdCopies();
+		saver.adopt('newer');
+		await expect(saver.save(save('newer, typed on'))).rejects.toThrow();
+		expect(saver.heldCopies()).toEqual(['h1']);
+		expect(saver.copies()).toEqual(['k2']);
+		// Letting the held version go settles its copy only: the new conflict waits.
+		saver.releaseHeld();
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual(['/api/refused-edits/h1/settle']);
+		expect(saver.copies()).toEqual(['k2']);
 	});
 
 	it('settles nothing on a later save after Keep mine was refused again and the writer loaded the newer version', async () => {

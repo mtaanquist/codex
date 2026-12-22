@@ -591,8 +591,10 @@
 			if (!result.ok) return { message: result.message };
 			// Only an editor whose edits this copy holds: another's wait for their own choice.
 			const settled = held.filter((editor) => editor.heldCopies().includes(copy.id));
-			if (settled.length > 0) {
-				for (const editor of settled) editor.dropHeld();
+			// Remounted only where the editor took the scene's text: one whose held
+			// version went keeps the edits still waiting for a choice on screen.
+			const took = settled.map((editor) => editor.dropHeld(copy.id)).some(Boolean);
+			if (took) {
 				await refreshAll();
 				editorNonce++;
 			} else await refreshStoryLive();
@@ -608,7 +610,8 @@
 		await flushEditors();
 		await sendHeldEdits(openEditors());
 		for (const editor of openEditors()) {
-			const copies = editor.heldCopies();
+			// Only the waiting edits' copies: a held version's copy opens as it is.
+			const copies = editor.conflictCopies();
 			const newest = copies.at(-1);
 			if (comparing !== null && newest && copies.includes(comparing)) comparing = newest;
 		}
@@ -1036,7 +1039,8 @@
 				isUploading: () => boolean;
 				sendHeld: () => Promise<boolean>;
 				heldCopies: () => string[];
-				dropHeld: () => void;
+				conflictCopies: () => string[];
+				dropHeld: (id: string) => boolean;
 		  }
 		| undefined
 	> = $state({});
