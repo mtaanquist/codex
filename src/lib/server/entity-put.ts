@@ -4,6 +4,7 @@ import { throwActionError } from './action-result';
 import { ENTITY_TYPE, saveEntity, type EntitySaveKind } from './entity-save.ts';
 import { entityTable, ownedLiveEntity } from './entity-lookups';
 import { landedAnswer } from './landed-saves';
+import { outdatedApp } from './outdated-app';
 import { queueUniverseMentions } from './jobs';
 import { rateLimitWrites } from './write-guard';
 import { checkProseLength, readBaseHashes, readJson } from './validation';
@@ -20,6 +21,8 @@ export async function handleEntityPut(
 	request: Request,
 	userId: string
 ): Promise<Response> {
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
 	rateLimitWrites(userId);
 	const payload = await readJson<{
 		name?: unknown;

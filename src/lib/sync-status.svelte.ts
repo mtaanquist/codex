@@ -1,4 +1,4 @@
-import { heldLocks, lockName, openTargets } from './local-copies';
+import { heldLocks, lockName, openTargets, type LocalCopy } from './local-copies';
 import {
 	idbOutbox,
 	notices,
@@ -18,8 +18,8 @@ export const syncStatus = $state({
 	// Notes and entries with fields kept here, held versions too.
 	notes: 0,
 	entries: 0,
-	// Of all these, those no open editor sends itself and not held versions:
-	// what the next send takes, shown while online.
+	// Of all these, those no open editor sends itself, not held versions nor
+	// parked copies: what the next send takes, shown while online.
 	unsent: 0,
 	notices: [] as Notice[],
 	online: true,
@@ -34,26 +34,26 @@ let savedTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts again what waits on this device for account. */
 export async function refreshSyncStatus(account: string): Promise<void> {
 	try {
-		const [queued, copies, list, live] = await Promise.all([
+		const [queued, copies, list, live, sendable] = await Promise.all([
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
 			notices(account),
-			heldLocks()
+			heldLocks(),
+			idbOutbox.records(account)
 		]);
 		const records = await recordTargets(account, live);
-		const left = copies.filter(
-			// As replayNow skips them: an editor's own copy, or one an editor puts back.
-			(copy) =>
-				!live.has(lockName(copy.source, copy.target)) &&
-				!live.has(copy.target) &&
-				!openTargets.includes(copy.target)
-		);
+		// As replayNow skips them: an editor's own copy, or one an editor puts back.
+		const left = <T extends LocalCopy>(list: T[]) =>
+			list.filter(
+				(copy) =>
+					!live.has(lockName(copy.source, copy.target)) &&
+					!live.has(copy.target) &&
+					!openTargets.includes(copy.target)
+			);
 		const sends = waiting(
 			queued,
-			left,
-			records.filter(
-				(target) => !target.endsWith(':held') && !live.has(target) && !openTargets.includes(target)
-			)
+			left(copies),
+			left(sendable.filter((copy) => !copy.parked)).map((copy) => copy.target)
 		);
 		Object.assign(syncStatus, waiting(queued, copies, records), {
 			notices: list,

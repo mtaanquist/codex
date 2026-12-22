@@ -49,6 +49,7 @@ function memoryOutbox(
 			kept.copies = kept.copies.filter((c) => c !== copy);
 			kept.records = kept.records.filter((c) => c !== copy);
 		},
+		park: async (copy) => void (copy.parked = true),
 		sending: async (copy) =>
 			(copy.sent = { source: copy.sent?.source ?? 'outboxsrc', seq: (copy.sent?.seq ?? 0) + 1 }),
 		scene: async (_, sceneId) =>
@@ -869,24 +870,40 @@ describe('replayOutbox, notes and entries', () => {
 		expect(kept).toMatchObject({ records: [], notices: [] });
 	});
 
-	it('keeps the words in a notice on a conflict, a deletion or a refusal', async () => {
+	it('parks every field of a copy changed elsewhere, refused or gone, for its editor, and says so', async () => {
+		const app = { headers: { 'x-codex-app': '1' } };
 		const answers: [Response, RegExp][] = [
-			[Response.json({ conflict: true }, { status: 409 }), /changed elsewhere.*History/],
-			[Response.json({ message: 'That note does not exist.' }, { status: 404 }), /deleted/],
+			[Response.json({ conflict: true }, { status: 409 }), /changed elsewhere.*compare/],
+			[Response.json({ message: 'That note does not exist.' }, { status: 404, ...app }), /trash/],
 			[Response.json({ message: 'Too long' }, { status: 413 }), /did not accept/]
 		];
 		for (const [answer, said] of answers) {
-			const { kept, store } = memoryOutbox([], [], [], [note()]);
-			const { fetcher } = recordServer(() => answer.clone());
+			const left = note();
+			const { kept, store } = memoryOutbox([], [], [], [left]);
+			const { calls, fetcher } = recordServer(() => answer.clone());
 			expect(await replayOutbox('a', store, fetcher)).toBe('done');
-			expect(kept.records).toEqual([]);
-			expect(kept.notices).toEqual([
-				expect.objectContaining({
-					message: expect.stringMatching(said),
-					text: 'Plan\n\nTyped offline.'
-				})
+			// Nothing dropped: the whole copy waits for its editor's restore.
+			expect(kept.records).toEqual([
+				{ ...note(), sent: { source: 'outboxsrc', seq: 1 }, parked: true }
 			]);
+			expect(kept.notices).toEqual([
+				expect.objectContaining({ message: expect.stringMatching(said) })
+			]);
+			// Not sent again, nor told again.
+			expect(await replayOutbox('a', store, fetcher)).toBe('done');
+			expect(calls).toHaveLength(1);
+			expect(kept.notices).toHaveLength(1);
 		}
+	});
+
+	it('takes a JSON 404 without the app’s mark for a proxy’s, and keeps sending', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [note()]);
+		const { fetcher } = recordServer(() =>
+			Response.json({ message: 'Not found' }, { status: 404 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.records[0].parked).toBeUndefined();
+		expect(kept.attempts.get(`note:${N1}`)).toBe(1);
 	});
 
 	it('keeps a copy an answer did not take, and says so after three tries', async () => {

@@ -36,6 +36,9 @@ export type LocalCopy<T = unknown> = SavePosition & {
 	// landed send whose answer was lost is known (#2698). Its own source: the
 	// copy's would make its page's later saves look superseded.
 	sent?: SaveOrder;
+	// The server answered the outbox's send of it but did not take it
+	// (changed elsewhere, refused, gone): only its editor puts it back.
+	parked?: boolean;
 };
 
 // The few operations the keeper needs, so tests can swap in a memory store
@@ -156,6 +159,7 @@ export function parseLocalCopy<T>(
 	if (copy.base !== undefined && (!copy.base || typeof copy.base !== 'object')) return null;
 	if (typeof copy.savedAt !== 'number') return null;
 	if (copy.sent !== undefined && !isOrder(copy.sent)) return null;
+	if (copy.parked !== undefined && typeof copy.parked !== 'boolean') return null;
 	return copy;
 }
 
@@ -558,6 +562,8 @@ export async function storedScene(
 /** Whether the server holds a note's or entry's copy (its fields' text)
  * through the copy's own saves or the outbox's sends of it (see storedScene).
  * False when it cannot tell: the copy then goes as built. */
+const LANDED_WAIT_MS = 10_000;
+
 export async function recordLanded(
 	url: string,
 	copy: LocalCopy,
@@ -571,7 +577,9 @@ export async function recordLanded(
 			sent: textHash(text)
 		});
 		try {
-			const response = await fetcher(`${url}?${query}`, { cache: 'no-store' });
+			// An editor opening waits on this before it shows the copy.
+			const signal = AbortSignal.timeout(LANDED_WAIT_MS);
+			const response = await fetcher(`${url}?${query}`, { cache: 'no-store', signal });
 			if (response.ok && (await response.json())?.landed === true) return true;
 		} catch {
 			// Not known: asked no further.

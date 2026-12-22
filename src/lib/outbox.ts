@@ -59,9 +59,12 @@ export type OutboxStore = {
 	records: (account: string) => Promise<RecordCopy[]>;
 	// Deletes the copy unless it was written again since it was read.
 	dropCopy: (copy: LocalCopy) => Promise<void>;
-	// Records on the copy the order of the send about to go (copy.sent), unless
-	// it was written again since it was read; null when not recorded.
+	// Records on the copy the order of the send about to go (copy.sent); null
+	// when it was written again since it was read, and waits for the next replay.
 	sending: (copy: LocalCopy) => Promise<SaveOrder | null>;
+	// The server answered a note's or entry's copy but did not take it: the
+	// copy stays, no longer sent, for its editor to put back (copy.parked).
+	park: (copy: LocalCopy) => Promise<void>;
 	// Where the offline copy has the scene, for scene.keep.
 	scene: (
 		account: string,
@@ -131,7 +134,10 @@ export async function replayOutbox(
 	const open = (copy: LocalCopy) =>
 		live.has(lockName(copy.source, copy.target)) || live.has(copy.target);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
-	const records = (await store.records(account)).filter((copy) => !open(copy));
+	// A parked copy waits for its editor (see park).
+	const records = (await store.records(account))
+		.filter((copy) => !open(copy) && !copy.parked)
+		.sort((a, b) => a.savedAt - b.savedAt);
 	if (queued.length === 0 && copies.length === 0 && records.length === 0) return 'done';
 
 	const made = new Set(
@@ -383,11 +389,14 @@ export async function replayOutbox(
 			kept = true;
 			continue;
 		}
-		// The words stay on the device in the notice too, even after a conflict:
-		// a note's or entry's conflict copies are pruned on the server.
-		if (outcome !== 'saved')
-			await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy)), recordWords(copy)));
-		await store.dropCopy(copy);
+		if (outcome === 'saved') {
+			await store.dropCopy(copy);
+			continue;
+		}
+		// Not dropped: every field stays for the editor, whose restore and
+		// conflict choice handle it when the writer opens the item.
+		await store.park(copy);
+		await store.notice(account, notice(RECORD_NOTICE[outcome](named(copy))));
 	}
 	return kept || held.size > 0 ? 'offline' : 'done';
 }
@@ -411,19 +420,13 @@ const named = (copy: RecordCopy) =>
 	'name' in copy.data
 		? `“${copy.data.name || 'An entry'}”`
 		: `“${copy.data.title || 'Untitled note'}”`;
-const recordWords = (copy: RecordCopy) => {
-	const data = copy.data as Partial<NoteFields & EntityFields>;
-	return [data.title ?? data.name, data.summaryMd, data.bodyMd, data.storyNotesMd]
-		.filter(Boolean)
-		.join('\n\n');
-};
 const RECORD_NOTICE = {
 	conflict: (named: string) =>
-		`${named} was also changed elsewhere while you were offline. Both versions are kept: yours is here, and in its History under “Conflict copies: changed elsewhere”.`,
+		`${named} was also changed elsewhere while you were offline. Your version is kept on this device: open it to compare the two and choose.`,
 	refused: (named: string) =>
-		`${named}: your offline text could not be saved, the server did not accept it. It is kept here: copy it back in.`,
+		`${named}: your offline changes could not be saved, the server did not accept them. They are kept on this device: open it to see them.`,
 	gone: (named: string) =>
-		`${named} could not be saved: it, or the story or universe it is in, was deleted or is in the trash. Your offline text is kept here: copy it back in.`
+		`${named} could not be saved: it, its category, or the story or universe it is in is in the trash or was deleted. Your changes are kept on this device: open it once it is back to save them.`
 };
 
 // The editor and item a note or entry copy's target names: "note:<id>", or
@@ -499,7 +502,11 @@ async function sendRecord(
 	if (response.status === 409 && answer?.wrongAccount === true) return 'wrong-account';
 	// The server kept the refused fields as a conflict copy (see refused-edits).
 	if (response.status === 409) return answer?.conflict === true ? 'conflict' : 409;
-	if (response.status === 404) return typeof answer?.message === 'string' ? 'gone' : 404;
+	// Only the app's own 404 (a proxy's may be JSON too).
+	if (response.status === 404)
+		return typeof answer?.message === 'string' && response.headers.has('x-codex-app')
+			? 'gone'
+			: 404;
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok || typeof answer?.savedAt !== 'string') return response.status;
 	return 'saved';
@@ -797,9 +804,21 @@ export const idbOutbox: OutboxStore = {
 				order = { source: now.sent?.source ?? newSaveSource(), seq: (now.sent?.seq ?? 0) + 1 };
 				store.put({ ...now, sent: order });
 			};
-		}).catch(() => (order = null));
+			// Not recorded: sent under a fresh source as before #2698, so the copy is
+			// not stuck; at worst a lost answer makes a needless conflict copy.
+		}).catch(() => (order = { source: newSaveSource(), seq: 1 }));
 		return order;
 	},
+	park: (copy) =>
+		run([UNSAVED_STORE], 'readwrite', (tx) => {
+			const store = tx.objectStore(UNSAVED_STORE);
+			const key = [copy.account, copy.target, copy.source];
+			store.get(key).onsuccess = (event) => {
+				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
+				// Written again since: its page is back and sends it itself.
+				if (now?.savedAt === copy.savedAt) store.put({ ...now, parked: true });
+			};
+		}),
 	dropCopy: (copy) =>
 		run([UNSAVED_STORE], 'readwrite', (tx) => {
 			const store = tx.objectStore(UNSAVED_STORE);

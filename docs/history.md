@@ -14,9 +14,11 @@ Offline notes and entries on reconnect (v5.0.x, 2026-12-22, #2690, #2698).
 The outbox now sends note and entry copies as it sends scene text, through
 their editors' saves on the copy's bases; held versions (Load newer version)
 still wait for their editor, since sending one would undo the writer's
-choice. A note or entry refused as changed elsewhere is kept as a conflict
-copy and also in a notice with its words, because note and entry conflict
-copies are pruned and the editor kept the device copy for that reason. Notes
+choice. The outbox drops a note or entry copy only after a confirmed save or
+landed record: one changed elsewhere, refused or gone (a trashed universe
+answers 404 too) is parked for its editor with a notice, since a notice's
+words would leave out tags, details and category, and conflict copies are
+pruned on the server. Notes
 and entries gained `landed_saves` (migration 0169) of their fields' hash, and
 the editor and the outbox ask it before sending a copy. The outbox's sends
 were numbered under a fresh source each time, so a landed send whose answer

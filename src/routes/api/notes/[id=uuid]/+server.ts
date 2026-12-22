@@ -7,6 +7,7 @@ import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
 import { parseSaveOrder } from '#lib/save-order';
 import { landedAnswer } from '#lib/server/landed-saves';
+import { outdatedApp } from '#lib/server/outdated-app';
 import { noteIsLive } from '#lib/server/universe-scope';
 import { notes } from '#lib/server/db/schema';
 import { and, eq } from 'drizzle-orm';
@@ -22,6 +23,8 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
 
 // Debounced autosave target for the note editor.
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
 	const payload = await readJson<{
 		title?: unknown;
