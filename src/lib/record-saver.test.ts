@@ -5,7 +5,8 @@ import {
 	SAVE_TIMEOUT_MS,
 	UnretryableSaveError
 } from './autosave';
-import { createRecordSaver } from './record-saver';
+import { createRecordSaver, restoreLocalCopy } from './record-saver';
+import { localCopyKeeper, type LocalStore } from './local-copies';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
 import { textHash } from './text-hash';
 
@@ -363,5 +364,146 @@ describe('createRecordSaver', () => {
 		await autosave.flush();
 		expect(autosave.isDirty()).toBe(false);
 		expect(sent).toEqual([]);
+	});
+});
+
+describe('restoreLocalCopy', () => {
+	// A note editor over plain fields, with the copy a page left behind.
+	function editorWith(
+		copy: NoteFields,
+		baseHashes: string[],
+		// The fields the copy's editor had saved, and what this editor shows now.
+		opts: { base?: NoteFields; shown?: NoteFields } = {}
+	) {
+		let shown = opts.shown ?? noteFields('Plan', 'Old.');
+		const rows = new Map<string, unknown>();
+		const store: LocalStore = {
+			getAll: async () => [...rows.values()],
+			put: async (row) => void rows.set(row.source, row),
+			delete: async (_a, _t, source) => void rows.delete(source)
+		};
+		rows.set('leftBehind', {
+			account: 'u',
+			target: 'note:n',
+			source: 'leftBehind',
+			data: copy,
+			base: opts.base,
+			baseHashes,
+			order: { source: 'leftBehind', seq: 7 },
+			savedAt: 0
+		});
+		const saver = noteSaver();
+		const local = localCopyKeeper<NoteFields>({
+			account: 'u',
+			target: 'note:n',
+			store,
+			snapshot: () => ({ data: shown, ...saver.position() })
+		});
+		const autosave = createAutosave({
+			debounceMs: 10,
+			local,
+			save: () => saver.save({ keepalive: false, fields: shown, body: shown })
+		});
+		const restore = () =>
+			restoreLocalCopy({
+				local,
+				saver,
+				autosave,
+				text: noteFieldsText,
+				shown: () => shown,
+				show: (fields) => (shown = fields)
+			});
+		return { rows, restore, shown: () => shown, autosave };
+	}
+
+	it('saves the copy on what it was built on, under its own save numbers', async () => {
+		const sent = mockFetch([ok]);
+		const copy = noteFields('Plan', 'Typed offline.');
+		const editor = editorWith(copy, [hashOf(noteFields('Plan', 'Old.'))]);
+		await editor.restore();
+		expect(editor.shown()).toEqual(copy);
+		await vi.waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]).toMatchObject({
+			bodyMd: 'Typed offline.',
+			baseHashes: [hashOf(noteFields('Plan', 'Old.'))],
+			order: { seq: 1 }
+		});
+		expect(sent[0].order.source).not.toBe('leftBehind');
+		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
+	});
+
+	it('keeps the copy when the server refuses it as changed elsewhere', async () => {
+		const sent = mockFetch([changed(noteFields('Plan', 'Old.'))]);
+		const editor = editorWith(noteFields('Plan', 'Typed offline.'), [
+			hashOf(noteFields('Plan', 'Older.'))
+		]);
+		await editor.restore();
+		await vi.waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0].baseHashes).toEqual([hashOf(noteFields('Plan', 'Older.'))]);
+		// A note's refused edit may be pruned on the server, so the device keeps
+		// the text too until the writer chooses.
+		await vi.waitFor(() => expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline.')));
+		expect(editor.rows.size).toBe(1);
+	});
+
+	it('puts back only the fields the copy changed, keeping a rename made elsewhere', async () => {
+		const sent = mockFetch([ok]);
+		const base = noteFields('Plan', 'Old.');
+		const editor = editorWith(noteFields('Plan', 'Typed offline.'), [hashOf(base)], {
+			base,
+			shown: noteFields('Renamed', 'Old.')
+		});
+		await editor.restore();
+		expect(editor.shown()).toEqual(noteFields('Renamed', 'Typed offline.'));
+		await vi.waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]).toMatchObject({ title: 'Renamed', bodyMd: 'Typed offline.' });
+	});
+
+	it('drops a copy that changed nothing, though the server moved on', async () => {
+		const sent = mockFetch([]);
+		const base = noteFields('Plan', 'Old.');
+		const editor = editorWith(base, [hashOf(base)], {
+			base,
+			shown: noteFields('Renamed', 'Newer.')
+		});
+		await editor.restore();
+		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
+		expect(editor.shown()).toEqual(noteFields('Renamed', 'Newer.'));
+		expect(sent).toHaveLength(0);
+	});
+
+	it('puts the copy back whole where the server holds a save it typed back over', async () => {
+		const sent = mockFetch([ok]);
+		const base = noteFields('Plan', 'Old.');
+		const typedOver = noteFields('Plan', 'Typed over.');
+		const editor = editorWith(base, [hashOf(base), hashOf(typedOver)], {
+			base,
+			shown: typedOver
+		});
+		await editor.restore();
+		expect(editor.shown()).toEqual(base);
+		await vi.waitFor(() => expect(sent).toHaveLength(1));
+	});
+
+	it('leaves the copy for the next open once the writer typed here, even if saved', async () => {
+		const sent = mockFetch([ok]);
+		const editor = editorWith(noteFields('Plan', 'Typed offline.'), [
+			hashOf(noteFields('Plan', 'Old.'))
+		]);
+		editor.autosave.schedule();
+		await editor.autosave.flush();
+		expect(editor.autosave.hasUnsaved()).toBe(false);
+		await editor.restore();
+		expect(editor.shown()).toEqual(noteFields('Plan', 'Old.'));
+		expect(editor.rows.has('leftBehind')).toBe(true);
+		expect(sent).toHaveLength(1);
+	});
+
+	it('drops a copy the server already holds, sending nothing', async () => {
+		const sent = mockFetch([]);
+		const editor = editorWith(noteFields('Plan', 'Old.'), [hashOf(noteFields('Plan', 'Old.'))]);
+		await editor.restore();
+		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
+		expect(sent).toHaveLength(0);
 	});
 });

@@ -27,7 +27,7 @@ const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const { createSession, SESSION_COOKIE } = await import('#lib/server/auth');
-const { PROVIDER_LOGOUT_COOKIE } = await import('#lib/server/provider-logout');
+const { PROVIDER_LOGOUT_COOKIE, signedOutOnRequest } = await import('#lib/server/provider-logout');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
 const logoutRoute = await import('../../src/routes/logout/+server');
@@ -39,13 +39,23 @@ function configure(p: FakeProvider | null, providerLogout: string | null = 'true
 	configureOidc(oidc, p, providerLogout === null ? {} : { OIDC_PROVIDER_LOGOUT: providerLogout });
 }
 
-function event(url: string, cookies: Jar, session: { id: string } | null = null) {
+function event(
+	url: string,
+	cookies: Jar,
+	session: { id: string; userId?: string } | null = null,
+	form?: Record<string, string>
+) {
 	return {
 		url: new URL(url, ORIGIN),
 		cookies,
 		getClientAddress: () => '203.0.113.50',
-		locals: { user: null, session },
-		request: { headers: new Headers({ 'user-agent': 'vitest' }) }
+		locals: { user: session?.userId ? { id: session.userId } : null, session },
+		request: new Request(new URL(url, ORIGIN), {
+			method: form ? 'POST' : 'GET',
+			headers: { 'user-agent': 'vitest' },
+			body: form ? new URLSearchParams(form) : undefined
+		}),
+		setHeaders: () => {}
 	};
 }
 
@@ -82,13 +92,31 @@ async function passwordSession() {
 	return await createSession(db, user.id, {});
 }
 
-async function signOut(session: { id: string }) {
+// agreed: the session the page recorded the writer's agreement for.
+async function signOut(
+	session: { id: string; userId: string },
+	agreed: string | null = session.id,
+	// An older session of the same account, which a page may still name.
+	agreedOlder = false
+) {
 	const jar = cookieJar();
 	jar.set(SESSION_COOKIE, 'whatever');
-	const location = await redirectFrom(logoutRoute.POST, event('/logout', jar, session));
+	const form: Record<string, string> = agreed === null ? {} : { 'agreed-session': agreed };
+	const location = await redirectFrom(logoutRoute.POST, event('/logout', jar, session, form));
 	const [row] = await db.select().from(sessions).where(eq(sessions.id, session.id));
 	expect(row.revokedAt).not.toBeNull();
 	expect(jar.get(SESSION_COOKIE)).toBeUndefined();
+	// The browser's pages learn which session ended, to remove its device data,
+	// only when the page recorded the writer's agreement for that very session.
+	if (agreed === session.id || agreedOlder) {
+		expect(jar.get('codex-signed-out')).toBe(agreed);
+		expect(jar.setWith.get('codex-signed-out')).toMatchObject({ path: '/', httpOnly: false });
+		// Kept on the ended session too, for a browser this answer never reaches.
+		expect(row.agreedEnd).toBe(agreed);
+	} else {
+		expect(jar.get('codex-signed-out')).toBeUndefined();
+		expect(row.agreedEnd).toBeNull();
+	}
 	return { location, jar };
 }
 
@@ -151,6 +179,78 @@ describe('a sign-out with OIDC_PROVIDER_LOGOUT on', () => {
 		const { location, jar } = await signOut(session);
 		expect(location).toBe('/login');
 		expect(jar.get(PROVIDER_LOGOUT_COOKIE)).toBeUndefined();
+	});
+
+	it('names the ended session to the page only when its sign-out check ran for it', async () => {
+		// Before hydration or without JS the form names no session.
+		const session = await passwordSession();
+		await signOut(session, null);
+		await signOut(session, '');
+	});
+
+	it('names an older session of the account that the page still holds', async () => {
+		const older = await passwordSession();
+		const session = await createSession(db, older.userId, {});
+		await signOut(session, older.id, true);
+	});
+
+	// #2727, #2715: the answer was lost, so the browser still sends the old cookie.
+	it('names the agreed session to a later request still carrying the ended one', async () => {
+		const session = await passwordSession();
+		expect(await signedOutOnRequest(db, session.token)).toBeNull();
+		await signOut(session);
+		expect(await signedOutOnRequest(db, session.token)).toBe(session.id);
+		const other = await createSession(db, session.userId, {});
+		await signOut(other, null);
+		expect(await signedOutOnRequest(db, other.token)).toBeNull();
+	});
+
+	it('ends nothing for a page naming a session not of this account, or one gone', async () => {
+		// The page is of an earlier sign-in: ending this session could sign out
+		// someone else, so nothing is ended.
+		const session = await passwordSession();
+		const [stranger] = await db
+			.insert(users)
+			.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		const theirs = (await createSession(db, stranger.id, {})).id;
+		for (const agreed of [theirs, crypto.randomUUID(), 'not a session']) {
+			const jar = cookieJar();
+			jar.set(SESSION_COOKIE, 'whatever');
+			const location = await redirectFrom(
+				logoutRoute.POST,
+				event('/logout', jar, session, { 'agreed-session': agreed })
+			);
+			// A page that says why (#2724), not the static error page.
+			expect(location, agreed).toBe('/logout/refused');
+			expect(jar.get(SESSION_COOKIE)).toBe('whatever');
+			expect(jar.get('codex-signed-out')).toBeUndefined();
+		}
+		const rows = await db.select().from(sessions);
+		expect(rows.every((row) => row.revokedAt === null)).toBe(true);
+	});
+
+	it('names a session that already ended when the browser has none, so its data goes', async () => {
+		const ended = await passwordSession();
+		const live = await createSession(db, ended.userId, {});
+		await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, ended.id));
+		const signOutWithout = async (agreed: string) => {
+			const jar = cookieJar();
+			const location = await redirectFrom(
+				logoutRoute.POST,
+				event('/logout', jar, null, { 'agreed-session': agreed })
+			);
+			expect(location).toBe('/login');
+			return jar.get('codex-signed-out');
+		};
+		expect(await signOutWithout(ended.id)).toBe(ended.id);
+		// Purged with age: ended too.
+		const gone = crypto.randomUUID();
+		expect(await signOutWithout(gone)).toBe(gone);
+		// Still live elsewhere: not said to have ended, and not ended from here.
+		expect(await signOutWithout(live.id)).toBeUndefined();
+		const [row] = await db.select().from(sessions).where(eq(sessions.id, live.id));
+		expect(row.revokedAt).toBeNull();
 	});
 
 	it('ends at Codex when the provider has no end_session_endpoint', async () => {

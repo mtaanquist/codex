@@ -1,12 +1,14 @@
 <script lang="ts">
 	import AuthShell from '#lib/components/AuthShell.svelte';
+	import { checkDeviceData } from '#lib/sign-out';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	// Replace, so going back from the provider does not land here again.
+	// Replace, so going back from the provider does not land here again. Once
+	// the device data the sign-out released is wiped.
 	$effect(() => {
-		window.location.replace(data.continueTo);
+		void checkDeviceData(false).then(() => window.location.replace(data.continueTo));
 	});
 </script>
 

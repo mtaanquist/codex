@@ -6,6 +6,7 @@ import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	chapters,
+	refusedEdits,
 	revisions,
 	sceneMarkers,
 	scenes,
@@ -13,6 +14,9 @@ import {
 } from '../../src/lib/server/db/schema';
 import { findInStory, replaceInStory } from '../../src/lib/server/story-replace';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
+import { textForms } from '../../src/lib/server/scene-restructure';
+import { mergeScenes } from '../../src/lib/server/scene-split-merge';
+import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedStory, seedUser } from './seed';
@@ -173,6 +177,71 @@ describe('replaceInStory', () => {
 		expect(await db.select().from(revisions).where(eq(revisions.entityId, unfiled))).toHaveLength(
 			0
 		);
+	});
+
+	it('settles a waiting conflict copy that holds the text the replace makes', async () => {
+		const [copy] = await db
+			.insert(refusedEdits)
+			.values({ ownerId, entityType: 'scene', entityId: third, bodyMd: 'The village burned.' })
+			.returning();
+		const [burned] = (
+			await findInStory(db, { storyId, chapterId: null }, 'city', WORD)
+		).scenes.filter((scene) => scene.sceneId === third);
+		await replaceInStory(
+			db,
+			{ storyId, chapterId: null },
+			{
+				find: 'city',
+				replace: 'village',
+				options: WORD,
+				scenes: [
+					{
+						sceneId: third,
+						baseHash: burned.baseHash,
+						starts: burned.matches.map((m) => m.start)
+					}
+				]
+			}
+		);
+		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, copy.id));
+		expect(row.settledAt).not.toBeNull();
+	});
+
+	it('records the replaced text since a merge, so a later conflict copy built on it is whole', async () => {
+		expect(await mergeScenes(db, ownerId, storyId, [first, second])).toMatchObject({ ok: true });
+		const [arrival] = (await findInStory(db, { storyId, chapterId: null }, 'glass', WORD)).scenes;
+		await replaceInStory(
+			db,
+			{ storyId, chapterId: null },
+			{
+				find: 'glass',
+				replace: 'ice',
+				options: WORD,
+				scenes: [{ sceneId: first, baseHash: arrival.baseHash, starts: [arrival.matches[0].start] }]
+			}
+		);
+		const replaced = await body(first);
+		const [row] = await db
+			.select({ since: scenes.textsSinceRestructure })
+			.from(scenes)
+			.where(eq(scenes.id, first));
+		expect(row.since).toEqual(expect.arrayContaining(textForms(replaced)));
+		// Changed elsewhere, then a save built on the replaced text: an ordinary conflict copy.
+		const save = (bodyMd: string) =>
+			saveSceneBody(db, first, {
+				bodyMd,
+				anchors: null,
+				baseHashes: [textHash(replaced)],
+				overwrite: false
+			});
+		expect(await save(`${replaced} Elsewhere.`)).toMatchObject({ ok: true });
+		const conflict = await save(`${replaced} Mine.`);
+		expect(conflict).toMatchObject({ ok: false, keptId: expect.any(String) });
+		const [copy] = await db
+			.select({ partial: refusedEdits.partial })
+			.from(refusedEdits)
+			.where(eq(refusedEdits.id, (conflict as { keptId: string }).keptId));
+		expect(copy.partial).toBe(false);
 	});
 
 	it('skips a scene whose text changed since the search, and reports it', async () => {

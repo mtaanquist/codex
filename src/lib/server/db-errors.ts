@@ -27,3 +27,21 @@ export function isForeignKeyViolation(err: unknown): boolean {
 export function isLockTimeout(err: unknown): boolean {
 	return (err as { cause?: { code?: string } })?.cause?.code === '55P03';
 }
+
+/** Whether a thrown error may pass when the same work is tried again soon:
+ * the connection, the server's resources or a clash with another transaction,
+ * rather than the work itself. */
+export function isTransientDbError(err: unknown): boolean {
+	const cause = (err as { cause?: unknown })?.cause ?? err;
+	const code = (cause as { code?: unknown })?.code;
+	if (typeof code !== 'string') {
+		return /connection|timeout|terminated/i.test(String((cause as Error)?.message ?? cause));
+	}
+	// The server's own errors carry a severity; their code is a SQLSTATE:
+	// classes 08, 40, 53, 57, 58, and 55P03 (lock not available).
+	if ('severity' in (cause as object)) {
+		return /^(08|40|53|57|58)/.test(code) || code === '55P03';
+	}
+	// Node's system errors: ECONNRESET, EPIPE and the like, not ERR_* (bugs).
+	return /^E[A-Z]+$/.test(code);
+}

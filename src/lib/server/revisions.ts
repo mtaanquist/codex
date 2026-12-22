@@ -31,6 +31,8 @@ import {
 	type EntityType
 } from './entity-lookups.ts';
 import { remapMarkerAnchors } from './markers.ts';
+import { settleCopiesOf } from './refused-edits.ts';
+import { withTextSinceRestructure } from './scene-restructure.ts';
 import { sceneInTrash } from './scene-access.ts';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes.ts';
 import { noteIsLive, storyIsLive, storyLive } from './universe-scope.ts';
@@ -155,10 +157,17 @@ export async function writeSceneText(
 	reason: Exclude<RevisionReason, 'autosave'>,
 	label?: string
 ): Promise<{ recorded: boolean; id?: string }> {
-	await tx
+	const [{ title }] = await tx
 		.update(scenes)
-		.set({ bodyMd: after, wordCount: wordCount(after) })
-		.where(eq(scenes.id, sceneId));
+		.set({
+			bodyMd: after,
+			wordCount: wordCount(after),
+			textsSinceRestructure: withTextSinceRestructure(after)
+		})
+		.where(eq(scenes.id, sceneId))
+		.returning({ title: scenes.title });
+	// The scene holds a waiting copy's text now: nothing left to choose (as saveSceneBody).
+	await settleCopiesOf(tx, sceneId, after, title);
 	await remapMarkerAnchors(tx, sceneId, before, after);
 	return await recordRevision(tx, 'scene', sceneId, after, reason, { label });
 }

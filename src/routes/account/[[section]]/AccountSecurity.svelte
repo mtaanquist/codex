@@ -7,6 +7,8 @@
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { enhance } from '#lib/enhance';
 	import { confirmSubmit } from '#lib/confirm.svelte';
+	import { deleteAccountSubmit } from '#lib/sign-out';
+	import { agreeToRelease } from '#lib/local-copies';
 	import { applyAction, type SubmitFunction } from '$app/forms';
 	import ReauthField from './ReauthField.svelte';
 	import ReauthPanel from './ReauthPanel.svelte';
@@ -14,6 +16,13 @@
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+
+	// The deletion was refused: the device data the writer agreed to remove with
+	// it stays theirs, so no later sign-out of this session removes it unasked.
+	$effect(() => {
+		const user = page.data.user;
+		if (form?.scope === 'delete' && user) agreeToRelease(user.id, user.sessionId, false);
+	});
 
 	// Connecting answers with the provider's address rather than a redirect,
 	// which the page policy's form-action 'self' would stop in some browsers.
@@ -799,13 +808,14 @@
 		<form
 			method="POST"
 			action="?/deleteAccount"
-			onsubmit={confirmSubmit({
+			onsubmit={deleteAccountSubmit({
 				title: 'Delete your account?',
 				body: `Your public pages come down straight away, and you are signed out. After ${data.graceDays} days everything you have written is removed for good.`,
 				confirmLabel: 'Delete my account',
 				danger: true
 			})}
 		>
+			<input type="hidden" name="agreed-session" />
 			<ReauthField
 				{reauth}
 				id="delete-password"

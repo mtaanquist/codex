@@ -8,5 +8,7 @@
 		"sourceMap": true,
 		"strict": true
 	},
-	"include": ["src", "vite.config.ts", "drizzle.config.ts", "playwright.config.ts", "tests"]
+	"include": ["src", "vite.config.ts", "drizzle.config.ts", "playwright.config.ts", "tests"],
+	// The service worker has its own tsconfig, with the worker's globals.
+	"exclude": ["src/service-worker"]
 }

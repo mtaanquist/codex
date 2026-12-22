@@ -447,7 +447,8 @@ describe('restoreDraftScene', () => {
 		});
 		expect(result).toEqual({
 			ok: false,
-			conflict: { bodyMd: 'Halden left at dawn.', title: 'Dawn' }
+			conflict: { bodyMd: 'Halden left at dawn.', title: 'Dawn' },
+			keptId: expect.any(String)
 		});
 		const history = await db
 			.select({ bodyMd: revisions.bodyMd })

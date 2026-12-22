@@ -3,7 +3,7 @@ import { isHttpError, isRedirect } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { users, webauthnCredentials } from '../../src/lib/server/db/schema';
+import { sessions, users, webauthnCredentials } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
@@ -86,7 +86,8 @@ async function runAction(
 				session: { id: account.sessionId }
 			},
 			cookies,
-			url: new URL(`/account/security?/${name}`, ORIGIN)
+			url: new URL(`/account/security?/${name}`, ORIGIN),
+			setHeaders: () => {}
 		})) as { status?: number; data?: { message?: string } } | undefined;
 		if (result && typeof result.status === 'number' && result.data) {
 			return { ok: false, status: result.status, message: result.data.message };
@@ -506,6 +507,74 @@ describe('a form sent on a provider confirmation', () => {
 			expect((await runAction(name, who, { password: PASSWORD }, jar())).ok).toBe(true);
 		}
 	);
+
+	it('deleteAccount sends the tab to the sign-in page, clearing the cache', async () => {
+		const who = await account(true);
+		await enrol(who);
+		const headers: Record<string, string> = {};
+		const cookies = jar();
+		const landed = await Promise.resolve(
+			actions.deleteAccount({
+				request: {
+					formData: async () => form({ password: PASSWORD, 'agreed-session': who.sessionId })
+				},
+				locals: {
+					user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
+					session: { id: who.sessionId }
+				},
+				cookies,
+				url: new URL('/account/security?/deleteAccount', ORIGIN),
+				setHeaders: (set: Record<string, string>) => Object.assign(headers, set)
+			} as never)
+		).catch((err: unknown) => (isRedirect(err) ? err.location : err));
+		expect(landed).toBe('/login');
+		expect(headers['clear-site-data']).toBe('"cache"');
+		// The browser's pages learn which session ended, to remove its device data.
+		expect(cookies.get('codex-signed-out')).toBe(who.sessionId);
+		// And so does a browser this answer never reached (#2715).
+		const [row] = await db.select().from(sessions).where(eq(sessions.id, who.sessionId));
+		expect(row.agreedEnd).toBe(who.sessionId);
+	});
+
+	it('deleteAccount refuses a form from a page that shows another account', async () => {
+		const who = await account(true);
+		const other = await account(true);
+		const cookies = jar();
+		const refused = await actions.deleteAccount({
+			request: {
+				formData: async () => form({ password: PASSWORD, 'agreed-session': other.sessionId })
+			},
+			locals: {
+				user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
+				session: { id: who.sessionId }
+			},
+			cookies,
+			url: new URL('/account/security?/deleteAccount', ORIGIN),
+			setHeaders: () => {}
+		} as never);
+		expect(refused).toMatchObject({ status: 409, data: { scope: 'delete' } });
+		expect((await row(who)).deletionScheduledAt).toBeNull();
+		expect(cookies.get('codex-signed-out')).toBeUndefined();
+	});
+
+	it('deleteAccount refuses a page naming a session gone since', async () => {
+		const who = await account(true);
+		const cookies = jar();
+		const refused = await actions.deleteAccount({
+			request: {
+				formData: async () => form({ password: PASSWORD, 'agreed-session': crypto.randomUUID() })
+			},
+			locals: {
+				user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
+				session: { id: who.sessionId }
+			},
+			cookies,
+			url: new URL('/account/security?/deleteAccount', ORIGIN),
+			setHeaders: () => {}
+		} as never);
+		expect(refused).toMatchObject({ status: 409, data: { scope: 'delete' } });
+		expect((await row(who)).deletionScheduledAt).toBeNull();
+	});
 
 	it('checks a typed password even with a live grant, on any gated form', async () => {
 		const who = await account(true);

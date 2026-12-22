@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const user = vi.hoisted(() => ({ id: 'a1' as string | undefined }));
+vi.mock('$app/state', () => ({ page: { data: { user } } }));
 import {
 	dropAllDraftForms,
 	dropDraftForm,
@@ -34,7 +37,8 @@ const hasBrief = (value: unknown) => {
 };
 
 afterEach(() => {
-	dropAllDraftForms();
+	for (const account of ['a1', 'b2']) dropAllDraftForms(account);
+	user.id = 'a1';
 	vi.unstubAllGlobals();
 });
 
@@ -51,15 +55,25 @@ describe('draft forms', () => {
 		expect(readDraftForm('chapter', 's1', hasBrief)).toEqual({ brief: 'The flight.' });
 	});
 
+	// #2726: a brief half-typed in a tab open during the update.
+	it('reads a brief kept under the key from before it named the account', () => {
+		const store = fakeStorage();
+		vi.stubGlobal('sessionStorage', store);
+		store.setItem('codex.draft-form.scene.s1', JSON.stringify({ brief: 'Before the update.' }));
+		expect(readDraftForm('scene', 's1', hasBrief)).toEqual({ brief: 'Before the update.' });
+		dropDraftForm('scene', 's1');
+		expect(store.length).toBe(0);
+	});
+
 	it('writes through to the session store, which is what a reload reads', () => {
 		const store = fakeStorage();
 		vi.stubGlobal('sessionStorage', store);
 		keepDraftForm('scene', 's1', { brief: 'The ferry.' });
-		expect(JSON.parse(store.getItem('codex.draft-form.scene.s1')!)).toEqual({
+		expect(JSON.parse(store.getItem('codex.draft-form.a1.scene.s1')!)).toEqual({
 			brief: 'The ferry.'
 		});
 		// Seeded as a reload would find it, with nothing in memory.
-		store.setItem('codex.draft-form.scene.s9', JSON.stringify({ brief: 'From before.' }));
+		store.setItem('codex.draft-form.a1.scene.s9', JSON.stringify({ brief: 'From before.' }));
 		expect(readDraftForm('scene', 's9', hasBrief)).toEqual({ brief: 'From before.' });
 	});
 
@@ -67,9 +81,9 @@ describe('draft forms', () => {
 		const store = fakeStorage();
 		vi.stubGlobal('sessionStorage', store);
 		for (const raw of ['"text"', 'null', '[1]', '7', '{not json']) {
-			store.setItem('codex.draft-form.scene.s3', raw);
+			store.setItem('codex.draft-form.a1.scene.s3', raw);
 			expect(readDraftForm('scene', 's3', hasBrief)).toBeUndefined();
-			expect(store.getItem('codex.draft-form.scene.s3')).toBeNull();
+			expect(store.getItem('codex.draft-form.a1.scene.s3')).toBeNull();
 		}
 	});
 
@@ -86,7 +100,7 @@ describe('draft forms', () => {
 		// ...and from the store, as on a reload.
 		for (const targetWords of ['null', '"900"', '{}']) {
 			store.setItem(
-				'codex.draft-form.scene.s6',
+				'codex.draft-form.a1.scene.s6',
 				`{"brief":"Half typed.","targetWords":${targetWords}}`
 			);
 			expect(readDraftForm('scene', 's6', hasBrief)).toEqual({
@@ -94,21 +108,28 @@ describe('draft forms', () => {
 				targetWords: null
 			});
 		}
-		expect(store.getItem('codex.draft-form.scene.s6')).not.toBeNull();
+		expect(store.getItem('codex.draft-form.a1.scene.s6')).not.toBeNull();
 		expect(storedWords(900)).toBe(900);
 		expect(storedWords(Number.NaN)).toBeNull();
 	});
 
-	it('clears every form on sign-out and leaves other keys alone', () => {
+	it("clears the account's forms on sign-out and leaves other keys alone", () => {
 		const store = fakeStorage();
 		vi.stubGlobal('sessionStorage', store);
 		store.setItem('something-else', '1');
+		// From before forms named their account: whose is not known, so they go.
+		store.setItem('codex.draft-form.scene.old', JSON.stringify({ brief: 'old' }));
 		keepDraftForm('scene', 's1', { brief: 'a' });
 		keepDraftForm('chapter', 'c1', { brief: 'b' });
-		dropAllDraftForms();
+		user.id = 'b2';
+		keepDraftForm('scene', 's2', { brief: 'theirs' });
+		dropAllDraftForms('a1');
+		// Another account's brief in this tab stays.
+		expect(readDraftForm('scene', 's2', hasBrief)).toEqual({ brief: 'theirs' });
+		user.id = 'a1';
 		expect(readDraftForm('scene', 's1', hasBrief)).toBeUndefined();
 		expect(readDraftForm('chapter', 'c1', hasBrief)).toBeUndefined();
-		expect(store.length).toBe(1);
+		expect(store.length).toBe(2);
 		expect(store.getItem('something-else')).toBe('1');
 	});
 

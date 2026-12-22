@@ -10,6 +10,61 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
+#2665, #2667, #2670, #2675, #2678, #2680, #2683). The browser route the roadmap named as the
+alternative to a desktop local store; the desktop app (#850) moved to v6.0.0
+to build on it. Decisions on #2049: every story is copied to the device with
+no per-story step (the writers are not technical), so a "This is a shared
+computer" box on sign-in turns it off and sign-out always wipes it, asking
+first if anything written is still only on the device; no
+passphrase encryption, since the key would live in the same profile; Write and
+Review work offline, including new scenes and chapters with device-made ids,
+and Plan is read only; no automatic merging, a conflict copy and a plain
+dialog instead. What changed in review: the save check first refused any page
+of an older build, which stopped every open editor at each deploy; it now
+refuses only a different `SAVE_PROTOCOL`. The offline page first replayed the
+outbox, synced down and reloaded itself (#2678); once the server answers it
+now writes the editor's text to the device and opens the real page with a full
+load, whose editor and layout send everything as on any page. A stuck op held up every
+scene text behind it; scene keeps now go on their own, a scene text answered
+without being taken waits alone, and the third answered send that did not take it
+adds a notice while the item stays (sends with no connection do not count). Only the app's own JSON 400/413/422 counts as a refusal that
+drops an op; a proxy's 4xx keeps everything. A copy left after its save landed
+put older text back on open; only what it changed from its base is restored
+now. Follow-ups (#2683): sign-out wiped note and entry copies without asking; it
+now names every kind it would remove, and needs the server, since a wipe with
+the session still standing left tabs signed in that kept nothing. Review edits
+left on the device are sent on reconnect like scene text; note and entry
+copies still wait for their editor, and the status counts them. A pending Web
+Lock now counts as held, and a note or entry copy stays on the device after a
+conflict. Staging review (#2689): a changes cursor now also names a random sync
+epoch that a restore from a backup writes, so a device that synced before a
+restore fills again; the new cursor form makes every device fill once after
+the deploy. A scene trashed offline
+whose text had not gone yet came back on a later replay (its scene.keep); the
+applied trash now stays queued until that text is through. A copy left
+with a save its page never heard back from guessed from History whether that
+save landed, and an autosave merged into the copy's base made a landed copy a
+needless conflict copy (#2692); the scene now keeps each editor copy's last
+landed save (`landed_saves`, migration 0166) and the device asks exactly. Left open (#2672): plain HTTP has no Web Locks, so two tabs can send
+one copy twice. Known limits: no entity mentions in the offline editor; a scene made
+offline does not open on reconnect until the outbox has sent it; an accepted
+suggestion changes the device text only after reconnect.
+
+Flattened migrations (v5.0.0, 2026-12-19, #2528, #2674). Migrations 0000 to
+0160 became one baseline, `drizzle/0160_baseline.sql`, from `pg_dump
+--schema-only` of a database migrated by 4.4.0 (not drizzle-kit: functions,
+triggers and extensions would be missed) plus the rows those migrations seeded
+(relation types, the default plan, genres and warnings). It carries 0160's
+journal time, so a 4.4.0 database skips it; the migrator refuses a database
+whose last migration is older than the journal's first entry, which makes
+4.4.0 a required stepping stone. `tests/integration/baseline.test.ts` pins a
+digest of the catalog that matches the old migrations' result. The tests of
+one-off data migrations (0068, 0080, 0083, 0094, 0125, 0127, 0158 to 0160)
+went with them, as did the "Old database image upgrade" CI job: its musl
+reindex (0131) now runs only on the way through 4.4.0. The old digest queue
+drain went too; 4.4.0's worker empties those queues.
+
 Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
 A writer's Assistant, embeddings and narration connections became saved
 profiles, one type each, picked by pointer; the picks made under each are kept

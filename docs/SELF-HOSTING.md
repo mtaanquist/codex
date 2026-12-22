@@ -209,6 +209,18 @@ of it. Set `ORIGIN` to the exact public URL the browser sees (scheme, host, and
 any non-standard port). A mismatch rejects every form submission, so this is the
 first thing to check if sign-in or saving fails with a 403.
 
+Opening Codex with no connection needs HTTPS: browsers only run the app's
+service worker on `https://` addresses (and on `localhost`). On plain HTTP
+everything else works the same, but with no connection the browser shows its
+own error page instead of Codex, and writers cannot open their stories
+offline. Unsaved text is still kept in the browser: scene text and review edits are
+sent once the connection is back, a note's or entry's when it is next opened. Plain HTTP also lacks Web Locks, which keep one tab from sending
+another open tab's unsaved text, so two tabs can send the same text twice
+(nothing is lost; the scene may show a matching conflict copy). Browsers also
+ignore the `Clear-Site-Data` header on plain HTTP, so signing out there does not
+clear pages the browser cached; the copies Codex keeps on the device are still
+removed. Nothing needs configuring either way.
+
 Behind any proxy, set `ADDRESS_HEADER` to the header carrying the client
 address (`x-forwarded-for` by default) and `XFF_DEPTH` to the number of proxies.
 Without it, every request looks like it comes from the proxy, and the per-address
@@ -228,7 +240,9 @@ set `APP_BIND=0.0.0.0` and `ADDRESS_HEADER` empty.
 
 The app sets its own security headers (`Content-Security-Policy`,
 `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`), so the proxy
-does not need to add them. When `ORIGIN` starts with `https://` it also sends
+does not need to add them. A 502, 503 or 504 without the app's
+`X-Codex-App` header is read as the proxy saying the app is down: an open page
+then switches to the offline app. When `ORIGIN` starts with `https://` it also sends
 `Strict-Transport-Security` for one year, after which browsers refuse plain
 HTTP for that host.
 
@@ -648,6 +662,28 @@ days) and can delete dumps you meant to keep.
 Practice this before you need it. The restore replaces the current database, so
 take a fresh dump first if there is anything live worth keeping.
 
+Roll the database back this way, not with a snapshot of its volume or disk.
+The restore tells every device that keeps an offline copy to fetch it again;
+after a snapshot rollback, a device that synced since the snapshot was taken
+can miss that changes it saw are gone. If you already rolled back from a
+snapshot, run this once before you start the app again (with the bundled
+database; adjust the user and database names to yours):
+
+```bash
+docker compose exec db psql -U codex -d codex -c "INSERT INTO app_settings (key, value) VALUES ('sync_epoch', to_jsonb(gen_random_uuid()::text)) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();"
+```
+
+Promoting a standby (a failover) or a point-in-time recovery starts a new
+database timeline. Every device then fetches its offline copy again once, a
+little after the switch (the timeline is read from the latest checkpoint);
+nothing is lost and nothing needs doing.
+
+Restore into another database server with `scripts/restore-backup.ts` (below),
+not a plain `pg_restore`: the script clears the offline-sync marks the old
+server's transaction numbers left on each row. After a plain `pg_restore` into
+another server nothing is lost, but every device downloads its whole offline
+copy on each sync until the new server's transaction numbers pass the old ones.
+
 1. Stop the app and worker so nothing writes during the restore:
 
    ```bash
@@ -716,9 +752,12 @@ take a fresh dump first if there is anything live worth keeping.
    error and changes nothing. A dump from 4.0.0 or later also needs the pgvector extension: when
    you restore into a new, empty database as a user that is not a superuser,
    connect to it as a superuser and run `CREATE EXTENSION vector;` first.
-   A dump from before 4.0.0 is brought up to date on the next start. If the
-   database was first created by the old database image, that start also
-   rebuilds its indexes and can take a while.
+   The current image restores a dump from any release. A dump from before
+   4.4.0 is then too old for its next start, which stops and says so: set the
+   image tag to 4.4.0, start it once so its migrations bring the database up
+   to date, then go back to the current tag. If the database was first
+   created by the old database image, that 4.4.0 start also rebuilds its
+   indexes and can take a while.
 
 3. Bring the stack back:
 
@@ -864,8 +903,8 @@ restore a dump from the old server's backup bucket into it. Do not run
 
 A dump holds the data, not the database files, so moving from a 3.x install
 this way skips the database image and locale steps of "Updating to 4.0.0":
-restore the 3.x dump into a fresh 4.x install and it is brought up to date on
-the next start.
+restore the 3.x dump into a fresh 4.4.0 install and it is brought up to date
+on the next start, then update to the current release.
 
 ## Health checks and monitoring
 
@@ -898,12 +937,64 @@ Updating from 3.x to 4.0.0? Follow "Updating to 4.0.0" below first. Updating
 to 4.2.1 or later with sign-in through a provider? Read "Updating to 4.2.x"
 below first.
 
+Updating to 5.0.0 from a release older than 4.4.0? Update to 4.4.0 first,
+then update to 5.0.0. Whichever way you reached 4.4.0, let it run for at
+least fifteen minutes before updating to 5.0.0 (its migrations apply and its
+worker sends email digests older releases queued, some of them due ten
+minutes after they were queued). 5.0.0 refuses to start on a database older
+than 4.4.0 and says so. If the 5.0.0 worker logs `worker.legacy_queue_jobs`
+when it first starts, some of those digests were still waiting and will not
+be sent; the notifications they list are still in Codex. The worker then
+deletes those old queues. Do not start 4.4.0 again to send them (see below).
+
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
-forward-only, so take a backup before updating if you are not running the
-scheduled ones; with
-`BACKUP_S3_*` set the worker already keeps hourly dumps, and
-`node scripts/restore-backup.ts latest` brings the newest one back.
+forward-only, so take a dump right before updating
+(`docker compose exec app node scripts/run-backup.ts`) and note the object key
+it prints; when it says nothing changed, note the key of the newest dump in the
+bucket instead. Restoring that dump by its key is the only way back to an
+earlier release: follow "Restore drill" above with that key, and set the image tag
+back to the earlier release before its step 3 (bringing the stack back), so the
+earlier release starts on the restored database. Do not restore `latest` for this: after the update the newest
+dump may be an hourly one of the updated database. Retention can delete the
+dump you noted (past `BACKUP_KEEP_RECENT_HOURS` only the newest dump of each
+day stays), so copy it out of the bucket if you may need it later. A 5.x release refuses to start on a database a later release
+updated and says so, but 4.4.0 does not notice a 5.0 database, so do not
+start 4.4.0 on one.
+
+Without off-site backups (no `BACKUP_S3_*` settings) `run-backup.ts` has
+nowhere to put a dump. Take one on the host instead, right before updating:
+
+```sh
+docker compose exec -T db pg_dump -U codex -Fc codex > codex-before-update.dump
+```
+
+To go back with it, set the image tag to the earlier release, then restore it
+into an empty database:
+
+```sh
+docker compose stop app worker
+docker compose exec db dropdb -U codex codex
+docker compose exec db createdb -U codex codex
+docker compose exec -T db pg_restore -U codex -d codex --no-owner < codex-before-update.dump
+docker compose up -d
+```
+
+Going back loses everything written after the dump, including text a device
+kept offline on 5.0 and has not sent yet: the earlier release cannot take it.
+Before going back, ask writers to copy out what they wrote since the update,
+and go back before anyone works offline on 5.0.
+Updating to 5.0.0 again later needs nothing extra: every device that kept
+an offline copy fetches it again once.
+
+4.4.0 does not know about the offline app 5.0 installed in each browser: the
+5.0 service worker stays registered, the stories 5.0 kept on the device stay
+there, and signing out on 4.4.0 does not remove them. Text written offline
+then waits for a 5.0 server that is not there. So after going back, once
+writers have copied out what they wrote since the update, ask each of them to
+clear this site's data in every browser they used (the browser's site settings,
+"Clear data" or "Delete data"), above all on shared computers: 4.4.0 has no
+way to remove it from the server.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images
@@ -1029,11 +1120,12 @@ it in step 3 instead.
 
 3. In your compose file, set the `db` service's image to
    `pgvector/pgvector:1.0.0-pg18-trixie` and, in the same edit, the Codex
-   image tag to 4.0.0 or later. Keep the same volume; the data carries over.
+   image tag to a release from 4.0.0 to 4.4.0, not 5.x (see the 5.0.0 note
+   under "Updating"). Keep the same volume; the data carries over.
    Do not run an older Codex against the new database image, even briefly:
    until 4.0.0 has rebuilt the indexes, it can write rows the indexes miss.
-   If you build Codex from source, `git pull` (or checking out the 4.0.0
-   tag) makes both changes, so do it only now, after step 2.
+   If you build Codex from source, checking out the 4.4.0 tag makes both
+   changes (a plain `git pull` brings 5.x), so do it only now, after step 2.
 4. Run `docker compose pull` and then `docker compose up -d`. If you build
    Codex from source, run `docker compose up -d --build` instead.
 

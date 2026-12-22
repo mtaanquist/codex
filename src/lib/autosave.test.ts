@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
+	OutdatedAppError,
 	ConflictSaveError,
 	createAutosave,
+	flushOpenEditors,
 	keepaliveFits,
 	RetryConflictError,
 	saveFailure,
@@ -496,6 +498,12 @@ describe('held saves (a conflict showing)', () => {
 		calls[2].reject(saveFailure(413));
 		expect(await settling).toBe(false);
 		expect(autosave.notSentReason()).toBe('refused');
+		// From a page of an older save protocol: a reload, not the connection.
+		settling = autosave.settle();
+		await tick();
+		calls[3].reject(new OutdatedAppError('the app was updated'));
+		expect(await settling).toBe(false);
+		expect(autosave.notSentReason()).toBe('reload');
 	});
 
 	it('settle also sends an edit made while its save was out', async () => {
@@ -559,5 +567,221 @@ describe('worstSaveStatus', () => {
 		expect(worstSaveStatus('saved', 'saving')).toBe('saving');
 		expect(worstSaveStatus('idle', 'saved')).toBe('saved');
 		expect(worstSaveStatus('idle', 'idle')).toBe('idle');
+	});
+});
+
+describe('the copy kept on the device', () => {
+	function keeper(kept = true) {
+		let written = 0;
+		return {
+			write: vi.fn(),
+			writeNow: vi.fn(() => ++written),
+			clear: vi.fn(),
+			kept: () => Promise.resolve(kept),
+			release: vi.fn()
+		};
+	}
+
+	it('is cleared when the server keeps the refused text as a conflict copy', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
+		await tick();
+		expect(local.clear).toHaveBeenCalledWith(1);
+	});
+
+	it('is not written back on page-hide or teardown while the server keeps the held text', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local, held: () => true });
+		autosave.schedule();
+		const settling = autosave.settle();
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
+		expect(await settling).toBe(true);
+		autosave.flushOnPageHide();
+		await autosave.teardown();
+		expect(calls).toHaveLength(1);
+		expect(local.writeNow).toHaveBeenCalledTimes(1);
+		// A new edit is not on the server: it goes, and stays on the device.
+		const again = createAutosave({ debounceMs: 100, save, local, held: () => true });
+		again.schedule();
+		const settled = again.settle();
+		await tick();
+		calls[1].reject(new ConflictSaveError('changed elsewhere', true));
+		await settled;
+		again.schedule();
+		again.flushOnPageHide();
+		expect(calls).toHaveLength(3);
+		expect(calls[2].keepalive).toBe(true);
+	});
+
+	it('is kept after a conflict whose refused text the server may prune', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new ConflictSaveError('changed elsewhere'));
+		await tick();
+		expect(local.clear).not.toHaveBeenCalled();
+	});
+
+	it('is kept after a conflict when the writer typed while the save was out', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		autosave.schedule();
+		calls[0].reject(new ConflictSaveError('changed elsewhere', true));
+		await tick();
+		expect(local.clear).not.toHaveBeenCalled();
+	});
+
+	it('sends a pending edit at sign-out, and keeps a held one on the device', async () => {
+		vi.stubGlobal('window', new EventTarget());
+		try {
+			const { calls, save } = manualSave();
+			const local = keeper();
+			const autosave = createAutosave({ debounceMs: 100, save, local });
+			let held = true;
+			const waits = createAutosave({ debounceMs: 100, save, local, held: () => held });
+			autosave.schedule();
+			waits.schedule();
+			const flushed = flushOpenEditors();
+			await tick();
+			// The pending edit went out at once; the held one only onto the device.
+			expect(calls).toHaveLength(1);
+			expect(local.writeNow).toHaveBeenCalledTimes(2);
+			calls[0].resolve();
+			await flushed;
+			expect(local.clear).toHaveBeenCalledWith(2);
+			held = false;
+			const gone = Promise.all([autosave.teardown(), waits.teardown()]);
+			await tick();
+			calls[1].resolve();
+			await gone;
+			// Torn down: no longer flushed.
+			await flushOpenEditors();
+			expect(calls).toHaveLength(2);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('lets go of its lock once torn down', async () => {
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save: async () => {}, local });
+		await autosave.teardown();
+		expect(local.release).toHaveBeenCalled();
+	});
+
+	it('is written on edits and as a save goes out, and cleared once it lands', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		expect(local.write).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(100);
+		await tick();
+		expect(local.writeNow).toHaveBeenCalledTimes(1);
+		calls[0].resolve();
+		await tick();
+		expect(local.clear).toHaveBeenCalledWith(1);
+	});
+
+	it('clears for the save it wrote with, not newer text kept on page-hide', async () => {
+		const { calls, save } = manualSave();
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save, local });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		autosave.schedule();
+		autosave.flushOnPageHide();
+		calls[0].resolve();
+		await tick();
+		// The keeper ignores token 1: token 2 (the page-hide copy) is newer.
+		expect(local.clear).toHaveBeenCalledWith(1);
+		calls[1].resolve();
+		await tick();
+		expect(local.clear).toHaveBeenLastCalledWith(2);
+	});
+
+	it('shows offline when the save never reached the server and the text is kept', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const autosave = createAutosave({
+			debounceMs: 100,
+			save,
+			local: keeper(),
+			onStatus: (status) => statuses.push(status)
+		});
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new TypeError('Failed to fetch'));
+		await tick();
+		await tick();
+		// Decided before showing: no "error" first.
+		expect(statuses).toEqual(['saving', 'offline']);
+	});
+
+	it('asks for a reload on a save from an older save protocol, keeping the copy', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const local = keeper();
+		const autosave = createAutosave({
+			debounceMs: 100,
+			save,
+			local,
+			onStatus: (status) => statuses.push(status)
+		});
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new OutdatedAppError('the app was updated'));
+		await tick();
+		expect(statuses).toEqual(['saving', 'reload']);
+		expect(local.clear).not.toHaveBeenCalled();
+		expect(autosave.isDirty()).toBe(true);
+	});
+
+	it('shows an error for a refusal, or when the copy could not be written', async () => {
+		for (const [err, kept] of [
+			[saveFailure(500), true],
+			[new TypeError('Failed to fetch'), false]
+		] as const) {
+			const { calls, save } = manualSave();
+			const statuses: SaveStatus[] = [];
+			const autosave = createAutosave({
+				debounceMs: 100,
+				save,
+				local: keeper(kept),
+				onStatus: (status) => statuses.push(status)
+			});
+			autosave.schedule();
+			vi.advanceTimersByTime(100);
+			await tick();
+			calls[0].reject(err);
+			await tick();
+			await tick();
+			expect(statuses.at(-1)).toBe('error');
+		}
+	});
+
+	it('is cleared when the editor takes the server text', () => {
+		const local = keeper();
+		const autosave = createAutosave({ debounceMs: 100, save: async () => {}, local });
+		autosave.schedule();
+		autosave.discard();
+		expect(local.clear).toHaveBeenCalled();
 	});
 });

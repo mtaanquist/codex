@@ -36,20 +36,39 @@ export const CANCEL_ON_MIGRATE_APP_NAME = 'codex-unused-asset-sweep';
 // applying anything, so no read starts while the migrations run.
 export const SWEEP_LOCK_SQL = `hashtext('codex:unused-asset-sweep')`;
 
-// Whether the journal holds a migration newer than the last one applied,
-// by the same `when` comparison drizzle makes.
-async function hasPendingMigrations(client: pg.Client, entries: JournalEntry[]): Promise<boolean> {
-	if (entries.length === 0) return false;
+// The journal time of the last migration applied, or null for a fresh database.
+async function lastApplied(client: pg.Client): Promise<number | null> {
 	const { rows } = await client.query<{ exists: boolean }>(
 		`select to_regclass('drizzle.__drizzle_migrations') is not null as exists`
 	);
-	if (!rows[0].exists) return true;
+	if (!rows[0].exists) return null;
 	const last = await client.query<{ when: string | null }>(
 		`select max(created_at)::text as when from drizzle.__drizzle_migrations`
 	);
-	const applied = last.rows[0].when === null ? -Infinity : Number(last.rows[0].when);
-	return entries[entries.length - 1].when > applied;
+	return last.rows[0].when === null ? null : Number(last.rows[0].when);
 }
+
+export const NO_LEDGER_MESSAGE =
+	'This database has a users table but no Codex migration history, so it is not a Codex ' +
+	'database this release can set up. Point DATABASE_URL at an empty database, or restore a ' +
+	'Codex backup into it. See docs/SELF-HOSTING.md.';
+
+export const UNKNOWN_MIGRATION_MESSAGE =
+	'This database has a migration this release does not know (from a later release, or a ' +
+	'4.4.x patch release made after this one). Applying this release over it could skip ' +
+	'changes the database needs, so it stops. Run a Codex release that includes every ' +
+	'migration this database has. See "Updating" in docs/SELF-HOSTING.md.';
+
+export const SKIPPED_MIGRATION_MESSAGE =
+	'This database lacks a migration of this release that is older than the newest one it ' +
+	'has (a 4.4.x patch release applied before this release). The migration tool would skip ' +
+	'it, so it stops and changes nothing. Restore the backup taken before the update, or ask ' +
+	'for help in the project issues. See "Updating" in docs/SELF-HOSTING.md.';
+
+export const TOO_OLD_MESSAGE =
+	'This database was last updated by a Codex release older than 4.4.0, and this release ' +
+	'cannot update it directly. Run Codex 4.4.0 once so its migrations apply, then start ' +
+	'this release again. See "Updating" in docs/SELF-HOSTING.md.';
 
 // The sweep's reads this role may signal. The name is checked in the same
 // statement as the cancel, so a pooled connection that has since moved on to
@@ -178,8 +197,7 @@ export async function runMigrations(
 		);
 	}
 	const client = new pg.Client({ connectionString });
-	// A migration's warnings (such as 0131 skipping a table it may not
-	// reindex) reach the log rather than only the database server's.
+	// A migration's warnings reach the log rather than only the database server's.
 	client.on('notice', (notice) => {
 		// SQLSTATE class 01 is a warning; the severity text is translated.
 		if (notice.code?.startsWith('01')) console.warn(`Migration warning: ${notice.message}`);
@@ -187,7 +205,39 @@ export async function runMigrations(
 	await client.connect();
 	try {
 		await client.query(`select pg_advisory_lock(hashtext('codex:migrations'))`);
-		if (await hasPendingMigrations(client, entries)) {
+		const applied = await lastApplied(client);
+		// The first entry is the baseline of every migration up to 4.4.0, under
+		// the time of the last of them: drizzle would skip it on a database that
+		// stopped earlier, and apply the later ones to a schema they do not fit.
+		if (applied !== null && entries.length > 0 && applied < entries[0].when) {
+			throw new Error(TOO_OLD_MESSAGE);
+		}
+		// drizzle applies only entries newer than the last applied one, so a
+		// migration past the baseline that the journal lacks (a later 4.4.x
+		// patch), or one it carries after entries this database never had (that
+		// patch, merged after 5.0's own), would make it skip them.
+		if (applied !== null && entries.length > 0) {
+			const known = new Set(entries.map((entry) => entry.when));
+			const { rows } = await client.query<{ when: string }>(
+				`select created_at::text as when from drizzle.__drizzle_migrations where created_at > $1`,
+				[entries[0].when]
+			);
+			const ledger = new Set(rows.map((row) => Number(row.when)));
+			if ([...ledger].some((when) => !known.has(when))) {
+				throw new Error(UNKNOWN_MIGRATION_MESSAGE);
+			}
+			if (entries.slice(1).some((entry) => entry.when < applied && !ledger.has(entry.when))) {
+				throw new Error(SKIPPED_MIGRATION_MESSAGE);
+			}
+		}
+		// Without a ledger the baseline would clash with the tables already there.
+		if (applied === null) {
+			const { rows } = await client.query<{ found: boolean }>(
+				`select to_regclass('public.users') is not null as found`
+			);
+			if (rows[0].found) throw new Error(NO_LEDGER_MESSAGE);
+		}
+		if (entries.length > 0 && entries[entries.length - 1].when > (applied ?? -Infinity)) {
 			// Checked first so a server without it stops with directions instead
 			// of postgres's bare "extension is not available".
 			if (!(await checks.hasPgvector(client))) throw new Error(PGVECTOR_MISSING_MESSAGE);

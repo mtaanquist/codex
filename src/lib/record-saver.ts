@@ -1,4 +1,5 @@
 import {
+	type Autosave,
 	ConflictSaveError,
 	keepaliveFits,
 	RetryConflictError,
@@ -7,6 +8,8 @@ import {
 } from './autosave';
 import { createSaveBases } from './save-bases';
 import { newSaveSource } from './save-order';
+import type { LocalKeeper, SavePosition } from './local-copies';
+import { keptFields } from './record-fields';
 import { textHash } from './text-hash';
 
 // The save request for a note or an entity editor, with the conflict check
@@ -37,6 +40,10 @@ export type RecordSaver<F> = {
 	// forced out since (Load newer version sends the edits first) does not
 	// make the writer's own edits look unchanged.
 	base: () => F;
+	// Where this editor's saves stand, and carrying on from a copy a page left
+	// on the device (see local-copies), as the scene saver does.
+	position: () => SavePosition;
+	resume: (position: Omit<SavePosition, 'order'>) => void;
 };
 
 export function createRecordSaver<F>(options: {
@@ -158,6 +165,46 @@ export function createRecordSaver<F>(options: {
 			if (conflictHash === textHash(text(after))) report(null);
 		},
 		saved: () => saved,
-		base: () => conflictSaved ?? saved
+		base: () => conflictSaved ?? saved,
+		position: () => ({ baseHashes: bases.current(), order: { source, seq } }),
+		resume(position) {
+			generation++;
+			bases.resume(position.baseHashes);
+		}
 	};
+}
+
+// Puts back the fields this account left unsaved on this device (a reload or
+// crash while offline, see local-copies) and saves them as an edit, built on
+// what they were built on: a change made elsewhere since meets the conflict
+// check. Skipped once the writer has typed here: the copy stays for the next
+// time the editor opens.
+export async function restoreLocalCopy<F extends object>(editor: {
+	local: LocalKeeper<F>;
+	saver: RecordSaver<F>;
+	autosave: Autosave;
+	text: (fields: F) => string;
+	// The fields as the editor shows them; null before it is mounted.
+	shown: () => F | null;
+	show: (fields: F) => void;
+}): Promise<void> {
+	const { local, saver, autosave, text } = editor;
+	const copy = await local.read(() => void restoreLocalCopy(editor));
+	const shown = editor.shown();
+	// Typed here already, even if saved: an older copy must not go over it.
+	if (!copy || !shown || autosave.hasUnsaved() || autosave.edits() > 0) return;
+	// Only the fields the writer changed in the copy (against what its editor
+	// had saved); the rest as shown now, so a change made elsewhere to them is
+	// not undone. Unless the server holds one of the copy's unanswered saves:
+	// the writer may have typed back over it, so the copy goes back whole.
+	const unanswered = copy.baseHashes.slice(1).includes(textHash(text(shown)));
+	const fields = copy.base && !unanswered ? keptFields(copy.data, copy.base, shown) : copy.data;
+	// Unless the server already holds them (a page-hide save that landed).
+	if (text(fields) !== text(shown)) {
+		saver.resume(copy);
+		editor.show(fields);
+		autosave.schedule();
+		local.writeNow();
+	}
+	local.drop(copy);
 }

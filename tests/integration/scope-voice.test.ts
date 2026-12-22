@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
@@ -439,66 +438,6 @@ describe('saving the voice for a universe and a story', () => {
 		expect(await scopeVoices(db, other.id, { storyId }, on(profileId))).toEqual({
 			universe: null,
 			story: null
-		});
-	});
-});
-
-describe('migration 0160 (universe and story voices per connection)', () => {
-	// Run again on rows in the shape before it.
-	async function runMigration() {
-		const sql = readFileSync('drizzle/0160_scope-voices-by-profile.sql', 'utf8');
-		for (const statement of sql.split('--> statement-breakpoint')) await pool.query(statement);
-	}
-
-	it("copies each pick under the owner's Narration connection, or under none, keeping the old key", async () => {
-		const voice = {
-			kind: 'provider',
-			provider: 'elevenlabs',
-			endpoint: EL,
-			id: 'old',
-			name: 'Old'
-		};
-		await db.update(universes).set({ voiceConfig: { voice } }).where(eq(universes.id, universeId));
-		await db
-			.update(stories)
-			.set({ voiceConfig: { voice: { kind: 'device', name: 'Samantha' } } })
-			.where(eq(stories.id, storyId));
-		const [otherUniverse] = await db
-			.insert(universes)
-			.values({ ownerId: other.id, name: 'O', voiceConfig: { voice: { kind: 'device' } } })
-			.returning();
-		await runMigration();
-		const [universe] = await db
-			.select({ voiceConfig: universes.voiceConfig })
-			.from(universes)
-			.where(eq(universes.id, universeId));
-		expect(universe.voiceConfig).toEqual({ voice, byProfile: { [profileId]: { voice } } });
-		expect((await scopeVoices(db, user.id, { storyId }, on(profileId))).story).toEqual({
-			kind: 'device',
-			name: 'Samantha'
-		});
-		const [moved] = await db
-			.select({ voiceConfig: universes.voiceConfig })
-			.from(universes)
-			.where(eq(universes.id, otherUniverse.id));
-		expect(moved.voiceConfig).toEqual({
-			voice: { kind: 'device' },
-			byProfile: { none: { voice: { kind: 'device' } } }
-		});
-		// A second run changes nothing, not even a pick made since for that connection.
-		await saveUniverse({ voice: 'device' });
-		const [since] = await db
-			.select({ voiceConfig: universes.voiceConfig })
-			.from(universes)
-			.where(eq(universes.id, universeId));
-		await runMigration();
-		const [again] = await db
-			.select({ voiceConfig: universes.voiceConfig })
-			.from(universes)
-			.where(eq(universes.id, universeId));
-		expect(again.voiceConfig).toEqual(since.voiceConfig);
-		expect((await scopeVoices(db, user.id, { universeId }, on(profileId))).universe).toEqual({
-			kind: 'device'
 		});
 	});
 });

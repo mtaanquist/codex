@@ -4,9 +4,10 @@ import { refusedEdits, scenes, stories, universes } from './db/schema.ts';
 import { remapMarkerAnchors, updateMarkerAnchors } from './markers.ts';
 import { labelWithTitle, recordRevision, REPLACED_LABEL } from './revisions.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
-import { pruneRefusedEdits, recordRefusedEdit } from './refused-edits.ts';
+import { pruneRefusedEdits, recordRefusedEdit, settleCopiesOf } from './refused-edits.ts';
+import { builtBeforeRestructure, withTextSinceRestructure } from './scene-restructure.ts';
 import { inLiveStory, storyLive } from './universe-scope.ts';
-import { supersededSave, type SaveOrder } from '#lib/save-order';
+import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
 import { wordCount } from '#lib/word-count';
 
@@ -30,9 +31,14 @@ export type SceneSave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
-	// The text is a refused edit being restored, kept already: a scene in the
-	// trash keeps no second copy of it.
-	alreadyKept?: true;
+	// The id of a refused edit being restored, kept already: a scene in the
+	// trash, or changed since it was compared, keeps no second copy of it.
+	// Refused as partial when a merge or split marked that copy so before the
+	// scene's lock was taken.
+	alreadyKept?: string;
+	// The text of a scene merged into this one, sent by a device that kept it
+	// offline: refused, it waits as a copy to take from (refused-edits partial).
+	partial?: boolean;
 };
 
 export type SceneSaveResult =
@@ -40,7 +46,18 @@ export type SceneSaveResult =
 	// can skip the mention rebuild. superseded: a later save from the same
 	// editor copy landed first, so this older one changed nothing.
 	| { ok: true; wordCount: number; bodyChanged: boolean; superseded?: true }
-	| { ok: false; conflict: { bodyMd: string; title: string | null } }
+	// keptId: the refused text, kept as the scene's conflict copy (refused-edits);
+	// null for alreadyKept text, whose row holds it already.
+	// setAside: that copy repeats one the writer set aside; it stays in History.
+	| {
+			ok: false;
+			conflict: { bodyMd: string; title: string | null };
+			keptId: string | null;
+			setAside?: true;
+			// The save was built on the text from before a merge or split: it holds
+			// only part of the scene now, so the editor must not offer to keep it.
+			partial?: true;
+	  }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
 	| { ok: false; missing: true; inTrash?: true };
@@ -128,7 +145,14 @@ async function keepTrashedSave(
 		// Its created_at moves too, so it counts as the newest for the prune.
 		await tx
 			.update(refusedEdits)
-			.set({ bodyMd: save.bodyMd, title, saveSeq: order.seq, createdAt: sql`clock_timestamp()` })
+			.set({
+				bodyMd: save.bodyMd,
+				title,
+				saveSeq: order.seq,
+				createdAt: sql`clock_timestamp()`,
+				// Ages from this write, not from a settled_at set before (migration 0161).
+				settledAt: null
+			})
 			.where(eq(refusedEdits.id, mine.id));
 	} else {
 		await tx.insert(refusedEdits).values({
@@ -166,7 +190,9 @@ export async function saveSceneBody(
 					title: scenes.title,
 					storyId: scenes.storyId,
 					saveSource: scenes.saveSource,
-					saveSeq: scenes.saveSeq
+					saveSeq: scenes.saveSeq,
+					landedSaves: scenes.landedSaves,
+					textsSinceRestructure: scenes.textsSinceRestructure
 				})
 				.from(scenes)
 				.where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), inLiveStory(scenes.storyId)))
@@ -187,6 +213,19 @@ export async function saveSceneBody(
 				return { ok: false as const, missing: true as const, inTrash: true as const };
 			if (!current) return { ok: false as const, missing: true as const };
 		}
+		if (save.alreadyKept) {
+			const [copy] = await tx
+				.select({ partial: refusedEdits.partial })
+				.from(refusedEdits)
+				.where(eq(refusedEdits.id, save.alreadyKept));
+			if (copy?.partial)
+				return {
+					ok: false as const,
+					conflict: { bodyMd: current.bodyMd, title: current.title },
+					keptId: null,
+					partial: true as const
+				};
+		}
 		if (supersededSave(current, save.order)) {
 			return {
 				ok: true as const,
@@ -198,9 +237,15 @@ export async function saveSceneBody(
 		const order = save.order;
 		const bodyChanged = current.bodyMd !== save.bodyMd;
 		const title = save.title === undefined ? current.title : save.title;
+		// This save's text and title are the scene's from here on (see savedLanded).
+		const landed = order
+			? withLanded(current.landedSaves, order, textHash(save.bodyMd), textHash(title ?? ''))
+			: null;
 		const titleChanged = current.title !== title;
 		if (
 			(save.baseHashes && bodyChanged && !save.baseHashes.includes(textHash(current.bodyMd))) ||
+			// A part of the scene never lands over the whole: it waits as a copy to take from.
+			(save.partial && bodyChanged) ||
 			(save.titleHashes &&
 				titleChanged &&
 				!save.titleHashes.includes(textHash(current.title ?? '')))
@@ -210,21 +255,38 @@ export async function saveSceneBody(
 				.select({ ownerId: stories.ownerId })
 				.from(stories)
 				.where(eq(stories.id, current.storyId));
-			await recordRefusedEdit(tx, {
-				ownerId: story.ownerId,
-				entityType: 'scene',
-				entityId: sceneId,
-				bodyMd: save.bodyMd,
-				// Only a title the save sent: null when it sent none, '' when it
-				// cleared the title.
-				title: save.title === undefined ? null : (save.title ?? '')
-			});
+			// Built on a text from before a merge or split: one part of it now.
+			const partial =
+				save.partial || builtBeforeRestructure(current.textsSinceRestructure, save.baseHashes);
+			const keptId = save.alreadyKept
+				? null
+				: await recordRefusedEdit(tx, {
+						ownerId: story.ownerId,
+						entityType: 'scene',
+						entityId: sceneId,
+						bodyMd: save.bodyMd,
+						// Only a title the save sent: null when it sent none, '' when it
+						// cleared the title.
+						title: save.title === undefined ? null : (save.title ?? ''),
+						partial
+					});
+			// The same text as a copy the writer already set aside: it is not asked about again.
+			const [kept] = keptId
+				? await tx
+						.select({ declined: refusedEdits.declined })
+						.from(refusedEdits)
+						.where(eq(refusedEdits.id, keptId))
+				: [];
 			return {
 				ok: false as const,
-				conflict: { bodyMd: current.bodyMd, title: current.title }
+				conflict: { bodyMd: current.bodyMd, title: current.title },
+				keptId,
+				...(kept?.declined ? { setAside: true as const } : {}),
+				...(partial ? { partial: true as const } : {})
 			};
 		}
 		const count = wordCount(save.bodyMd);
+		if (bodyChanged || titleChanged) await settleCopiesOf(tx, sceneId, save.bodyMd, title);
 		// An idle editor keeps resending the same text. History already ends on
 		// it and the anchors have nothing to move through, so only a new title
 		// is worth a write.
@@ -234,7 +296,8 @@ export async function saveSceneBody(
 			// query builder, which would stamp updated_at, the prose clock.
 			if (order && !titleChanged) {
 				await tx.execute(sql`
-					update scenes set save_source = ${order.source}, save_seq = ${order.seq}
+					update scenes set save_source = ${order.source}, save_seq = ${order.seq},
+						landed_saves = ${JSON.stringify(landed)}::jsonb
 					where id = ${sceneId}
 				`);
 			}
@@ -253,6 +316,7 @@ export async function saveSceneBody(
 						title = ${title},
 						save_source = coalesce(${order?.source ?? null}, scenes.save_source),
 						save_seq = coalesce(${order?.seq ?? null}::integer, scenes.save_seq),
+						landed_saves = coalesce(${landed && JSON.stringify(landed)}::jsonb, scenes.landed_saves),
 						updated_at = t.at,
 						touched_at = t.at,
 						mentions_indexed_at = case
@@ -276,10 +340,13 @@ export async function saveSceneBody(
 				title,
 				bodyMd: save.bodyMd,
 				wordCount: count,
-				...(order ? { saveSource: order.source, saveSeq: order.seq } : {})
+				textsSinceRestructure: withTextSinceRestructure(save.bodyMd),
+				...(order && landed
+					? { saveSource: order.source, saveSeq: order.seq, landedSaves: landed }
+					: {})
 			})
 			.where(eq(scenes.id, sceneId));
-		await recordRevision(tx, 'scene', sceneId, save.bodyMd);
+		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave');
 		if (titleChanged) await recordRename(tx, sceneId, current.title);
 		// The Write editor sends anchors only for the markers it highlights. Any
 		// other anchored marker (one the worker's sweep placed after the editor

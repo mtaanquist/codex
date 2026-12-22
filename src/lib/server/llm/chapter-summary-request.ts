@@ -11,7 +11,7 @@ import { usableSceneSummary, type SceneSummarySource } from '../summary-currency
 export type ChapterSummaryRequest = {
 	messages: ChatMessage[];
 	input: string;
-	// The stand-in fingerprint migration 0094 gave a summary from before
+	// The stand-in fingerprint the 4.4.0 baseline (formerly migration 0094) gave a summary from before
 	// fingerprints, for the same title and scene summaries.
 	inputAtUpgrade: string;
 };
@@ -45,7 +45,7 @@ export function chapterSummaryRequest(
 	};
 }
 
-// What migration 0094 stored for a chapter summary written by a release
+// What the 4.4.0 baseline (formerly migration 0094) stored for a chapter summary written by a release
 // before fingerprints (up to 3.21.4) that was current at the upgrade: a
 // digest of the title and the scene summaries as stored, worked out here the
 // way that migration's SQL does. Such a summary is current while this still
@@ -59,7 +59,7 @@ function chapterInputAtUpgrade(title: string | null, storedSummaries: string[]):
 
 // Whether a chapter summary the Assistant wrote was written from the request
 // that would be sent now. One with no fingerprint (written before they were
-// stored, and not kept by migration 0094) is out of date, and so is one whose
+// stored, and not kept by the 4.4.0 baseline, formerly migration 0094) is out of date, and so is one whose
 // scenes no longer have summaries.
 // Not for a summary the writer wrote (no summary_generated_at): that one is
 // never out of date.

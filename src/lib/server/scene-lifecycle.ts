@@ -46,11 +46,12 @@ async function ownsStory(db: Database, userId: string, storyId: string): Promise
 }
 
 /** Appends a chapter to the story, returning its id (null when the story is
- * not the user's). */
+ * not the user's). id: one made on a device that worked offline. */
 export async function createChapter(
 	db: Database,
 	userId: string,
-	storyId: string
+	storyId: string,
+	id?: string
 ): Promise<string | null> {
 	if (!(await ownsStory(db, userId, storyId))) return null;
 	return await db.transaction(async (tx) => {
@@ -60,6 +61,7 @@ export async function createChapter(
 		const [chapter] = await tx
 			.insert(chapters)
 			.values({
+				id,
 				storyId,
 				position: sql`(select coalesce(max(${chapters.position}), 0) + 1 from ${chapters} where ${chapters.storyId} = ${storyId})`
 			})
@@ -70,12 +72,14 @@ export async function createChapter(
 
 /** Appends a scene, to a chapter when one is given (and belongs to the story)
  * or to the unfiled list otherwise. Returns the new scene id, or null when the
- * story is not the user's or the chapter is not part of it. */
+ * story is not the user's or the chapter is not part of it. id: one made on a
+ * device that worked offline. */
 export async function createScene(
 	db: Database,
 	userId: string,
 	storyId: string,
-	chapterId: string | null = null
+	chapterId: string | null = null,
+	id?: string
 ): Promise<string | null> {
 	if (!(await ownsStory(db, userId, storyId))) return null;
 	return await db.transaction(async (tx) => {
@@ -93,6 +97,7 @@ export async function createScene(
 		const [scene] = await tx
 			.insert(scenes)
 			.values({
+				id,
 				storyId,
 				chapterId,
 				positionInChapter: chapterId
@@ -169,6 +174,7 @@ export async function restoreScene(
 				...keepUpdatedAt(),
 				mentionsIndexedAt: null,
 				deletedAt: null,
+				mergedInto: null,
 				chapterId,
 				positionInChapter: chapterId
 					? sql`(select coalesce(max(${scenes.positionInChapter}), 0) + 1 from ${scenes} where ${scenes.chapterId} = ${chapterId} and ${scenes.deletedAt} is null)`
@@ -340,6 +346,56 @@ function keepChapterUpdatedAt() {
 	return { updatedAt: sql`${chapters.updatedAt}` };
 }
 
+// Renumber the whole list; stories are small enough that this costs nothing
+// and it keeps positions compact.
+async function renumberChapters(tx: Database, list: { id: string }[]) {
+	for (const [index, row] of list.entries()) {
+		await tx
+			.update(chapters)
+			.set({ position: index + 1, ...keepChapterUpdatedAt() })
+			.where(eq(chapters.id, row.id));
+	}
+}
+
+/** Puts a chapter right after another (first when afterId is null), as a
+ * device that worked offline ordered it. A neighbour no longer in the story
+ * sends it to the end, and atEnd says so. Null when the chapter is not the
+ * user's. */
+export async function placeChapter(
+	db: Database,
+	userId: string,
+	chapterId: string,
+	afterId: string | null
+): Promise<{ atEnd: boolean } | null> {
+	const chapter = await ownedChapter(db, userId, chapterId);
+	if (!chapter) return null;
+	return await db.transaction(async (tx) => {
+		// The same locks as moveChapter.
+		await tx.execute(sql`select id from stories where id = ${chapter.storyId} for no key update`);
+		await lockStoryChapters(tx, chapter.storyId);
+		const list = (
+			await tx
+				.select({ id: chapters.id })
+				.from(chapters)
+				.where(eq(chapters.storyId, chapter.storyId))
+				.orderBy(asc(chapters.position))
+		).filter((row) => row.id !== chapter.id);
+		const after = afterId === null ? -1 : list.findIndex((row) => row.id === afterId);
+		const atEnd = after === -1 && afterId !== null;
+		const at = atEnd ? list.length : after + 1;
+		list.splice(at, 0, { id: chapter.id });
+		await renumberChapters(tx, list);
+		await recordActivityEvent(tx, {
+			...BY_WRITER,
+			action: 'moved',
+			itemKind: 'chapter',
+			itemId: chapter.id,
+			destination: `place ${at + 1} of ${list.length} chapters`
+		});
+		return { atEnd };
+	});
+}
+
 /** Swaps a chapter with its neighbour. A no-op at either end of the list. */
 export async function moveChapter(
 	db: Database,
@@ -363,14 +419,7 @@ export async function moveChapter(
 		const to = direction === 'up' ? at - 1 : at + 1;
 		if (at < 0 || to < 0 || to >= list.length) return;
 		[list[at], list[to]] = [list[to], list[at]];
-		// Renumber the whole list; stories are small enough that this costs
-		// nothing and it keeps positions compact.
-		for (const [index, row] of list.entries()) {
-			await tx
-				.update(chapters)
-				.set({ position: index + 1, ...keepChapterUpdatedAt() })
-				.where(eq(chapters.id, row.id));
-		}
+		await renumberChapters(tx, list);
 		// After the renumber, so an untitled chapter is logged by its new number.
 		await recordActivityEvent(tx, {
 			...BY_WRITER,
@@ -412,12 +461,7 @@ export async function deleteChapter(
 			.from(chapters)
 			.where(eq(chapters.storyId, chapter.storyId))
 			.orderBy(asc(chapters.position));
-		for (const [index, row] of rest.entries()) {
-			await tx
-				.update(chapters)
-				.set({ position: index + 1, ...keepChapterUpdatedAt() })
-				.where(eq(chapters.id, row.id));
-		}
+		await renumberChapters(tx, rest);
 	});
 	return true;
 }

@@ -29,14 +29,21 @@
 	import { followSystemTheme } from '#lib/theme';
 	import { TIMEZONE_COOKIE, TIMEZONE_TRIED_KEY, browserTimeZone } from '#lib/timezone';
 	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { withQuery } from '#lib/href';
 	import { page } from '$app/state';
 	import { withRememberedAdult } from '#lib/browse';
 	import { browseAdultRemembered, syncBrowseAdult } from '#lib/browse-adult.svelte';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
+	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import { watchRunningJobs } from '#lib/assistant-actions';
-	import type { Snippet } from 'svelte';
+	import { dropAppShell, dropCopy, keepAppShell, keepCopyCurrent } from '#lib/offline-copy';
+	import { isSharedComputer } from '#lib/shared-computer';
+	import { checkDeviceData } from '#lib/sign-out';
+	import { refreshSyncStatus, replayAndRefresh } from '#lib/sync-status.svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import type { LayoutData } from './$types';
 
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
@@ -109,6 +116,21 @@
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the navigation's own address
 		void goto(target);
 	});
+	// No connection: the library and a story open from the copy on this
+	// device instead (the /offline-app page), rather than failing to load.
+	beforeNavigate((navigation) => {
+		const to = navigation.to;
+		if (!to || navigation.willUnload || !account || navigator.onLine || isSharedComputer()) return;
+		const id = to.route.id;
+		const pages = ['/stories/[id]', '/stories/[id]/plan', '/stories/[id]/review'];
+		const story = id && pages.includes(id) ? to.params?.id : null;
+		if (id !== '/' && !story) return;
+		const pane = id?.endsWith('/plan') ? 'plan' : id?.endsWith('/review') ? 'review' : null;
+		navigation.cancel();
+		void goto(
+			withQuery(resolve('/offline-app'), { story, scene: to.url.searchParams.get('scene'), pane })
+		);
+	});
 	// Going back or forward does not update the address when the load
 	// redirects, so it would still read the older address while the page shows
 	// adult work. Put the loaded address in the current entry.
@@ -133,6 +155,55 @@
 		if (signedIn) return watchRunningJobs();
 	});
 
+	// Send what waits on this device, then keep the offline copy of the
+	// writer's stories current, unless they signed in on a shared computer,
+	// which keeps none. Both at start, on reconnect and every few minutes.
+	const account = $derived(data.user?.id);
+	// No one signed in, or the session ended without the sign-out form: the
+	// stories leave the device; unsent text and changes wait for the next sign-in,
+	// with the rows of the scenes that text belongs to (see dropCopy).
+	const dropOffline = (account?: string) =>
+		void Promise.all([dropCopy(account), dropAppShell()]).catch(() => {});
+	$effect(() => {
+		const signedIn = account ?? false;
+		untrack(() => void checkDeviceData(signedIn, data.user?.sessionId));
+		if (!account) {
+			dropOffline();
+			return;
+		}
+		// Another account's stories (signed in here without signing out first)
+		// leave the device; its unsent text waits for its next sign-in.
+		void dropCopy(account, true).catch(() => {});
+		const shared = isSharedComputer();
+		const keepShell = () => void keepAppShell(account).catch(() => {});
+		if (shared) dropOffline(account);
+		else keepShell();
+		// A new service worker deletes the old build's files the kept shell loads:
+		// keep the new build's shell.
+		const worker = shared ? undefined : navigator.serviceWorker;
+		worker?.addEventListener('controllerchange', keepShell);
+		const status = () => refreshSyncStatus(account);
+		void status();
+		window.addEventListener('offline', status);
+		const stop = keepCopyCurrent(account, {
+			copy: !shared,
+			before: async () => {
+				const { result, sent } = await replayAndRefresh(account);
+				// A shared computer keeps a scene's row only while its text waits.
+				if (result === 'signed-out' || shared) dropOffline(account);
+				// Changes made offline are on the server now: show them on this page.
+				if (result !== 'signed-out' && sent) void refreshAll();
+			},
+			after: status,
+			onSignedOut: () => dropOffline(account)
+		});
+		return () => {
+			stop();
+			window.removeEventListener('offline', status);
+			worker?.removeEventListener('controllerchange', keepShell);
+		};
+	});
+
 	// Apply the signed-in user's saved theme and accent, syncing the pre-paint
 	// keys so the next load matches without a flash.
 	$effect(() => {
@@ -153,6 +224,7 @@
 <a class="skip-link" href="#main" onclick={skipToMain}>Skip to content</a>
 {@render children()}
 <ConfirmDialog />
+<UpdatePrompt />
 {#if data.user}
 	<CommandPalette />
 	<ActivityCenter />

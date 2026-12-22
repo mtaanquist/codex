@@ -19,11 +19,17 @@ import {
 	publicationAssets,
 	publications,
 	relationTypes,
+	reviewComments,
+	reviewers,
+	reviewInvitations,
+	reviewThreads,
 	revisions,
 	sceneMarkers,
 	scenes,
 	sessions,
 	stories,
+	syncDeletions,
+	syncOps,
 	universes,
 	userExports,
 	userIdentities,
@@ -52,7 +58,7 @@ import { issueToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { createSession, validateSession, type Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { seedUser } from './seed';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -261,9 +267,21 @@ describe('purgeAccount', () => {
 				.values({ userId, issuer: 'https://id.example.com', subject: `sub-${userId}` });
 		}
 
+		// What a device synced: a deletion to tell, an offline change applied.
+		for (const userId of [victim, bystander]) {
+			await db
+				.insert(syncDeletions)
+				.values({ ownerId: userId, kind: 'stories', rowId: crypto.randomUUID() });
+			await db.insert(syncOps).values({ ownerId: userId, opId: crypto.randomUUID() });
+		}
+
 		await purgeAccount(db, victim, stubStore);
 
-		// The victim is gone, root and branch.
+		// The victim is gone, root and branch, with the deletions the purge recorded.
+		for (const table of [syncDeletions, syncOps]) {
+			expect(await db.select().from(table).where(eq(table.ownerId, victim))).toHaveLength(0);
+			expect(await db.select().from(table).where(eq(table.ownerId, bystander))).toHaveLength(1);
+		}
 		expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
 		expect(
 			await db.select().from(userIdentities).where(eq(userIdentities.userId, victim))
@@ -294,6 +312,40 @@ describe('purgeAccount', () => {
 		expect(await db.select().from(entityMentions)).toHaveLength(1);
 		expect(await db.select().from(publications)).toHaveLength(1);
 		expect(await db.select().from(entityRelationships)).toHaveLength(2);
+	});
+
+	it("erases the account's name as a reviewer, from the authors' offline copies too", async () => {
+		const victim = await makeUser('reviewing-victim@example.com');
+		const author = await makeUser('reviewed-author@example.com');
+		const story = await seedStory(db, author);
+		const scene = await seedScene(db, story.id);
+		const [invitation] = await db
+			.insert(reviewInvitations)
+			.values({ storyId: story.id, createdBy: author, tokenHash: 'hash' })
+			.returning();
+		const [reviewer] = await db
+			.insert(reviewers)
+			.values({ invitationId: invitation.id, userId: victim, displayName: 'Maren' })
+			.returning();
+		const [thread] = await db
+			.insert(reviewThreads)
+			.values({ storyId: story.id, sceneId: scene.id })
+			.returning();
+		await db
+			.insert(reviewComments)
+			.values({ threadId: thread.id, authorReviewerId: reviewer.id, bodyMd: 'Pacing.' });
+		const stamp = async () =>
+			(
+				await pool.query<{ xid: string }>(
+					`select sync_xid::text as xid from review_comments where thread_id = $1`,
+					[thread.id]
+				)
+			).rows[0].xid;
+		const before = await stamp();
+		await purgeAccount(db, victim, stubStore);
+		const [erased] = await db.select().from(reviewers).where(eq(reviewers.id, reviewer.id));
+		expect(erased.displayName).toBe('Deleted account');
+		expect(await stamp()).not.toBe(before);
 	});
 
 	it('with requireSchedule, a cancellation that cleared the schedule aborts the purge', async () => {

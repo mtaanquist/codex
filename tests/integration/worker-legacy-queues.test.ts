@@ -1,10 +1,8 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { PgBoss } from 'pg-boss';
-import { deleteLegacyQueues, LEGACY_QUEUES } from '../../src/worker/legacy-queues';
+import { LEGACY_QUEUES, legacyQueueJobs, retireLegacyQueues } from '../../src/worker/legacy-queues';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
-// Worker startup deletes the queues the Assistant used before the v2 queues.
-// It must get through whether those queues are still there or long gone.
 let boss: PgBoss;
 
 beforeAll(async () => {
@@ -12,35 +10,34 @@ beforeAll(async () => {
 	boss = new PgBoss({ connectionString: TEST_DATABASE_URL, supervise: false, schedule: false });
 	boss.on('error', (error) => console.error(error));
 	await boss.start();
+	for (const queue of LEGACY_QUEUES) {
+		await boss.createQueue(queue);
+		await boss.deleteAllJobs(queue);
+	}
 });
 
 afterAll(async () => {
+	for (const queue of LEGACY_QUEUES) await boss.deleteQueue(queue);
 	await boss.stop({ graceful: false });
 });
 
-describe('deleteLegacyQueues', () => {
-	it('deletes the old queues and their jobs when they are present', async () => {
-		for (const queue of LEGACY_QUEUES) {
-			await boss.createQueue(queue);
-			await boss.send(queue, {});
-		}
-		await deleteLegacyQueues(boss);
-		for (const queue of LEGACY_QUEUES) expect(await boss.getQueue(queue)).toBeNull();
+describe('legacyQueueJobs', () => {
+	it('counts the jobs an older release left waiting, from the job table', async () => {
+		expect(await legacyQueueJobs(boss)).toEqual([]);
+		await boss.send('notification-digest', {});
+		await boss.send('notification-digest', {});
+		expect(await legacyQueueJobs(boss)).toEqual([{ queue: 'notification-digest', jobs: 2 }]);
 	});
 
-	it('does nothing when they are already gone', async () => {
-		await expect(deleteLegacyQueues(boss)).resolves.toBeUndefined();
-		await expect(deleteLegacyQueues(boss)).resolves.toBeUndefined();
-	});
-
-	it('keeps going past a queue that fails to delete', async () => {
-		const deleted: string[] = [];
-		await deleteLegacyQueues({
-			deleteQueue: async (queue: string) => {
-				if (queue === LEGACY_QUEUES[0]) throw new Error('boom');
-				deleted.push(queue);
-			}
+	// #2713: the counts are logged, then the queues and their jobs go.
+	it('logs the waiting jobs, then deletes the legacy queues', async () => {
+		const log = vi.fn();
+		await retireLegacyQueues(boss, log);
+		expect(log).toHaveBeenCalledWith('warn', 'worker.legacy_queue_jobs', {
+			queue: 'notification-digest',
+			jobs: 2
 		});
-		expect(deleted).toEqual([LEGACY_QUEUES[1]]);
+		expect(await legacyQueueJobs(boss)).toEqual([]);
+		for (const queue of LEGACY_QUEUES) expect(await boss.getQueue(queue)).toBeNull();
 	});
 });

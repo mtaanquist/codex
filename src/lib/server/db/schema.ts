@@ -29,6 +29,7 @@ import { NOTIFICATION_KINDS, type NotificationPayload } from '../../notification
 import { SCENE_STATUSES } from '../../scene-status.ts';
 import { CHAPTER_ROLES } from '../../chapter-role.ts';
 import { ACTIVITY_ACTIONS, ACTIVITY_ACTORS, ACTIVITY_ITEM_KINDS } from '../../activity-log.ts';
+import type { LandedSave } from '../../save-order.ts';
 
 // Case-insensitive text, used for the public handle. The citext extension is
 // created in the first migration.
@@ -52,6 +53,16 @@ const vector = customType<{ data: number[]; driverData: string }>({
 		return JSON.parse(value) as number[];
 	}
 });
+
+// The transaction that last changed what a device's offline copy holds of the
+// row, set by the sync_stamp trigger (see sync-changes.ts); null on rows not
+// changed since the column was added.
+const syncXid = () =>
+	customType<{ data: string }>({
+		dataType() {
+			return 'xid8';
+		}
+	})('sync_xid');
 
 export const users = pgTable(
 	'users',
@@ -136,7 +147,8 @@ export const users = pgTable(
 		// The connection profile each use runs on (see connection-profiles.ts).
 		// Each *_profile_type column is a constant, so the composite foreign key
 		// only ever matches a profile of that type. Deleting the profile sets only
-		// the id to null (written by hand in migration 0158; drizzle cannot say it).
+		// the id to null (written by hand in the 4.4.0 baseline, formerly
+		// migration 0158; drizzle cannot say it).
 		assistantProfileId: uuid('assistant_profile_id'),
 		assistantProfileType: text('assistant_profile_type').notNull().default('assistant'),
 		embeddingsProfileId: uuid('embeddings_profile_id'),
@@ -268,7 +280,12 @@ export const sessions = pgTable(
 		// The issuer of the OpenID Connect provider this session signed in
 		// through, or null for any other sign-in. Signing out sends only these
 		// sessions to the provider's sign-out page (OIDC_PROVIDER_LOGOUT).
-		providerIssuer: text('provider_issuer')
+		providerIssuer: text('provider_issuer'),
+		// Set when a sign-out or account deletion its writer agreed to (leaving
+		// the device data) ended this session: the session id the page named.
+		// A later request still carrying this cookie (the answer was lost) is
+		// told it in codex-signed-out (hooks.server.ts), as the answer would have.
+		agreedEnd: text('agreed_end')
 	},
 	(table) => [index('sessions_user_idx').on(table.userId)]
 );
@@ -277,6 +294,7 @@ export const universes = pgTable(
 	'universes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		ownerId: uuid('owner_id')
 			.references(() => users.id)
 			.notNull(),
@@ -352,6 +370,7 @@ export const universes = pgTable(
 			.on(table.ownerId)
 			.where(sql`${table.standalone}`),
 		// The fandom moderation page counts each fandom's uses through it.
+		index('universes_owner_sync_idx').on(table.ownerId, table.syncXid),
 		index('universes_fandom_idx')
 			.on(table.fandomId)
 			.where(sql`${table.fandomId} is not null`)
@@ -392,6 +411,7 @@ export const stories = pgTable(
 	'stories',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -497,6 +517,7 @@ export const stories = pgTable(
 		uniqueIndex('stories_owner_slug_idx')
 			.on(table.ownerId, table.slug)
 			.where(sql`${table.deletedAt} is null`),
+		index('stories_owner_sync_idx').on(table.ownerId, table.syncXid),
 		index('stories_universe_idx').on(table.universeId),
 		index('stories_series_idx').on(table.seriesId),
 		// A story's series is one of its own universe's.
@@ -587,6 +608,7 @@ export const chapters = pgTable(
 	'chapters',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -613,7 +635,7 @@ export const chapters = pgTable(
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
 	(table) => [
-		index('chapters_story_idx').on(table.storyId),
+		index('chapters_story_idx').on(table.storyId, table.syncXid),
 		check(
 			'chapters_role_check',
 			sql.raw(`role in (${CHAPTER_ROLES.map((role) => `'${role}'`).join(', ')})`)
@@ -625,6 +647,7 @@ export const scenes = pgTable(
 	'scenes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -679,11 +702,22 @@ export const scenes = pgTable(
 		// Soft delete: a deleted scene sits in the story's trash until restored
 		// or deleted for good. Null means live; every live query filters on it.
 		deletedAt: timestamp('deleted_at', { withTimezone: true }),
+		// The scene a merge folded this one into, while it sits in the trash for
+		// it: a save that arrives late waits there as a copy (scene-save.ts).
+		// No foreign key: a target deleted for good just stops counting.
+		mergedInto: uuid('merged_into'),
+		// Fingerprints of the texts this scene has held since its last merge or
+		// split, newest first and capped (scene-restructure.ts); null for a scene
+		// never merged or split. A save built on none of them holds only part of it.
+		textsSinceRestructure: jsonb('texts_since_restructure').$type<string[]>(),
 		// The editor copy that saved last and its save's number (see save-order):
 		// a later save from that copy that arrives after an earlier one is not
 		// undone by it.
 		saveSource: text('save_source'),
-		saveSeq: integer('save_seq')
+		saveSeq: integer('save_seq'),
+		// The editor copies' saves the scene took, newest copy first (see
+		// LandedSave), so a device copy can ask whether its save landed.
+		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([])
 	},
 	(table) => [
 		index('scenes_characters_present_gin').using('gin', table.charactersPresent),
@@ -691,7 +725,7 @@ export const scenes = pgTable(
 		// creates the pg_trgm extension it needs.
 		index('scenes_body_trgm_idx').using('gin', table.bodyMd.op('gin_trgm_ops')),
 		// Every story open, scene list, and mention sweep filters on story_id.
-		index('scenes_story_idx').on(table.storyId),
+		index('scenes_story_idx').on(table.storyId, table.syncXid),
 		index('scenes_chapter_idx').on(table.chapterId),
 		// The reconcile sweep's per-scene half: only scenes behind their own
 		// body, so the index stays small however many scenes the instance holds.
@@ -709,6 +743,7 @@ export const characters = pgTable(
 	'characters',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -767,7 +802,7 @@ export const characters = pgTable(
 	},
 	(table) => [
 		// The palette search filters by owner and substring-matches the name.
-		index('characters_owner_idx').on(table.ownerId),
+		index('characters_owner_idx').on(table.ownerId, table.syncXid),
 		index('characters_name_trgm_idx').using('gin', table.name.op('gin_trgm_ops')),
 		index('characters_universe_idx').on(table.universeId),
 		// For the foreign-key check on each image the unused image sweep deletes.
@@ -781,6 +816,7 @@ export const characterStoryNotes = pgTable(
 	'character_story_notes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		characterId: uuid('character_id')
 			.references(() => characters.id)
 			.notNull(),
@@ -794,7 +830,10 @@ export const characterStoryNotes = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [unique('character_story_notes_unique').on(table.characterId, table.storyId)]
+	(table) => [
+		unique('character_story_notes_unique').on(table.characterId, table.storyId),
+		index('character_story_notes_story_sync_idx').on(table.storyId, table.syncXid)
+	]
 );
 
 // A character's arc as it stands at one book of a series: written, like
@@ -828,26 +867,32 @@ export const characterBookArcs = pgTable(
 
 // User-defined groupings. Every lore entry belongs to one; characters and
 // places may join one, which then drives their badge colour.
-export const entityCategories = pgTable('entity_categories', {
-	id: uuid('id').primaryKey().defaultRandom(),
-	universeId: uuid('universe_id')
-		.references(() => universes.id)
-		.notNull(),
-	ownerId: uuid('owner_id')
-		.references(() => users.id)
-		.notNull(),
-	// "Lore", "Magical spells", "Factions" etc. New universes seed one "Lore".
-	name: text('name').notNull(),
-	// Hex or design token; used for sidebar dots and mention underlines.
-	color: text('color'),
-	sortOrder: integer('sort_order').notNull(),
-	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
-});
+export const entityCategories = pgTable(
+	'entity_categories',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
+		universeId: uuid('universe_id')
+			.references(() => universes.id)
+			.notNull(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id)
+			.notNull(),
+		// "Lore", "Magical spells", "Factions" etc. New universes seed one "Lore".
+		name: text('name').notNull(),
+		// Hex or design token; used for sidebar dots and mention underlines.
+		color: text('color'),
+		sortOrder: integer('sort_order').notNull(),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [index('entity_categories_owner_sync_idx').on(table.ownerId, table.syncXid)]
+);
 
 export const loreEntries = pgTable(
 	'lore_entries',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -894,7 +939,7 @@ export const loreEntries = pgTable(
 	},
 	(table) => [
 		// The palette search filters by owner and substring-matches the title.
-		index('lore_entries_owner_idx').on(table.ownerId),
+		index('lore_entries_owner_idx').on(table.ownerId, table.syncXid),
 		index('lore_entries_title_trgm_idx').using('gin', table.title.op('gin_trgm_ops')),
 		index('lore_entries_universe_idx').on(table.universeId),
 		// For the foreign-key check on each image the unused image sweep deletes.
@@ -908,6 +953,7 @@ export const loreStoryNotes = pgTable(
 	'lore_story_notes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		loreEntryId: uuid('lore_entry_id')
 			.references(() => loreEntries.id)
 			.notNull(),
@@ -921,13 +967,17 @@ export const loreStoryNotes = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [unique('lore_story_notes_unique').on(table.loreEntryId, table.storyId)]
+	(table) => [
+		unique('lore_story_notes_unique').on(table.loreEntryId, table.storyId),
+		index('lore_story_notes_story_sync_idx').on(table.storyId, table.syncXid)
+	]
 );
 
 export const places = pgTable(
 	'places',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -971,7 +1021,7 @@ export const places = pgTable(
 	},
 	(table) => [
 		// The palette search filters by owner and substring-matches the name.
-		index('places_owner_idx').on(table.ownerId),
+		index('places_owner_idx').on(table.ownerId, table.syncXid),
 		index('places_name_trgm_idx').using('gin', table.name.op('gin_trgm_ops')),
 		index('places_universe_idx').on(table.universeId),
 		// For the foreign-key check on each image the unused image sweep deletes.
@@ -985,6 +1035,7 @@ export const placeStoryNotes = pgTable(
 	'place_story_notes',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		placeId: uuid('place_id')
 			.references(() => places.id)
 			.notNull(),
@@ -998,7 +1049,10 @@ export const placeStoryNotes = pgTable(
 			.defaultNow()
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
-	(table) => [unique('place_story_notes_unique').on(table.placeId, table.storyId)]
+	(table) => [
+		unique('place_story_notes_unique').on(table.placeId, table.storyId),
+		index('place_story_notes_story_sync_idx').on(table.storyId, table.syncXid)
+	]
 );
 
 // The author's explicit pick when two entities share a name or alias: in
@@ -1126,6 +1180,7 @@ export const entityRelationships = pgTable(
 	'entity_relationships',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		universeId: uuid('universe_id')
 			.references(() => universes.id)
 			.notNull(),
@@ -1152,6 +1207,7 @@ export const entityRelationships = pgTable(
 		index('entity_relationships_from_idx').on(table.fromType, table.fromId),
 		index('entity_relationships_to_idx').on(table.toType, table.toId),
 		index('entity_relationships_scope_idx').on(table.universeId, table.storyId),
+		index('entity_relationships_owner_sync_idx').on(table.ownerId, table.syncXid),
 		// Backs the application duplicate check for universe-wide relationships,
 		// so two concurrent identical requests cannot both insert. Partial on
 		// story_id IS NULL: story-scoped overrides are unconstrained (no UI yet)
@@ -1233,7 +1289,9 @@ export const activityEvents = pgTable(
 // Edits a save refused because the item changed in another window or on
 // another device (see refused-edits.ts). Kept apart from revisions, which
 // hold only text the item really had, so the writer can still read and
-// restore what they typed. Pruned after REFUSED_EDIT_DAYS.
+// restore what they typed. Pruned past REFUSED_EDITS_PER_ITEM per item and
+// after REFUSED_EDIT_DAYS, except a scene's conflict copies still waiting for
+// a choice, capped at WAITING_COPIES_PER_SCENE (the oldest but the first settle into History).
 export const refusedEdits = pgTable(
 	'refused_edits',
 	{
@@ -1259,7 +1317,16 @@ export const refusedEdits = pgTable(
 		saveSeq: integer('save_seq'),
 		createdAt: timestamp('created_at', { withTimezone: true })
 			.notNull()
-			.default(sql`clock_timestamp()`)
+			.default(sql`clock_timestamp()`),
+		// When the writer chose between a scene's conflict copy and the stored
+		// text. Null while it waits in the story's "Scenes with two versions" list.
+		settledAt: timestamp('settled_at', { withTimezone: true }),
+		// The writer kept the scene's text over this copy: the same text refused
+		// again does not ask again.
+		declined: boolean('declined').notNull().default(false),
+		// The copy holds a scene's text from before it was merged or split, so
+		// keeping it would replace the scene as it is now: it is only copied from.
+		partial: boolean('partial').notNull().default(false)
 	},
 	(table) => [
 		index('refused_edits_item_idx').on(table.entityType, table.entityId, table.createdAt.desc()),
@@ -1292,6 +1359,7 @@ export const notes = pgTable(
 		// as on scenes.
 		saveSource: text('save_source'),
 		saveSeq: integer('save_seq'),
+		syncXid: syncXid(),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1302,7 +1370,7 @@ export const notes = pgTable(
 		index('notes_universe_idx').on(table.universeId),
 		index('notes_story_idx').on(table.storyId),
 		index('notes_scene_idx').on(table.sceneId),
-		index('notes_owner_idx').on(table.ownerId)
+		index('notes_owner_idx').on(table.ownerId, table.syncXid)
 	]
 );
 
@@ -1843,6 +1911,7 @@ export const reviewThreads = pgTable(
 	'review_threads',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -1867,7 +1936,7 @@ export const reviewThreads = pgTable(
 	},
 	(table) => [
 		index('review_threads_scene_idx').on(table.sceneId),
-		index('review_threads_story_idx').on(table.storyId),
+		index('review_threads_story_idx').on(table.storyId, table.syncXid),
 		// Autosave looks threads up by base revision, and every revision delete
 		// checks this foreign key.
 		index('review_threads_base_revision_idx').on(table.baseRevisionId)
@@ -1880,6 +1949,7 @@ export const reviewComments = pgTable(
 	'review_comments',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		threadId: uuid('thread_id')
 			.references(() => reviewThreads.id)
 			.notNull(),
@@ -1913,7 +1983,7 @@ export const reviewComments = pgTable(
 			.$onUpdate(() => sql`clock_timestamp()`)
 	},
 	(table) => [
-		index('review_comments_thread_idx').on(table.threadId),
+		index('review_comments_thread_idx').on(table.threadId, table.syncXid),
 		// Every client delete checks this foreign key.
 		index('review_comments_client_idx').on(table.clientId)
 	]
@@ -1929,6 +1999,7 @@ export const reviewSuggestions = pgTable(
 	'review_suggestions',
 	{
 		id: uuid('id').primaryKey().defaultRandom(),
+		syncXid: syncXid(),
 		storyId: uuid('story_id')
 			.references(() => stories.id)
 			.notNull(),
@@ -2017,7 +2088,7 @@ export const reviewSuggestions = pgTable(
 		index('review_suggestions_scene_idx').on(table.sceneId),
 		// Every revision delete checks this foreign key.
 		index('review_suggestions_applied_revision_idx').on(table.appliedRevisionId),
-		index('review_suggestions_story_idx').on(table.storyId),
+		index('review_suggestions_story_idx').on(table.storyId, table.syncXid),
 		index('review_suggestions_base_revision_idx').on(table.baseRevisionId),
 		index('review_suggestions_pattern_thread_idx').on(table.patternThreadId),
 		// Every suggestion delete checks this foreign key.
@@ -2849,4 +2920,45 @@ export const sceneChunks = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [primaryKey({ columns: [table.sceneId, table.chunkIndex] })]
+);
+
+// Rows deleted for good, so a device's offline copy drops them too (see
+// sync-changes.ts). Written by the sync_deleted trigger on each table the copy
+// holds. kind 'review' names a scene whose review notes lost a thread, comment
+// or suggestion: its notes are sent again whole. No foreign key to the owner,
+// so a delete takes no lock on the user's row; account deletion clears them.
+export const syncDeletions = pgTable(
+	'sync_deletions',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id').notNull(),
+		kind: text('kind').notNull(),
+		rowId: uuid('row_id').notNull(),
+		syncXid: syncXid()
+			.notNull()
+			.default(sql`pg_current_xact_id()`),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [index('sync_deletions_owner_idx').on(table.ownerId, table.syncXid)]
+);
+
+// A device's queued changes applied while it was offline, by the id the device
+// gave each, so one sent again returns the answer it got the first time and is
+// not applied twice (see sync-ops.ts). result is cleared after SYNC_KEEP_DAYS;
+// the row stays, unless its story is deleted for good: no op on that story can
+// apply again. No foreign key to the owner or the story, as above.
+export const syncOps = pgTable(
+	'sync_ops',
+	{
+		ownerId: uuid('owner_id').notNull(),
+		opId: uuid('op_id').notNull(),
+		// The story the op named, as the device sent it.
+		storyId: uuid('story_id'),
+		result: jsonb('result'),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		primaryKey({ columns: [table.ownerId, table.opId] }),
+		index('sync_ops_story_idx').on(table.storyId)
+	]
 );

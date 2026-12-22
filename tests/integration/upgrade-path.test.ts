@@ -15,11 +15,13 @@ import type { ReviewCategory } from '../../src/lib/review-shape';
 import { textHash } from '../../src/lib/text-hash';
 import { chapterLabels } from '../../src/lib/chapter-role';
 import type { EditionContent } from '../../src/lib/server/publish';
+import { runMigrations } from '../../src/lib/server/db/migrate';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { saveAccountLlmConfig } from './llm-seed';
 
 // The previous release's data, upgraded. A database of its own is migrated to
-// where the last release left it (upgrade/previous-release.json), seeded with
+// where the last release left it (upgrade/previous-release.json, counted in
+// entries of today's journal: 4.4.0's schema is the baseline alone), seeded with
 // that release's row shapes (upgrade/seed.sql), migrated to head, and then put
 // through what a writer does first after an upgrade: open, summarise, enrich,
 // continue a capped review, export, save, restore from the trash. Nothing may
@@ -27,6 +29,9 @@ import { saveAccountLlmConfig } from './llm-seed';
 // seed are the ones that release stored; a change to the wording of an arc or
 // enrich prompt puts every stored one out of date, and fails this test. Refresh both fixture
 // files when a release ships (see CLAUDE.md, Branches and releases).
+// "Where the last release left it" is built from today's drizzle/0160_baseline.sql,
+// so that file must never change: an edit there changes the previous release
+// this test starts from, and the test no longer proves the real upgrade.
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'upgrade-path-test-secret';
 
@@ -110,8 +115,7 @@ async function resetDatabase() {
 }
 
 let before: Record<string, unknown>;
-// The picks and profiles as migrations 0158 to 0160 left them, before the
-// save below.
+// The picks and profiles after the migrations, before the save below.
 let migrated: Record<string, unknown>;
 
 beforeAll(async () => {
@@ -132,7 +136,8 @@ beforeAll(async () => {
 
 	await pool.query(readFileSync(join(import.meta.dirname, 'upgrade', 'seed.sql'), 'utf8'));
 	before = await writing();
-	await migrate(db, { migrationsFolder: 'drizzle' });
+	// The way the app upgrades, with the migrator's own checks.
+	await runMigrations(DATABASE_URL);
 	migrated = (
 		await pool.query(
 			`select u.llm_config->'byProfile'->(u.assistant_profile_id::text) as assistant,
@@ -174,7 +179,14 @@ describe('upgrading from the previous release', () => {
 		expect(await writing()).toEqual(before);
 	});
 
-	it('turns each connection into a profile the use points at, key kept', async () => {
+	it('settles the conflict copy kept before the upgrade, so it waits in no list', async () => {
+		const { rows } = await pool.query(
+			'select settled_at = created_at as settled from refused_edits'
+		);
+		expect(rows).toEqual([{ settled: true }]);
+	});
+
+	it('keeps each connection profile the use points at, key kept', async () => {
 		const views = await listProfiles(db, USER);
 		expect(views.map((view) => [view.type, view.name, view.hasKey, view.inUse])).toEqual([
 			['assistant', 'Assistant - Custom endpoint', true, true],
@@ -183,7 +195,7 @@ describe('upgrading from the previous release', () => {
 		]);
 	});
 
-	it('carries the picks, prices and settings of each connection onto its profile (0158 to 0160)', () => {
+	it('keeps the picks, prices and settings of each profile', () => {
 		expect(migrated).toEqual({
 			assistant: {
 				models: { reviewer: 'review-model' },
@@ -296,14 +308,14 @@ describe('upgrading from the previous release', () => {
 		const upgraded = { mara: await row(MARA), tam: await row(TAM) };
 		calls = [];
 		const result = await enrichUniverse(db, { userId: USER, universeId: HARBOUR }, deps);
-		// Tam's read was out of date. Mara's was stored under the release's
-		// fingerprint and the Quay's before fingerprints; neither is sent again.
-		expect(calls).toHaveLength(1);
-		expect(calls[0]).toContain('Enrich the character "Tam"');
-		expect(result).toMatchObject({ entities: 1, unchanged: 2 });
+		// Tam's read was out of date and the Quay's has no fingerprint: each is
+		// read once. Mara's is current and not sent again.
+		expect(calls).toHaveLength(2);
+		expect(calls.some((call) => call.includes('Enrich the character "Tam"'))).toBe(true);
+		expect(result).toMatchObject({ entities: 2, unchanged: 1 });
 		const mara = await row(MARA);
 		expect(mara.assistantEnrichedAt).toEqual(upgraded.mara.assistantEnrichedAt);
-		expect(mara.assistantEnrichedInput).not.toBe(upgraded.mara.assistantEnrichedInput);
+		expect(mara.assistantEnrichedInput).toBe(upgraded.mara.assistantEnrichedInput);
 		expect((await row(TAM)).assistantEnrichedAt!.getFullYear()).toBeGreaterThan(2000);
 
 		calls = [];

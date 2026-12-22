@@ -17,7 +17,9 @@
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
 	import { createAutosave, worstSaveStatus } from '#lib/autosave';
-	import { createRecordSaver } from '#lib/record-saver';
+	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
+	import { page } from '$app/state';
+	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import {
 		entityFields,
 		entityFieldsText,
@@ -367,11 +369,15 @@
 	// The category's colour tints the badge when no override is set.
 	const categoryColor = $derived(categories.find((c) => c.id === categoryValue)?.color ?? null);
 
+	// Set as the editor goes: a copy read late is not put into it.
+	let tornDown = false;
 	const flow = new RecordConflict<EntityFields>(() => ({
 		saver,
 		autosave,
-		shown: () => (view ? editorFields(view.state.doc.toString()) : null),
+		shown: () => (view && !tornDown ? editorFields(view.state.doc.toString()) : null),
 		show,
+		held,
+		local,
 		// A rename made elsewhere is not the writer's to spread.
 		adopting: (fields, on) => {
 			if (on === 'load' || fields.name !== name.trim()) renameFrom = fields.name;
@@ -397,11 +403,33 @@
 	// one indicator.
 	let entryStatus: SaveStatus = 'idle';
 	let galleryStatus: SaveStatus = 'idle';
+	// Per story too: the "In this book" notes belong to the story it was opened in.
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<EntityFields>({
+		account: page.data.user?.id,
+		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}`,
+		snapshot: () =>
+			view
+				? {
+						data: editorFields(view.state.doc.toString()),
+						base: saver.saved(),
+						...saver.position()
+					}
+				: null
+	});
+	// svelte-ignore state_referenced_locally
+	const held: LocalKeeper<EntityFields> = localCopyKeeper({
+		account: page.data.user?.id,
+		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}:held`,
+		snapshot: () => flow.heldCopy()
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
 		onStatus: (status) => {
+			if (status === 'saved') flow.saved();
 			entryStatus = status;
 			onStatus(worstSaveStatus(entryStatus, galleryStatus));
 		},
@@ -563,6 +591,9 @@
 		});
 	}
 
+	// shortcut: a half-filled detail row (label or value still empty) is left
+	// out, here and so in the device copy, and is lost if the tab crashes before
+	// it is filled in (#2727); keep the raw rows in the copy if writers report it.
 	function editorFields(bodyMd: string): EntityFields {
 		return fieldsOf({
 			name,
@@ -645,7 +676,19 @@
 		// so nothing scheduled a save for it. The fields have autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (JSON.stringify(savePayload('')) !== storedPayload) scheduleSave();
+		void restoreLocalCopy({
+			local,
+			saver,
+			autosave,
+			text: entityFieldsText,
+			// Not once torn down: a copy read late stays for the next open.
+			shown: () => (view && !tornDown ? editorFields(view.state.doc.toString()) : null),
+			show
+		});
+		void flow.restoreHeld();
 		return () => {
+			tornDown = true;
+			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
 				view?.destroy();
@@ -666,7 +709,12 @@
 			notSent={flow.notSent}
 		/>
 	{:else if flow.kept}
-		<ConflictBanner {noun} onPutBack={flow.putBack} onDismiss={() => (flow.kept = null)} />
+		<ConflictBanner
+			{noun}
+			onPutBack={flow.putBack}
+			onDismiss={flow.dismiss}
+			notSent={flow.notSent}
+		/>
 	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker

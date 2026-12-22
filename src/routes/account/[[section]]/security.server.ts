@@ -1,5 +1,7 @@
 // The Account page's Security actions, and the re-confirmation they ask for.
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
+import { agreedElsewhere, markSignedOut } from '#lib/server/provider-logout';
+import { AGREED_ELSEWHERE, AGREED_FIELD } from '#lib/local-copies';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions } from './$types';
 import { db } from '#lib/server/db';
@@ -351,14 +353,19 @@ export const securityActions = {
 		await revokeOtherSessions(db, locals.user!.id, locals.session!.id);
 		return { scope: 'sessions', saved: true };
 	},
-	deleteAccount: async ({ request, locals, url, cookies }) => {
+	deleteAccount: async ({ request, locals, url, cookies, setHeaders }) => {
 		const data = await request.formData();
+		if (await agreedElsewhere(db, locals.user!.id, locals.session?.id, data.get(AGREED_FIELD)))
+			return fail(409, { scope: 'delete', message: AGREED_ELSEWHERE });
 		const refused = await reconfirm({ locals, cookies }, data, 'delete', { acknowledge: true });
 		if (refused) return refused;
 		const tokenId = await scheduleAccountDeletion(db, locals.user!.id);
 		await queueEmail({ tokenId, to: locals.user!.email, origin: publicOrigin(url) });
 		// The account is now deactivated; end the current session.
 		cookies.delete(SESSION_COOKIE, { path: '/' });
+		await markSignedOut(db, cookies, locals.user!.id, locals.session?.id, data.get(AGREED_FIELD));
+		// As signing out does: pages the browser cached may hold the account's text.
+		setHeaders({ 'clear-site-data': '"cache"' });
 		redirect(303, '/login');
 	},
 	// Connected apps: the account's own switch for outside apps, and

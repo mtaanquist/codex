@@ -29,6 +29,8 @@ export type RefusedPreview = {
 	bodyMd: string;
 	snapshot: EntitySnapshot | null;
 	refused: true;
+	// Holds only part of a scene: copied from, never restored over it.
+	partial: boolean;
 };
 
 async function getRefusedPreview(
@@ -47,7 +49,8 @@ async function getRefusedPreview(
 		createdAt: row.createdAt,
 		bodyMd: row.bodyMd,
 		snapshot: row.fields ? await previewSnapshot(db, entityType, entityId, row.fields) : null,
-		refused: true
+		refused: true,
+		partial: row.partial
 	};
 }
 
@@ -104,6 +107,20 @@ const GONE: ActionFailure = {
 	reason: 'That version is no longer kept.'
 };
 
+const SCENE_CHANGED: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason:
+		'This scene changed again since you compared the two versions. The comparison now shows its latest text: choose again.'
+};
+
+const PARTIAL: ActionFailure = {
+	ok: false,
+	code: 'conflict',
+	reason:
+		'This copy holds the text from before the scene was merged or split, so keeping it would replace the whole scene. Copy what you need from it instead.'
+};
+
 const BOOK_IN_TRASH: ActionFailure = {
 	ok: false,
 	code: 'conflict',
@@ -132,12 +149,14 @@ async function notesStoryState(
 /**
  * Saves a refused edit over the item as the writer's own save would, keeping
  * the stored version in History first ("Replaced from another window"), then
- * drops it from the refused list.
+ * drops it from the refused list. seen: the fingerprints of the scene text and
+ * title the writer compared it with; a scene changed since is left as it is.
  */
 export async function restoreRefusedEdit(
 	db: Database,
 	userId: string,
-	id: string
+	id: string,
+	seen?: { baseHashes: string[] | null; titleHashes: string[] | null }
 ): Promise<RefusedRestoreResult> {
 	const row = await getRefusedEdit(db, userId, id);
 	if (!row) return GONE;
@@ -157,6 +176,8 @@ export async function restoreRefusedEdit(
 	}
 
 	if (row.entityType === 'scene') {
+		// Waiting or in History, it holds only part of the scene: copied from, never restored over it.
+		if (row.partial) return PARTIAL;
 		const scene = await ownedScene(db, userId, row.entityId);
 		if (!scene) return (await sceneInTrash(db, userId, row.entityId)) ? SCENE_IN_TRASH : GONE;
 		const result = await saveSceneBody(db, row.entityId, {
@@ -164,10 +185,12 @@ export async function restoreRefusedEdit(
 			title: row.title === null ? undefined : row.title || null,
 			bodyMd: row.bodyMd,
 			anchors: null,
-			baseHashes: null,
+			baseHashes: seen?.baseHashes ?? null,
+			titleHashes: seen?.titleHashes ?? null,
 			overwrite: true,
-			alreadyKept: true
+			alreadyKept: row.id
 		});
+		if (!result.ok && 'conflict' in result) return result.partial ? PARTIAL : SCENE_CHANGED;
 		// Trashed since the check above; the row stays to restore later.
 		if (!result.ok) return 'inTrash' in result && result.inTrash ? SCENE_IN_TRASH : GONE;
 		return {

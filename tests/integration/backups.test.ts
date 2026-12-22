@@ -15,6 +15,7 @@ import {
 	type BackupConfig,
 	type BackupStore
 } from '../../src/lib/server/backups';
+import { readChanges } from '../../src/lib/server/sync-changes';
 import type { Database } from '../../src/lib/server/auth';
 import {
 	createDatabase,
@@ -22,6 +23,7 @@ import {
 	ensureTestDatabase,
 	TEST_DATABASE_URL
 } from './test-db';
+import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
 let db: Database;
@@ -259,48 +261,66 @@ describe('pg_dump round trip', () => {
 				expect(again).toMatchObject({ ok: true });
 				expect(await listRecentBackupRuns(restored, 5)).toHaveLength(1);
 
-				// A dump from before the fix restored without the table while the
-				// ledger listed it; the repair migration brings it back. Replay the
-				// ledger up to the repair migration only, from a copy of the
-				// migrations folder cut off there, so later migrations (which are
-				// not idempotent) are not run a second time.
-				await restoredPool.query('drop table backup_runs');
-				const { mkdtemp, mkdir, readFile, copyFile } = await import('node:fs/promises');
-				const journal = JSON.parse(await readFile('drizzle/meta/_journal.json', 'utf8')) as {
-					entries: { tag: string; when: number }[];
-				};
-				const repairAt = journal.entries.findIndex(
-					(entry) => entry.tag === '0068_restore-backup-runs'
-				);
-				expect(repairAt).toBeGreaterThan(-1);
-				const upToRepair = journal.entries.slice(0, repairAt + 1);
-				const cutFolder = await mkdtemp(`${process.env.TMPDIR ?? '/tmp'}/codex-migrations-`);
-				await mkdir(`${cutFolder}/meta`);
-				await writeFile(
-					`${cutFolder}/meta/_journal.json`,
-					JSON.stringify({ ...journal, entries: upToRepair })
-				);
-				for (const entry of upToRepair) {
-					await copyFile(`drizzle/${entry.tag}.sql`, `${cutFolder}/${entry.tag}.sql`);
-				}
-				await restoredPool.query(
-					'delete from drizzle.__drizzle_migrations where created_at >= $1',
-					[journal.entries[repairAt].when]
-				);
-				await migrate(restored, { migrationsFolder: cutFolder });
-				await rm(cutFolder, { recursive: true, force: true });
-				expect(await listRecentBackupRuns(restored, 5)).toHaveLength(0);
-
 				// Restoring over a database with a newer schema leaves nothing of
 				// it behind, so the next migrate does not trip over a table the
 				// restored ledger does not know about.
 				await restoredPool.query('create table added_later (id int)');
+				// A device's cursor from before a restore into the same cluster
+				// starts a first fill after it: the restore writes a new sync epoch.
+				const owner = crypto.randomUUID();
+				const { cursor } = await readChanges(restored, owner, null);
+				expect((await readChanges(restored, owner, cursor)).reset).toBe(false);
 				await restoreDumpFile(restoreUrl.toString(), dumpFile);
+				expect((await readChanges(restored, owner, cursor)).reset).toBe(true);
 				const [{ later }] = (
 					await restoredPool.query("select to_regclass('public.added_later') as later")
 				).rows;
 				expect(later).toBeNull();
 				await migrate(restored, { migrationsFolder: 'drizzle' });
+
+				// A dump from another cluster, whose transaction ids ran further:
+				// sync starts over, so its later stamps and deletions are not kept.
+				const writer = await seedUser(restored);
+				const story = await seedStory(restored, writer.id);
+				const far = '9000000000';
+				await restoredPool.query('update stories set sync_xid = $1::xid8 where id = $2', [
+					far,
+					story.id
+				]);
+				// A review row's stamp trigger fires on any update, so the clear
+				// stamps it with the restore's own id, which the first fill passes.
+				const scene = await seedScene(restored, story.id);
+				await restoredPool.query(
+					'insert into review_threads (story_id, scene_id, sync_xid) values ($1, $2, $3::xid8)',
+					[story.id, scene.id, far]
+				);
+				await restoredPool.query(
+					`insert into sync_deletions (owner_id, kind, row_id, sync_xid)
+					values ($1, 'scene', gen_random_uuid(), $2::xid8)`,
+					[writer.id, far]
+				);
+				const elsewhere = `${dumpFile}.elsewhere`;
+				await run('pg_dump', ['--format=custom', '--file', elsewhere, restoreUrl.toString()]);
+				await restoreDumpFile(restoreUrl.toString(), elsewhere);
+				await rm(elsewhere, { force: true });
+				const stamps = await restoredPool.query(
+					'select sync_xid from stories where id = $1 union all select sync_xid from sync_deletions',
+					[story.id]
+				);
+				expect(stamps.rows).toEqual([{ sync_xid: null }]);
+				const [review] = (
+					await restoredPool.query(
+						'select sync_xid <= pg_current_xact_id() as passed from review_threads'
+					)
+				).rows;
+				expect(review.passed).toBe(true);
+				// Sent with the first fill, then not again with every sync.
+				const first = await readChanges(restored, writer.id, null);
+				expect(first.stories.map((row) => row.id)).toEqual([story.id]);
+				expect(first.reviews.map((row) => row.sceneId)).toEqual([scene.id]);
+				const next = await readChanges(restored, writer.id, first.cursor);
+				expect(next.stories).toEqual([]);
+				expect(next.reviews).toEqual([]);
 
 				// A broken dump leaves the database exactly as it was.
 				const dump = objects.get(dumpKey)!;
@@ -312,6 +332,13 @@ describe('pg_dump round trip', () => {
 				const [{ kept }] = (await restoredPool.query("select to_regclass('public.kept') as kept"))
 					.rows;
 				expect(kept).not.toBeNull();
+
+				// A dump from before app_settings (migration 0019) still restores.
+				await restoredPool.query('drop table app_settings cascade');
+				const old = `${dumpFile}.old`;
+				await run('pg_dump', ['--format=custom', '--file', old, restoreUrl.toString()]);
+				await restoreDumpFile(restoreUrl.toString(), old);
+				await rm(old, { force: true });
 
 				// psql stopping early (here, a database that does not exist) fails
 				// the restore instead of leaving pg_restore stuck on a full pipe. The

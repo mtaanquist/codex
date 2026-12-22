@@ -2064,8 +2064,8 @@ SSOT): `assistant-review-v2` (scene/chapter/story passes), `assistant-enrich`
 maintenance). All three are created with pg-boss's `exclusive` policy, which is
 what makes a `singletonKey` hold one queued or running job per key; review and
 summaries moved off their original default-policy names (`assistant-review`,
-`assistant-summaries`) for that, and the worker deletes the old queues at
-startup (#1041). Expensive derived artifacts (a character's arc summary) cache on
+`assistant-summaries`) for that; v4.x workers deleted the old queues at
+startup (#1041, dropped in v5.0.0, #2538). Expensive derived artifacts (a character's arc summary) cache on
 the entity with a fingerprint of the request they were written from.
 
 #### Out of date by fingerprint
@@ -2165,14 +2165,8 @@ stand-in (`at-upgrade:` and a digest of its title and scene summaries, which
 something it reads changes and the next pass swaps in the real fingerprint
 without a call; one the release counted as out of date, or with a scene whose
 own summary was out of date, is rewritten once. An enrich read stored by
-3.21.3 or 3.21.4 carries a fingerprint that covered aliases and details
-(`enrichInputAsOf3_21`): a pass that finds it matching keeps the read under
-today's fingerprint without a call. It is also checked with the aliases and
-details of each of the entry's last 50 History versions
-(`readAsOf3_21InHistory`), so an entry edited after that read is adopted too;
-a hash match proves the name and passages are the ones read. An enrich read without a fingerprint is
-adopted without a call when no scene mentioning the entity changed since it
-was written, and sent otherwise. The fifty-years-back times older releases wrote as marks mean
+3.21.4 or earlier (no fingerprint, or one that covered aliases and details) is
+read again once: v5.0.0 dropped adopting those (#2538). The fifty-years-back times older releases wrote as marks mean
 nothing once a fingerprint is stored.
 
 A review job writes its progress to `assistant_review_runs` (one row per

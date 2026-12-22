@@ -1,1 +1,0 @@
-ALTER TABLE "review_suggestions" ADD COLUMN "staged_for_comment_id" uuid;

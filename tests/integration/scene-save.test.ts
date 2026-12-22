@@ -13,7 +13,13 @@ import {
 	universes
 } from '../../src/lib/server/db/schema';
 import { saveSceneBody, type SceneSave } from '../../src/lib/server/scene-save';
-import { listRefusedEdits, REFUSED_EDITS_PER_ITEM } from '../../src/lib/server/refused-edits';
+import { mergeScenes, splitScene } from '../../src/lib/server/scene-split-merge';
+import {
+	listChangedElsewhere,
+	listRefusedEdits,
+	REFUSED_EDITS_PER_ITEM,
+	settleRefusedEdit
+} from '../../src/lib/server/refused-edits';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { textHash } from '../../src/lib/text-hash';
 import type { Database } from '../../src/lib/server/auth';
@@ -39,8 +45,8 @@ function save(overrides: Partial<SceneSave>): SceneSave {
 	};
 }
 
-async function stored() {
-	const [row] = await db.select().from(scenes).where(eq(scenes.id, sceneId));
+async function stored(id = sceneId) {
+	const [row] = await db.select().from(scenes).where(eq(scenes.id, id));
 	return row;
 }
 
@@ -100,7 +106,8 @@ describe('saveSceneBody', () => {
 		const stale = await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened!' }));
 		expect(stale).toEqual({
 			ok: false,
-			conflict: { bodyMd: 'Newer words from the desktop.', title: null }
+			conflict: { bodyMd: 'Newer words from the desktop.', title: null },
+			keptId: expect.any(String)
 		});
 		expect((await stored()).bodyMd).toBe('Newer words from the desktop.');
 		// History holds only the stored text; the refused one is kept apart.
@@ -144,7 +151,8 @@ describe('saveSceneBody', () => {
 		expect(await getHistoryEntry(db, ownerId, row.id, 'scene', sceneId)).toMatchObject({
 			bodyMd: 'Mine.',
 			label: 'title "Mine"',
-			refused: true
+			refused: true,
+			partial: false
 		});
 		expect(await restoreRefusedEdit(db, ownerId, row.id)).toMatchObject({
 			ok: true,
@@ -195,7 +203,11 @@ describe('saveSceneBody', () => {
 			sceneId,
 			save({ title: 'Gate', bodyMd: 'The gate opened!', titleHashes: [textHash('Gate')] })
 		);
-		expect(stale).toEqual({ ok: false, conflict: { bodyMd: START, title: 'Iron Gate' } });
+		expect(stale).toEqual({
+			ok: false,
+			conflict: { bodyMd: START, title: 'Iron Gate' },
+			keptId: expect.any(String)
+		});
 		expect(await stored()).toMatchObject({ title: 'Iron Gate', bodyMd: START });
 		// The same rename typed here goes through, and so does a save that knows it.
 		expect(
@@ -315,6 +327,10 @@ describe('saveSceneBody', () => {
 		expect((await stored()).bodyMd).toBe(START);
 		expect(await history()).toEqual([]);
 		expect(await kept()).toEqual([{ bodyMd: 'Late tab.', title: '' }]);
+		// History tells it apart from a conflict copy.
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ waiting: false, inTrash: true }
+		]);
 	});
 
 	it('reports a scene in a trashed story as gone', async () => {
@@ -456,6 +472,302 @@ describe('saveSceneBody', () => {
 	});
 });
 
+describe('conflict copies (#2051)', () => {
+	// A save refused because another device or tab changed the scene, as an
+	// offline replay with no editor open would send it.
+	async function refused(bodyMd: string) {
+		const result = await saveSceneBody(db, sceneId, save({ bodyMd }));
+		if (result.ok || !('keptId' in result) || !result.keptId)
+			throw new Error('expected a conflict');
+		return result.keptId;
+	}
+	const waiting = async () => (await listChangedElsewhere(db, ownerId, storyId)).map((r) => r.id);
+
+	it('keeps the refused text as a copy that waits in the story list until the writer chooses', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect((await stored()).bodyMd).toBe('Typed on the laptop.');
+		expect(await listChangedElsewhere(db, ownerId, storyId)).toEqual([
+			{ id, sceneId, sceneTitle: null, createdAt: expect.any(Date), partial: false }
+		]);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: true, inTrash: false }
+		]);
+		// Settled by an editor whose text then landed: not declined, so the same
+		// text refused again waits again.
+		expect(await settleRefusedEdit(db, ownerId, id)).toBe(true);
+		expect(await waiting()).toEqual([]);
+		expect(await refused('Typed offline on the phone.')).toBe(id);
+		expect(await waiting()).toEqual([id]);
+		// Keeping the scene's text overwrites nothing; the copy stays in History.
+		expect(await settleRefusedEdit(db, ownerId, id, true)).toBe(true);
+		expect(await waiting()).toEqual([]);
+		expect((await stored()).bodyMd).toBe('Typed on the laptop.');
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: false }
+		]);
+		// Refused again (a replay sent twice): still one copy, and not asked
+		// about again, since the writer already kept the scene's text over it.
+		expect(
+			await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed offline on the phone.' }))
+		).toMatchObject({ ok: false, keptId: id, setAside: true });
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('lists every waiting copy of the story, past any list limit', async () => {
+		const copies = Array.from({ length: 250 }, (_, i) => ({
+			ownerId,
+			entityType: 'scene' as const,
+			entityId: sceneId,
+			bodyMd: `Copy ${i}`,
+			createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+		}));
+		await db.insert(refusedEdits).values(copies);
+		const listed = await listChangedElsewhere(db, ownerId, storyId);
+		expect(listed).toHaveLength(250);
+		// The oldest, the first the cap protects, is there.
+		expect(listed.at(-1)?.createdAt.getTime()).toBe(Date.UTC(2026, 0, 1, 0, 0));
+	});
+
+	it('keeping the copy puts it in the scene and the other version in History', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ ok: true });
+		expect((await stored()).bodyMd).toBe('Typed offline on the phone.');
+		expect(await history()).toContainEqual({
+			bodyMd: 'Typed on the laptop.',
+			reason: 'checkpoint'
+		});
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('keeps the copy only over the text the writer compared it with', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		const seen = { baseHashes: [textHash('Typed on the laptop.')], titleHashes: [textHash('')] };
+		// Changed again after the dialog opened: nothing is overwritten.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Laptop, later.', baseHashes: [textHash('Typed on the laptop.')] })
+		);
+		expect(await restoreRefusedEdit(db, ownerId, id, seen)).toMatchObject({
+			ok: false,
+			code: 'conflict'
+		});
+		expect((await stored()).bodyMd).toBe('Laptop, later.');
+		expect(await waiting()).toEqual([id]);
+		const now = { baseHashes: [textHash('Laptop, later.')], titleHashes: [textHash('')] };
+		expect(await restoreRefusedEdit(db, ownerId, id, now)).toMatchObject({ ok: true });
+		expect((await stored()).bodyMd).toBe('Typed offline on the phone.');
+	});
+
+	it('keeps no second copy of a save into the trash compared over a scene changed since', async () => {
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Into the trash.' }));
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+		const [row] = await listRefusedEdits(db, ownerId, 'scene', sceneId);
+		const stale = { baseHashes: [textHash('Not the text.')], titleHashes: [textHash('')] };
+		expect(await restoreRefusedEdit(db, ownerId, row.id, stale)).toMatchObject({
+			ok: false,
+			code: 'conflict'
+		});
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toEqual([row]);
+		expect(await waiting()).toEqual([]);
+		// Not a conflict copy: nothing to settle, and its time in History stays.
+		expect(await settleRefusedEdit(db, ownerId, row.id)).toBe(false);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toEqual([row]);
+	});
+
+	it('a copy of a scene merged into another waits in the merged scene', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		const first = await seedScene(db, storyId, { globalPosition: 0, bodyMd: 'Before.' });
+		expect(await mergeScenes(db, ownerId, storyId, [first.id, sceneId])).toMatchObject({
+			ok: true,
+			targetSceneId: first.id
+		});
+		expect(await listChangedElsewhere(db, ownerId, storyId)).toMatchObject([
+			{ id, sceneId: first.id }
+		]);
+		// It holds one part's text: it cannot replace the merged scene, waiting
+		// or settled into History, only be copied from.
+		const merged = await stored(first.id);
+		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({
+			ok: false,
+			code: 'conflict'
+		});
+		expect((await stored(first.id)).bodyMd).toBe(merged.bodyMd);
+		expect(await settleRefusedEdit(db, ownerId, id)).toBe(true);
+		expect(await restoreRefusedEdit(db, ownerId, id)).toMatchObject({ code: 'conflict' });
+		expect((await stored(first.id)).bodyMd).toBe(merged.bodyMd);
+	});
+
+	it('marks a refused save partial only when built on a text from before a merge or split', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One. Two.' }));
+		const keptOn = async (bodyMd: string, base: string) => {
+			const result = await saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd, baseHashes: [textHash(base)] })
+			);
+			if (result.ok || !('keptId' in result) || !result.keptId)
+				throw new Error('expected a conflict');
+			const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, result.keptId));
+			// The answer says so too, so the editor offers no Keep mine (#2706).
+			expect('partial' in result && result.partial === true).toBe(row.partial);
+			return row.partial;
+		};
+		// Never merged or split: an ordinary conflict.
+		expect(await keptOn('Typed.', 'Long ago.')).toBe(false);
+		expect(await splitScene(db, ownerId, sceneId, 'One.'.length, undefined)).toMatchObject({
+			ok: true
+		});
+		// A tab or device still on the text from before the split.
+		expect(await keptOn('One. Two. Typed.', 'One. Two.')).toBe(true);
+		// Tab A saves twice in a row (its autosaves share one History entry);
+		// tab B built on A's first save meets an ordinary conflict.
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'One, A.', baseHashes: [textHash('One.')] }));
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'One, A2.', baseHashes: [textHash('One, A.')] })
+		);
+		expect(await keptOn('One, B.', 'One, A.')).toBe(false);
+		// After a merge, only the merged text and what followed count: a stale tab
+		// of the merged scene is partial, an editor built on the merged text is not.
+		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
+			ok: true
+		});
+		expect(await keptOn('One, A3.', 'One, A2.')).toBe(true);
+		// Any older text of the merged scene too (V1 before V2, then the merge).
+		expect(await keptOn('One, A4.', 'One, A.')).toBe(true);
+		const merged = (await stored()).bodyMd;
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: `${merged} More.`, baseHashes: [textHash(merged)] })
+		);
+		expect(await keptOn(`${merged} Mine.`, merged)).toBe(false);
+	});
+
+	// #2727 item 5: a merge that marked the copy partial after the restore read it.
+	it('refuses to restore a copy marked partial by the time the scene is locked', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Merged text.' }));
+		const id = await refused('Old part.');
+		await db.update(refusedEdits).set({ partial: true }).where(eq(refusedEdits.id, id));
+		expect(
+			await saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd: 'Old part.', baseHashes: null, overwrite: true, alreadyKept: id })
+			)
+		).toMatchObject({ ok: false, partial: true });
+		expect((await stored()).bodyMd).toBe('Merged text.');
+	});
+
+	it("marks the merged scene's own copies, and a split scene's, as holding part of it", async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop. Then more.' }));
+		const id = await refused('Typed offline on the phone.');
+		const partial = async () =>
+			(await db.select().from(refusedEdits).where(eq(refusedEdits.id, id)))[0].partial;
+		expect(await partial()).toBe(false);
+		expect(
+			await splitScene(db, ownerId, sceneId, 'Typed on the laptop.'.length, undefined)
+		).toMatchObject({ ok: true });
+		expect(await partial()).toBe(true);
+		expect(await waiting()).toEqual([id]);
+		// Refused again, the copy stays marked.
+		expect(await refused('Typed offline on the phone.')).toBe(id);
+		expect(await partial()).toBe(true);
+	});
+
+	// PR 2728 review 2: a copy already in History before the merge.
+	it('does not restore a copy settled before a merge over the merged scene', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect(await settleRefusedEdit(db, ownerId, id, true)).toBe(true);
+		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
+			ok: true
+		});
+		const merged = (await stored()).bodyMd;
+		expect(
+			await restoreRefusedEdit(db, ownerId, id, {
+				baseHashes: [textHash(merged)],
+				titleHashes: null
+			})
+		).toMatchObject({ ok: false, code: 'conflict' });
+		expect((await stored()).bodyMd).toBe(merged);
+	});
+
+	it('settles a copy of the text a split or merge leaves the scene holding', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop. Then more.' }));
+		await refused('Typed on the laptop.');
+		expect(
+			await splitScene(db, ownerId, sceneId, 'Typed on the laptop.'.length, undefined)
+		).toMatchObject({ ok: true });
+		expect(await waiting()).toEqual([]);
+		// A copy typed elsewhere as the two scenes read once merged.
+		await refused('Typed on the laptop.\n\nThree.');
+		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
+			ok: true
+		});
+		expect((await stored()).bodyMd).toBe('Typed on the laptop.\n\nThree.');
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('settles a copy of the text the scene already holds', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect(await waiting()).toEqual([id]);
+		// The same text reached the scene another way (a save sent twice).
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({
+				bodyMd: 'Typed offline on the phone.',
+				baseHashes: [textHash('Typed on the laptop.')]
+			})
+		);
+		expect(await waiting()).toEqual([]);
+		// Settled, not hidden: it stays out once the scene moves on.
+		await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Later.', baseHashes: [textHash('Typed offline on the phone.')] })
+		);
+		expect(await waiting()).toEqual([]);
+		expect(await listRefusedEdits(db, ownerId, 'scene', sceneId)).toMatchObject([
+			{ id, waiting: false }
+		]);
+		// Refused again over the newer text: a conflict again, so it waits again.
+		expect(await refused('Typed offline on the phone.')).toBe(id);
+		expect(await waiting()).toEqual([id]);
+	});
+
+	it("lists only the writer's own copies of live scenes, and no save into the trash", async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		const stranger = await seedUser(db, { email: 'stranger@example.com', displayName: 'X' });
+		expect(await listChangedElsewhere(db, stranger.id, storyId)).toEqual([]);
+		expect(await settleRefusedEdit(db, stranger.id, id)).toBe(false);
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Into the trash.' }));
+		expect(await waiting()).toEqual([]);
+		await db.update(scenes).set({ deletedAt: null }).where(eq(scenes.id, sceneId));
+		expect(await waiting()).toEqual([id]);
+	});
+});
+
 // #1139, #1194: stored stamps come from the database clock, so an app server
 // whose clock runs ahead (or behind) cannot order two writes the wrong way.
 describe('saves stamp the database clock', () => {
@@ -520,10 +832,28 @@ describe('a save to a scene in the trash', () => {
 		const restore = await saveSceneBody(
 			db,
 			sceneId,
-			save({ bodyMd: 'Restored.', baseHashes: null, alreadyKept: true })
+			save({ bodyMd: 'Restored.', baseHashes: null, alreadyKept: crypto.randomUUID() })
 		);
 		expect(restore).toEqual({ ok: false, missing: true, inTrash: true });
 		expect(await kept()).toEqual([]);
+	});
+
+	it("ages a copy's row from its latest save, whatever settled it before", async () => {
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		const typed = (bodyMd: string, seq: number) =>
+			saveSceneBody(db, sceneId, save({ bodyMd, order: { source: 'trash-tab-1', seq } }));
+		await typed('First.', 1);
+		// As migration 0161 left rows written before it.
+		await db
+			.update(refusedEdits)
+			.set({ settledAt: sql`now() - interval '80 days'` })
+			.where(eq(refusedEdits.entityId, sceneId));
+		await typed('Second.', 2);
+		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, sceneId));
+		expect(row).toMatchObject({ bodyMd: 'Second.', settledAt: null });
 	});
 
 	it('takes the save as usual for a scene restored while it waited on the lock', async () => {
@@ -593,6 +923,41 @@ describe('a save to a scene in the trash', () => {
 		expect((await kept()).map((row) => row.bodyMd)).toEqual(['Newer.']);
 	});
 
+	// #2727 item 6: "stays in History" holds for a copy just set aside.
+	it('keeps a copy the writer just set aside however many saves into the trash follow', async () => {
+		const declined = (await saveSceneBody(
+			db,
+			sceneId,
+			save({ bodyMd: 'Set aside.', baseHashes: ['x'.repeat(32)] })
+		)) as { keptId: string };
+		// Settled long ago, then set aside: it counts from the setting aside.
+		expect(await settleRefusedEdit(db, ownerId, declined.keptId)).toBe(true);
+		await db
+			.update(refusedEdits)
+			.set({ settledAt: sql`now() - interval '2 days'` })
+			.where(eq(refusedEdits.id, declined.keptId));
+		expect(await settleRefusedEdit(db, ownerId, declined.keptId, true)).toBe(true);
+		await db
+			.update(scenes)
+			.set({ deletedAt: sql`now()` })
+			.where(eq(scenes.id, sceneId));
+		for (let copy = 0; copy <= REFUSED_EDITS_PER_ITEM; copy++) {
+			const order = { source: `flood-${copy}`, seq: 1 };
+			await saveSceneBody(db, sceneId, save({ bodyMd: `Trash ${copy}.`, order }));
+		}
+		const ids = (
+			await db
+				.select({ id: refusedEdits.id })
+				.from(refusedEdits)
+				.where(eq(refusedEdits.entityId, sceneId))
+		).map((row) => row.id);
+		expect(ids).toContain(declined.keptId);
+		expect(ids).toHaveLength(REFUSED_EDITS_PER_ITEM + 1);
+		// And History lists it.
+		const listed = await listRefusedEdits(db, ownerId, 'scene', sceneId);
+		expect(listed.map((row) => row.id)).toContain(declined.keptId);
+	});
+
 	it('keeps the newest refused edits of every kind, and History lists them all', async () => {
 		for (let i = 0; i < 15; i++) {
 			await saveSceneBody(
@@ -601,6 +966,9 @@ describe('a save to a scene in the trash', () => {
 				save({ bodyMd: `Conflict ${i}.`, baseHashes: ['x'.repeat(32)] })
 			);
 		}
+		// Chosen on as they came, so they count toward the cap (a waiting copy
+		// never goes) in the order they were typed.
+		await db.update(refusedEdits).set({ settledAt: refusedEdits.createdAt });
 		for (let spell = 0; spell < 3; spell++) {
 			await db
 				.update(scenes)

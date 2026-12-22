@@ -8,8 +8,6 @@ import {
 	MENTIONS_UNIVERSE_QUEUE,
 	MIGRATE_ASSETS_QUEUE,
 	DIGEST_QUEUE_OPTIONS,
-	LEGACY_NOTIFICATION_DIGEST_QUEUE,
-	LEGACY_REVIEWER_DIGEST_QUEUE,
 	NOTIFICATION_DIGEST_QUEUE,
 	PURGE_ACCOUNTS_QUEUE,
 	PURGE_REVIEW_RUNS_QUEUE,
@@ -40,8 +38,8 @@ import * as schema from '../lib/server/db/schema.ts';
 import { backupConfig, effectiveBackupConfig } from '../lib/server/backups.ts';
 import { createHandlers } from './handlers.ts';
 import { registerSchedules } from './schedules.ts';
+import { retireLegacyQueues } from './legacy-queues.ts';
 import { stopWorker } from './shutdown.ts';
-import { deleteLegacyQueues } from './legacy-queues.ts';
 import { resolveOrigin } from '../lib/server/origin-rule.ts';
 import { errorFields, logEvent } from '../lib/server/log.ts';
 
@@ -85,9 +83,6 @@ await boss.createQueue(PURGE_REVIEW_RUNS_QUEUE);
 await boss.createQueue(PURGE_SESSIONS_QUEUE);
 await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
 await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
-// LEGACY: drains digests queued on the old queues, removed with the work calls below.
-await boss.createQueue(LEGACY_NOTIFICATION_DIGEST_QUEUE);
-await boss.createQueue(LEGACY_REVIEWER_DIGEST_QUEUE);
 await boss.createQueue(MIGRATE_ASSETS_QUEUE);
 await boss.createQueue(USER_EXPORT_QUEUE);
 await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
@@ -98,8 +93,9 @@ await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
 await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
 await boss.createQueue(RECONCILE_EMBEDDINGS_QUEUE);
 await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-// The review and summaries queues used before #986, and drained until #1041.
-await deleteLegacyQueues(boss);
+// Digests releases before 4.4.0 queued, which no worker sends any more: said
+// in the log, so one left there (4.4.0 ran too briefly) is not lost unseen.
+await retireLegacyQueues(boss, logEvent);
 
 // Each Assistant queue runs several jobs at once, but one per writer (the job's
 // group), so one writer's slow or hung endpoint does not hold up anyone else.
@@ -131,8 +127,6 @@ await boss.work(EMAIL_QUEUE, handlers.email);
 await boss.work(EMAIL_DEAD_LETTER_QUEUE, handlers.emailDeadLetter);
 await boss.work(NOTIFICATION_DIGEST_QUEUE, handlers.notificationDigest);
 await boss.work(REVIEWER_DIGEST_QUEUE, handlers.reviewerDigest);
-await boss.work(LEGACY_NOTIFICATION_DIGEST_QUEUE, handlers.notificationDigest);
-await boss.work(LEGACY_REVIEWER_DIGEST_QUEUE, handlers.reviewerDigest);
 await boss.work(PURGE_ACCOUNTS_QUEUE, handlers.purgeAccounts);
 await boss.work(PURGE_UNIVERSES_QUEUE, handlers.purgeUniverses);
 await boss.work(SWEEP_DELETED_OBJECTS_QUEUE, handlers.sweepDeletedObjects);

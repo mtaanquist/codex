@@ -28,7 +28,8 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	storyDrafts
+	storyDrafts,
+	syncOps
 } from './db/schema.ts';
 import { deleteRefusedEdits } from './refused-edits.ts';
 
@@ -155,6 +156,9 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 	// belong to the universe and stay.
 	await tx.delete(entityRelationships).where(eq(entityRelationships.storyId, storyId));
 
+	// Answers to offline ops carry the writer's words; no op on this story can
+	// apply again, so their key rows go too.
+	await tx.delete(syncOps).where(eq(syncOps.storyId, storyId));
 	await tx.delete(stories).where(eq(stories.id, storyId));
 }
 

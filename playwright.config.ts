@@ -34,7 +34,9 @@ export default defineConfig({
 	// so flakes surface while developing.
 	retries: process.env.CI ? 1 : 0,
 	reporter: process.env.CI ? [['github'], ['dot']] : 'list',
-	use: { baseURL: `http://localhost:${port}` },
+	// The service worker is blocked except in the specs about it: requests it
+	// answers skip page.route, which many specs mock with.
+	use: { baseURL: `http://localhost:${port}`, serviceWorkers: 'block' },
 	// One login for the whole run: the setup project signs in as the e2e
 	// user and saves the session; specs that need a signed-out browser (or
 	// a different account) opt out with their own storageState.

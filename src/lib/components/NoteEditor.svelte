@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import { EditorView } from '@codemirror/view';
 	import { EditorState } from '@codemirror/state';
 	import { proseExtensions } from '#lib/editor';
 	import { createAutosave, type SaveStatus } from '#lib/autosave';
-	import { createRecordSaver } from '#lib/record-saver';
+	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
@@ -26,11 +28,15 @@
 	// note id, so a different note means a fresh instance.
 	// svelte-ignore state_referenced_locally
 	let title = $state(note.title ?? '');
+	// Set as the editor goes: a copy read late is not put into it.
+	let tornDown = false;
 	const flow = new RecordConflict<NoteFields>(() => ({
 		saver,
 		autosave,
-		shown: () => (view ? noteFields(title, view.state.doc.toString()) : null),
-		show
+		shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
+		show,
+		held,
+		local
 	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<NoteFields>({
@@ -39,11 +45,34 @@
 		text: noteFieldsText,
 		onConflict: (stored) => (flow.conflict = stored)
 	});
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<NoteFields>({
+		account: page.data.user?.id,
+		target: `note:${note.id}`,
+		snapshot: () =>
+			view
+				? {
+						data: noteFields(title, view.state.doc.toString()),
+						base: saver.saved(),
+						...saver.position()
+					}
+				: null
+	});
+	// svelte-ignore state_referenced_locally
+	const held: LocalKeeper<NoteFields> = localCopyKeeper({
+		account: page.data.user?.id,
+		target: `note:${note.id}:held`,
+		snapshot: () => flow.heldCopy()
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
-		onStatus: (status) => onStatus(status),
+		onStatus: (status) => {
+			if (status === 'saved') flow.saved();
+			onStatus(status);
+		},
 		save: async ({ keepalive }) => {
 			if (!view) return;
 			const bodyMd = view.state.doc.toString();
@@ -80,7 +109,19 @@
 		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (title !== (note.title ?? '')) scheduleSave();
+		void restoreLocalCopy({
+			local,
+			saver,
+			autosave,
+			text: noteFieldsText,
+			// Not once torn down: a copy read late stays for the next open.
+			shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
+			show
+		});
+		void flow.restoreHeld();
 		return () => {
+			tornDown = true;
+			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
 				view?.destroy();
@@ -101,7 +142,12 @@
 			notSent={flow.notSent}
 		/>
 	{:else if flow.kept}
-		<ConflictBanner noun="note" onPutBack={flow.putBack} onDismiss={() => (flow.kept = null)} />
+		<ConflictBanner
+			noun="note"
+			onPutBack={flow.putBack}
+			onDismiss={flow.dismiss}
+			notSent={flow.notSent}
+		/>
 	{/if}
 	<div class="detail-head">
 		<input

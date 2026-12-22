@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createAutosave, RetryConflictError, UnretryableSaveError } from './autosave';
+import {
+	createAutosave,
+	OutdatedAppError,
+	RetryConflictError,
+	UnretryableSaveError
+} from './autosave';
 import {
 	createSceneSaver,
 	MAX_BASE_HASHES,
@@ -10,6 +15,10 @@ import {
 	watchStoredScene
 } from './scene-saver';
 import { textHash } from './text-hash';
+import { APP_OUTDATED_HEADER } from './save-protocol';
+import { updated } from '$app/state';
+
+vi.mock('$app/state', () => ({ updated: { check: vi.fn(async () => false) } }));
 
 type Sent = {
 	baseHashes: string[];
@@ -51,6 +60,22 @@ afterEach(() => {
 const save = (bodyMd: string, keepalive = false) => ({ keepalive, title: null, bodyMd });
 
 describe('createSceneSaver', () => {
+	it('reports what landed, and not a save that was refused or superseded', async () => {
+		mockFetch([
+			ok,
+			conflict('theirs'),
+			() => new Response(JSON.stringify({ superseded: true }), { status: 200 })
+		]);
+		const landed = vi.fn();
+		const saver = createSceneSaver('s', 'a', () => {}, 'Gate', landed);
+		await saver.save({ keepalive: false, title: 'Iron Gate', bodyMd: 'ab' });
+		expect(landed).toHaveBeenLastCalledWith({ bodyMd: 'ab', title: 'Iron Gate' });
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		saver.adopt('theirs');
+		await saver.save({ keepalive: false, bodyMd: 'abcd' });
+		expect(landed).toHaveBeenCalledTimes(1);
+	});
+
 	it('sends the title only when the writer changed it, with the fingerprint of the last saved one', async () => {
 		const sent = mockFetch([ok, ok, ok]);
 		const saver = createSceneSaver('s', 'a', () => {}, 'Gate');
@@ -96,6 +121,186 @@ describe('createSceneSaver', () => {
 		const sent = mockFetch([ok]);
 		await saver.save({ keepalive: false, title: 'Wooden Gate', bodyMd: 'a' });
 		expect('title' in sent[0]).toBe(false);
+	});
+
+	it("takes this editor's conflict copies off the waiting list once the writer chooses", async () => {
+		const urls: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				return new Response(
+					JSON.stringify({
+						conflict: true,
+						bodyMd: 'newer',
+						title: null,
+						keptId: `k${urls.length}`
+					}),
+					{ status: 409 }
+				);
+			})
+		);
+		const settled = vi.fn();
+		const saver = createSceneSaver('s', 'a', () => {}, undefined, undefined, settled);
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
+		saver.keepMine('newer');
+		// Keep mine: only once the writer's text has landed.
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				return ok();
+			})
+		);
+		await saver.save(save('abc'));
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([
+			'/api/refused-edits/k1/settle',
+			'/api/refused-edits/k2/settle'
+		]);
+		// Once both are settled, so the story's list reads them as settled.
+		await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
+	});
+
+	it('settles the copy of a save refused before the base moved only once its retry lands', async () => {
+		const urls: string[] = [];
+		let answer = () =>
+			new Response(JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: 'k1' }), {
+				status: 409
+			});
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				// The writer chose while this save was out.
+				if (urls.length === 1) saver.keepMine('newer');
+				return answer();
+			})
+		);
+		const settles = () => urls.filter((url) => url.endsWith('/settle'));
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(settles()).toEqual([]);
+		// The retry is refused with the same text: the copy stays listed.
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(settles()).toEqual([]);
+		saver.keepMine('newer');
+		answer = ok;
+		await saver.save(save('ab'));
+		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
+	});
+
+	it('keeps the copies of edits held after Load newer version listed until put back or dismissed', async () => {
+		const urls: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				return new Response(
+					JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: 'k1' }),
+					{ status: 409 }
+				);
+			})
+		);
+		const settles = () => urls.filter((url) => url.endsWith('/settle'));
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.holdCopies();
+		saver.adopt('newer');
+		// Held only on screen: a crash now must still leave the copy to choose on.
+		expect(settles()).toEqual([]);
+		saver.releaseHeld();
+		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
+	});
+
+	it('settles nothing on a later save after Keep mine was refused again and the writer loaded the newer version', async () => {
+		const urls: string[] = [];
+		let refuse = true;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle') || !refuse) return ok();
+				return new Response(
+					JSON.stringify({
+						conflict: true,
+						bodyMd: 'newer',
+						title: null,
+						keptId: `k${urls.length}`
+					}),
+					{ status: 409 }
+				);
+			})
+		);
+		const settles = () => urls.filter((url) => url.endsWith('/settle'));
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.keepMine('newer');
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		saver.holdCopies();
+		saver.adopt('newer');
+		refuse = false;
+		await saver.save(save('newer, typed on'));
+		expect(settles()).toEqual([]);
+		// Put back or dismissed: both copies go.
+		saver.releaseHeld();
+		expect(settles()).toEqual(['/api/refused-edits/k1/settle', '/api/refused-edits/k2/settle']);
+	});
+
+	it('reports edits built before a merge or split as partial and leaves their copy listed', async () => {
+		const urls: string[] = [];
+		let partial = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				const id = partial ? 'k2' : 'k1';
+				return new Response(
+					JSON.stringify({ conflict: true, bodyMd: 'merged', title: null, keptId: id, partial }),
+					{ status: 409 }
+				);
+			})
+		);
+		const reported: unknown[] = [];
+		const saver = createSceneSaver('s', 'a', (next) => reported.push(next));
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(reported.at(-1)).toMatchObject({ partial: false });
+		saver.holdCopies();
+		partial = true;
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		expect(reported.at(-1)).toMatchObject({ bodyMd: 'merged', partial: true });
+		// Loading the newer text ends the conflict without settling the copies,
+		// and a later Keep mine does not settle the held one either.
+		saver.adopt('merged');
+		saver.keepMine('merged');
+		expect(urls.filter((url) => url.endsWith('/settle'))).toEqual([]);
+	});
+
+	it('lists its conflict copies, the one holding the latest refused text last', async () => {
+		const ids = ['k1', 'k2', 'k1'];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response(
+						JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: ids.shift() }),
+						{ status: 409 }
+					)
+			)
+		);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		await expect(saver.save(save('abc'))).rejects.toThrow();
+		expect(saver.copies()).toEqual(['k1', 'k2']);
+		// Typed back to the first text: its copy is the latest again.
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(saver.copies()).toEqual(['k2', 'k1']);
 	});
 
 	it('sends no title for an editor that does not edit it', async () => {
@@ -262,6 +467,22 @@ describe('createSceneSaver', () => {
 		const retryable = saver.save(save('c'));
 		await expect(retryable).rejects.toThrow('save failed: 503');
 		await expect(retryable).rejects.not.toBeInstanceOf(UnretryableSaveError);
+	});
+
+	it('keeps a save refused as from an outdated page to send again, and asks for the new build', async () => {
+		mockFetch([
+			() => new Response('{}', { status: 412, headers: { [APP_OUTDATED_HEADER]: '1' } }),
+			() => new Response('{}', { status: 412 })
+		]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		const outdated = saver.save(save('b'));
+		await expect(outdated).rejects.toThrow('the app was updated');
+		await expect(outdated).rejects.not.toBeInstanceOf(UnretryableSaveError);
+		await expect(outdated).rejects.toBeInstanceOf(OutdatedAppError);
+		expect(updated.check).toHaveBeenCalledTimes(1);
+		// Any other 412 keeps its meaning.
+		await expect(saver.save(save('c'))).rejects.toBeInstanceOf(UnretryableSaveError);
+		expect(updated.check).toHaveBeenCalledTimes(1);
 	});
 
 	it('tells a scene in the trash apart, and does not retry it', async () => {

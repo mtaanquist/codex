@@ -77,7 +77,15 @@ first and then open the link from the email again.
 
 The sessions list shows where you are signed in. Revoke any one of them, or sign
 out everywhere else at once, if you used a shared or lost device. Signing out
-everywhere else asks for your password.
+everywhere else asks for your password. Signing out in a browser removes the copy of your
+stories that Codex keeps there, once the server has signed you out, so it needs a connection. A session that ends any other way (revoked
+from this list, signed out everywhere else, ended by a new password, or simply run out) removes less:
+that browser drops its copy of your stories the next time it opens Codex with a connection, but words
+and changes you had not sent yet stay on it, with the scenes they belong to and any notes about changes
+made elsewhere. They stay until you sign in there again, or until someone clears the site's data in
+that browser's settings, and anyone using that browser can read them until then. For a lost or shared
+device, revoking its session stops it from reaching your account, but does not remove those. See
+[Writing offline](/docs/offline).
 
 ## Export everything
 
@@ -103,3 +111,11 @@ and bring the account back.
 If you cancel, your published stories stay down until you publish them again.
 After the grace period everything is erased for good. Export first if you want
 to keep anything.
+
+In the browser you delete it from, Codex first sends what waits there and asks
+before removing anything not yet sent; once the deletion is done, it removes
+the copy of your stories and anything unsent from that browser. Every other
+browser you were signed in to is signed out, as if its session had been
+revoked from the sessions list: it drops its copy of your stories, but keeps
+words and changes not yet sent until the site's data is cleared there (or you
+cancel the deletion and sign in there again).

@@ -1,21 +1,38 @@
 import type { PgBoss } from 'pg-boss';
-import { errorFields, logEvent } from '../lib/server/log.ts';
+import { errorFields, type logEvent } from '#lib/server/log';
 
-// The review and summaries queues used before #986, and drained until #1041.
-// Nothing reads them now; deleting a queue that is already gone does nothing.
-export const LEGACY_QUEUES = ['assistant-review', 'assistant-summaries'] as const;
+// Digests releases before 4.4.0 queued, which no worker sends any more.
+export const LEGACY_QUEUES = ['notification-digest', 'reviewer-digest'];
 
-// A failure here is only logged: the cleanup is retried on the next start, and
-// must not keep the worker from starting or the other queue from going.
-export async function deleteLegacyQueues(
-	boss: Pick<PgBoss, 'deleteQueue'>,
-	queues: readonly string[] = LEGACY_QUEUES
+/** Jobs still waiting (or stuck running) in the legacy queues, by queue. Read
+ * from the job table: the queue's cached counts may not be filled yet at start. */
+export async function legacyQueueJobs(
+	boss: Pick<PgBoss, 'getDb'>
+): Promise<{ queue: string; jobs: number }[]> {
+	const { rows } = await boss.getDb().executeSql(
+		`select name as queue, count(*)::int as jobs from pgboss.job
+			 where name = any($1) and state < 'completed' group by name`,
+		[LEGACY_QUEUES]
+	);
+	return rows as { queue: string; jobs: number }[];
+}
+
+/** Logs the jobs still waiting in the legacy queues, then deletes the queues
+ * with their jobs; nothing is deleted when they could not be counted. */
+export async function retireLegacyQueues(
+	boss: Pick<PgBoss, 'getDb' | 'deleteQueue'>,
+	log: typeof logEvent
 ): Promise<void> {
-	for (const queue of queues) {
-		try {
-			await boss.deleteQueue(queue);
-		} catch (err) {
-			logEvent('warn', 'worker.legacy_queue_cleanup_failed', { queue, ...errorFields(err) });
-		}
+	const legacyJobs = await legacyQueueJobs(boss).catch((err: unknown) => {
+		log('warn', 'worker.legacy_queue_check_failed', errorFields(err));
+		return null;
+	});
+	if (!legacyJobs) return;
+	for (const { queue, jobs } of legacyJobs)
+		log('warn', 'worker.legacy_queue_jobs', { queue, jobs });
+	for (const queue of LEGACY_QUEUES) {
+		await boss.deleteQueue(queue).catch((err: unknown) => {
+			log('warn', 'worker.legacy_queue_delete_failed', { queue, ...errorFields(err) });
+		});
 	}
 }

@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { page } from '$app/state';
+	import { localCopyKeeper, storedScene, unedited } from '#lib/local-copies';
+	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
 	import ReviewSceneHead from './ReviewSceneHead.svelte';
@@ -10,6 +13,7 @@
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { ViewItem } from './ViewMenu.svelte';
 	import {
+		changeTo,
 		commandMarkerExtensions,
 		nonPrintingFor,
 		proseExtensions,
@@ -154,7 +158,18 @@
 	// Set when a save found the scene deleted for good: nothing keeps the text.
 	let gone = $state(false);
 	// svelte-ignore state_referenced_locally
-	const saver = createSceneSaver(scene.id, scene.bodyMd, (next) => (conflict = next));
+	const saver = createSceneSaver(
+		scene.id,
+		scene.bodyMd,
+		(next) => {
+			conflict = next;
+			// A held version predates the merge or split too (#2706).
+			if (next?.partial) kept = null;
+		},
+		undefined,
+		// The offline copy follows what landed (offline-copy.ts).
+		(fields) => void keepSavedScene(page.data.user?.id, scene.id, fields).catch(() => {})
+	);
 	// The texts of the latest saves, by fingerprint, so a change the server made
 	// on top of a save still on its way can be found against that text. As
 	// many as the saver may count as the server's.
@@ -165,7 +180,17 @@
 		sentBodies.set(textHash(body), body);
 		if (sentBodies.size > MAX_BASE_HASHES) sentBodies.delete(sentBodies.keys().next().value!);
 	}
+	// The review centre's own copy, apart from the Write pane's, which also
+	// keeps the title.
+	// svelte-ignore state_referenced_locally
+	const local = localCopyKeeper<{ bodyMd: string }>({
+		account: page.data.user?.id,
+		target: `review:${scene.id}`,
+		snapshot: () =>
+			view ? { data: { bodyMd: view.state.doc.toString() }, ...saver.position() } : null
+	});
 	const autosave = createAutosave({
+		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
 		held: () => conflict !== null,
@@ -197,6 +222,45 @@
 		}
 	});
 
+	// Text this account left unsaved on this device goes out again as an edit,
+	// built on what it was built on (see SceneEditor's restoreLocalCopy).
+	// Set as the editor goes: a copy read late is not put into it.
+	let tornDown = false;
+	let restoreSkipped = false;
+	async function restoreLocalCopy() {
+		const copy = await local.read(() => void restoreLocalCopy());
+		// While typing is paused: again once it is not (see below).
+		if (copy && paused) restoreSkipped = true;
+		// Typed here already, even if saved: an older copy must not go over it.
+		if (!copy || !view || tornDown || paused || autosave.hasUnsaved() || autosave.edits() > 0)
+			return;
+		const { bodyMd } = copy.data;
+		if (typeof bodyMd !== 'string') return;
+		// A copy that changed nothing would only meet a newer text as a conflict.
+		const now = view.state.doc.toString();
+		// Nor one whose save landed after all (see SceneEditor's restoreLocalCopy).
+		const edited = bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now);
+		const landed = edited && (await storedScene(scene.id, copy))?.landed === true;
+		if (paused) restoreSkipped = true;
+		if (
+			!view ||
+			tornDown ||
+			paused ||
+			autosave.hasUnsaved() ||
+			autosave.edits() > 0 ||
+			view.state.doc.toString() !== now
+		)
+			return;
+		if (edited && !landed) {
+			view.dispatch({ changes: changeTo(view.state, bodyMd) });
+			// A filtered dispatch would leave the copy as the only place its text is.
+			if (view.state.doc.toString() !== view.state.toText(bodyMd).toString()) return;
+			saver.resume(copy);
+			local.writeNow();
+		}
+		local.drop(copy);
+	}
+
 	// The writer's own text, held after they loaded the newer version.
 	let kept = $state<string | null>(null);
 
@@ -220,8 +284,12 @@
 			notSent = delivered ? false : autosave.notSentReason();
 			if (!delivered) return;
 			// A second conflict must not replace the writer's own version with
-			// the newer one shown since.
-			kept ??= view.state.doc.toString();
+			// the newer one shown since. Part of the scene is not held to put
+			// back: its copy waits on the story's list to copy from.
+			if (!conflict.partial) {
+				kept ??= view.state.doc.toString();
+				saver.holdCopies();
+			}
 			const newer = conflict.bodyMd;
 			saver.adopt(newer);
 			settle(newer);
@@ -233,19 +301,30 @@
 		}
 	}
 
-	// The held text replaces the newer one, which stays in History.
-	function putBack() {
-		if (!view || kept === null || paused) return;
-		const mine = kept;
-		kept = null;
-		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
-		saver.keepMine();
-		autosave.schedule();
-		void autosave.flush();
+	// The held text replaces the newer one, which stays in History. Words
+	// typed since Load newer version go out first, or they would be replaced unsent.
+	async function putBack() {
+		if (!view || kept === null || paused || settling) return;
+		settling = true;
+		try {
+			const delivered = await autosave.settle();
+			// A save refused again shows its own conflict; the held version waits.
+			if (!view || kept === null || paused || conflict) return;
+			notSent = delivered ? false : autosave.notSentReason();
+			if (!delivered) return;
+			const mine = kept;
+			kept = null;
+			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
+			saver.keepMine();
+			autosave.schedule();
+			void autosave.flush();
+		} finally {
+			settling = false;
+		}
 	}
 
 	function keepMine() {
-		if (!conflict || paused) return;
+		if (!conflict || conflict.partial || paused) return;
 		notSent = false;
 		heldBodies.add(textHash(conflict.bodyMd));
 		saver.keepMine(conflict.bodyMd);
@@ -602,6 +681,13 @@
 		if (!view) return;
 		view.dispatch({ effects: pausedCompartment.reconfigure(extension) });
 	});
+	// A copy skipped while typing was paused (the editor mounted during a
+	// merge or a scene switch called off) goes back once it is not.
+	$effect(() => {
+		if (paused || !restoreSkipped) return;
+		restoreSkipped = false;
+		untrack(() => void restoreLocalCopy());
+	});
 
 	// Bring the focused passage into view when focus arrives from the panel/nav.
 	// A whole-scene comment has no anchor, so take the reader to the scene start.
@@ -660,6 +746,7 @@
 		});
 		rebuildMarks();
 		recomputeGeometry();
+		void restoreLocalCopy();
 		// Only while the trash notice shows (this page syncs newer text its own
 		// way): once the scene is back, the refused text goes out again.
 		const watcher = watchStoredScene(scene.id, {
@@ -673,6 +760,7 @@
 			}
 		});
 		return () => {
+			tornDown = true;
 			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
 			void autosave.teardown().then(() => {
@@ -699,9 +787,23 @@
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
 			{#if conflict}
-				<ConflictBanner onLoadNewer={loadNewer} onKeepMine={keepMine} {notSent} {paused} />
+				<ConflictBanner
+					onLoadNewer={loadNewer}
+					onKeepMine={keepMine}
+					partial={conflict.partial}
+					{notSent}
+					{paused}
+				/>
 			{:else if kept !== null}
-				<ConflictBanner onPutBack={putBack} onDismiss={() => (kept = null)} {paused} />
+				<ConflictBanner
+					onPutBack={putBack}
+					{notSent}
+					onDismiss={() => {
+						kept = null;
+						saver.releaseHeld();
+					}}
+					{paused}
+				/>
 			{/if}
 			<FormStatus error={gone ? SCENE_GONE_NOTICE : inTrash ? SCENE_IN_TRASH_NOTICE : null} live />
 			<ReviewSceneHead

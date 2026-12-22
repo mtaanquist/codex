@@ -3,7 +3,8 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { formatDateTime } from '#lib/format';
 	import DiffView from './DiffView.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { textHash } from '#lib/text-hash';
 	import Icon from './Icon.svelte';
 	import type { EntitySnapshot } from '#lib/entity-snapshot';
 	import { post } from '#lib/api';
@@ -16,6 +17,7 @@
 	let {
 		revision,
 		currentBody,
+		currentTitle,
 		entityType,
 		entityId,
 		exitHref
@@ -29,8 +31,13 @@
 			// A version a save could not store because the item changed in
 			// another window (see RevisionHistory).
 			refused?: true;
+			// A conflict copy holding only part of a scene, which the server never
+			// restores over it.
+			partial?: boolean;
 		};
 		currentBody: string;
+		// A scene's stored title, so a restore does not undo a rename made since.
+		currentTitle?: string | null;
 		entityType: string;
 		entityId: string;
 		exitHref: ResolvedPathname;
@@ -44,6 +51,22 @@
 
 	const paragraphs = $derived(revision.bodyMd.split(/\n\n+/).filter((part) => part.trim() !== ''));
 
+	let copied = $state(false);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(copiedTimer));
+	let copyFailed = $state(false);
+	async function copyText() {
+		try {
+			await navigator.clipboard.writeText(revision.bodyMd);
+			copied = true;
+			clearTimeout(copiedTimer);
+			copiedTimer = setTimeout(() => (copied = false), 3000);
+			copyFailed = false;
+		} catch {
+			copyFailed = true;
+		}
+	}
+
 	async function restore() {
 		restoring = true;
 		// A network-level rejection must not leave the button stuck disabled.
@@ -51,7 +74,15 @@
 			const result = revision.refused
 				? await post(
 						`/api/refused-edits/${revision.id}/restore`,
-						{},
+						// A scene changed since this page loaded is left as it is (#2727).
+						entityType === 'scene'
+							? {
+									baseHashes: [textHash(currentBody)],
+									...(currentTitle !== undefined
+										? { titleHashes: [textHash(currentTitle ?? '')] }
+										: {})
+								}
+							: {},
 						'Could not restore this version.'
 					)
 				: await post(
@@ -63,6 +94,8 @@
 				await goto(exitHref, { refreshAll: true });
 			} else {
 				alert(result.message);
+				// The scene may have changed: show its latest text to compare with.
+				if (revision.refused) await invalidateAll();
 			}
 		} catch {
 			alert('Could not restore this revision.');
@@ -76,22 +109,37 @@
 	<div class="revision-banner-icon"><Icon name="clock" size={16} /></div>
 	<div class="revision-banner-main">
 		<div class="revision-banner-title">
-			{revision.refused ? 'Not saved: changed in another window' : 'Viewing a past revision'}
+			{revision.refused ? 'Conflict copy: changed elsewhere' : 'Viewing a past revision'}
 		</div>
 		<div class="revision-banner-sub">
 			{formatDateTime(revision.createdAt, page.data.timeZone)}{revision.label
 				? ` - ${revision.label}`
 				: ''}
 		</div>
+		{#if revision.partial}
+			<div class="revision-banner-sub">
+				It holds only part of the scene, so it cannot replace it. Copy what you need.
+			</div>
+		{/if}
+		{#if copyFailed}
+			<p class="form-error" role="alert">Could not copy. Select the text below and copy it.</p>
+		{/if}
 	</div>
 	<div class="revision-banner-actions">
 		<button class="btn btn-sm btn-secondary" type="button" onclick={() => (showDiff = !showDiff)}>
 			{showDiff ? 'Show text' : 'Show changes'}
 		</button>
 		<a class="btn btn-sm btn-secondary" href={exitHref}>Exit preview</a>
-		<button class="btn btn-sm btn-primary" type="button" disabled={restoring} onclick={restore}>
-			Restore this version
-		</button>
+		{#if revision.partial}
+			<button class="btn btn-sm btn-primary" type="button" onclick={copyText}>
+				{copied ? 'Copied' : 'Copy its text'}
+			</button>
+			<span class="visually-hidden" role="status">{copied ? 'Copied' : ''}</span>
+		{:else}
+			<button class="btn btn-sm btn-primary" type="button" disabled={restoring} onclick={restore}>
+				Restore this version
+			</button>
+		{/if}
 	</div>
 </div>
 

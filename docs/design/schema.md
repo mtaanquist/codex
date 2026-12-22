@@ -25,7 +25,7 @@ universe
 - **Database**: Postgres
 - **Content format**: Markdown in `text` columns (rendered on display/export)
 - **Search**: `tsvector` for full-text, `pg_trgm` for fuzzy name matching
-- **Vectors**: the `vector` extension (pgvector), required from v4.0.0 and created by migration 0131; the search index (`scene_chunks`, migration 0135) stores its vectors in it. It was required at v4.0.0 so the database image change, and the index rebuild that comes with it, happen once at a major version rather than in the release that first stores vectors
+- **Vectors**: the `vector` extension (pgvector), required from v4.0.0 and created by the 4.4.0 baseline (formerly migration 0131); the search index (`scene_chunks`, formerly migration 0135, now in the 4.4.0 baseline) stores its vectors in it. It was required at v4.0.0 so the database image change, and the index rebuild that comes with it, happen once at a major version rather than in the release that first stores vectors
 - **Case-insensitive handles**: `citext` for the public profile handle (requires the `citext` extension)
 - **Squishy fields**: `jsonb` with GIN indexes where queried
 
@@ -57,13 +57,13 @@ users (
   approved_at         timestamptz,          -- null until admin approves
   signup_note         text,                 -- the sign-up form's "What are you working on?", for the approval list
   last_login_at       timestamptz,          -- updated on successful sign-in; useful for stale-account cleanup
-  assistant_profile_id  uuid,               -- the connection profile each use runs on (migration 0158); with the constant
+  assistant_profile_id  uuid,               -- the connection profile each use runs on (the 4.4.0 baseline, formerly migration 0158); with the constant
   embeddings_profile_id uuid,               -- *_profile_type columns ('assistant', 'embeddings', 'narration') in a composite
   narration_profile_id  uuid                -- foreign key to connection_profiles (id, type), on delete set null (the id only)
 )
 ```
 
-**Connection profiles.** `connection_profiles` (#2413, migration 0158) holds a writer's saved connections to model services, one row per profile: `id` (uuid, with a unique (`id`, `type`) the uses reference), `type` (`assistant`, `embeddings` or `narration`, checked), `user_id` (cascade), `name` (unique per writer and type), `provider` (a preset of that type, or its custom server; fixed once created), `endpoint` (the base URL; a preset's own, or empty for a custom server not set up yet), `api_key_enc` (encrypted with `crypto.ts`, never in a view), `key_server` (the server the key was saved for, in the form of `embeddingsServer`; null means the server stored with it), `models` (jsonb per model id: discovered and typed token prices, context windows and "Can read images" for the Assistant; price per token and dimensions for embeddings; price per 1,000 characters for narration), `settings` (jsonb, Assistant only: tested `supportsStreaming`/`supportsTools`, `cacheTtl`, `webSearch`, `extraParams`), `created_at`, `updated_at`. A new base URL on another server (or a copy onto one) drops the key and the `models` set for the old server, discovered or typed (prices, context windows, vision marks, dimensions), and for narration the account's `voice_config.byProfile[id]` (voice, model, format); from an empty base URL to the first one, the key and typed values are kept. An Assistant profile also keeps its typed values (`priceManual`, `contextManual`, `vision`) when only the port or scheme changes on the same host. Picks made under a profile are kept by profile id: `users.llm_config.byProfile[id]` (`{ models, tuning }` for an Assistant profile, `{ model }` for an embeddings one), `users.voice_config.byProfile[id]` (`{ voice, model, format }`), and `universes`/`stories.llm_config.byProfile[id]` (`{ models }`). Migration 0158 made one profile per configured connection (an Assistant or embeddings base URL or key, an embeddings server set before, a chosen speech service), named "Assistant - <provider>", "Embeddings - <provider>", "Voice - <provider>", pointed the use at it and copied the picks there; the old connection keys in `llm_config` and `voice_config` stay in place, unread, for one release. `assistant_usage` and `speech_usage` carry a nullable `profile_id` (set null on delete, indexed). Server code: `src/lib/server/connection-profiles.ts`.
+**Connection profiles.** `connection_profiles` (#2413, the 4.4.0 baseline, formerly migration 0158) holds a writer's saved connections to model services, one row per profile: `id` (uuid, with a unique (`id`, `type`) the uses reference), `type` (`assistant`, `embeddings` or `narration`, checked), `user_id` (cascade), `name` (unique per writer and type), `provider` (a preset of that type, or its custom server; fixed once created), `endpoint` (the base URL; a preset's own, or empty for a custom server not set up yet), `api_key_enc` (encrypted with `crypto.ts`, never in a view), `key_server` (the server the key was saved for, in the form of `embeddingsServer`; null means the server stored with it), `models` (jsonb per model id: discovered and typed token prices, context windows and "Can read images" for the Assistant; price per token and dimensions for embeddings; price per 1,000 characters for narration), `settings` (jsonb, Assistant only: tested `supportsStreaming`/`supportsTools`, `cacheTtl`, `webSearch`, `extraParams`), `created_at`, `updated_at`. A new base URL on another server (or a copy onto one) drops the key and the `models` set for the old server, discovered or typed (prices, context windows, vision marks, dimensions), and for narration the account's `voice_config.byProfile[id]` (voice, model, format); from an empty base URL to the first one, the key and typed values are kept. An Assistant profile also keeps its typed values (`priceManual`, `contextManual`, `vision`) when only the port or scheme changes on the same host. Picks made under a profile are kept by profile id: `users.llm_config.byProfile[id]` (`{ models, tuning }` for an Assistant profile, `{ model }` for an embeddings one), `users.voice_config.byProfile[id]` (`{ voice, model, format }`), and `universes`/`stories.llm_config.byProfile[id]` (`{ models }`). The 4.4.0 baseline (formerly migration 0158) made one profile per configured connection (an Assistant or embeddings base URL or key, an embeddings server set before, a chosen speech service), named "Assistant - <provider>", "Embeddings - <provider>", "Voice - <provider>", pointed the use at it and copied the picks there; the old connection keys in `llm_config` and `voice_config` stay in place, unread, for one release. `assistant_usage` and `speech_usage` carry a nullable `profile_id` (set null on delete, indexed). Server code: `src/lib/server/connection-profiles.ts`.
 
 Sign-in succeeds only when **both** `email_verified_at` and `approved_at` are non-null. The two gates exist for different reasons: email verification confirms the address is real and reachable; approval is the operator's call about who gets to use the instance. Either may be skipped in a self-hosted single-user setup by setting both columns on the admin row at seed time.
 
@@ -88,6 +88,7 @@ sessions (
   user_agent    text,
   ip            inet,
   provider_issuer text                   -- the OpenID Connect provider this session signed in through; null otherwise (only these go to the provider's sign-out page)
+  agreed_end    text                     -- the session id a page named for an agreed sign-out or account deletion that ended this session (migration 0168); a later request still carrying its cookie gets codex-signed-out, so a lost answer still ends the agreement
 )
 
 auth_tokens (
@@ -318,7 +319,11 @@ scenes (
   summary_md            text,                            -- one-line what happens; shown in sidebar
   word_count            int not null default 0,          -- updated on save
   metadata              jsonb not null default '{}',
-  updated_at            timestamptz not null
+  updated_at            timestamptz not null,
+  merged_into           uuid,                            -- the scene a merge folded this one into, while it sits in the trash for it; no foreign key
+  texts_since_restructure jsonb,                         -- fingerprints of the texts held since the last merge or split, newest first, capped; null if never
+  landed_saves          jsonb not null default '[]',         -- [source, seq, text hash, title hash] of the 50 newest editor copies' last landed saves (migration 0166)
+  sync_xid              xid8,                            -- null until the row changes after 0162 or a restore; see Offline sync
 )
 ```
 
@@ -772,12 +777,15 @@ refused_edits (
   fields        jsonb,           -- an entity's other fields and "In this book" notes as typed
   save_source   text,            -- a save into a scene in the trash: the editor copy ('' for none)
   save_seq      integer,         -- and its save number (migration 0156)
-  created_at    timestamptz not null default clock_timestamp()
+  created_at    timestamptz not null default clock_timestamp(),
+  settled_at    timestamptz,     -- a scene's conflict copy: when the writer chose; null while it waits
+  declined      boolean not null default false, -- the writer kept the scene's text over this copy
+  partial       boolean not null default false  -- text from before a merge or split: only copied from
 )
 -- indexes on (entity_type, entity_id, created_at desc), owner_id, created_at
 ```
 
-Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. A save into a scene purged from the trash has no row to keep it on: the endpoint answers 404 (as it does for a scene of another account) and the editor shows a notice that stays, telling the writer the text is saved nowhere and to copy it out (#2557). At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists all of them; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
+Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. A save into a scene purged from the trash has no row to keep it on: the endpoint answers 404 (as it does for a scene of another account) and the editor shows a notice that stays, telling the writer the text is saved nowhere and to copy it out (#2557). At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists the newest 40 besides every waiting conflict copy (no list cuts a waiting copy; the story's list shows them all); the editors also hold autosave while the conflict notice shows. The History panel lists them under "Conflict copies: changed elsewhere" (or "Kept edits: changed elsewhere or typed in the trash" when one was typed into a scene in the trash); restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. A scene's conflict copy still waiting for the writer's choice is kept past both limits, up to 200 per scene (`WAITING_COPIES_PER_SCENE`): past that the oldest but the first are settled into History, never deleted outright; the first keeps waiting, so a flood of stale copies cannot prune it unseen. A settled copy's place and time in History and its age count from when it was settled (`coalesce(settled_at, created_at)`); the 40-per-item prune keeps saves into the trash before any conflict copy. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
 
 ### Activity events
 
@@ -805,6 +813,33 @@ activity_events (
 ```
 
 Each row is written by `recordActivityEvent` (`src/lib/server/activity-events.ts`) in the transaction of the change it records, so the change and its event commit together. No prose is stored. A writer's renames of one item within ten minutes (a title typed into an autosaving field) update one row; typing the old title back removes it. A run that starts from an empty title (a first title) is stored but not listed, and takes in only saves less than a minute apart; a later change starts a new run from the title by then. `assistant_drafts.client_name` and `client_host` (same migration) keep the app that staged a draft, for naming it in the log. Rows older than 90 days are deleted by the worker's daily `purge-review-runs` sweep. Only the owner's rows are read.
+
+### Offline sync
+
+A device keeps an offline copy of the writer's stories (#2053, #2054). Each table the copy holds (universes, stories, chapters, scenes, review threads, comments and suggestions, entity categories, characters, places, lore entries, their per-story notes, relationships, notes) has `sync_xid xid8`: the transaction that last changed a column the copy holds, set by the `sync_stamp` trigger (migrations 0162, 0163 for notes; since 0164 an update of a scene or chapter stamps only when such a column's value changed, so a renumber that leaves rows in place sends nothing). `GET /api/sync/changes` sends the rows stamped at or past the cursor's xid, the cursor being a snapshot's xmin taken before the read, so a change committed late is never missed. Rows deleted for good are recorded by the `sync_deleted` trigger:
+
+```sql
+sync_deletions (
+  id          uuid primary key,
+  owner_id    uuid not null,       -- no foreign key: a delete takes no lock on the user row
+  kind        text not null,       -- 'scene' | 'chapter' | 'story' | ...; 'review' names a scene whose notes lost a row
+  row_id      uuid not null,
+  sync_xid    xid8 not null default pg_current_xact_id(),
+  created_at  timestamptz not null default now()
+)
+-- index on (owner_id, sync_xid)
+
+sync_ops (
+  owner_id    uuid not null,
+  op_id       uuid not null,       -- the device's id for a queued change
+  story_id    uuid,                -- the story the op named; indexed
+  result      jsonb,               -- the answer it got, sent again on a retry
+  created_at  timestamptz not null default now(),
+  primary key (owner_id, op_id)
+)
+```
+
+`POST /api/sync/ops` (`src/lib/server/sync-ops.ts`) applies a device's queued changes, each in a transaction with its `sync_ops` row, so each applies at most once. Account deletion clears both tables. In the daily `purgeReviewRuns` sweep, `sync_deletions` rows older than 8 weeks (`SYNC_KEEP_DAYS`) go and `sync_ops` rows that old lose a `result` that says `applied` (other answers carry the writer's words back, so they stay); the key rows stay (a device that never got its answer may send an op again after any time offline), so an op sent again is answered as applied and never applies twice; a story deleted for good takes its rows, answers and all, since no op on it can apply again. A changes cursor taken before then (a day early, for a transaction still running) is answered `reset: true`, starting a first fill. The cursor also names the database cluster and its timeline (read from the latest checkpoint, so after a failover or point-in-time recovery every device fills its copy again once, a little after the switch), the database's own id (a database dropped and created again gets a new one) and a random sync epoch (`app_settings` key `sync_epoch`) that a restore from a backup writes in its own transaction and migration 0167 writes each time the sync migrations apply, so a cursor from before a restore is answered `reset: true` too.
 
 ---
 

@@ -1,3 +1,5 @@
+import type { LocalKeeper } from './local-copies';
+
 // The debounced, chained autosave queue shared by every editor that persists
 // prose (scenes, review edits, entity descriptions, notes). One copy, because
 // this is the path the user's words travel: saves are chained so a slow
@@ -5,9 +7,19 @@
 // failed save restores the dirty flag and retries on a backoff timer, so the
 // text is not silently dropped.
 
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+// offline: the save could not reach the server, and the text is kept on
+// this device until it can (see local-copies). reload: the server refused the
+// page's save protocol (save-protocol.ts); the text waits for a reload.
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'offline' | 'reload' | 'error';
 
-const statusRank: Record<SaveStatus, number> = { idle: 0, saved: 1, saving: 2, error: 3 };
+const statusRank: Record<SaveStatus, number> = {
+	idle: 0,
+	saved: 1,
+	saving: 2,
+	offline: 3,
+	reload: 4,
+	error: 5
+};
 
 // One indicator fed by several save queues: the worst state wins, so one
 // queue saving cleanly cannot hide another's failure.
@@ -38,6 +50,9 @@ export type AutosaveOptions = {
 	// A page-hide save was answered, perhaps on a page back from the
 	// back-forward cache that held off checking for newer text until then.
 	onPageHideAnswered?: () => void;
+	// Keeps the unsaved text on the device until the server confirms it (see
+	// localCopyKeeper).
+	local?: Pick<LocalKeeper<unknown>, 'write' | 'writeNow' | 'clear' | 'kept' | 'release'>;
 };
 
 export type Autosave = {
@@ -66,14 +81,18 @@ export type Autosave = {
 	isDirty: () => boolean;
 	// isDirty, or a save is still on its way and may yet fail.
 	hasUnsaved: () => boolean;
+	// How many edits came in since the editor opened, saved or not.
+	edits: () => number;
 	// After settle answered false: whether the last save failed on the way
-	// ('offline'), was refused in a way worth sending again ('retry'), or was
-	// refused as it stands, such as over a length limit ('refused').
+	// ('offline'), was refused in a way worth sending again ('retry'), was
+	// refused as it stands, such as over a length limit ('refused'), or needs
+	// the page reloaded first ('reload').
 	notSentReason: () => NotSentReason;
 	// Teardown flush for onMount cleanup; resolves when the chain drains.
 	teardown: () => Promise<void>;
 	// The editor now shows what the server holds (the newer version loaded
-	// after a conflict), so the edit waiting to be saved is dropped.
+	// after a conflict), so the edit waiting to be saved and its device copy
+	// are dropped.
 	discard: () => void;
 };
 
@@ -83,16 +102,29 @@ export type Autosave = {
 export class UnretryableSaveError extends Error {}
 
 // A save refused because what it edits changed somewhere else (409). The
-// server keeps the refused text (refused-edits), so it is not lost.
-export class ConflictSaveError extends UnretryableSaveError {}
+// server keeps the refused text (refused-edits), so it is not lost. kept: the
+// server keeps it until the writer chooses (a scene's conflict copy); other
+// refused edits can be pruned, so the device copy stays too.
+export class ConflictSaveError extends UnretryableSaveError {
+	constructor(
+		message: string,
+		readonly kept = false
+	) {
+		super(message);
+	}
+}
 
 // A 409 the editor cannot act on: no stored version came back, or the editor
 // moved to a new base while the save was out. Retried, and the next save
 // builds on the editor's current base.
 export class RetryConflictError extends Error {}
 
+// A save refused because the page speaks an older save protocol (see
+// save-protocol.ts). Retried, so the text is kept until the writer reloads.
+export class OutdatedAppError extends Error {}
+
 // Why settle could not deliver the edits, for the conflict notice.
-export type NotSentReason = 'offline' | 'retry' | 'refused';
+export type NotSentReason = 'offline' | 'retry' | 'refused' | 'reload';
 export type NotSent = false | NotSentReason;
 
 // The error a save throws for a refused response. A 4xx means this request
@@ -138,11 +170,34 @@ export function saveTimeoutMs(body: string): number {
 // on its way before counting it as unsaved.
 export const PAGE_HIDE_WAIT_MS = 5000;
 
+// A failed fetch (TypeError), or one that timed out with the browser
+// offline, never reached the server, unlike a refusal (saveFailure).
+function unreached(err: unknown): boolean {
+	return (
+		err instanceof TypeError ||
+		(err instanceof Error && err.name === 'AbortError' && globalThis.navigator?.onLine === false)
+	);
+}
+
 const RETRY_BASE_MS = 2000;
 const RETRY_MAX_MS = 60_000;
 
+// The pending edits of this page's editors that keep device copies, so a
+// sign-out counts what is only on the device once their saves went out.
+const openEditors = new Set<() => Promise<void>>();
+
+/** Sends every open editor's pending edit now and waits for its save; a held
+ * editor's goes onto the device instead. What failed stays on the device. */
+export const flushOpenEditors = () => Promise.all([...openEditors].map((flush) => flush()));
+
 export function createAutosave(options: AutosaveOptions): Autosave {
 	const onStatus = options.onStatus ?? (() => {});
+	// Counts statuses shown, so a late "offline" does not replace a newer one.
+	let shownStatuses = 0;
+	const setStatus = (status: SaveStatus) => {
+		shownStatuses++;
+		onStatus(status);
+	};
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let dirty = false;
 	let inFlight = false;
@@ -157,7 +212,31 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let lastError: unknown = null;
 	// Counts edits, so settle can tell one was typed while its save was out.
 	let edits = 0;
+	// The edit count the server kept as a conflict copy (ConflictSaveError kept).
+	let keptEdits: number | null = null;
+	// Held, and the server keeps this exact text as a conflict copy: sending it
+	// again (closing the tab) would only write the device copy back, which the
+	// next open restores over a choice made elsewhere.
+	const keptByServer = () => keptEdits === edits && options.held?.() === true;
 	let chain: Promise<void> = Promise.resolve();
+
+	const local = options.local;
+	// Offline only once the latest copy is known to be on the device; decided
+	// before showing, so the pill does not flash "error" first.
+	function showFailed(err: unknown) {
+		if (err instanceof OutdatedAppError) return setStatus('reload');
+		if (!local || !unreached(err)) return setStatus('error');
+		const shown = shownStatuses;
+		void local.kept().then((kept) => {
+			if (shown === shownStatuses) setStatus(kept ? 'offline' : 'error');
+		});
+	}
+	// Back online: a save waiting out its back-off goes now.
+	const retryNow = () => {
+		if (stopped || !dirty) return;
+		clearTimeout(timer);
+		enqueue();
+	};
 
 	function retryLater(err: unknown) {
 		if (stopped || err instanceof UnretryableSaveError) return;
@@ -165,6 +244,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		failures++;
 		clearTimeout(timer);
 		timer = setTimeout(enqueue, delay);
+		if (typeof window !== 'undefined') window.addEventListener('online', retryNow, { once: true });
 	}
 
 	async function run(): Promise<void> {
@@ -172,21 +252,38 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		// timer that fired after a queued flush landed).
 		if (!dirty) return;
 		if (!stopped && !forcing && options.held?.()) return;
+		if (!forcing && keptByServer()) return;
 		dirty = false;
 		inFlight = true;
-		onStatus('saving');
+		setStatus('saving');
+		const sentEdits = edits;
+		let written: number | undefined;
 		try {
-			await options.save({ keepalive: false });
+			const saving = options.save({ keepalive: false });
+			// After the save started, so the copy holds its fingerprint and number.
+			written = local?.writeNow();
+			await saving;
 			failures = 0;
 			lastError = null;
+			keptEdits = null;
 			// A keystroke during the await re-dirtied the doc; another save is
 			// already scheduled, so keep showing "saving".
-			onStatus(dirty ? 'saving' : 'saved');
-			if (!dirty) options.onSettled?.();
+			setStatus(dirty ? 'saving' : 'saved');
+			if (!dirty) {
+				// Not if newer text was kept since (a page-hide save went out).
+				local?.clear(written);
+				options.onSettled?.();
+			}
 		} catch (err) {
 			dirty = true;
 			lastError = err;
-			onStatus('error');
+			// The server kept this text as a conflict copy, the durable record now;
+			// replaying it on the next open would only bring a settled copy back.
+			if (err instanceof ConflictSaveError && err.kept && edits === sentEdits) {
+				local?.clear(written);
+				keptEdits = edits;
+			}
+			showFailed(err);
 			retryLater(err);
 		} finally {
 			inFlight = false;
@@ -197,10 +294,21 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		chain = chain.then(run);
 	}
 
+	async function flushForSignOut() {
+		// Held: its save waits, so its last edit goes onto the device now.
+		if (dirty && options.held?.() && !keptByServer()) local?.writeNow();
+		clearTimeout(timer);
+		if (dirty) enqueue();
+		await chain;
+	}
+	// In the browser only: a server render never tears down.
+	if (local && typeof window !== 'undefined') openEditors.add(flushForSignOut);
+
 	return {
 		schedule() {
 			edits++;
 			dirty = true;
+			local?.write();
 			clearTimeout(timer);
 			timer = setTimeout(enqueue, options.debounceMs);
 		},
@@ -246,6 +354,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		flushOnPageHide() {
 			// An in-flight regular request dies with the page, so resend it too.
 			if (!dirty && !inFlight) return;
+			if (!inFlight && keptByServer()) return;
 			clearTimeout(timer);
 			dirty = false;
 			pageHideSaves++;
@@ -271,17 +380,23 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			}, SAVE_TIMEOUT_MAX_MS);
 			// The page may come back from the back-forward cache, so settle the
 			// status and keep retrying as a regular save would.
-			options.save({ keepalive: true }).then(
+			const sent = options.save({ keepalive: true });
+			// The text stays on the device in case this save never arrives.
+			const written = local?.writeNow();
+			sent.then(
 				() => {
 					if (!answer()) return;
 					failures = 0;
-					if (!dirty) onStatus('saved');
+					if (!dirty) {
+						local?.clear(written);
+						setStatus('saved');
+					}
 					options.onPageHideAnswered?.();
 				},
 				(err) => {
 					if (!answer()) return;
 					dirty = true;
-					onStatus('error');
+					showFailed(err);
 					retryLater(err);
 					options.onPageHideAnswered?.();
 				}
@@ -296,22 +411,31 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		hasUnsaved() {
 			return dirty || inFlight || pageHideSaves > 0;
 		},
+		edits() {
+			return edits;
+		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';
+			if (lastError instanceof OutdatedAppError) return 'reload';
 			if (lastError instanceof UnretryableSaveError && !(lastError instanceof ConflictSaveError))
 				return 'refused';
 			return 'offline';
 		},
 		discard() {
 			clearTimeout(timer);
+			local?.clear();
 			dirty = false;
+			keptEdits = null;
 			failures = 0;
-			if (!inFlight) onStatus('saved');
+			if (!inFlight) setStatus('saved');
 		},
 		teardown() {
+			openEditors.delete(flushForSignOut);
 			stopped = true;
 			clearTimeout(timer);
 			if (dirty) enqueue();
+			// Another editor of this page may now take what is left on the device.
+			chain = chain.then(() => local?.release());
 			return chain;
 		}
 	};

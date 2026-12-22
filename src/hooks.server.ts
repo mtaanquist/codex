@@ -2,6 +2,12 @@ import { redirect, type RequestEvent } from '@sveltejs/kit';
 import type { Handle, HandleServerError, ServerInit } from '@sveltejs/kit/hooks';
 import { db } from '#lib/server/db';
 import { SESSION_COOKIE, validateSession } from '#lib/server/auth';
+import {
+	setSignedOut,
+	SIGNED_OUT_COOKIE_OPTIONS,
+	signedOutOnRequest
+} from '#lib/server/provider-logout';
+import { SIGNED_OUT_COOKIE } from '#lib/local-copies';
 import { errorFields, logEvent } from '#lib/server/log';
 import { assertOriginConfigured, publicOrigin } from '#lib/server/origin';
 import { dev } from '$app/env';
@@ -36,6 +42,9 @@ const PUBLIC_PATHS = new Set([
 	// Connecting the provider to an existing account at its first sign-in;
 	// it guards itself on the sealed pending-link cookie.
 	'/login/oidc/link',
+	// Signing out of a session that already ended (run out, revoked elsewhere):
+	// the route still marks it ended, so its device data goes as agreed.
+	'/logout',
 	// After a sign-out, on the way to the provider's own sign-out page.
 	'/logout/provider',
 	'/signup',
@@ -105,6 +114,8 @@ function setSecurityHeaders(headers: Headers, url: URL) {
 	headers.set('X-Content-Type-Options', 'nosniff');
 	headers.set('Referrer-Policy', 'same-origin');
 	headers.set('X-Frame-Options', 'DENY');
+	// Marks the app's own answers: a 502-504 without it is a gateway's (offline-shell.ts).
+	headers.set('X-Codex-App', '1');
 	if (new URL(publicOrigin(url)).protocol === 'https:') {
 		headers.set('Strict-Transport-Security', 'max-age=31536000');
 	}
@@ -127,7 +138,8 @@ async function postedReturnTo(event: RequestEvent): Promise<string | null> {
 async function redirectFromHook(
 	event: RequestEvent,
 	location: string,
-	staleCookie: boolean
+	staleCookie: boolean,
+	signedOut: string | null = null
 ): Promise<Response> {
 	const method = event.request.method;
 	if (event.isDataRequest || event.isRemoteRequest || (method !== 'GET' && method !== 'HEAD')) {
@@ -152,6 +164,12 @@ async function redirectFromHook(
 		headers.append(
 			'set-cookie',
 			event.cookies.serialize(SESSION_COOKIE, '', { path: '/', maxAge: 0 })
+		);
+	}
+	if (signedOut) {
+		headers.append(
+			'set-cookie',
+			event.cookies.serialize(SIGNED_OUT_COOKIE, signedOut, SIGNED_OUT_COOKIE_OPTIONS)
 		);
 	}
 	setSecurityHeaders(headers, event.url);
@@ -188,6 +206,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const token = event.cookies.get(SESSION_COOKIE);
 	let staleCookie = false;
+	// The session an agreed sign-out or deletion ended, whose answer never came.
+	let signedOut: string | null = null;
 	if (token) {
 		const result = await validateSession(db, token);
 		if (result) {
@@ -196,6 +216,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 		} else {
 			event.cookies.delete(SESSION_COOKIE, { path: '/' });
 			staleCookie = true;
+			signedOut = await signedOutOnRequest(db, token);
+			if (signedOut) setSignedOut(event.cookies, signedOut);
 		}
 	}
 
@@ -204,7 +226,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		!PUBLIC_PATHS.has(event.url.pathname) &&
 		!PUBLIC_PREFIXES.some((prefix) => event.url.pathname.startsWith(prefix))
 	) {
-		return redirectFromHook(event, '/login', staleCookie);
+		return redirectFromHook(event, '/login', staleCookie, signedOut);
 	}
 	if (
 		event.locals.user &&

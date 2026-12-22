@@ -1,0 +1,10 @@
+{
+	"extends": "$app/tsconfig/service-worker",
+	"compilerOptions": {
+		"rewriteRelativeImportExtensions": true,
+		// As in the root tsconfig.json.
+		"paths": { "#lib/*": ["../lib/*"] },
+		"strict": true
+	},
+	"include": ["."]
+}
