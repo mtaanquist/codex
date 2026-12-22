@@ -146,8 +146,9 @@
 		<h2 id="waiting-text-title">Unsent writing in this browser</h2>
 		<p class="auth-lede">
 			This browser still holds writing that was never sent to the server: {what}. Sign in to the
-			same account to get it back: scenes are then sent on their own, and notes, characters, places
-			and lore when you open them.
+			same account to get it back: scenes, review edits and other changes are then sent on their
+			own, notes, characters, places and lore when you open them, and words that could not be saved
+			show under "Changed elsewhere".
 			{shared
 				? 'This is a shared computer, so Codex does not offer a download here.'
 				: 'Or download a copy.'}

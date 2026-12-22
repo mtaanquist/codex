@@ -900,11 +900,15 @@ export async function notices(account: string): Promise<Notice[]> {
 		tx.objectStore(META_STORE).getAll(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']))
 	);
 	return rows
-		.flatMap((row) =>
-			row?.value && typeof row.value === 'object' && typeof row.value.message === 'string'
-				? [row.value]
-				: []
-		)
+		.flatMap((row) => {
+			const v = row?.value;
+			if (!v || typeof v !== 'object') return [];
+			if (typeof v.message === 'string') return [v];
+			// Keep words even when the message is unreadable.
+			return typeof v.text === 'string'
+				? [{ ...v, message: 'These words could not be saved.', at: Number(v.at) || 0 }]
+				: [];
+		})
 		.sort((a, b) => a.at - b.at);
 }
 

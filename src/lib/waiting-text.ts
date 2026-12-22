@@ -143,7 +143,7 @@ export function waitingWords(all: AccountWaiting[]): string {
 
 // A code fence longer than any run of backticks in the words.
 const fence = (words: string) =>
-	'`'.repeat(Math.max(3, ...(words.match(/`+/g) ?? []).map((run) => run.length + 1)));
+	'`'.repeat((words.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length + 1), 3));
 
 const tags = (value: unknown) =>
 	Array.isArray(value) && value.length > 0 ? `Tags: ${value.join(', ')}` : '';
@@ -196,7 +196,7 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 						? undefined
 						: text(copy.data.title)
 							? 'No text, only the title.'
-							: 'The text was cleared on this device.'
+							: 'No text on this device.'
 				);
 				continue;
 			}

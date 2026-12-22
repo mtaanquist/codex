@@ -85,7 +85,7 @@ describe('waitingMarkdown', () => {
 		);
 		expect(md).toContain('## Scene “Renamed”\n\n_No text, only the title._\n\n## ');
 		// Text cleared on the device counts, so the file says so too.
-		expect(md).toContain('## Scene Untitled scene\n\n_The text was cleared on this device._');
+		expect(md).toContain('## Scene Untitled scene\n\n_No text on this device._');
 		// Words that look like the file's own headings stay inside their fence.
 		const tricky = waitingMarkdown([
 			one({ copies: [{ target: 'scene:s4', data: { bodyMd: '## Scene “X”\n```js\n```' } }] })
