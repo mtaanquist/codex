@@ -165,6 +165,36 @@ describe('createSceneSaver', () => {
 		await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1));
 	});
 
+	it('settles the copy of a save refused before the base moved only once its retry lands', async () => {
+		const urls: string[] = [];
+		let answer = () =>
+			new Response(JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: 'k1' }), {
+				status: 409
+			});
+		let saver: ReturnType<typeof createSceneSaver>;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				urls.push(url);
+				if (url.endsWith('/settle')) return ok();
+				// The writer chose while this save was out.
+				if (urls.length === 1) saver.keepMine('newer');
+				return answer();
+			})
+		);
+		const settles = () => urls.filter((url) => url.endsWith('/settle'));
+		saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(settles()).toEqual([]);
+		// The retry is refused with the same text: the copy stays listed.
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		expect(settles()).toEqual([]);
+		saver.keepMine('newer');
+		answer = ok;
+		await saver.save(save('ab'));
+		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
+	});
+
 	it('keeps the copies of edits held after Load newer version listed until put back or dismissed', async () => {
 		const urls: string[] = [];
 		vi.stubGlobal(

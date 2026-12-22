@@ -678,6 +678,12 @@ database timeline. Every device then fetches its offline copy again once, a
 little after the switch (the timeline is read from the latest checkpoint);
 nothing is lost and nothing needs doing.
 
+Restore into another database server with `scripts/restore-backup.ts` (below),
+not a plain `pg_restore`: the script clears the offline-sync marks the old
+server's transaction numbers left on each row. After a plain `pg_restore` into
+another server nothing is lost, but every device downloads its whole offline
+copy on each sync until the new server's transaction numbers pass the old ones.
+
 1. Stop the app and worker so nothing writes during the restore:
 
    ```bash
