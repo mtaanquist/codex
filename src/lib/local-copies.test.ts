@@ -551,19 +551,33 @@ describe('agreeToRelease', () => {
 		other.keepFor('user-1');
 		expect(await keeps(mine)).toBe(true);
 
-		// Wiped after an ended release: it goes once every tab had a day to stop.
+		// Wiped for an ended release: it goes a day after that wipe, counted from
+		// the first wipe this device saw (a release from before has no time).
+		const day = 24 * 60 * 60 * 1000;
+		const t0 = Date.now();
 		signingOut.agreeToRelease('user-1', 'session-1');
 		page.cookie = 'codex-signed-out=session-1';
-		other.forgetRelease('user-1');
-		expect(other.released('user-1')).toBe(true);
-		other.forgetRelease('user-1', Date.now() + 25 * 60 * 60 * 1000);
+		other.releaseWiped('user-1', t0);
+		other.releaseWiped('user-1', t0 + day / 2);
+		expect(other.releases()).toMatchObject([{ account: 'user-1', ended: true, wiped: t0 }]);
+		other.releaseWiped('user-1', t0 + day + 1);
 		page.cookie = '';
 		expect(other.releases()).toEqual([]);
-		// The list keeps the newest 20.
+		// Past 20, only the oldest wiped go; one not yet ended or wiped stays.
 		for (let i = 0; i < 25; i++) signingOut.agreeToRelease(`user-${i}`, `session-${i}`);
-		expect(other.releases().map((entry) => entry.account)).toEqual(
-			Array.from({ length: 20 }, (_, i) => `user-${i + 5}`)
-		);
+		page.cookie = 'codex-signed-out=session-3';
+		other.releaseWiped('user-3', t0);
+		page.cookie = 'codex-signed-out=session-4';
+		other.releaseWiped('user-4', t0 + 1);
+		page.cookie = '';
+		const left = other.releases().map((entry) => entry.account);
+		expect(left).toHaveLength(23);
+		expect(left).not.toContain('user-3');
+		expect(left).not.toContain('user-4');
+		// Under the cap, wiped ones stay their day.
+		other.storeReleases([{ account: 'a', ended: true, wiped: t0 }, { account: 'b' }]);
+		other.releaseWiped('a', t0 + 1);
+		expect(other.releases()).toEqual([{ account: 'a', ended: true, wiped: t0 }, { account: 'b' }]);
 
 		// No storage: the caller removes the data at once instead.
 		vi.stubGlobal('localStorage', {

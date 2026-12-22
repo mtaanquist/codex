@@ -221,10 +221,10 @@ export const AGREED_FIELD = 'agreed-session';
 // Said when the page names another account than the browser's session.
 export const AGREED_FOR_ANOTHER =
 	'Another account is signed in in this browser, so nothing was changed. Reload this page to see which account it is.';
-// at: when the writer agreed (Date.now()).
-export type Release = { account: string; session?: string; ended?: boolean; at?: number };
-// An ended release outlives its wipe this long, so a tab of the account still
-// open stops keeping copies meanwhile; the list keeps at most MAX_RELEASES.
+// wiped: when this device first wiped the account's data for its ended release.
+export type Release = { account: string; session?: string; ended?: boolean; wiped?: number };
+// A wiped release outlives its wipe this long, so a tab of the account still
+// open stops keeping copies meanwhile. Past MAX_RELEASES, the oldest wiped go.
 const RELEASE_KEEP_MS = 24 * 60 * 60 * 1000;
 const MAX_RELEASES = 20;
 
@@ -280,23 +280,28 @@ export function agreeToRelease(account: string, session?: string, agreed = true)
 	const others = releases().filter((entry) => entry.account !== account || entry.ended);
 	if (!agreed) return storeReleases(others);
 	window.addEventListener('pageshow', back);
-	return storeReleases(
-		[
-			...others.filter((entry) => entry.account !== account),
-			{ account, session, at: Date.now() }
-		].slice(-MAX_RELEASES)
-	);
+	return storeReleases([
+		...others.filter((entry) => entry.account !== account),
+		{ account, session }
+	]);
 }
 
-/** The account's data was wiped for its ended release: once every tab had time
- * to stop keeping for it, the release goes, so later loads do not wipe again. */
-export const forgetRelease = (account: string, now = Date.now()) =>
-	void storeReleases(
-		releases().filter(
-			(entry) =>
-				!(entry.account === account && entry.ended && now - (entry.at ?? 0) > RELEASE_KEEP_MS)
+/** The account's data was wiped for its ended release (checkDeviceData):
+ * records when, the first time, and forgets releases wiped over a day ago,
+ * and past MAX_RELEASES the oldest wiped. A release not yet ended or wiped stays. */
+export function releaseWiped(account: string, now = Date.now()) {
+	const list = releases()
+		.map((entry) =>
+			entry.account === account && entry.ended && entry.wiped === undefined
+				? { ...entry, wiped: now }
+				: entry
 		)
-	);
+		.filter((entry) => entry.wiped === undefined || now - entry.wiped <= RELEASE_KEEP_MS);
+	const wiped = list.filter((entry) => entry.wiped !== undefined);
+	wiped.sort((a, b) => a.wiped! - b.wiped!);
+	const extra = new Set(wiped.slice(0, Math.max(0, list.length - MAX_RELEASES)));
+	storeReleases(list.filter((entry) => !extra.has(entry)));
+}
 
 /**
  * Keeps one editor's unsaved text on the device. snapshot returns the fields

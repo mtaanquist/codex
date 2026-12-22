@@ -12,7 +12,7 @@ vi.mock('./local-copies', () => ({
 	AGREED_FIELD: 'agreed-session',
 	AGREED_FOR_ANOTHER: 'Another account is signed in in this browser',
 	keepFor: vi.fn(),
-	forgetRelease: vi.fn(),
+	releaseWiped: vi.fn(),
 	storeReleases: vi.fn(),
 	openLocalDb: vi.fn(),
 	agreeToRelease: vi.fn(() => true),
@@ -345,7 +345,7 @@ describe('checkDeviceData', () => {
 			offline,
 			confirm,
 			keepFor: localCopies.keepFor,
-			forgetRelease: localCopies.forgetRelease,
+			releaseWiped: localCopies.releaseWiped,
 			reload,
 			dropAllDraftForms
 		};
@@ -353,10 +353,10 @@ describe('checkDeviceData', () => {
 	const ended = { account: 'a1', session: 's1', ended: true };
 
 	it('wipes every released account but the one signed in, and the provider page waits on the same', async () => {
-		const { signOut, offline, dropAllDraftForms, forgetRelease } = await load([ended]);
+		const { signOut, offline, dropAllDraftForms, releaseWiped } = await load([ended]);
 		await signOut.checkDeviceData(false);
 		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
-		expect(forgetRelease).toHaveBeenCalledWith('a1');
+		expect(releaseWiped).toHaveBeenCalledWith('a1');
 		// The tab's brief forms go with it, once the sign-out or deletion landed.
 		expect(dropAllDraftForms).toHaveBeenCalled();
 		await signOut.checkDeviceData(false);
