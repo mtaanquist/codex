@@ -319,7 +319,10 @@ scenes (
   word_count            int not null default 0,          -- updated on save
   metadata              jsonb not null default '{}',
   updated_at            timestamptz not null,
-  landed_saves          jsonb not null default '[]'          -- [source, seq, text hash, title hash] of the 50 newest editor copies' last landed saves (migration 0166)
+  merged_into           uuid,                            -- the scene a merge folded this one into, while it sits in the trash for it; no foreign key
+  texts_since_restructure jsonb,                         -- fingerprints of the texts held since the last merge or split, newest first, capped; null if never
+  landed_saves          jsonb not null default '[]',         -- [source, seq, text hash, title hash] of the 50 newest editor copies' last landed saves (migration 0166)
+  sync_xid              xid8 not null                    -- see Offline sync
 )
 ```
 
@@ -773,12 +776,15 @@ refused_edits (
   fields        jsonb,           -- an entity's other fields and "In this book" notes as typed
   save_source   text,            -- a save into a scene in the trash: the editor copy ('' for none)
   save_seq      integer,         -- and its save number (migration 0156)
-  created_at    timestamptz not null default clock_timestamp()
+  created_at    timestamptz not null default clock_timestamp(),
+  settled_at    timestamptz,     -- a scene's conflict copy: when the writer chose; null while it waits
+  declined      boolean not null default false, -- the writer kept the scene's text over this copy
+  partial       boolean not null default false  -- text from before a merge or split: only copied from
 )
 -- indexes on (entity_type, entity_id, created_at desc), owner_id, created_at
 ```
 
-Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. A save into a scene purged from the trash has no row to keep it on: the endpoint answers 404 (as it does for a scene of another account) and the editor shows a notice that stays, telling the writer the text is saved nowhere and to copy it out (#2557). At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists all of them; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Not saved: changed in another window"; restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. A scene's conflict copy still waiting for the writer's choice is kept past both limits, up to 200 per scene (`WAITING_COPIES_PER_SCENE`): past that the oldest but the first are settled into History, never deleted outright; the first keeps waiting, so a flood of stale copies cannot prune it unseen. A settled copy's place and time in History and its age count from when it was settled (`coalesce(settled_at, created_at)`); the 40-per-item prune keeps saves into the trash before any conflict copy. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
+Written in the transaction of the refused save (migration 0153). The same refusal again (a retry) adds no row and moves the existing one's `created_at` to now. A save into a scene in the trash (or merged away) is kept here too, one row per editor copy for each spell in the trash, updated with that copy's latest text and guarded by its save number. A save into a scene purged from the trash has no row to keep it on: the endpoint answers 404 (as it does for a scene of another account) and the editor shows a notice that stays, telling the writer the text is saved nowhere and to copy it out (#2557). At most 40 rows of every kind are kept per item (`REFUSED_EDITS_PER_ITEM`), the oldest going first, and History lists the newest 40; the editors also hold autosave while the conflict notice shows. The History panel lists them under "Conflict copies: changed elsewhere" (or "Kept edits: changed elsewhere or typed in the trash" when one was typed into a scene in the trash); restoring one goes through the normal save with `overwrite`, so the version it replaces is kept as a "Replaced from another window" checkpoint, and the row is then deleted. A scene's conflict copy still waiting for the writer's choice is kept past both limits, up to 200 per scene (`WAITING_COPIES_PER_SCENE`): past that the oldest but the first are settled into History, never deleted outright; the first keeps waiting, so a flood of stale copies cannot prune it unseen. A settled copy's place and time in History and its age count from when it was settled (`coalesce(settled_at, created_at)`); the 40-per-item prune keeps saves into the trash before any conflict copy. Rows older than 90 days (`REFUSED_EDIT_DAYS`) go in the daily `purgeReviewRuns` sweep; deleting a note, scene, story or universe deletes its rows, and account deletion cascades.
 
 ### Activity events
 
