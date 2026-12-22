@@ -227,7 +227,9 @@
 		const copy = await local.read(() => void restoreLocalCopy());
 		// While typing is paused: again once it is not (see below).
 		if (copy && paused) restoreSkipped = true;
-		if (!copy || !view || tornDown || paused || autosave.hasUnsaved()) return;
+		// Typed here already, even if saved: an older copy must not go over it.
+		if (!copy || !view || tornDown || paused || autosave.hasUnsaved() || autosave.edits() > 0)
+			return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;
 		// A copy that changed nothing would only meet a newer text as a conflict.
@@ -236,7 +238,14 @@
 		const edited = bodyMd !== now && !unedited(copy.baseHashes, bodyMd, now);
 		const landed = edited && (await storedScene(scene.id, copy))?.landed === true;
 		if (paused) restoreSkipped = true;
-		if (!view || tornDown || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now)
+		if (
+			!view ||
+			tornDown ||
+			paused ||
+			autosave.hasUnsaved() ||
+			autosave.edits() > 0 ||
+			view.state.doc.toString() !== now
+		)
 			return;
 		if (edited && !landed) {
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });

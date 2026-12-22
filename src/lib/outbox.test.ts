@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-	signedInElsewhere,
+	sessionFor,
 	inWords,
 	replayOutbox,
 	waiting,
@@ -370,7 +370,22 @@ describe('replayOutbox', () => {
 			() => Response.json({ message: 'in the trash' }, { status: 410 })
 		);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
-		expect(kept.notices[0].message).toBe('merged, now in the trash');
+		// One notice with its text's own: where the text is kept.
+		expect(kept.notices.map((n) => n.message)).toEqual([
+			expect.stringMatching(/^merged, now in the trash .*is in the trash, or its story is/)
+		]);
+	});
+
+	it('tells a skipped scene.keep alone when its text is through or waits', async () => {
+		for (const [put, result] of [
+			[() => Response.json({ savedAt: new Date().toISOString() }), 'done'],
+			[() => new Response('', { status: 503 }), 'offline']
+		] as const) {
+			const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+			const { fetcher } = server(() => ({ status: 'skipped', message: 'merged, now gone' }), put);
+			expect(await replayOutbox('a', store, fetcher)).toBe(result);
+			expect(kept.notices.map((n) => n.message)).toEqual(['merged, now gone']);
+		}
 	});
 
 	it('sends offline text after an offline accept on its own bases, so it meets the conflict check', async () => {
@@ -660,8 +675,8 @@ describe('replayOutbox', () => {
 	});
 });
 
-describe('signedInElsewhere', () => {
-	it("asks with an empty send, and says so only for another account's session", async () => {
+describe('sessionFor', () => {
+	it("asks with an empty send, and tells this account's session from another's, and proves nothing without the app's answer", async () => {
 		const bodies: unknown[] = [];
 		const answer = (response: Response | Error) =>
 			vi.stubGlobal('fetch', async (_: unknown, init: RequestInit) => {
@@ -671,13 +686,16 @@ describe('signedInElsewhere', () => {
 			});
 		try {
 			answer(Response.json({ wrongAccount: true }, { status: 409 }));
-			expect(await signedInElsewhere('a')).toBe(true);
+			expect(await sessionFor('a')).toBe('elsewhere');
 			expect(bodies).toEqual([{ account: 'a', ops: [] }]);
 			answer(Response.json({ results: [] }));
-			expect(await signedInElsewhere('a')).toBe(false);
+			expect(await sessionFor('a')).toBe('mine');
 			// Cannot tell: as before the check.
 			answer(new TypeError('offline'));
-			expect(await signedInElsewhere('a')).toBe(false);
+			expect(await sessionFor('a')).toBe('unknown');
+			// A proxy's 409 does not say another account is signed in.
+			answer(new Response('<html>Conflict</html>', { status: 409 }));
+			expect(await sessionFor('a')).toBe('unknown');
 		} finally {
 			vi.unstubAllGlobals();
 		}

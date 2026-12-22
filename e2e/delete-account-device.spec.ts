@@ -192,3 +192,23 @@ test('a sign-out from a page of an account replaced in this browser removes noth
 	await gotoReady(other, '/account');
 	await expect(other).toHaveURL('/account');
 });
+
+test('a sign-out the server refuses says why, and removes nothing', async ({ page }) => {
+	const { account, noteId } = await leavingAccount(page);
+	await gotoReady(page, '/account');
+	await typeOffline(page, account, noteId);
+	// A form naming a session that is not this browser's (a page of an earlier
+	// sign-in), sent past the check as a stale tab's could be.
+	await page.evaluate(() => {
+		const form = document.querySelector<HTMLFormElement>('form[action="/logout"]')!;
+		form.querySelector<HTMLInputElement>('input[name="agreed-session"]')!.value =
+			crypto.randomUUID();
+		HTMLFormElement.prototype.submit.call(form);
+	});
+	await expect(page).toHaveURL('/logout/refused');
+	await expect(page.getByRole('heading', { name: 'Nothing was changed' })).toBeVisible();
+	await expect(page.getByText('This page was from an earlier sign-in')).toBeVisible();
+	expect(await unsaved(page, account)).toBe(1);
+	await gotoReady(page, '/account');
+	await expect(page).toHaveURL('/account');
+});

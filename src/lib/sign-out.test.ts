@@ -3,7 +3,7 @@ import { confirmPrompt } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, agreeToRelease, releases } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox, openedOnly, replayNow, signedInElsewhere } from './outbox';
+import { idbOutbox, openedOnly, replayNow, sessionFor } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1' } } } }));
@@ -23,6 +23,7 @@ vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
 	wipeAccount: vi.fn(async () => {}),
 	syncLock: (account: string) => `codex-sync:${account}`,
+	whileSyncYields: (work: () => Promise<unknown>) => work(),
 	keepSavedScene: vi.fn(),
 	signedOut: (response: Response) => response.status === 401
 }));
@@ -32,7 +33,7 @@ vi.mock('./outbox', async (actual) => ({
 	notices: vi.fn(async () => []),
 	openedOnly: vi.fn(async () => []),
 	replayNow: vi.fn(async () => 'done'),
-	signedInElsewhere: vi.fn(async () => false)
+	sessionFor: vi.fn(async () => 'mine')
 }));
 
 function submit() {
@@ -219,13 +220,65 @@ describe('signOutSubmit', () => {
 		await settle();
 	});
 
+	it('loads the page afresh once signed in again after its session ended', async () => {
+		// The prompt above said to sign in again in another tab and come back:
+		// the session this page names is gone, so it would be refused.
+		const reload = vi.fn();
+		vi.stubGlobal('window', { location: { reload } });
+		vi.mocked(sessionFor).mockResolvedValueOnce('signed-out');
+		submit();
+		await settle();
+		await settle();
+		// Still signed out, or not known (nothing proves a live session): no reload.
+		vi.mocked(sessionFor).mockResolvedValueOnce('unknown');
+		submit();
+		await settle();
+		await settle();
+		expect(reload).not.toHaveBeenCalled();
+		vi.clearAllMocks();
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(reload).toHaveBeenCalled();
+		expect(sent).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
+	});
+
+	it('says to reload first when this page is too old to send', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(replayNow).mockResolvedValueOnce('outdated');
+		vi.stubGlobal('navigator', { onLine: true });
+		submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.body).toContain('reload this page to send them first');
+		confirmPrompt.pending?.answer(false);
+		await settle();
+	});
+
+	it('starts one check for a form clicked twice', async () => {
+		const form = { requestSubmit: vi.fn() } as unknown as HTMLFormElement;
+		const click = () =>
+			signOutSubmit({
+				target: form,
+				submitter: null,
+				preventDefault() {}
+			} as unknown as SubmitEvent);
+		click();
+		click();
+		await settle();
+		await settle();
+		expect(form.requestSubmit).toHaveBeenCalledTimes(1);
+	});
+
 	it('asks the server whose session it is first, even with nothing queued', async () => {
-		vi.mocked(signedInElsewhere).mockResolvedValueOnce(true);
+		vi.mocked(sessionFor).mockResolvedValueOnce('elsewhere');
 		vi.stubGlobal('navigator', { onLine: true });
 		const sent = submit();
 		await settle();
 		await settle();
-		expect(signedInElsewhere).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(sessionFor).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
 		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
 		confirmPrompt.pending?.answer(true);
 		await settle();
@@ -336,13 +389,13 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
 		// No release to wait on: the tab's brief forms go now.
-		expect(dropAllDraftForms).toHaveBeenCalled();
+		expect(dropAllDraftForms).toHaveBeenCalledWith('a1');
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 });
 
 describe('checkDeviceData', () => {
-	type Release = { account: string; session?: string; ended?: boolean };
+	type Release = { account: string; session?: string; ended?: boolean; wiped?: number };
 	// Once per page load: a fresh module each time.
 	async function load(released: Release[]) {
 		vi.resetModules();
@@ -373,12 +426,21 @@ describe('checkDeviceData', () => {
 		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
 		expect(releaseWiped).toHaveBeenCalledWith('a1');
 		// The tab's brief forms go with it, once the sign-out or deletion landed.
-		expect(dropAllDraftForms).toHaveBeenCalled();
+		expect(dropAllDraftForms).toHaveBeenCalledWith('a1');
 		await signOut.checkDeviceData(false);
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(1);
 		// Another account signed in on the page: checked again.
 		await signOut.checkDeviceData('b2', 's9');
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(2);
+	});
+
+	it("drops only the released account's brief forms, in a tab that loads after the wipe too", async () => {
+		// Another tab of the account, with a half-written brief, lands after the
+		// first one wiped; another account's forms in it stay (see draft-forms).
+		const { signOut, dropAllDraftForms } = await load([{ ...ended, wiped: Date.now() }]);
+		await signOut.checkDeviceData(false);
+		expect(dropAllDraftForms).toHaveBeenCalledWith('a1');
+		expect(dropAllDraftForms).toHaveBeenCalledTimes(1);
 	});
 
 	it('wipes nothing for a sign-out the server has not carried out', async () => {

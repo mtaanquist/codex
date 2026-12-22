@@ -9,6 +9,7 @@ import {
 	SignedOutError,
 	syncDown,
 	waitingScenes,
+	whileSyncYields,
 	wipeAccount,
 	type ChangesPage,
 	type CopyRow,
@@ -134,6 +135,17 @@ describe('syncDown', () => {
 		expect(next.urls).toEqual(['/api/sync/changes?account=a&cursor=done1']);
 		// The story went, and its scene with it.
 		expect(rows.size).toBe(0);
+	});
+
+	it('stops a fill after its page while this tab signs out, and goes on from there', async () => {
+		const { store, cursors } = memoryStore();
+		const first = server([
+			page({ cursor: 'p1', more: true, stories: [{ id: 's1' }] }),
+			page({ cursor: 'done1' })
+		]);
+		await whileSyncYields(() => syncDown('a', store, first.fetcher));
+		expect(first.urls).toEqual(['/api/sync/changes?account=a']);
+		expect(cursors.get('a')).toBe('p1');
 	});
 
 	it('replaces the copy on a reset, and leaves other accounts alone', async () => {

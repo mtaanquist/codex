@@ -203,10 +203,12 @@ describe('a sign-out with OIDC_PROVIDER_LOGOUT on', () => {
 		for (const agreed of [theirs, crypto.randomUUID(), 'not a session']) {
 			const jar = cookieJar();
 			jar.set(SESSION_COOKIE, 'whatever');
-			const refused = await Promise.resolve(
-				logoutRoute.POST(event('/logout', jar, session, { 'agreed-session': agreed }) as never)
-			).catch((err: unknown) => err);
-			expect(refused, agreed).toMatchObject({ status: 409 });
+			const location = await redirectFrom(
+				logoutRoute.POST,
+				event('/logout', jar, session, { 'agreed-session': agreed })
+			);
+			// A page that says why (#2724), not the static error page.
+			expect(location, agreed).toBe('/logout/refused');
 			expect(jar.get(SESSION_COOKIE)).toBe('whatever');
 			expect(jar.get('codex-signed-out')).toBeUndefined();
 		}

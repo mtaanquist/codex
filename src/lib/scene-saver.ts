@@ -188,8 +188,9 @@ export function createSceneSaver(
 					// writer chose, or an accept landed): the next try builds on it.
 					const keptId = typeof answer.keptId === 'string' ? answer.keptId : null;
 					if (started !== generation) {
-						// The retry carries this text onto the new base.
-						if (keptId) settle([keptId]);
+						// The retry carries this text onto the new base: settled once it
+						// lands, so a retry refused with the same text keeps it listed.
+						if (keptId && !settleOnLand.includes(keptId)) settleOnLand.push(keptId);
 						throw new RetryConflictError('save refused before the base moved');
 					}
 					// A Keep mine refused again: the copies it was to settle wait for

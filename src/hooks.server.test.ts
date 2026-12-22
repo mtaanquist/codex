@@ -145,6 +145,19 @@ describe('handle without a session', () => {
 		expect(resolve).not.toHaveBeenCalled();
 	});
 
+	it('passes a sign-out of an ended session to its route', async () => {
+		// The route marks the ended session signed out, so its device data goes.
+		const { event, resolve, cookies } = request('/logout', 'stale-token', undefined, {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: 'agreed-session=x'
+		});
+		const response: Response = await handle({ event, resolve } as never);
+		expect(response.status).toBe(200);
+		expect(resolve).toHaveBeenCalledTimes(1);
+		expect(cookies.delete).toHaveBeenCalledWith('session', { path: '/' });
+	});
+
 	it("passes the provider's logout post to its route without reading the session", async () => {
 		const { event, resolve, cookies } = request(
 			'/login/oidc/backchannel-logout',

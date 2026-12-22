@@ -339,7 +339,9 @@
 		const copy = await local.read(() => void restoreLocalCopy());
 		// While the page swaps scenes: again if the swap is called off (see below).
 		if (copy && leaving) restoreSkipped = true;
-		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved()) return;
+		// Typed here already, even if saved: an older copy must not go over it.
+		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved() || autosave.edits() > 0)
+			return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const before = storedText(view.state).text;
 		// A save of this text or title its page never heard back about may have
@@ -354,6 +356,7 @@
 			tornDown ||
 			leaving ||
 			autosave.hasUnsaved() ||
+			autosave.edits() > 0 ||
 			storedText(view.state).text !== before
 		)
 			return;
@@ -729,9 +732,14 @@
 	// once it is there, leaving needs no warning (the next page restores it).
 	let handedOver = false;
 	export async function keepOnDevice(): Promise<boolean> {
-		local.writeNow();
-		handedOver = await local.kept();
-		return handedOver;
+		// An edit typed during the wait is not in that write: written again, a few times at most.
+		for (let tries = 0; tries < 5; tries++) {
+			const edits = autosave.edits();
+			local.writeNow();
+			const kept = await local.kept();
+			if (!kept || edits === autosave.edits()) return (handedOver = kept);
+		}
+		return false;
 	}
 
 	// The continuous view's shared formatting toolbar runs its commands on

@@ -149,11 +149,17 @@ describe('landed saves', () => {
 		expect(await ask('copy-a-page', 0, 'Sent.')).toEqual({ status: 400 });
 	});
 
-	it('refuses a partial save without bases, which would land over the whole scene', async () => {
+	it.each([
+		['without bases, which would land over the whole scene', {}],
+		[
+			'with a title, which would rename the whole scene',
+			{ baseHashes: [textHash('Start.')], title: 'Part' }
+		]
+	])('refuses a partial save %s', async (_label, extra) => {
 		const request = new Request(`http://localhost/api/scenes/${sceneId}`, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
-			body: JSON.stringify({ bodyMd: 'A part.', partial: true })
+			body: JSON.stringify({ bodyMd: 'A part.', partial: true, ...extra })
 		});
 		const status = await Promise.resolve(
 			route.PUT({ params: { id: sceneId }, request, locals: { user: { id: ownerId } } } as never)

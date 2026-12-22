@@ -141,6 +141,18 @@ export function signedOut(response: Response): boolean {
 	);
 }
 
+// Set while this tab signs out: a fill stops after the page it is on, and goes
+// on from there next time, so the sign-out's last send gets the sync lock.
+let yielding = 0;
+export async function whileSyncYields<T>(work: () => Promise<T>): Promise<T> {
+	yielding++;
+	try {
+		return await work();
+	} finally {
+		yielding--;
+	}
+}
+
 /** Brings the copy up to date, a page at a time; each page lands with its
  * cursor, so a sync cut short goes on from there next time. */
 export async function syncDown(
@@ -171,7 +183,7 @@ export async function syncDown(
 		});
 		if (!page.more) filling = null;
 		cursor = page.cursor;
-		if (!page.more) return;
+		if (!page.more || yielding > 0) return;
 	}
 }
 

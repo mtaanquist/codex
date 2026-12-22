@@ -4,7 +4,7 @@ import type { Database } from './auth.ts';
 import { dbNow } from './db-clock.ts';
 import { entityMentions, sceneMarkers, scenes, stories } from './db/schema.ts';
 import { recordRevision } from './revisions.ts';
-import { partWaitingCopies } from './refused-edits.ts';
+import { partWaitingCopies, settleCopiesOf } from './refused-edits.ts';
 import { textForms } from './scene-restructure.ts';
 import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import { BY_WRITER, recordActivityEvent, type EventActor } from './activity-events.ts';
@@ -103,6 +103,8 @@ export async function splitScene(
 				textsSinceRestructure: textForms(head)
 			})
 			.where(eq(scenes.id, scene.id));
+		// A waiting copy of the text it now holds is no conflict.
+		await settleCopiesOf(tx, scene.id, head, scene.title);
 
 		// Markers whose text starts in the second half move with it (one
 		// starting in the seam's blank space has none in the first half); one
@@ -391,6 +393,7 @@ export async function mergeScenes(
 				storyId: scenes.storyId,
 				chapterId: scenes.chapterId,
 				bodyMd: scenes.bodyMd,
+				title: scenes.title,
 				globalPosition: scenes.globalPosition,
 				deletedAt: scenes.deletedAt
 			})
@@ -458,6 +461,7 @@ export async function mergeScenes(
 		// rows go the way trashScene's do.
 		const restIds = rest.map((scene) => scene.id);
 		await partWaitingCopies(tx, restIds, target.id);
+		await settleCopiesOf(tx, target.id, merged, target.title);
 		await tx
 			.update(scenes)
 			.set({ deletedAt: sql`now()`, mergedInto: target.id, ...keepUpdatedAt() })

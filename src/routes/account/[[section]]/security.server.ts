@@ -1,7 +1,7 @@
 // The Account page's Security actions, and the re-confirmation they ask for.
 import { error, fail, redirect, type ActionFailure, type Cookies } from '@sveltejs/kit';
-import { AGREED_ELSEWHERE, agreedElsewhere, markSignedOut } from '#lib/server/provider-logout';
-import { AGREED_FIELD } from '#lib/local-copies';
+import { agreedElsewhere, markSignedOut } from '#lib/server/provider-logout';
+import { AGREED_ELSEWHERE, AGREED_FIELD } from '#lib/local-copies';
 import { publicOrigin } from '#lib/server/origin';
 import type { Actions } from './$types';
 import { db } from '#lib/server/db';

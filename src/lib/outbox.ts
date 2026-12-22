@@ -204,6 +204,8 @@ export async function replayOutbox(
 	const recreated = new Set<string>();
 	// Scenes merged into another elsewhere: their text goes there (mergedInto).
 	const merged = new Map<string, string>();
+	// A skipped scene.keep's message, said with its text's own notice as one.
+	const skipped = new Map<string, string>();
 	let kept = false;
 	// Every scene with text on the device, an open editor's too.
 	const texts = new Set(all.map(sceneOf));
@@ -250,7 +252,9 @@ export async function replayOutbox(
 		else if (result.status === 'changed' || result.status === 'skipped') {
 			if (result.recreated) recreated.add(op.sceneId);
 			if (typeof result.mergedInto === 'string') merged.set(op.sceneId, result.mergedInto);
-			await store.notice(account, notice(result.message ?? 'A scene changed elsewhere.'));
+			const message = result.message ?? 'A scene changed elsewhere.';
+			if (result.status === 'skipped') skipped.set(op.sceneId, message);
+			else await store.notice(account, notice(message));
 		}
 	}
 
@@ -310,8 +314,10 @@ export async function replayOutbox(
 			outcome === 'signed-out' ||
 			outcome === 'outdated' ||
 			outcome === 'wrong-account'
-		)
+		) {
+			for (const message of skipped.values()) await store.notice(account, notice(message));
 			return outcome;
+		}
 		if (typeof outcome === 'number') {
 			if ((await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
@@ -322,10 +328,13 @@ export async function replayOutbox(
 		}
 		if (outcome !== 'saved') {
 			const kept = outcome === 'gone' || outcome === 'refused' ? words(copy) : undefined;
-			await store.notice(account, notice(TEXT_NOTICE[outcome](titled(copy)), kept));
+			const why = [skipped.get(sceneId), TEXT_NOTICE[outcome](titled(copy))];
+			skipped.delete(sceneId);
+			await store.notice(account, notice(why.filter(Boolean).join(' '), kept));
 		}
 		await store.dropCopy(copy);
 	}
+	for (const message of skipped.values()) await store.notice(account, notice(message));
 	// A scene merged away elsewhere, its text through: its row goes, so the
 	// offline view does not offer it for another edit (another partial copy).
 	for (const sceneId of merged.keys()) {
@@ -486,7 +495,9 @@ async function postOps(
 	}
 	if (signedOut(response)) return 'signed-out';
 	if (outdatedApp(response)) return 'outdated';
-	if (response.status === 409) return 'wrong-account';
+	// A proxy's 409 is not the app saying another account is signed in.
+	if (response.status === 409 && (await appJson(response))?.wrongAccount === true)
+		return 'wrong-account';
 	if (await refusedAsSent(response)) return 'invalid';
 	if (!response.ok) return response.status;
 	const body = (await response.json().catch(() => null)) as { results?: OpResult[] } | null;
@@ -686,14 +697,21 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 	});
 }
 
-/** Whether the browser's session is another account's than account, asked of
- * the server with an empty send: a replay with nothing to send asks nothing,
- * and an open editor's save names no account. False for any other answer
- * (taken, signed out, outdated, slowed, no answer): it cannot tell, and the
- * sign-out removes nothing until the server has carried it out anyway. */
-export async function signedInElsewhere(account: string, signal?: AbortSignal): Promise<boolean> {
+/** Whose the browser's session is, asked of the server with an empty send
+ * (a replay with nothing to send asks nothing, and an open editor's save names
+ * no account): this account's, another's, none, or unknown for any other
+ * answer (outdated, slowed, no answer), when the sign-out goes on as before:
+ * it removes nothing until the server has carried it out anyway. */
+export async function sessionFor(
+	account: string,
+	signal?: AbortSignal
+): Promise<'mine' | 'elsewhere' | 'signed-out' | 'unknown'> {
 	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
-	return (await postOps(account, [], fetcher)) === 'wrong-account';
+	const answer = await postOps(account, [], fetcher);
+	// Only the app's answer to the send proves a live session of this account.
+	if (Array.isArray(answer)) return 'mine';
+	if (answer === 'wrong-account') return 'elsewhere';
+	return answer === 'signed-out' ? 'signed-out' : 'unknown';
 }
 
 /** Sends what waits, leaving alone the copies of editors open in any tab.

@@ -263,6 +263,22 @@ describe('listRefusedEdits', () => {
 		expect(listed).toHaveLength(REFUSED_EDITS_PER_ITEM);
 		expect(listed[0].createdAt.getTime()).toBe(Date.UTC(2026, 0, 1, 0, REFUSED_EDITS_PER_ITEM + 4));
 	});
+
+	it('lists every waiting copy besides the newest of the rest', async () => {
+		const base = { ownerId, entityType: 'scene' as const, entityId };
+		await db.insert(refusedEdits).values([
+			{ ...base, bodyMd: 'Old, waiting', createdAt: new Date(Date.UTC(2025, 0, 1)) },
+			...Array.from({ length: REFUSED_EDITS_PER_ITEM + 5 }, (_, i) => ({
+				...base,
+				bodyMd: `Chosen on ${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)),
+				settledAt: new Date(Date.UTC(2026, 0, 2, 0, i))
+			}))
+		]);
+		const listed = await listRefusedEdits(db, ownerId, 'scene', entityId);
+		expect(listed).toHaveLength(REFUSED_EDITS_PER_ITEM + 1);
+		expect(listed.at(-1)).toMatchObject({ waiting: true });
+	});
 });
 
 describe('purgeRefusedEdits', () => {

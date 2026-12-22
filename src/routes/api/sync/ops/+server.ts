@@ -10,7 +10,7 @@ import { outdatedApp } from '#lib/server/outdated-app';
 export const POST: RequestHandler = async ({ request, locals }) => {
 	const payload = await readJson<{ ops?: unknown; account?: unknown }>(request);
 	// Queued by another account than the one signed in now: the device keeps them.
-	// First, so a sign-out's check (signedInElsewhere) learns it from any page.
+	// First, so a sign-out's check (sessionFor) learns it from any page.
 	if (payload.account !== undefined && payload.account !== locals.user!.id) {
 		return Response.json({ wrongAccount: true }, { status: 409 });
 	}

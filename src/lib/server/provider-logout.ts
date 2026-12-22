@@ -53,10 +53,6 @@ export async function agreedElsewhere(
 	return (await sessionOwner(db, agreed)) !== userId;
 }
 
-// Said for such a form; the page it lands on is fresh, so it names who is signed in.
-export const AGREED_ELSEWHERE =
-	'This page was from an earlier sign-in, and this browser may be signed in to another account now, so nothing was changed. Go to your library to see which account is signed in.';
-
 /** Tells this browser's pages the session a sign-out or account deletion ended
  * (SIGNED_OUT_COOKIE in local-copies.ts): the device data its writer agreed to
  * remove goes from then on. Readable by the page; a session id is not secret. */

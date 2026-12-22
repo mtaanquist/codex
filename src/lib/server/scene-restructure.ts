@@ -9,6 +9,8 @@ import { textHash } from '#lib/text-hash';
 
 // The most texts kept; past it the oldest go, and a copy built on one of them
 // is taken for partial, which only means it is copied from rather than kept.
+// shortcut: such a copy is called partial though it may predate no merge or split
+// (the dialog's wording allows for it); record the pre-restructure texts if writers report it.
 const TEXTS_KEPT = 50;
 
 // A text's fingerprints in every form a save may have built on it: as stored,

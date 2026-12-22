@@ -6,15 +6,10 @@
 	import AuthShell from '#lib/components/AuthShell.svelte';
 
 	// Access checks answer 404 for anything the visitor cannot see, so a page
-	// only ever needs these cases: not found, a refused sign-out from an earlier
-	// sign-in's page (409, whose message says what to do), and everything else.
+	// only ever needs two cases: not found, and everything else.
 	const notFound = $derived(page.status === 404);
-	const refused = $derived(page.status === 409 && !!page.error?.message);
-	const title = $derived(
-		notFound ? 'Page not found' : refused ? 'Nothing was changed' : 'Something went wrong'
-	);
+	const title = $derived(notFound ? 'Page not found' : 'Something went wrong');
 	const text = $derived.by(() => {
-		if (refused) return page.error!.message;
 		if (!notFound) return 'Try again in a moment.';
 		return page.data.user
 			? 'This page does not exist. If a story or universe was renamed, open it from your library.'

@@ -129,10 +129,10 @@
 			<div id="conflict-copy-what">
 				{#if copy?.partial}
 					<p>
-						This copy was kept when the scene was changed in two places. Since then the scene was
-						merged with another scene or split in two, so this copy holds the text from before that,
-						not the whole scene as it is now. Keeping it would replace the whole scene, so Codex
-						does not offer that.
+						This copy was kept when the scene was changed in two places. It was written on a text
+						from before the scene was merged with another scene or split in two, or on one much
+						older than the scene's recent changes, so it may not hold the whole scene as it is now.
+						Keeping it would replace the whole scene, so Codex does not offer that.
 					</p>
 					<p>
 						Compare them below, and copy what you need from the conflict copy into the scene. When

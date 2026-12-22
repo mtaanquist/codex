@@ -103,6 +103,9 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	const baseHashes = readBaseHashes(payload.baseHashes);
 	// Without bases a partial copy would land over the whole merged scene.
 	if (payload.partial === true && !baseHashes) error(400, 'a partial save must send baseHashes');
+	// A part of the scene does not name it.
+	if (payload.partial === true && payload.title !== undefined)
+		error(400, 'a partial save sends no title');
 	const titleHashes = readBaseHashes(payload.titleHashes, 'titleHashes');
 	const order = parseSaveOrder(payload.order);
 	if (order === 'invalid') error(400, 'order must name the copy saving and number the save');
