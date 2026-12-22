@@ -88,6 +88,7 @@ sessions (
   user_agent    text,
   ip            inet,
   provider_issuer text                   -- the OpenID Connect provider this session signed in through; null otherwise (only these go to the provider's sign-out page)
+  agreed_end    text                     -- the session id a page named for an agreed sign-out or account deletion that ended this session (migration 0168); a later request still carrying its cookie gets codex-signed-out, so a lost answer still ends the agreement
 )
 
 auth_tokens (

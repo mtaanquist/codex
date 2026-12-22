@@ -14,6 +14,10 @@ vi.mock('$app/env/private', () => ({
 		return process.env.ORIGIN || undefined;
 	}
 }));
+vi.mock('#lib/server/provider-logout', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/provider-logout')>()),
+	signedOutOnRequest: vi.fn(async () => null)
+}));
 vi.mock('#lib/server/log', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/server/log')>()),
 	logEvent: vi.fn()
@@ -21,6 +25,7 @@ vi.mock('#lib/server/log', async (importOriginal) => ({
 
 const { validateSession } = await import('#lib/server/auth');
 const { logEvent } = await import('#lib/server/log');
+const { signedOutOnRequest } = await import('#lib/server/provider-logout');
 const { handle, handleError } = await import('./hooks.server');
 
 function request(
@@ -44,6 +49,7 @@ function request(
 		// Only the session cookie is set.
 		get: vi.fn((name: string) => (name === 'session' ? cookie : undefined)),
 		delete: vi.fn(),
+		set: vi.fn(),
 		serialize: vi.fn((name: string, value: string) => `${name}=${value}; Path=/; Max-Age=0`)
 	};
 	const url = new URL(`${origin}${path}`);
@@ -143,6 +149,16 @@ describe('handle without a session', () => {
 		expect(cookies.delete).toHaveBeenCalledWith('session', { path: '/' });
 		expect(response.headers.get('set-cookie')).toMatch(/^session=; .*Max-Age=0/);
 		expect(resolve).not.toHaveBeenCalled();
+	});
+
+	// #2715, #2727: the answer of an agreed sign-out or deletion was lost.
+	it('tells a request still carrying an agreed-ended session that it ended', async () => {
+		vi.mocked(signedOutOnRequest).mockResolvedValueOnce('s1');
+		const { event, resolve, cookies } = request('/stories/x', 'stale-token');
+		const response: Response = await handle({ event, resolve } as never);
+		expect(response.status).toBe(303);
+		expect(cookies.set).toHaveBeenCalledWith('codex-signed-out', 's1', expect.anything());
+		expect(response.headers.get('set-cookie')).toMatch(/codex-signed-out=s1/);
 	});
 
 	it('passes a sign-out of an ended session to its route', async () => {

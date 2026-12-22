@@ -4,6 +4,7 @@ import { SIGNED_OUT_COOKIE } from '#lib/local-copies';
 import { isUuid } from '#lib/slug';
 import type { Database } from './auth.ts';
 import { sessions, users } from './db/schema.ts';
+import { hashToken } from './tokens.ts';
 
 // Carries a finished sign-out from POST /logout to /logout/provider, which
 // sends the browser on to the provider's sign-out page. The value is the
@@ -74,14 +75,39 @@ export async function markSignedOut(
 			? agreed === sessionId || (await sessionOwner(db, agreed)) === userId
 			: !sessionId && (await sessionEnded(db, agreed));
 	if (!named) return;
-	cookies.set(SIGNED_OUT_COOKIE, agreed, {
-		path: '/',
-		httpOnly: false,
-		sameSite: 'lax',
-		// The longest browsers keep a cookie: a device that only opens the static
-		// offline page for a long while still learns the session ended.
-		maxAge: 60 * 60 * 24 * 400
-	});
+	// Recorded on the session this request ended, before the answer: if the
+	// answer is lost, the browser's next request still carries its cookie and
+	// learns it from the hook (signedOutOnRequest).
+	if (sessionId)
+		await db.update(sessions).set({ agreedEnd: agreed }).where(eq(sessions.id, sessionId));
+	setSignedOut(cookies, agreed);
+}
+
+export function setSignedOut(cookies: Cookies, agreed: string) {
+	cookies.set(SIGNED_OUT_COOKIE, agreed, SIGNED_OUT_COOKIE_OPTIONS);
+}
+
+export const SIGNED_OUT_COOKIE_OPTIONS = {
+	path: '/',
+	httpOnly: false,
+	sameSite: 'lax',
+	// The longest browsers keep a cookie: a device that only opens the static
+	// offline page for a long while still learns the session ended.
+	maxAge: 60 * 60 * 24 * 400
+} as const;
+
+/** For a request whose session cookie no longer signs in: the session id an
+ * agreed sign-out or deletion that ended its session named (sessions.agreed_end),
+ * so the device data goes though that answer never arrived; null otherwise.
+ * shortcut: the record goes with the session row (purged 30 days after a
+ * revoke, or once it would have expired, or with a deleted account); keep it
+ * longer if devices that stay away that long matter. */
+export async function signedOutOnRequest(db: Database, token: string): Promise<string | null> {
+	const [row] = await db
+		.select({ agreedEnd: sessions.agreedEnd })
+		.from(sessions)
+		.where(eq(sessions.tokenHash, hashToken(token)));
+	return row?.agreedEnd ?? null;
 }
 export const PROVIDER_LOGOUT_COOKIE_OPTIONS = {
 	path: '/logout',

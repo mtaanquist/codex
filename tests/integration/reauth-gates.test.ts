@@ -3,7 +3,7 @@ import { isHttpError, isRedirect } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
-import { users, webauthnCredentials } from '../../src/lib/server/db/schema';
+import { sessions, users, webauthnCredentials } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
@@ -531,6 +531,9 @@ describe('a form sent on a provider confirmation', () => {
 		expect(headers['clear-site-data']).toBe('"cache"');
 		// The browser's pages learn which session ended, to remove its device data.
 		expect(cookies.get('codex-signed-out')).toBe(who.sessionId);
+		// And so does a browser this answer never reached (#2715).
+		const [row] = await db.select().from(sessions).where(eq(sessions.id, who.sessionId));
+		expect(row.agreedEnd).toBe(who.sessionId);
 	});
 
 	it('deleteAccount refuses a form from a page that shows another account', async () => {
