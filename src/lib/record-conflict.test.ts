@@ -94,7 +94,27 @@ describe('RecordConflict', () => {
 		vi.mocked(autosave.hasUnsaved).mockReturnValue(true);
 		await flow.putBack();
 		await vi.waitFor(() => expect(local.kept).toHaveBeenCalled());
+		await Promise.resolve();
 		expect(held.clear).not.toHaveBeenCalled();
+		// A later save landed: the server holds them now.
+		flow.saved();
+		expect(held.clear).toHaveBeenCalledTimes(1);
+		flow.saved();
+		expect(held.clear).toHaveBeenCalledTimes(1);
+	});
+
+	it('loads nothing when the held version could not be kept on the device', async () => {
+		const { state, autosave, flow, held } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		vi.mocked(held.kept).mockResolvedValueOnce(false);
+		await flow.loadNewer();
+		expect(state.shown.bodyMd).toBe('Typed here.');
+		expect(flow.kept).toBeNull();
+		expect(flow.notSent).toBe('retry');
+		expect(autosave.discard).not.toHaveBeenCalled();
 	});
 
 	it('loads nothing when the writer typed while the held copy was written', async () => {

@@ -911,6 +911,12 @@ describe('a save to a scene in the trash', () => {
 			sceneId,
 			save({ bodyMd: 'Set aside.', baseHashes: ['x'.repeat(32)] })
 		)) as { keptId: string };
+		// Settled long ago, then set aside: it counts from the setting aside.
+		expect(await settleRefusedEdit(db, ownerId, declined.keptId)).toBe(true);
+		await db
+			.update(refusedEdits)
+			.set({ settledAt: sql`now() - interval '2 days'` })
+			.where(eq(refusedEdits.id, declined.keptId));
 		expect(await settleRefusedEdit(db, ownerId, declined.keptId, true)).toBe(true);
 		await db
 			.update(scenes)
@@ -928,6 +934,9 @@ describe('a save to a scene in the trash', () => {
 		).map((row) => row.id);
 		expect(ids).toContain(declined.keptId);
 		expect(ids).toHaveLength(REFUSED_EDITS_PER_ITEM + 1);
+		// And History lists it.
+		const listed = await listRefusedEdits(db, ownerId, 'scene', sceneId);
+		expect(listed.map((row) => row.id)).toContain(declined.keptId);
 	});
 
 	it('keeps the newest refused edits of every kind, and History lists them all', async () => {

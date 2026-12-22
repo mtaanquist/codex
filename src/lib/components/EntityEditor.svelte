@@ -429,6 +429,7 @@
 		// Each save would only be refused again until the writer chooses.
 		held: () => flow.conflict !== null,
 		onStatus: (status) => {
+			if (status === 'saved') flow.saved();
 			entryStatus = status;
 			onStatus(worstSaveStatus(entryStatus, galleryStatus));
 		},

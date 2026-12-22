@@ -31,6 +31,11 @@ export const WAITING_COPIES_PER_SCENE = 200;
 const waiting = () =>
 	sql<boolean>`(${refusedEdits.entityType} = 'scene' and ${refusedEdits.saveSource} is null and ${refusedEdits.settledAt} is null)`;
 
+// A copy the writer set aside within the last day: spared by the count prune
+// and listed in History whatever the count.
+const justDeclined = () =>
+	sql<boolean>`(${refusedEdits.declined} and ${refusedEdits.settledAt} > now() - interval '1 day')`;
+
 // When a refused edit came to rest in History, for its order there, its age
 // and the count prune: a copy that waited counts from when it was settled, so
 // one settled by the cap is kept like a new one.
@@ -119,7 +124,7 @@ export async function pruneRefusedEdits(
 			where entity_type = ${entityType} and entity_id = ${entityId} and not ${waiting()}
 				-- A copy the writer just set aside stays a day at least, whatever the count:
 				-- each one is a writer's choice, so they cannot flood it.
-				and not (declined and settled_at > now() - interval '1 day')
+				and not ${justDeclined()}
 			order by save_source is not null desc, ${inHistorySince()} desc, id desc
 			offset ${REFUSED_EDITS_PER_ITEM}
 		)
@@ -182,8 +187,9 @@ export async function listRefusedEdits(
 			partial: refusedEdits.partial
 		})
 		.from(refusedEdits)
-		// A waiting copy is never cut: it may be the only place its text is.
-		.where(and(item, or(waiting(), inArray(refusedEdits.id, newestRested))))
+		// A waiting copy is never cut: it may be the only place its text is. One
+		// just set aside is listed as long as the prune spares it.
+		.where(and(item, or(waiting(), justDeclined(), inArray(refusedEdits.id, newestRested))))
 		.orderBy(desc(inHistorySince()), desc(refusedEdits.id));
 }
 
@@ -264,7 +270,11 @@ export async function settleRefusedEdit(
 	const rows = await db
 		.update(refusedEdits)
 		.set({
-			settledAt: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())`,
+			// Set aside now (it was settled before, not declined): it counts from now,
+			// so the prune spares it for its day (justDeclined).
+			settledAt: declined
+				? sql`case when ${refusedEdits.declined} then coalesce(${refusedEdits.settledAt}, clock_timestamp()) else clock_timestamp() end`
+				: sql`coalesce(${refusedEdits.settledAt}, clock_timestamp())`,
 			...(declined ? { declined: true } : {})
 		})
 		.where(

@@ -87,7 +87,8 @@
 				It was merged with another {noun}, split in two, or changed many times since this window
 				loaded it, so your latest edits here may hold only part of it and cannot replace it. They
 				are kept as a second version you can copy from, listed under "Scenes with two versions" in
-				the story and in this {noun}'s History. Load the newer version to go on writing.
+				the story and in this {noun}'s History. If you had edits kept to put back, they wait there
+				too. Load the newer version to go on writing.
 			</div>
 		{:else}
 			<div class="revision-banner-title">This {noun} was changed in another window</div>

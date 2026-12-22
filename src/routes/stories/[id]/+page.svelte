@@ -1289,6 +1289,7 @@
 					<RevisionPreview
 						revision={data.revisionPreview}
 						currentBody={data.selectedScene.bodyMd}
+						currentTitle={data.selectedScene.title}
 						entityType="scene"
 						entityId={data.selectedScene.id}
 						exitHref={sceneHref}

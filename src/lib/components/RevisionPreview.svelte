@@ -17,6 +17,7 @@
 	let {
 		revision,
 		currentBody,
+		currentTitle,
 		entityType,
 		entityId,
 		exitHref
@@ -35,6 +36,8 @@
 			partial?: boolean;
 		};
 		currentBody: string;
+		// A scene's stored title, so a restore does not undo a rename made since.
+		currentTitle?: string | null;
 		entityType: string;
 		entityId: string;
 		exitHref: ResolvedPathname;
@@ -72,7 +75,14 @@
 				? await post(
 						`/api/refused-edits/${revision.id}/restore`,
 						// A scene changed since this page loaded is left as it is (#2727).
-						entityType === 'scene' ? { baseHashes: [textHash(currentBody)] } : {},
+						entityType === 'scene'
+							? {
+									baseHashes: [textHash(currentBody)],
+									...(currentTitle !== undefined
+										? { titleHashes: [textHash(currentTitle ?? '')] }
+										: {})
+								}
+							: {},
 						'Could not restore this version.'
 					)
 				: await post(

@@ -78,8 +78,13 @@ export async function markSignedOut(
 	// Recorded on the session this request ended, before the answer: if the
 	// answer is lost, the browser's next request still carries its cookie and
 	// learns it from the hook (signedOutOnRequest).
+	// Only a fallback: failing, it must not turn a finished sign-out into an error.
 	if (sessionId)
-		await db.update(sessions).set({ agreedEnd: agreed }).where(eq(sessions.id, sessionId));
+		await db
+			.update(sessions)
+			.set({ agreedEnd: agreed })
+			.where(eq(sessions.id, sessionId))
+			.catch(() => {});
 	setSignedOut(cookies, agreed);
 }
 

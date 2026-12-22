@@ -1,4 +1,5 @@
 import type { PgBoss } from 'pg-boss';
+import { errorFields, type logEvent } from '#lib/server/log';
 
 // Digests releases before 4.4.0 queued, which no worker sends any more.
 export const LEGACY_QUEUES = ['notification-digest', 'reviewer-digest'];
@@ -14,4 +15,24 @@ export async function legacyQueueJobs(
 		[LEGACY_QUEUES]
 	);
 	return rows as { queue: string; jobs: number }[];
+}
+
+/** Logs the jobs still waiting in the legacy queues, then deletes the queues
+ * with their jobs; nothing is deleted when they could not be counted. */
+export async function retireLegacyQueues(
+	boss: Pick<PgBoss, 'getDb' | 'deleteQueue'>,
+	log: typeof logEvent
+): Promise<void> {
+	const legacyJobs = await legacyQueueJobs(boss).catch((err: unknown) => {
+		log('warn', 'worker.legacy_queue_check_failed', errorFields(err));
+		return null;
+	});
+	if (!legacyJobs) return;
+	for (const { queue, jobs } of legacyJobs)
+		log('warn', 'worker.legacy_queue_jobs', { queue, jobs });
+	for (const queue of LEGACY_QUEUES) {
+		await boss.deleteQueue(queue).catch((err: unknown) => {
+			log('warn', 'worker.legacy_queue_delete_failed', { queue, ...errorFields(err) });
+		});
+	}
 }

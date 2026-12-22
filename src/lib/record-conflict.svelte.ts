@@ -36,6 +36,9 @@ export class RecordConflict<F extends object> {
 	// holdEdits).
 	kept = $state.raw<HeldEdits<F> | null>(null);
 	#settling = false;
+	// Put back, but its save neither landed nor reached the device copy: the
+	// held copy stays, the only one on the device, until a save lands (saved).
+	#clearHeldOnSave = false;
 
 	#editor: () => ConflictEditor<F>;
 	constructor(editor: () => ConflictEditor<F>) {
@@ -65,18 +68,20 @@ export class RecordConflict<F extends object> {
 			// A second load keeps the writer's own version, not the newer one
 			// shown since.
 			const before = this.kept;
+			this.#clearHeldOnSave = false;
 			this.kept = holdEdits(before, mine, saver.base());
 			// The held copy is on the device before the editor's own copy, which
 			// holds the same edits, goes with the discard below.
 			held.writeNow();
-			await held.kept();
-			// Typed meanwhile (or settled): nothing loads, so nothing typed is
-			// dropped unsent; the writer chooses again.
+			const onDevice = await held.kept();
+			// Not on the device, typed meanwhile (or settled): nothing loads, so
+			// nothing typed is dropped unsent; the writer chooses again.
 			const now = shown();
-			if (!now || !this.conflict || JSON.stringify(now) !== JSON.stringify(mine)) {
+			if (!onDevice || !now || !this.conflict || JSON.stringify(now) !== JSON.stringify(mine)) {
 				this.kept = before;
 				if (before) held.writeNow();
 				else held.clear();
+				if (!onDevice) this.notSent = 'retry';
 				return;
 			}
 			const stored = this.conflict;
@@ -137,11 +142,19 @@ export class RecordConflict<F extends object> {
 				.flush()
 				.then(async () => {
 					if (!autosave.hasUnsaved() || (await local.kept())) held.clear();
+					else if (!this.kept) this.#clearHeldOnSave = true;
 				})
 				.catch(() => {});
 		} finally {
 			this.#settling = false;
 		}
+	};
+
+	// A save landed (the autosave's 'saved'): the server holds the editor's text.
+	saved = () => {
+		if (!this.#clearHeldOnSave || this.kept) return;
+		this.#clearHeldOnSave = false;
+		this.#editor().held.clear();
 	};
 
 	// The held version as its device copy keeps it.

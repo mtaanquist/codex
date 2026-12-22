@@ -260,8 +260,9 @@
 		bodyEdited: boolean;
 		titleEdited: boolean;
 	} | null>(null);
-	// The conflict copies whose text kept holds (see loadNewer).
-	let keptCopies: string[] = [];
+	// The conflict copies whose text kept holds, and which parts of it each gave
+	// (see loadNewer).
+	let keptCopies: { id: string; body: boolean; title: boolean }[] = [];
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(
@@ -416,15 +417,15 @@
 			// On a second load, the held version keeps what it held; a part it
 			// did not change but the writer has changed since is held now.
 			const now = editedHere();
-			// The copies whose text the held version holds: the newest, when it
-			// gave the held version a part (all of it on a first load).
+			// The copies whose text the held version holds: the newest, for the
+			// parts it gave the held version (all of them on a first load).
 			const newest = saver.copies().at(-1);
 			if (!kept) keptCopies = [];
-			if (
-				newest &&
-				(!kept || (!kept.bodyEdited && now.bodyEdited) || (!kept.titleEdited && now.titleEdited))
-			)
-				keptCopies.push(newest);
+			const gave = {
+				body: now.bodyEdited && !kept?.bodyEdited,
+				title: now.titleEdited && !kept?.titleEdited
+			};
+			if (newest && (gave.body || gave.title)) keptCopies.push({ id: newest, ...gave });
 			kept = !kept
 				? now
 				: {
@@ -733,11 +734,19 @@
 		if (view && conflict) showServerText(view, conflict);
 	}
 
-	// The writer kept the scene's version over copy id: a held version holding
-	// its text is let go, so Put back cannot bring it back. Other copies wait
+	// The writer kept the scene's version over copy id: the parts of the held
+	// version that copy gave are let go, so Put back cannot bring them back, and
+	// the held version with them once nothing of it is left. Other copies wait
 	// for their own choice (#2719).
 	export function dropKept(id: string) {
-		if (kept && keptCopies.includes(id)) kept = null;
+		const from = keptCopies.find((copy) => copy.id === id);
+		if (!kept || !from) return;
+		const left = {
+			...kept,
+			bodyEdited: kept.bodyEdited && !from.body,
+			titleEdited: kept.titleEdited && !from.title
+		};
+		kept = left.bodyEdited || left.titleEdited ? left : null;
 	}
 
 	export function keptInTrash(): boolean {
