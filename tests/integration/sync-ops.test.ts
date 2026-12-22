@@ -188,6 +188,8 @@ describe('sync ops: requests', () => {
 		expect((await send([trash], saveProtocolHeaders, writer.id)).status).toBe(200);
 		// An empty send only asks whose session it is (sign-out checks it first).
 		expect((await send([], saveProtocolHeaders, otherId)).status).toBe(409);
+		// Even from an outdated page.
+		expect((await send([], { [SAVE_PROTOCOL_HEADER]: '0' }, otherId)).status).toBe(409);
 		expect((await send([], saveProtocolHeaders, writer.id)).status).toBe(200);
 	});
 });

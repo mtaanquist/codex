@@ -686,16 +686,18 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 	});
 }
 
-/** Sends what waits, leaving alone the copies of editors open in any tab.
- * signal: stops the sends (a sign-out that waited long enough). */
 /** Whether the browser's session is another account's than account, asked of
  * the server with an empty send: a replay with nothing to send asks nothing,
- * and an open editor's save names no account. False when it cannot tell. */
+ * and an open editor's save names no account. False for any other answer
+ * (taken, signed out, outdated, slowed, no answer): it cannot tell, and the
+ * sign-out removes nothing until the server has carried it out anyway. */
 export async function signedInElsewhere(account: string, signal?: AbortSignal): Promise<boolean> {
 	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
 	return (await postOps(account, [], fetcher)) === 'wrong-account';
 }
 
+/** Sends what waits, leaving alone the copies of editors open in any tab.
+ * signal: stops the sends (a sign-out that waited long enough). */
 export async function replayNow(account: string, signal?: AbortSignal): Promise<ReplayResult> {
 	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
 	return replayOutbox(
