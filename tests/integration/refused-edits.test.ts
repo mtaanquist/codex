@@ -114,6 +114,10 @@ describe('recordRefusedEdit', () => {
 			(await db.select().from(refusedEdits).where(eq(refusedEdits.id, id)))[0].partial;
 		expect(await partialOf(rested)).toBe(false);
 		expect(await partialOf(waitingId)).toBe(true);
+		// A partial save of a whole copy in History marks it partial.
+		await settleRefusedEdit(db, ownerId, rested);
+		await recordRefusedEdit(db, { ...scene, bodyMd: 'In History.', partial: true });
+		expect(await partialOf(rested)).toBe(true);
 	});
 });
 

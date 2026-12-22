@@ -158,6 +158,21 @@ describe('RecordConflict', () => {
 		expect(flow.notSent).toBe('retry');
 	});
 
+	it('asks for nothing again when the conflict settled while the held copy was written', async () => {
+		const { flow, held } = editor(
+			{ title: null, bodyMd: 'Typed here.' },
+			{ title: null, bodyMd: 'Saved before.' }
+		);
+		flow.conflict = { title: null, bodyMd: 'Written elsewhere.' };
+		vi.mocked(held.kept).mockImplementationOnce(async () => {
+			flow.conflict = null;
+			return true;
+		});
+		await flow.loadNewer();
+		expect(flow.kept).toBeNull();
+		expect(flow.notSent).toBe(false);
+	});
+
 	// #2729 item 2.
 	it('lets the held copy go when the put-back save lands while the device copy is checked', async () => {
 		const { autosave, flow, held, local } = editor(
