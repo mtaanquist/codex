@@ -35,7 +35,8 @@
 		autosave,
 		shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
 		show,
-		held
+		held,
+		local
 	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<NoteFields>({

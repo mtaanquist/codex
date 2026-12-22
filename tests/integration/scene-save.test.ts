@@ -655,6 +655,21 @@ describe('conflict copies (#2051)', () => {
 		expect(await keptOn(`${merged} Mine.`, merged)).toBe(false);
 	});
 
+	// #2727 item 5: a merge that marked the copy partial after the restore read it.
+	it('refuses to restore a copy marked partial by the time the scene is locked', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Merged text.' }));
+		const id = await refused('Old part.');
+		await db.update(refusedEdits).set({ partial: true }).where(eq(refusedEdits.id, id));
+		expect(
+			await saveSceneBody(
+				db,
+				sceneId,
+				save({ bodyMd: 'Old part.', baseHashes: null, overwrite: true, alreadyKept: id })
+			)
+		).toMatchObject({ ok: false, partial: true });
+		expect((await stored()).bodyMd).toBe('Merged text.');
+	});
+
 	it("marks the merged scene's own copies, and a split scene's, as holding part of it", async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop. Then more.' }));
 		const id = await refused('Typed offline on the phone.');
@@ -798,7 +813,7 @@ describe('a save to a scene in the trash', () => {
 		const restore = await saveSceneBody(
 			db,
 			sceneId,
-			save({ bodyMd: 'Restored.', baseHashes: null, alreadyKept: true })
+			save({ bodyMd: 'Restored.', baseHashes: null, alreadyKept: crypto.randomUUID() })
 		);
 		expect(restore).toEqual({ ok: false, missing: true, inTrash: true });
 		expect(await kept()).toEqual([]);

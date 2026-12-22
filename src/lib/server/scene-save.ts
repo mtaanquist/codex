@@ -31,9 +31,11 @@ export type SceneSave = {
 	// Which editor copy is saving, and which of its saves this is (see
 	// save-order). Null for a save that is not an editor's autosave.
 	order?: SaveOrder | null;
-	// The text is a refused edit being restored, kept already: a scene in the
+	// The id of a refused edit being restored, kept already: a scene in the
 	// trash, or changed since it was compared, keeps no second copy of it.
-	alreadyKept?: true;
+	// Refused as partial when a merge or split marked that copy so before the
+	// scene's lock was taken.
+	alreadyKept?: string;
 	// The text of a scene merged into this one, sent by a device that kept it
 	// offline: refused, it waits as a copy to take from (refused-edits partial).
 	partial?: boolean;
@@ -210,6 +212,19 @@ export async function saveSceneBody(
 			if (trash === 'kept')
 				return { ok: false as const, missing: true as const, inTrash: true as const };
 			if (!current) return { ok: false as const, missing: true as const };
+		}
+		if (save.alreadyKept) {
+			const [copy] = await tx
+				.select({ partial: refusedEdits.partial })
+				.from(refusedEdits)
+				.where(eq(refusedEdits.id, save.alreadyKept));
+			if (copy?.partial)
+				return {
+					ok: false as const,
+					conflict: { bodyMd: current.bodyMd, title: current.title },
+					keptId: null,
+					partial: true as const
+				};
 		}
 		if (supersededSave(current, save.order)) {
 			return {

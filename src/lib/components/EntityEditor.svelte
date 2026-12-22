@@ -377,6 +377,7 @@
 		shown: () => (view && !tornDown ? editorFields(view.state.doc.toString()) : null),
 		show,
 		held,
+		local,
 		// A rename made elsewhere is not the writer's to spread.
 		adopting: (fields, on) => {
 			if (on === 'load' || fields.name !== name.trim()) renameFrom = fields.name;
