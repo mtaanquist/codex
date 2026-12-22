@@ -27,6 +27,19 @@ source and number (`sent`) before the send goes, and the device asks for
 both the editor's last save and that send. Not the copy's own source: a page
 back from the back/forward cache would see its newer saves as superseded.
 
+Unsent writing on the sign-in page (v5.0.x, 2026-12-22, #2703). An account
+deleted on one device left its unsent text on its other devices for a sign-in
+that never comes. Mads chose no endpoint saying whether an account exists (it
+would leak that by id) and no timed wipe: the sign-in page counts what an
+earlier sign-in left (any account, since the device cannot tell a deletion
+from a session that ended) and offers Download, one Markdown file, or Discard,
+sign-out's wipe. It only reads; signing in to the same account sends it as
+before. On a browser marked as a shared computer the page does not offer a
+download (the words are still in the browser's storage). Discard checks in
+the account's sync lock, right before deleting, that the server does not have
+it signed in, that no editor holds a lock, and, in the deleting transaction,
+that nothing waits but what the writer confirmed; otherwise nothing goes.
+
 Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
 #2665, #2667, #2670, #2675, #2678, #2680, #2683). The browser route the roadmap named as the
 alternative to a desktop local store; the desktop app (#850) moved to v6.0.0

@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { isSharedComputer, setSharedComputer } from '#lib/shared-computer';
 	import type { ActionData, PageData } from './$types';
+	import WaitingText from './WaitingText.svelte';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -55,6 +56,7 @@
 </svelte:head>
 
 <AuthShell title="Sign in" sub="Back to the desk.">
+	<WaitingText {shared} />
 	<form method="POST">
 		{#if form?.message}
 			<p class="form-error" role="alert">{form.message}</p>
