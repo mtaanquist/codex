@@ -7,6 +7,7 @@ import {
 	AGREED_FIELD,
 	AGREED_FOR_ANOTHER,
 	agreeToRelease,
+	forgetRelease,
 	keepFor,
 	openLocalDb,
 	releases,
@@ -275,6 +276,7 @@ async function checkReleases(
 		if (!release.ended) continue;
 		if (release.account !== signedIn) {
 			if (!(await wipe(release.account, stop))) return;
+			forgetRelease(release.account);
 			continue;
 		}
 		// This page holds the session that ended: the app shell a device kept,

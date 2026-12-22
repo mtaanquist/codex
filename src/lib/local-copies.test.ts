@@ -551,6 +551,20 @@ describe('agreeToRelease', () => {
 		other.keepFor('user-1');
 		expect(await keeps(mine)).toBe(true);
 
+		// Wiped after an ended release: it goes once every tab had a day to stop.
+		signingOut.agreeToRelease('user-1', 'session-1');
+		page.cookie = 'codex-signed-out=session-1';
+		other.forgetRelease('user-1');
+		expect(other.released('user-1')).toBe(true);
+		other.forgetRelease('user-1', Date.now() + 25 * 60 * 60 * 1000);
+		page.cookie = '';
+		expect(other.releases()).toEqual([]);
+		// The list keeps the newest 20.
+		for (let i = 0; i < 25; i++) signingOut.agreeToRelease(`user-${i}`, `session-${i}`);
+		expect(other.releases().map((entry) => entry.account)).toEqual(
+			Array.from({ length: 20 }, (_, i) => `user-${i + 5}`)
+		);
+
 		// No storage: the caller removes the data at once instead.
 		vi.stubGlobal('localStorage', {
 			getItem: () => null,

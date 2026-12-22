@@ -221,7 +221,12 @@ export const AGREED_FIELD = 'agreed-session';
 // Said when the page names another account than the browser's session.
 export const AGREED_FOR_ANOTHER =
 	'Another account is signed in in this browser, so nothing was changed. Reload this page to see which account it is.';
-export type Release = { account: string; session?: string; ended?: boolean };
+// at: when the writer agreed (Date.now()).
+export type Release = { account: string; session?: string; ended?: boolean; at?: number };
+// An ended release outlives its wipe this long, so a tab of the account still
+// open stops keeping copies meanwhile; the list keeps at most MAX_RELEASES.
+const RELEASE_KEEP_MS = 24 * 60 * 60 * 1000;
+const MAX_RELEASES = 20;
 
 function endedSession(): string | null {
 	const cookie = globalThis.document?.cookie ?? '';
@@ -275,11 +280,23 @@ export function agreeToRelease(account: string, session?: string, agreed = true)
 	const others = releases().filter((entry) => entry.account !== account || entry.ended);
 	if (!agreed) return storeReleases(others);
 	window.addEventListener('pageshow', back);
-	return storeReleases([
-		...others.filter((entry) => entry.account !== account),
-		{ account, session }
-	]);
+	return storeReleases(
+		[
+			...others.filter((entry) => entry.account !== account),
+			{ account, session, at: Date.now() }
+		].slice(-MAX_RELEASES)
+	);
 }
+
+/** The account's data was wiped for its ended release: once every tab had time
+ * to stop keeping for it, the release goes, so later loads do not wipe again. */
+export const forgetRelease = (account: string, now = Date.now()) =>
+	void storeReleases(
+		releases().filter(
+			(entry) =>
+				!(entry.account === account && entry.ended && now - (entry.at ?? 0) > RELEASE_KEEP_MS)
+		)
+	);
 
 /**
  * Keeps one editor's unsaved text on the device. snapshot returns the fields
