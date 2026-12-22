@@ -32,6 +32,7 @@ vi.mock('./outbox', async (original) => ({
 }));
 
 const { syncStatus, refreshSyncStatus, replayAndRefresh } = await import('./sync-status.svelte');
+const { openTargets } = await import('./local-copies');
 
 const copy = (target: string, extra: Partial<LocalCopy> = {}): LocalCopy => ({
 	account: 'a',
@@ -58,6 +59,18 @@ describe('syncStatus.pending', () => {
 	it('counts what goes out on its own, not parked copies or held versions', async () => {
 		await refreshSyncStatus('a');
 		expect(syncStatus).toMatchObject({ scenes: 1, notes: 2, entries: 1, pending: 2, unsent: 2 });
+	});
+
+	it('tells when a kept note is open in this tab', async () => {
+		await refreshSyncStatus('a');
+		expect(syncStatus.openHere).toBe(false);
+		openTargets.push('note:n2');
+		try {
+			await refreshSyncStatus('a');
+			expect(syncStatus.openHere).toBe(true);
+		} finally {
+			openTargets.length = 0;
+		}
 	});
 
 	it('leaves out a copy this page stopped sending', async () => {

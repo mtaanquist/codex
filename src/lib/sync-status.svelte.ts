@@ -27,6 +27,8 @@ export const syncStatus = $state({
 	// no held versions): what "All changes saved" waits on.
 	pending: 0,
 	notices: [] as Notice[],
+	// One of the kept notes or entries is open in this tab.
+	openHere: false,
 	online: true,
 	signedOut: false,
 	wrongAccount: false,
@@ -64,6 +66,7 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 		);
 		Object.assign(syncStatus, waiting(queued, copies, records), {
 			notices: list,
+			openHere: records.some((target) => openTargets.includes(target)),
 			unsent: sends.scenes + sends.other + sends.notes + sends.entries,
 			pending: ((all) => all.scenes + all.other + all.notes + all.entries)(
 				waiting(

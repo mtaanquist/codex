@@ -477,12 +477,14 @@ describe('restoreLocalCopy', () => {
 		// Its save waits for the answer.
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(sent).toEqual([]);
+		editor.show(noteFields('Plan', 'Typed offline, and on.'));
 		editor.autosave.schedule();
 		answer(true);
 		await restoring;
-		expect(editor.shown()).toEqual(copy);
-		await vi.waitFor(() => expect(sent).toHaveLength(1));
-		expect(sent[0]).toMatchObject({ bodyMd: 'Typed offline.' });
+		expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline, and on.'));
+		await vi.waitFor(() => expect(sent.at(-1)?.bodyMd).toBe('Typed offline, and on.'));
+		// Built on the copy the server holds, not refused against the writer's own text.
+		expect(sent[0].baseHashes).toEqual([hashOf(copy)]);
 		// Done before the next test stubs fetch.
 		await editor.autosave.settle();
 	});
