@@ -339,7 +339,8 @@
 		const copy = await local.read(() => void restoreLocalCopy());
 		// While the page swaps scenes: again if the swap is called off (see below).
 		if (copy && leaving) restoreSkipped = true;
-		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved()) return;
+		// Typed here already, even if saved: an older copy must not go over it.
+		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved() || autosave.edited()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const before = storedText(view.state).text;
 		// A save of this text or title its page never heard back about may have
@@ -354,6 +355,7 @@
 			tornDown ||
 			leaving ||
 			autosave.hasUnsaved() ||
+			autosave.edited() ||
 			storedText(view.state).text !== before
 		)
 			return;
@@ -491,6 +493,7 @@
 	// An edit after a hand-over (keepOnDevice) is not on the device yet.
 	const scheduleSave = () => {
 		handedOver = false;
+		editsSinceOpen++;
 		autosave.schedule();
 	};
 	// The writer's own version waits for their choice, or is held to put back.
@@ -728,9 +731,13 @@
 	// Writes the text to this device now, for the offline page to hand over:
 	// once it is there, leaving needs no warning (the next page restores it).
 	let handedOver = false;
+	let editsSinceOpen = 0;
 	export async function keepOnDevice(): Promise<boolean> {
+		const edits = editsSinceOpen;
 		local.writeNow();
-		handedOver = await local.kept();
+		const kept = await local.kept();
+		// An edit typed during the wait is not in that write.
+		handedOver = kept && edits === editsSinceOpen;
 		return handedOver;
 	}
 

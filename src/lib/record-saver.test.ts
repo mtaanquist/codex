@@ -413,7 +413,7 @@ describe('restoreLocalCopy', () => {
 				shown: () => shown,
 				show: (fields) => (shown = fields)
 			});
-		return { rows, restore, shown: () => shown };
+		return { rows, restore, shown: () => shown, autosave };
 	}
 
 	it('saves the copy on what it was built on, under its own save numbers', async () => {
@@ -483,6 +483,20 @@ describe('restoreLocalCopy', () => {
 		await editor.restore();
 		expect(editor.shown()).toEqual(base);
 		await vi.waitFor(() => expect(sent).toHaveLength(1));
+	});
+
+	it('leaves the copy for the next open once the writer typed here, even if saved', async () => {
+		const sent = mockFetch([ok]);
+		const editor = editorWith(noteFields('Plan', 'Typed offline.'), [
+			hashOf(noteFields('Plan', 'Old.'))
+		]);
+		editor.autosave.schedule();
+		await editor.autosave.flush();
+		expect(editor.autosave.hasUnsaved()).toBe(false);
+		await editor.restore();
+		expect(editor.shown()).toEqual(noteFields('Plan', 'Old.'));
+		expect(editor.rows.has('leftBehind')).toBe(true);
+		expect(sent).toHaveLength(1);
 	});
 
 	it('drops a copy the server already holds, sending nothing', async () => {
