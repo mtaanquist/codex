@@ -15,6 +15,12 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 const server = process.argv[2] ?? 'postgres://codex:codex@localhost:5432/codex';
 const TAG = 'v4.4.0';
 
+try {
+	execFileSync('git', ['rev-parse', '--verify', '--quiet', `${TAG}^{commit}`], { stdio: 'ignore' });
+} catch {
+	throw new Error(`Tag ${TAG} is missing: run git fetch origin tag ${TAG}`);
+}
+
 const work = mkdtempSync(join(tmpdir(), 'codex-baseline-check-'));
 try {
 	// 4.4.0's runMigrations was drizzle's migrate behind a lock and checks.
@@ -47,14 +53,26 @@ try {
 	}
 } finally {
 	rmSync(work, { recursive: true, force: true });
+	await dropDatabases();
+}
+
+async function dropDatabases(...names: string[]) {
+	const admin = new pg.Client({ connectionString: server });
+	await admin.connect();
+	try {
+		for (const name of names.length ? names : ['codex_baseline_old', 'codex_baseline_now'])
+			await admin.query(`drop database if exists "${name}" with (force)`);
+	} finally {
+		await admin.end();
+	}
 }
 
 // Migrates a fresh database from the folder; returns its schema and seeded rows.
 async function build(name: string, folder: string): Promise<string> {
+	await dropDatabases(name);
 	const admin = new pg.Client({ connectionString: server });
 	await admin.connect();
 	try {
-		await admin.query(`drop database if exists "${name}" with (force)`);
 		await admin.query(`create database "${name}"`);
 	} finally {
 		await admin.end();
@@ -73,6 +91,8 @@ async function build(name: string, folder: string): Promise<string> {
 			.filter((line) => !/^\\(un)?restrict /.test(line))
 			.join('\n');
 		// Every row in public, without the ids and times a fresh database makes anew.
+		// shortcut: seeds with explicit ids or times, database-level settings and
+		// sequence values are not compared; extend this if a baseline seed sets them.
 		const { rows: tables } = await pool.query<{ name: string }>(
 			`select tablename as name from pg_tables where schemaname = 'public' order by 1`
 		);
