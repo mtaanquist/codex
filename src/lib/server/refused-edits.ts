@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { refusedEdits, scenes } from './db/schema.ts';
 import { inLiveStory } from './universe-scope.ts';
@@ -147,13 +147,25 @@ export type RefusedEditRow = {
 	inTrash: boolean;
 };
 
-/** The item's refused edits, newest first, for its History panel. */
+/** The item's refused edits, newest first, for its History panel: every
+ * waiting conflict copy, and the newest REFUSED_EDITS_PER_ITEM of the rest. */
 export async function listRefusedEdits(
 	db: Database,
 	ownerId: string,
 	entityType: RefusedEntityType,
 	entityId: string
 ): Promise<RefusedEditRow[]> {
+	const item = and(
+		eq(refusedEdits.ownerId, ownerId),
+		eq(refusedEdits.entityType, entityType),
+		eq(refusedEdits.entityId, entityId)
+	);
+	const newestRested = db
+		.select({ id: refusedEdits.id })
+		.from(refusedEdits)
+		.where(and(item, sql`not ${waiting()}`))
+		.orderBy(desc(inHistorySince()), desc(refusedEdits.id))
+		.limit(REFUSED_EDITS_PER_ITEM);
 	return await db
 		.select({
 			id: refusedEdits.id,
@@ -164,19 +176,10 @@ export async function listRefusedEdits(
 			inTrash: sql<boolean>`${refusedEdits.saveSource} is not null`
 		})
 		.from(refusedEdits)
-		.where(
-			and(
-				eq(refusedEdits.ownerId, ownerId),
-				eq(refusedEdits.entityType, entityType),
-				eq(refusedEdits.entityId, entityId)
-			)
-		)
-		.orderBy(desc(inHistorySince()))
-		.limit(REFUSED_EDITS_PER_ITEM);
+		// A waiting copy is never cut: it may be the only place its text is.
+		.where(and(item, or(waiting(), inArray(refusedEdits.id, newestRested))))
+		.orderBy(desc(inHistorySince()), desc(refusedEdits.id));
 }
-
-// The most rows the story's "Scenes with two versions" list loads.
-const CHANGED_ELSEWHERE_SHOWN = 200;
 
 export type ChangedElsewhereRow = {
 	id: string;
@@ -185,7 +188,8 @@ export type ChangedElsewhereRow = {
 	createdAt: Date;
 };
 
-/** The story's scene conflict copies still waiting for the writer's choice, newest first. */
+/** The story's scene conflict copies still waiting for the writer's choice,
+ * newest first: all of them, so none goes unseen (pruneRefusedEdits caps each scene). */
 export async function listChangedElsewhere(
 	db: Database,
 	ownerId: string,
@@ -210,9 +214,7 @@ export async function listChangedElsewhere(
 				inLiveStory(scenes.storyId)
 			)
 		)
-		.orderBy(desc(refusedEdits.createdAt), desc(refusedEdits.id))
-		// shortcut: the list shows the newest this many; page it if a story ever gathers more.
-		.limit(CHANGED_ELSEWHERE_SHOWN);
+		.orderBy(desc(refusedEdits.createdAt), desc(refusedEdits.id));
 }
 
 /** A save landed with this text and title (in its transaction, the scene

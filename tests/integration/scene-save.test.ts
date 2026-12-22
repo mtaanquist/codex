@@ -514,6 +514,21 @@ describe('conflict copies (#2051)', () => {
 		expect(await waiting()).toEqual([]);
 	});
 
+	it('lists every waiting copy of the story, past any list limit', async () => {
+		const copies = Array.from({ length: 250 }, (_, i) => ({
+			ownerId,
+			entityType: 'scene' as const,
+			entityId: sceneId,
+			bodyMd: `Copy ${i}`,
+			createdAt: new Date(Date.UTC(2026, 0, 1, 0, i))
+		}));
+		await db.insert(refusedEdits).values(copies);
+		const listed = await listChangedElsewhere(db, ownerId, storyId);
+		expect(listed).toHaveLength(250);
+		// The oldest, the first the cap protects, is there.
+		expect(listed.at(-1)?.createdAt.getTime()).toBe(Date.UTC(2026, 0, 1, 0, 0));
+	});
+
 	it('keeping the copy puts it in the scene and the other version in History', async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
 		const id = await refused('Typed offline on the phone.');
