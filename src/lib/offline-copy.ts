@@ -245,9 +245,12 @@ export function goneEntryNotice(copy: {
 	// A note's copy holds its title where an entry's holds its name.
 	const { summaryMd, bodyMd, storyNotesMd, details } = copy.data;
 	const name = copy.data.name ?? copy.data.title;
+	// A detail with no value says nothing ("Age: ").
 	const lines = Array.isArray(details)
-		? details.map((detail: { label?: unknown; value?: unknown }) =>
-				[detail.label, detail.value].filter((part) => typeof part === 'string').join(': ')
+		? details.flatMap((detail: { label?: unknown; value?: unknown } | null) =>
+				typeof detail?.value === 'string' && detail.value.trim()
+					? [[detail.label, detail.value].filter((part) => typeof part === 'string').join(': ')]
+					: []
 			)
 		: [];
 	const label =
@@ -469,14 +472,46 @@ export async function wipeAccount(
 ): Promise<void> {
 	const wipe = async () => {
 		if (ifReleased && !released(account)) return;
-		const db = await openLocalDb();
-		const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
-		const tx = db.transaction(stores, 'readwrite');
-		for (const name of stores) tx.objectStore(name).delete(accountRange(account));
-		await done(tx);
+		await wipeStores(account);
 	};
 	const locks = globalThis.navigator?.locks;
 	await (locks ? locks.request(syncLock(account), { signal }, wipe) : wipe());
+}
+
+// What waits of one account, as stored: its unsaved copies, queued ops' keys
+// and notices' keys.
+export type StoredWaiting = { copies: unknown[]; ops: unknown[]; notices: unknown[] };
+
+/** Deletes everything the account keeps on the device, in one transaction.
+ * unchanged: given what waits as read in that same transaction, whether to go
+ * on; so nothing written before it is deleted unseen, and anything after stays.
+ * Returns whether it deleted. Callers hold the account's sync lock. */
+export async function wipeStores(
+	account: string,
+	unchanged?: (now: StoredWaiting) => boolean
+): Promise<boolean> {
+	const db = await openLocalDb();
+	const stores = [ROWS_STORE, META_STORE, OPS_STORE, UNSAVED_STORE];
+	const tx = db.transaction(stores, 'readwrite');
+	let wiped = false;
+	const wipe = () => {
+		for (const name of stores) tx.objectStore(name).delete(accountRange(account));
+		wiped = true;
+	};
+	if (!unchanged) wipe();
+	else {
+		const copies = tx.objectStore(UNSAVED_STORE).getAll(accountRange(account));
+		const ops = tx.objectStore(OPS_STORE).getAll(accountRange(account));
+		const notices = tx
+			.objectStore(META_STORE)
+			.getAll(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']));
+		// Requests in one transaction answer in order: the others are in by now.
+		notices.onsuccess = () => {
+			if (unchanged({ copies: copies.result, ops: ops.result, notices: notices.result })) wipe();
+		};
+	}
+	await done(tx);
+	return wiped;
 }
 
 const SYNC_EVERY_MS = 5 * 60_000;

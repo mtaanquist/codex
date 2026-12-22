@@ -118,6 +118,9 @@ export class ConflictSaveError extends UnretryableSaveError {
 // moved to a new base while the save was out. Retried, and the next save
 // builds on the editor's current base.
 export class RetryConflictError extends Error {}
+// Not sent: the editor's fields moved while the save waited. Tried again at
+// once with the fields as they are now, quietly.
+export class SaveAgainError extends Error {}
 
 // A save refused because the page speaks an older save protocol (see
 // save-protocol.ts). Retried, so the text is kept until the writer reloads.
@@ -212,6 +215,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 	let lastError: unknown = null;
 	// Counts edits, so settle can tell one was typed while its save was out.
 	let edits = 0;
+	let discards = 0;
 	// The edit count the server kept as a conflict copy (ConflictSaveError kept).
 	let keptEdits: number | null = null;
 	// Held, and the server keeps this exact text as a conflict copy: sending it
@@ -257,10 +261,14 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		inFlight = true;
 		setStatus('saving');
 		const sentEdits = edits;
+		const sentDiscards = discards;
 		let written: number | undefined;
 		try {
 			const saving = options.save({ keepalive: false });
 			// After the save started, so the copy holds its fingerprint and number.
+			// shortcut: a save held after a restore takes its fingerprint only once the
+			// hold ends, so this copy lacks it; a crash then plus no landed answer on the
+			// next open gives a needless conflict copy. Write again after the hold if seen.
 			written = local?.writeNow();
 			await saving;
 			failures = 0;
@@ -275,6 +283,14 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 				options.onSettled?.();
 			}
 		} catch (err) {
+			if (err instanceof SaveAgainError) {
+				// Discarded meanwhile with nothing typed since: there is nothing left to send.
+				if (discards !== sentDiscards && edits === sentEdits) return setStatus('saved');
+				dirty = true;
+				// Again within this run, so a settle or flush already waiting covers it.
+				await run();
+				return;
+			}
 			dirty = true;
 			lastError = err;
 			// The server kept this text as a conflict copy, the durable record now;
@@ -422,6 +438,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			return 'offline';
 		},
 		discard() {
+			discards++;
 			clearTimeout(timer);
 			local?.clear();
 			dirty = false;

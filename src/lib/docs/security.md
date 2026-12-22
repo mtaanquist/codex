@@ -83,7 +83,11 @@ from this list, signed out everywhere else, ended by a new password, or simply r
 that browser drops its copy of your stories the next time it opens Codex with a connection, but words
 and changes you had not sent yet stay on it, with the scenes they belong to and any notes about changes
 made elsewhere. They stay until you sign in there again, or until someone clears the site's data in
-that browser's settings, and anyone using that browser can read them until then. For a lost or shared
+that browser's settings, and anyone using that browser can read them until then. The sign-in page in
+that browser says how many are waiting (never the words themselves) and offers to download them as a
+file or discard them; on a browser marked as a shared computer it does not offer a download. That is
+only a convenience, not a protection: anyone at that browser can untick the box, or read the
+browser's storage directly. For a lost or shared
 device, revoking its session stops it from reaching your account, but does not remove those. See
 [Writing offline](/docs/offline).
 

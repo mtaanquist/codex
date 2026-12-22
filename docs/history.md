@@ -10,6 +10,81 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 3 (v5.0.x, 2026-12-22, #2749). A landed answer with
+nothing taken back (the writer typed on) now makes the copy the saver's base,
+so the next save is not refused against the writer's own text; a held save
+takes its bases after the hold; the status no longer says "until you open it"
+while that note or entry is open here. Known limits, each a `shortcut:` in the
+code, that at worst make a needless conflict copy and lose no words: the
+outbox's open-editor re-check before its send record, both copies kept when a
+page closes during the landed wait, a parked copy refused again when its
+editor opens, `savedAt` as the "not written again" check, and a landed answer
+without story notes for a story trashed mid-restore.
+
+Staging review round 2 (v5.0.x, 2026-12-22, #2746). The landed take-back
+put back the fields the page had read, which can be older than the save that
+landed; the landed answer now carries the fields the server holds, and only
+those go back, and only while the editor still shows what the restore put back
+(an Assistant suggestion applied meanwhile is not an edit, so it was being
+wiped). The outbox asks for open editors again right before each send, counts
+a copy an editor took as handled; the restore drops the old copy only once
+the landed answer is in, so its send record is not lost during the wait. The sync status says something went
+only when copies left the device, not when they were parked.
+
+Offline replay follow-ups (v5.0.x, 2026-12-22, #2743). Opening a note or
+entry waited on the network (the landed check) before putting its device copy
+back, and typing in that wait skipped the put-back; the copy now goes back at
+once and its save waits for the answer, which takes the server's fields back
+only if nothing was typed since. The outbox asks about the first send under
+its source, since every send under it held the same copy: an earlier send
+that landed before a later one was refused is no longer forgotten. A parked
+conflict copy the editor resends unchanged adds no second conflict copy (the
+server keeps the same words once); merged with what changed since, or typed
+on, it is kept as its own, since those words are newer. Naming the first
+copy to skip the second (`alreadyKept`) was tried in review and dropped: it
+left newer words only on the device. Without Web Locks (plain HTTP), and when a page closes as the
+outbox sends, note and entry copies behave as scene copies already do: one can
+go twice, and the second is a matching conflict copy, nothing lost.
+
+Offline notes and entries on reconnect (v5.0.x, 2026-12-22, #2690, #2698).
+The outbox now sends note and entry copies as it sends scene text, through
+their editors' saves on the copy's bases; held versions (Load newer version)
+still wait for their editor, since sending one would undo the writer's
+choice. The outbox drops a note or entry copy only after a confirmed save or
+landed record: one changed elsewhere, refused or gone (a trashed universe
+answers 404 too) is parked for its editor with a notice, since a notice's
+words would leave out tags, details and category, and conflict copies are
+pruned on the server. Notes
+and entries gained `landed_saves` (migration 0169) of their fields' hash, and
+the editor and the outbox ask it before sending a copy. The outbox's sends
+were numbered under a fresh source each time, so a landed send whose answer
+was lost could not be asked about; each copy now records the outbox's own
+source and number (`sent`) before the send goes, and the device asks for
+both the editor's last save and that send. Not the copy's own source: a page
+back from the back/forward cache would see its newer saves as superseded.
+
+Rollback target 4.4.1 (4.4.1 and v5.0.x, 2026-12-22, #2707, PRs #2737 and #2738). Going back from 5.x leaves
+5.x's service worker in each browser, so a 4.4.1 patch on `staging/v4.4.x`
+serves a `/service-worker.js` that deletes the caches and unregisters itself.
+It leaves IndexedDB alone (Mads: unsent text stays, stuck but not lost) and
+reloads no page. 4.4.x patches never ship migrations: the 5.x migrator compares
+exact journal times, so a 4.4.x migration would make a later 5.x refuse that
+database.
+
+Unsent writing on the sign-in page (v5.0.x, 2026-12-22, #2703). An account
+deleted on one device left its unsent text on its other devices for a sign-in
+that never comes. Mads chose no endpoint saying whether an account exists (it
+would leak that by id) and no timed wipe: the sign-in page counts what an
+earlier sign-in left (any account, since the device cannot tell a deletion
+from a session that ended) and offers Download, one Markdown file, or Discard,
+sign-out's wipe. It only reads; signing in to the same account sends it as
+before. On a browser marked as a shared computer the page does not offer a
+download, as a convenience only (anyone can untick the box, and the words are
+still in the browser's storage). Discard checks in the account's sync lock,
+right before deleting, that the server does not have it signed in, that no
+editor holds a lock, and, in the deleting transaction, that nothing waits but
+what the writer confirmed; otherwise nothing goes.
+
 Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
 #2665, #2667, #2670, #2675, #2678, #2680, #2683). The browser route the roadmap named as the
 alternative to a desktop local store; the desktop app (#850) moved to v6.0.0
@@ -63,7 +138,10 @@ digest of the catalog that matches the old migrations' result. The tests of
 one-off data migrations (0068, 0080, 0083, 0094, 0125, 0127, 0158 to 0160)
 went with them, as did the "Old database image upgrade" CI job: its musl
 reindex (0131) now runs only on the way through 4.4.0. The old digest queue
-drain went too; 4.4.0's worker empties those queues.
+drain went too; 4.4.0's worker empties those queues. CI's
+`scripts/check-baseline.ts` (#2708) diffs `pg_dump --schema-only` and the
+seeded rows of a database built from the baseline against one migrated by the
+v4.4.0 tag's own `drizzle` folder.
 
 Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
 A writer's Assistant, embeddings and narration connections became saved

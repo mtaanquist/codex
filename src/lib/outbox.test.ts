@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+	eitherSignal,
 	sessionFor,
 	inWords,
 	replayOutbox,
@@ -7,6 +8,7 @@ import {
 	type Notice,
 	type OutboxStore,
 	type QueuedOp,
+	type RecordCopy,
 	type SceneCopy
 } from './outbox';
 import type { OpResult, SyncOp } from './server/sync-ops';
@@ -19,10 +21,16 @@ const STORY = '00000000-0000-4000-8000-000000000001';
 const S1 = '00000000-0000-4000-8000-0000000000a1';
 const S2 = '00000000-0000-4000-8000-0000000000a2';
 
-function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] = []) {
+function memoryOutbox(
+	queued: QueuedOp[],
+	copies: SceneCopy[],
+	scenes: string[] = [],
+	records: RecordCopy[] = []
+) {
 	const kept = {
 		ops: [...queued],
 		copies: [...copies],
+		records: [...records],
 		notices: [] as Notice[],
 		saved: [] as unknown[],
 		forgotten: [] as string[],
@@ -37,7 +45,14 @@ function memoryOutbox(queued: QueuedOp[], copies: SceneCopy[], scenes: string[] 
 		ops: async () => [...kept.ops],
 		dropOp: async (_, seq) => void (kept.ops = kept.ops.filter((q) => q.seq !== seq)),
 		copies: async () => [...kept.copies],
-		dropCopy: async (copy) => void (kept.copies = kept.copies.filter((c) => c !== copy)),
+		records: async () => [...kept.records],
+		dropCopy: async (copy) => {
+			kept.copies = kept.copies.filter((c) => c !== copy);
+			kept.records = kept.records.filter((c) => c !== copy);
+		},
+		park: async (copy) => ((copy.parked = true), 'parked' as const),
+		sending: async (copy) =>
+			(copy.sent = { source: copy.sent?.source ?? 'outboxsrc', seq: (copy.sent?.seq ?? 0) + 1 }),
 		scene: async (_, sceneId) =>
 			scenes.includes(sceneId) ? { storyId: STORY, chapterId: null } : null,
 		notice: async (_, notice) => void kept.notices.push(notice),
@@ -270,7 +285,11 @@ describe('replayOutbox', () => {
 				op.type === 'scene.keep'
 					? { status: 'refused', message: 'story deleted' }
 					: { status: 'skipped', message: 'thread gone', body: 'My reply' },
-			() => Response.json({ message: 'Scene not found' }, { status: 404 })
+			() =>
+				Response.json(
+					{ message: 'Scene not found' },
+					{ status: 404, headers: { 'x-codex-app': '1' } }
+				)
 		);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		// The keep was refused; the save says the scene cannot take the text.
@@ -698,6 +717,302 @@ describe('replayOutbox', () => {
 		// Left by a page now gone, for an editor open in this tab to put back.
 		expect(await replayOutbox('a', store, fetcher, new Set([open.target]))).toBe('done');
 		expect(calls).toHaveLength(0);
+	});
+});
+
+describe('replayOutbox, the outbox’s own sends', () => {
+	it('records its send on the copy before it goes, and numbers the next one after it', async () => {
+		const left = copy(S1, 'mine');
+		const { kept, store } = memoryOutbox([], [left]);
+		let recorded: unknown;
+		const sending = store.sending;
+		store.sending = async (c) => (recorded = await sending(c));
+		const { calls, fetcher } = server(applied, () => new Response('down', { status: 503 }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		// Its own source, not the copy's: the copy's page may still save under that.
+		expect(calls[1].body.order).toEqual({ source: 'outboxsrc', seq: 1 });
+		expect(recorded).toEqual({ source: 'outboxsrc', seq: 1 });
+		expect(kept.copies[0].sent).toEqual({ source: 'outboxsrc', seq: 1 });
+		await replayOutbox('a', store, fetcher);
+		expect(calls.at(-1)?.body.order).toEqual({ source: 'outboxsrc', seq: 2 });
+	});
+
+	it('drops a copy whose earlier send landed with its answer lost, asking for that send', async () => {
+		// Its first send landed, its answer lost; a second was refused since.
+		const left = { ...copy(S1, 'mine'), sent: { source: 'outboxsrc', seq: 2 } };
+		const { kept, store } = memoryOutbox([], [left]);
+		const asked: string[] = [];
+		const fetcher = (async (url: string, init: RequestInit) => {
+			if (init.method === undefined) {
+				const query = new URL(url, 'http://x').searchParams;
+				asked.push(`${query.get('source')}:${query.get('seq')}`);
+				const landed = query.get('source') === 'outboxsrc';
+				return Response.json({ bodyMd: 'newer', title: 'Old', landed });
+			}
+			if (url === '/api/sync/ops') return Response.json({ results: [] });
+			throw new Error(`sent ${url}`);
+		}) as unknown as typeof fetch;
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(asked).toEqual([`${left.source}:3`, 'outboxsrc:1']);
+		expect(kept).toMatchObject({ copies: [], notices: [] });
+	});
+
+	it('sends nothing for a copy written again since it was read, and leaves it to its page', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		store.sending = async () => null;
+		const { calls, fetcher } = server(applied);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls).toHaveLength(1);
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.attempts.size).toBe(0);
+	});
+
+	it('sends nothing for a copy whose editor opened while the replay ran', async () => {
+		const scene = copy(S1, 'mine');
+		const { kept, store } = memoryOutbox(
+			[],
+			[scene],
+			[],
+			[
+				{
+					...scene,
+					titleHashes: undefined,
+					target: 'note:n1',
+					data: { title: null, bodyMd: 'x' }
+				} as RecordCopy
+			]
+		);
+		const { calls, fetcher } = server(applied);
+		const opened = async () => new Set([`scene:${S1}`, 'note:n1']);
+		expect(await replayOutbox('a', store, fetcher, new Set(), opened)).toBe('done');
+		expect(calls.map((call) => call.url)).toEqual(['/api/sync/ops']);
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.records).toHaveLength(1);
+	});
+});
+
+describe('replayOutbox, notes and entries', () => {
+	const N1 = '00000000-0000-4000-8000-0000000000b1';
+	const C1 = '00000000-0000-4000-8000-0000000000c1';
+	const record = (target: string, data: RecordCopy['data']): RecordCopy => ({
+		account: 'a',
+		target,
+		source: 'notepagexxxx',
+		data,
+		baseHashes: [textHash('base')],
+		order: { source: 'notepagexxxx', seq: 2 },
+		savedAt: 1
+	});
+	const note = () => record(`note:${N1}`, { title: 'Plan', bodyMd: 'Typed offline.' });
+	const character = (storyId = STORY) =>
+		record(`characters:${C1}:${storyId}`, {
+			name: 'Ada',
+			tags: ['A'],
+			summaryMd: null,
+			bodyMd: 'Bio.',
+			details: [],
+			categoryId: null,
+			...(storyId ? { storyNotesMd: 'In this book.' } : {})
+		});
+	// A server for record saves: GETs answer landed, PUTs answer put().
+	function recordServer(put: () => Response, landed = false) {
+		const calls: { url: string; body: Record<string, unknown> }[] = [];
+		const asked: string[] = [];
+		const fetcher = (async (url: string, init: RequestInit) => {
+			if (init.method === undefined) {
+				asked.push(url);
+				return Response.json({ landed });
+			}
+			const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+			if (url === '/api/sync/ops') return Response.json({ results: [] });
+			calls.push({ url, body });
+			return put();
+		}) as unknown as typeof fetch;
+		return { calls, asked, fetcher };
+	}
+	const saved = () => Response.json({ savedAt: 'now' });
+
+	it('sends a note and an entry through their editors’ saves, on their bases', async () => {
+		const lore = record(`lore:${C1}:`, {
+			name: 'Magic',
+			tags: ['spell'],
+			summaryMd: 'S',
+			bodyMd: 'Rules.',
+			details: []
+		});
+		const { kept, store } = memoryOutbox([], [], [], [note(), character(), lore]);
+		const { calls, asked, fetcher } = recordServer(saved);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(asked[0]).toBe(
+			`/api/notes/${N1}?source=notepagexxxx&seq=2&sent=${textHash(JSON.stringify(['Plan', 'Typed offline.']))}`
+		);
+		expect(calls).toEqual([
+			{
+				url: `/api/notes/${N1}`,
+				body: {
+					title: 'Plan',
+					bodyMd: 'Typed offline.',
+					baseHashes: [textHash('base')],
+					order: { source: 'outboxsrc', seq: 1 },
+					account: 'a'
+				}
+			},
+			{
+				url: `/api/characters/${C1}`,
+				body: {
+					name: 'Ada',
+					aliases: ['A'],
+					summaryMd: null,
+					bodyMd: 'Bio.',
+					details: [],
+					categoryId: null,
+					storyId: STORY,
+					storyNotesMd: 'In this book.',
+					baseHashes: [textHash('base')],
+					order: { source: 'outboxsrc', seq: 1 },
+					account: 'a'
+				}
+			},
+			{
+				url: `/api/lore/${C1}`,
+				body: {
+					name: 'Magic',
+					keywords: ['spell'],
+					summaryMd: 'S',
+					bodyMd: 'Rules.',
+					details: [],
+					categoryId: null,
+					baseHashes: [textHash('base')],
+					order: { source: 'outboxsrc', seq: 1 },
+					account: 'a'
+				}
+			}
+		]);
+		expect(kept).toMatchObject({ records: [], notices: [] });
+	});
+
+	it('drops a copy whose save landed, its answer lost, without sending it', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [note()]);
+		const { calls, fetcher } = recordServer(saved, true);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls).toEqual([]);
+		expect(kept).toMatchObject({ records: [], notices: [] });
+	});
+
+	it('parks every field of a copy changed elsewhere, refused or gone, for its editor, and says so', async () => {
+		const app = { headers: { 'x-codex-app': '1' } };
+		const answers: [Response, RegExp][] = [
+			[Response.json({ conflict: true }, { status: 409 }), /changed elsewhere.*compare/],
+			[Response.json({ message: 'That note does not exist.' }, { status: 404, ...app }), /trash/],
+			[Response.json({ message: 'Too long' }, { status: 413 }), /did not accept/]
+		];
+		for (const [answer, said] of answers) {
+			const left = note();
+			const { kept, store } = memoryOutbox([], [], [], [left]);
+			const { calls, fetcher } = recordServer(() => answer.clone());
+			expect(await replayOutbox('a', store, fetcher)).toBe('done');
+			// Nothing dropped: the whole copy waits for its editor's restore.
+			expect(kept.records).toEqual([
+				{ ...note(), sent: { source: 'outboxsrc', seq: 1 }, parked: true }
+			]);
+			expect(kept.notices).toEqual([
+				expect.objectContaining({ message: expect.stringMatching(said) })
+			]);
+			// Not sent again, nor told again.
+			expect(await replayOutbox('a', store, fetcher)).toBe('done');
+			expect(calls).toHaveLength(1);
+			expect(kept.notices).toHaveLength(1);
+		}
+	});
+
+	it('says nothing of a copy deleted or written again before it could be parked, and is done', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [note()]);
+		store.park = async () => 'gone';
+		const { fetcher } = recordServer(() => Response.json({ conflict: true }, { status: 409 }));
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(kept.notices).toEqual([]);
+	});
+
+	it('sends a copy whose park could not be written no more from this page, and says so once', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [{ ...note(), savedAt: 77 }]);
+		store.park = async () => 'failed';
+		const { calls, fetcher } = recordServer(() =>
+			Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls).toHaveLength(1);
+		expect(kept.records).toHaveLength(1);
+		expect(kept.notices).toHaveLength(1);
+	});
+
+	it('takes a scene’s JSON 404 without the app’s mark for a proxy’s, and keeps its text', async () => {
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const { fetcher } = server(applied, () =>
+			Response.json({ message: 'Not found' }, { status: 404 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.notices).toEqual([]);
+	});
+
+	it('takes a JSON 404 without the app’s mark for a proxy’s, and keeps sending', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [note()]);
+		const { fetcher } = recordServer(() =>
+			Response.json({ message: 'Not found' }, { status: 404 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.records[0].parked).toBeUndefined();
+		expect(kept.attempts.get(`note:${N1}`)).toBe(1);
+	});
+
+	it('keeps a copy an answer did not take, and says so after three tries', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [character('')]);
+		const { fetcher } = recordServer(() => new Response('<html>', { status: 404 }));
+		for (let i = 0; i < 3; i++) expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(kept.records).toHaveLength(1);
+		expect(kept.notices).toEqual([
+			expect.objectContaining({ message: expect.stringContaining('“Ada”') })
+		]);
+	});
+
+	it('keeps everything when offline or for another account, and leaves open editors alone', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [note()]);
+		const offline = (async (_url: string, init: RequestInit) => {
+			if (init.method === undefined || init.method === 'PUT') throw new TypeError('offline');
+			return Response.json({ results: [] });
+		}) as unknown as typeof fetch;
+		expect(await replayOutbox('a', store, offline)).toBe('offline');
+		const other = recordServer(() => Response.json({ wrongAccount: true }, { status: 409 }));
+		expect(await replayOutbox('a', store, other.fetcher)).toBe('wrong-account');
+		const open = recordServer(saved);
+		expect(await replayOutbox('a', store, open.fetcher, new Set([`note:${N1}`]))).toBe('done');
+		expect(open.calls).toEqual([]);
+		expect(kept.records).toHaveLength(1);
+		expect(kept.notices).toEqual([]);
+	});
+});
+
+describe('eitherSignal', () => {
+	it('aborts when either signal does, with its reason, and lets go of both once released', () => {
+		for (const which of [0, 1]) {
+			const pair = [new AbortController(), new AbortController()];
+			const both = eitherSignal(pair[0].signal, pair[1].signal);
+			expect(both.signal.aborted).toBe(false);
+			pair[which].abort('why');
+			expect(both.signal.aborted).toBe(true);
+			expect(both.signal.reason).toBe('why');
+		}
+		expect(
+			eitherSignal(AbortSignal.abort('now'), new AbortController().signal).signal.aborted
+		).toBe(true);
+		const pair = [new AbortController(), new AbortController()];
+		const removed = vi.spyOn(pair[0].signal, 'removeEventListener');
+		const both = eitherSignal(pair[0].signal, pair[1].signal);
+		both.release();
+		expect(removed).toHaveBeenCalledTimes(1);
+		pair[0].abort();
+		expect(both.signal.aborted).toBe(false);
 	});
 });
 

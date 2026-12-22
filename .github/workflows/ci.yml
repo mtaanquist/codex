@@ -74,6 +74,12 @@ jobs:
       - name: Start RustFS (backup store test)
         run: .github/scripts/start-rustfs.sh "$TEST_S3_ACCESS_KEY_ID" "$TEST_S3_SECRET_ACCESS_KEY" "$TEST_S3_BUCKET"
       - run: npm ci
+      - name: Baseline matches v4.4.0's migrations
+        # drizzle/0160_baseline.sql must keep building what 4.4.0's own
+        # migrations 0000 to 0160 built; the checkout is shallow and tagless.
+        run: |
+          git fetch --no-tags --depth=1 origin refs/tags/v4.4.0:refs/tags/v4.4.0
+          node scripts/check-baseline.ts postgres://codex:codex@localhost:5432/codex
       - name: Restore test durations
         # Vitest starts the slowest files first when it knows how long each
         # took last time, so the longest file does not start last.

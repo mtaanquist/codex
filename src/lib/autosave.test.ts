@@ -6,6 +6,7 @@ import {
 	flushOpenEditors,
 	keepaliveFits,
 	RetryConflictError,
+	SaveAgainError,
 	saveFailure,
 	UnretryableSaveError,
 	worstSaveStatus,
@@ -45,6 +46,55 @@ describe('createAutosave', () => {
 		vi.advanceTimersByTime(1);
 		await tick();
 		expect(calls).toHaveLength(1);
+	});
+
+	it('tries a save the editor’s fields moved under again at once, showing no failure', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const autosave = createAutosave({ debounceMs: 100, save, onStatus: (s) => statuses.push(s) });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		calls[0].reject(new SaveAgainError('moved'));
+		await tick();
+		await tick();
+		expect(calls).toHaveLength(2);
+		calls[1].resolve();
+		await tick();
+		expect(statuses).not.toContain('error');
+		expect(statuses.at(-1)).toBe('saved');
+	});
+
+	it('settle covers the quiet retry of a save whose fields moved', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		const settled = autosave.settle();
+		calls[0].reject(new SaveAgainError('moved'));
+		await tick();
+		await tick();
+		expect(calls).toHaveLength(2);
+		calls[1].resolve();
+		expect(await settled).toBe(true);
+	});
+
+	it('sends nothing more when the held save was discarded with nothing typed since', async () => {
+		const { calls, save } = manualSave();
+		const statuses: SaveStatus[] = [];
+		const autosave = createAutosave({ debounceMs: 100, save, onStatus: (s) => statuses.push(s) });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		autosave.discard();
+		calls[0].reject(new SaveAgainError('moved'));
+		await tick();
+		await tick();
+		vi.advanceTimersByTime(5000);
+		await tick();
+		expect(calls).toHaveLength(1);
+		expect(statuses.at(-1)).toBe('saved');
 	});
 
 	it('chains saves so an earlier one settles before the next starts', async () => {

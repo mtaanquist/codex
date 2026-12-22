@@ -9,7 +9,7 @@ import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
 import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
-import { supersededSave, type SaveOrder } from '#lib/save-order';
+import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 
 // Freeform writer notes, scoped to a universe or a story. Universe notes have
 // story_id null; story notes carry both the story and its universe. The list
@@ -193,7 +193,8 @@ export async function saveNote(
 				title: notes.title,
 				bodyMd: notes.bodyMd,
 				saveSource: notes.saveSource,
-				saveSeq: notes.saveSeq
+				saveSeq: notes.saveSeq,
+				landedSaves: notes.landedSaves
 			})
 			.from(notes)
 			.where(eq(notes.id, noteId))
@@ -232,7 +233,17 @@ export async function saveNote(
 		const { order } = save;
 		await tx
 			.update(notes)
-			.set({ ...next, ...(order ? { saveSource: order.source, saveSeq: order.seq } : {}) })
+			.set({
+				...next,
+				...(order
+					? {
+							saveSource: order.source,
+							saveSeq: order.seq,
+							// These fields are the note's from here on (see savedLanded).
+							landedSaves: withLanded(current.landedSaves, order, textHash(noteFieldsText(next)))
+						}
+					: {})
+			})
 			.where(eq(notes.id, noteId));
 		await recordRevision(tx, 'note', noteId, next.bodyMd);
 		if (next.title !== current.title) {

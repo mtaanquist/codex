@@ -3,12 +3,13 @@ import {
 	ConflictSaveError,
 	keepaliveFits,
 	RetryConflictError,
+	SaveAgainError,
 	saveFailure,
 	saveTimeoutMs
 } from './autosave';
 import { createSaveBases } from './save-bases';
 import { newSaveSource } from './save-order';
-import type { LocalKeeper, SavePosition } from './local-copies';
+import { recordLanded, type LocalKeeper, type SavePosition } from './local-copies';
 import { keptFields } from './record-fields';
 import { textHash } from './text-hash';
 
@@ -20,6 +21,8 @@ import { textHash } from './text-hash';
 // the writer's own fields until they choose.
 
 export type RecordSaver<F> = {
+	// The record's save endpoint.
+	url: string;
 	save: (opts: { keepalive: boolean; fields: F; body: Record<string, unknown> }) => Promise<void>;
 	// The editor now shows these stored fields, so the next save builds on them.
 	adopt: (stored: F) => void;
@@ -33,6 +36,9 @@ export type RecordSaver<F> = {
 	// so the next save is not taken for a change made elsewhere, and a
 	// conflict notice the accept caused (reporting after) goes.
 	rebase: (before: F, after: F) => void;
+	// A save of these fields (a copy's, from a page now gone) is known to
+	// have landed: the next save builds on them.
+	landed: (fields: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
 	// What tells the fields the writer changed in this window: saved, or while
@@ -44,6 +50,9 @@ export type RecordSaver<F> = {
 	// on the device (see local-copies), as the scene saver does.
 	position: () => SavePosition;
 	resume: (position: Omit<SavePosition, 'order'>) => void;
+	// Saves wait for this first (a restored copy's landed check), but not a
+	// page-hide save, which has no time to wait.
+	holdUntil: (wait: Promise<unknown>) => void;
 };
 
 export function createRecordSaver<F>(options: {
@@ -74,17 +83,29 @@ export function createRecordSaver<F>(options: {
 	// still reach the server after its retry (see save-order).
 	const source = newSaveSource();
 	let seq = 0;
+	let hold: Promise<unknown> | null = null;
 
 	return {
+		url,
 		async save({ keepalive, fields, body }) {
+			// Before any wait, so the device copy written as the save starts
+			// holds its number (and its fingerprint, unless held: nothing is sent
+			// while held, and the bases may change with the landed answer).
+			const number = ++seq;
+			const started = generation;
+			if (hold && !keepalive) {
+				await hold;
+				// The editor moved to another base meanwhile (it took the server's
+				// fields back): these may be stale, so the next try reads them again.
+				if (started !== generation) throw new SaveAgainError('base moved while held');
+			}
 			// A network error leaves the hash unsettled: the server may have saved it.
 			const { hash, baseHashes } = bases.begin(text(fields));
-			const started = generation;
 			const json = JSON.stringify({
 				...body,
 				baseHashes,
 				overwrite: overwrite || undefined,
-				order: { source, seq: ++seq }
+				order: { source, seq: number }
 			});
 			const controller = new AbortController();
 			// Covers reading a refusal's body too. Without it a stalled connection
@@ -164,12 +185,21 @@ export function createRecordSaver<F>(options: {
 			// settled too; one that reported anything else is a real conflict.
 			if (conflictHash === textHash(text(after))) report(null);
 		},
+		landed(fields) {
+			// Added beside the base, not over it: a newer base (a rebase, or a
+			// page-hide save answered meanwhile) must stay.
+			const hash = textHash(text(fields));
+			if (!bases.knows(hash)) bases.resume([...bases.current(), hash]);
+		},
 		saved: () => saved,
 		base: () => conflictSaved ?? saved,
 		position: () => ({ baseHashes: bases.current(), order: { source, seq } }),
 		resume(position) {
 			generation++;
 			bases.resume(position.baseHashes);
+		},
+		holdUntil(wait) {
+			hold = wait.catch(() => {});
 		}
 	};
 }
@@ -187,6 +217,8 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	// The fields as the editor shows them; null before it is mounted.
 	shown: () => F | null;
 	show: (fields: F) => void;
+	// The story an entry editor is opened in (its notes there are its fields).
+	story?: string;
 }): Promise<void> {
 	const { local, saver, autosave, text } = editor;
 	const copy = await local.read(() => void restoreLocalCopy(editor));
@@ -200,11 +232,42 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	const unanswered = copy.baseHashes.slice(1).includes(textHash(text(shown)));
 	const fields = copy.base && !unanswered ? keptFields(copy.data, copy.base, shown) : copy.data;
 	// Unless the server already holds them (a page-hide save that landed).
-	if (text(fields) !== text(shown)) {
-		saver.resume(copy);
-		editor.show(fields);
-		autosave.schedule();
-		local.writeNow();
-	}
+	if (text(fields) === text(shown)) return local.drop(copy);
+	// Put back at once, not after the network; its save waits for the answer
+	// whether a save of it landed, its page closed before that answer (#2698).
+	const landed = recordLanded(saver.url, copy, text(copy.data), undefined, editor.story);
+	saver.holdUntil(landed);
+	saver.resume(copy);
+	editor.show(fields);
+	autosave.schedule();
+	const putBack = autosave.edits();
+	local.writeNow();
+	const answer = await landed;
+	// Only now: the copy holds the record of the outbox's sends (sent), and a
+	// page closed during the wait leaves it for the next open.
+	// shortcut: closed during the wait, both this copy and the put-back (new
+	// source, old bases) stay, and a replay can make a needless conflict copy;
+	// carry sent over to the put-back if that shows up.
 	local.drop(copy);
+	// Landed, and nothing changed here since (typed, or an accepted suggestion):
+	// the server holds it, and its fields as they are now go back, not the
+	// page's, which may have been read before that save committed. Otherwise
+	// it goes as built, to the conflict check.
+	const now = editor.shown();
+	const current = answer?.fields;
+	if (
+		current &&
+		typeof current === 'object' &&
+		now &&
+		autosave.edits() === putBack &&
+		text(now) === text(fields)
+	) {
+		saver.adopt(current as F);
+		editor.show(current as F);
+		autosave.discard();
+	} else if (answer) {
+		// Typed on meanwhile: the server holds the copy, so the next save
+		// builds on it rather than meeting the writer's own text as a conflict.
+		saver.landed(copy.data);
+	}
 }
