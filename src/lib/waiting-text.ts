@@ -1,11 +1,26 @@
-import { META_STORE, openLocalDb, OPS_STORE, released, UNSAVED_STORE } from './local-copies';
-import { entryCopyStory, goneEntryNotice, idbCopyStore } from './offline-copy';
+import {
+	heldLocks,
+	META_STORE,
+	openLocalDb,
+	OPS_STORE,
+	released,
+	UNSAVED_STORE
+} from './local-copies';
+import {
+	entryCopyStory,
+	goneEntryNotice,
+	idbCopyStore,
+	syncLock,
+	wipeStores,
+	type StoredWaiting
+} from './offline-copy';
 import {
 	ENTRY_WORDS,
 	idbOutbox,
 	inWords,
 	NOTE_WORDS,
 	notices,
+	sessionFor,
 	waiting,
 	type Notice,
 	type QueuedOp,
@@ -20,7 +35,16 @@ import {
 
 // An unsaved copy as stored (local-copies.ts), read leniently: a copy an
 // older version wrote is the writer's words all the same.
-type KeptCopy = { target: string; data: Record<string, unknown> };
+type KeptCopy = {
+	target: string;
+	data: Record<string, unknown>;
+	source?: unknown;
+	savedAt?: unknown;
+};
+const isKept = (value: unknown): value is KeptCopy =>
+	typeof (value as KeptCopy)?.target === 'string' &&
+	!!(value as KeptCopy).data &&
+	typeof (value as KeptCopy).data === 'object';
 
 // One account's waiting things, and the titles the device still holds.
 export type AccountWaiting = {
@@ -72,12 +96,7 @@ async function accountWaiting(account: string): Promise<AccountWaiting> {
 		request.onsuccess = () => resolve(request.result);
 		request.onerror = () => reject(request.error);
 	});
-	const copies = values.filter(
-		(value): value is KeptCopy =>
-			typeof (value as KeptCopy)?.target === 'string' &&
-			!!(value as KeptCopy).data &&
-			typeof (value as KeptCopy).data === 'object'
-	);
+	const copies = values.filter(isKept);
 	const [ops, kept, storyRows] = await Promise.all([
 		idbOutbox.ops(account),
 		notices(account),
@@ -173,4 +192,68 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 			section('Could not be saved', notice.text ? `_${notice.message}_\n\n${notice.text}` : null);
 	}
 	return out.join('\n\n') + '\n';
+}
+
+// Which items wait, each by what names it in the store (a copy also by when it
+// was written): equal only when nothing was added, changed or sent since.
+const stamp = (copies: KeptCopy[], seqs: unknown[], noticeIds: unknown[]) =>
+	JSON.stringify(
+		[
+			...copies.map((copy) => `u:${copy.target}:${copy.source}:${copy.savedAt}`),
+			...seqs.map((seq) => `o:${seq}`),
+			...noticeIds.map((id) => `n:${id}`)
+		].sort()
+	);
+
+/** The stamp of what was gathered (and shown, and confirmed). */
+export const waitingStamp = (one: AccountWaiting) =>
+	stamp(
+		one.copies,
+		one.ops.map((op) => op.seq),
+		one.notices.map((notice) => notice.id)
+	);
+
+/** The stamp of what is stored now, from wipeStores' read. */
+export const storedStamp = (now: StoredWaiting) =>
+	stamp(
+		now.copies.filter(isKept),
+		now.ops.map((key) => (key as unknown[])[1]),
+		now.notices.map((key) => String((key as unknown[])[1]).slice('notice:'.length))
+	);
+
+export type DiscardResult = 'wiped' | 'changed' | 'busy' | 'signed-in' | 'unknown';
+
+/** Discards one account's waiting things the writer confirmed (confirmed: its
+ * waitingStamp then). Checked in the account's sync lock, right before the
+ * delete: the browser's session is not this account's (asked of the server),
+ * no editor in any tab holds a lock, and, in the deleting transaction itself,
+ * nothing waits but what was confirmed. Otherwise nothing goes. */
+export async function discardWaiting(account: string, confirmed: string): Promise<DiscardResult> {
+	const run = async (): Promise<DiscardResult> => {
+		const whose = await sessionFor(account, AbortSignal.timeout(10_000));
+		if (whose === 'mine' || whose === 'renewed') return 'signed-in';
+		// No answer (offline, a server error): whose session it is stays unknown.
+		if (whose === 'unknown') return 'unknown';
+		// Every lock but the syncs (this one is ours) is an editor's, holding or
+		// reading back a copy.
+		const live = [...(await heldLocks())];
+		if (live.some((name) => !name.startsWith('codex-sync:'))) return 'busy';
+		const wiped = await wipeStores(account, (now) => storedStamp(now) === confirmed);
+		return wiped ? 'wiped' : 'changed';
+	};
+	const locks = globalThis.navigator?.locks;
+	// shortcut: plain http has no Web Locks, so a tab of the account open there is
+	// not seen; the session and stamp checks still hold.
+	if (!locks) return run();
+	return locks
+		.request(syncLock(account), { signal: AbortSignal.timeout(5000) }, run)
+		.catch((err: unknown) => {
+			// Another tab's sync kept the lock: it is in use.
+			if (
+				(err as DOMException)?.name === 'AbortError' ||
+				(err as DOMException)?.name === 'TimeoutError'
+			)
+				return 'busy';
+			throw err;
+		});
 }

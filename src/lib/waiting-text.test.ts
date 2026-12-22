@@ -1,5 +1,33 @@
-import { describe, expect, it } from 'vitest';
-import { waitingMarkdown, waitingWords, type AccountWaiting } from './waiting-text';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StoredWaiting } from './offline-copy';
+import {
+	discardWaiting,
+	storedStamp,
+	waitingMarkdown,
+	waitingStamp,
+	waitingWords,
+	type AccountWaiting
+} from './waiting-text';
+
+const mocks = vi.hoisted(() => ({
+	whose: 'signed-out' as string,
+	locks: new Set<string>(),
+	stored: null as StoredWaiting | null
+}));
+vi.mock('./outbox', async (original) => ({
+	...(await original<typeof import('./outbox')>()),
+	sessionFor: async () => mocks.whose
+}));
+vi.mock('./local-copies', async (original) => ({
+	...(await original<typeof import('./local-copies')>()),
+	heldLocks: async () => mocks.locks
+}));
+vi.mock('./offline-copy', async (original) => ({
+	...(await original<typeof import('./offline-copy')>()),
+	// As the real one: deletes only if the check on what is stored passes.
+	wipeStores: async (_: string, unchanged: (now: StoredWaiting) => boolean) =>
+		unchanged(mocks.stored!)
+}));
 
 const one = (over: Partial<AccountWaiting> = {}): AccountWaiting => ({
 	account: 'a1',
@@ -74,5 +102,57 @@ describe('waitingWords', () => {
 			'3 scenes, 2 notes, 1 character, place or lore entry and 3 other changes'
 		);
 		expect(waitingWords([one()])).toBe('');
+	});
+});
+
+describe('discardWaiting', () => {
+	const copy = { target: 'note:n1', source: 'tab', savedAt: 5, data: { bodyMd: 'x' } };
+	const gathered = one({
+		copies: [copy],
+		ops: [
+			{ seq: 7, op: { id: 'o', type: 'thread.reply', threadId: 't', body: 'b' } }
+		] as AccountWaiting['ops'],
+		notices: [{ id: 'k', at: 1, message: 'm', text: 't' }]
+	});
+	const confirmed = waitingStamp(gathered);
+	const stored = (over: Partial<StoredWaiting> = {}): StoredWaiting => ({
+		copies: [copy],
+		ops: [['a1', 7]],
+		notices: [['a1', 'notice:k']],
+		...over
+	});
+	beforeEach(() => {
+		mocks.whose = 'signed-out';
+		mocks.locks = new Set();
+		mocks.stored = stored();
+	});
+
+	it('discards what was confirmed, still stored as it was', async () => {
+		expect(storedStamp(stored())).toBe(confirmed);
+		expect(await discardWaiting('a1', confirmed)).toBe('wiped');
+		mocks.whose = 'elsewhere';
+		expect(await discardWaiting('a1', confirmed)).toBe('wiped');
+	});
+
+	it('keeps it all when anything changed, or the account may be writing', async () => {
+		mocks.stored = stored({ copies: [{ ...copy, savedAt: 6 }] });
+		expect(await discardWaiting('a1', confirmed)).toBe('changed');
+		mocks.stored = stored({
+			ops: [
+				['a1', 7],
+				['a1', 8]
+			]
+		});
+		expect(await discardWaiting('a1', confirmed)).toBe('changed');
+		mocks.stored = stored();
+		mocks.whose = 'mine';
+		expect(await discardWaiting('a1', confirmed)).toBe('signed-in');
+		mocks.whose = 'unknown';
+		expect(await discardWaiting('a1', confirmed)).toBe('unknown');
+		mocks.whose = 'signed-out';
+		for (const lock of ['codex-local:tab', 'note:n2']) {
+			mocks.locks = new Set(['codex-sync:a1', lock]);
+			expect(await discardWaiting('a1', confirmed)).toBe('busy');
+		}
 	});
 });
