@@ -590,6 +590,9 @@
 		});
 	}
 
+	// shortcut: a half-filled detail row (label or value still empty) is left
+	// out, here and so in the device copy, and is lost if the tab crashes before
+	// it is filled in (#2727); keep the raw rows in the copy if writers report it.
 	function editorFields(bodyMd: string): EntityFields {
 		return fieldsOf({
 			name,

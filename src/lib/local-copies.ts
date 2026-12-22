@@ -352,6 +352,21 @@ export function localCopyKeeper<T>(opts: {
 		closing.set(name, gone);
 	}
 
+	// While this editor reads, and puts back, a copy another page left: a lock
+	// named for the target, which every tab's replay treats as an open editor
+	// (replayNow), so another tab does not send that copy too (#2727).
+	let unlockTarget: (() => void) | null = null;
+	function holdTarget() {
+		const locks = globalThis.navigator?.locks;
+		if (typeof locks?.request !== 'function' || unlockTarget) return;
+		const held = new Promise<void>((resolve) => (unlockTarget = resolve));
+		void locks.request(target, () => held).catch(() => {});
+	}
+	function letGoTarget() {
+		unlockTarget?.();
+		unlockTarget = null;
+	}
+
 	function writeNow() {
 		clearTimeout(timer);
 		dirtySince = null;
@@ -407,6 +422,7 @@ export function localCopyKeeper<T>(opts: {
 		},
 		async read(later) {
 			if (!account) return null;
+			holdTarget();
 			const mine = source();
 			const all = () => store.getAll(account, target).catch(() => []);
 			let values = await all();
@@ -435,7 +451,7 @@ export function localCopyKeeper<T>(opts: {
 			// shortcut: only the newest copy left behind is restored per open; older
 			// ones wait for later opens. Restore them all, oldest first, if writers
 			// often edit one scene in several tabs offline.
-			return values
+			const found = values
 				.map((value) => parseLocalCopy<T>(value, account, target))
 				.filter(
 					(copy): copy is LocalCopy<T> =>
@@ -445,6 +461,9 @@ export function localCopyKeeper<T>(opts: {
 					(newest, copy) => (newest && newest.savedAt >= copy.savedAt ? newest : copy),
 					null
 				);
+			// Nothing to put back: others' replays may send what is left.
+			if (!found) letGoTarget();
+			return found;
 		},
 		drop(copy) {
 			// Only once this page's own copy holds the text, if it wrote one.
@@ -453,6 +472,7 @@ export function localCopyKeeper<T>(opts: {
 					if (!ok || !account) return;
 					// Only that copy: its page may have written newer text since.
 					await store.delete(account, target, copy.source, copy.savedAt);
+					letGoTarget();
 				})
 				.catch(() => {});
 		},
@@ -460,6 +480,7 @@ export function localCopyKeeper<T>(opts: {
 		release() {
 			unlock?.();
 			unlock = null;
+			letGoTarget();
 			if (open) openTargets.splice(openTargets.indexOf(target), 1);
 			open = false;
 		}
