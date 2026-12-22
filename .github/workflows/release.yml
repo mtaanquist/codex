@@ -62,6 +62,12 @@ jobs:
             echo "SHA must be the full 40-character commit SHA, got $SHA"
             exit 1
           fi
+          # A patch branch (staging/vX.Y.x) ships only X.Y.* versions, so a typo
+          # cannot publish old code as the newest release and move `latest`.
+          if [[ "$BRANCH" != main && ! ( "$BRANCH" =~ ^staging/v([0-9]+\.[0-9]+)\.x$ && "$VERSION" == "${BASH_REMATCH[1]}".* ) ]]; then
+            echo "$BRANCH can only release its own X.Y.* line, got $VERSION"
+            exit 1
+          fi
           if ! git merge-base --is-ancestor "$SHA" HEAD 2>/dev/null; then
             echo "$SHA is not a commit on $BRANCH"
             exit 1
