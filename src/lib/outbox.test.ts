@@ -370,7 +370,22 @@ describe('replayOutbox', () => {
 			() => Response.json({ message: 'in the trash' }, { status: 410 })
 		);
 		expect(await replayOutbox('a', store, fetcher)).toBe('done');
-		expect(kept.notices[0].message).toBe('merged, now in the trash');
+		// One notice with its text's own: where the text is kept.
+		expect(kept.notices.map((n) => n.message)).toEqual([
+			expect.stringMatching(/^merged, now in the trash .*is in the trash, or its story is/)
+		]);
+	});
+
+	it('tells a skipped scene.keep alone when its text is through or waits', async () => {
+		for (const [put, result] of [
+			[() => Response.json({ savedAt: new Date().toISOString() }), 'done'],
+			[() => new Response('', { status: 503 }), 'offline']
+		] as const) {
+			const { kept, store } = memoryOutbox([], [copy(S1, 'mine')], [S1]);
+			const { fetcher } = server(() => ({ status: 'skipped', message: 'merged, now gone' }), put);
+			expect(await replayOutbox('a', store, fetcher)).toBe(result);
+			expect(kept.notices.map((n) => n.message)).toEqual(['merged, now gone']);
+		}
 	});
 
 	it('sends offline text after an offline accept on its own bases, so it meets the conflict check', async () => {

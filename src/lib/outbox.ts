@@ -204,6 +204,8 @@ export async function replayOutbox(
 	const recreated = new Set<string>();
 	// Scenes merged into another elsewhere: their text goes there (mergedInto).
 	const merged = new Map<string, string>();
+	// A skipped scene.keep's message, said with its text's own notice as one.
+	const skipped = new Map<string, string>();
 	let kept = false;
 	// Every scene with text on the device, an open editor's too.
 	const texts = new Set(all.map(sceneOf));
@@ -250,7 +252,9 @@ export async function replayOutbox(
 		else if (result.status === 'changed' || result.status === 'skipped') {
 			if (result.recreated) recreated.add(op.sceneId);
 			if (typeof result.mergedInto === 'string') merged.set(op.sceneId, result.mergedInto);
-			await store.notice(account, notice(result.message ?? 'A scene changed elsewhere.'));
+			const message = result.message ?? 'A scene changed elsewhere.';
+			if (result.status === 'skipped') skipped.set(op.sceneId, message);
+			else await store.notice(account, notice(message));
 		}
 	}
 
@@ -310,8 +314,10 @@ export async function replayOutbox(
 			outcome === 'signed-out' ||
 			outcome === 'outdated' ||
 			outcome === 'wrong-account'
-		)
+		) {
+			for (const message of skipped.values()) await store.notice(account, notice(message));
 			return outcome;
+		}
 		if (typeof outcome === 'number') {
 			if ((await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
@@ -322,10 +328,13 @@ export async function replayOutbox(
 		}
 		if (outcome !== 'saved') {
 			const kept = outcome === 'gone' || outcome === 'refused' ? words(copy) : undefined;
-			await store.notice(account, notice(TEXT_NOTICE[outcome](titled(copy)), kept));
+			const why = [skipped.get(sceneId), TEXT_NOTICE[outcome](titled(copy))];
+			skipped.delete(sceneId);
+			await store.notice(account, notice(why.filter(Boolean).join(' '), kept));
 		}
 		await store.dropCopy(copy);
 	}
+	for (const message of skipped.values()) await store.notice(account, notice(message));
 	// A scene merged away elsewhere, its text through: its row goes, so the
 	// offline view does not offer it for another edit (another partial copy).
 	for (const sceneId of merged.keys()) {
