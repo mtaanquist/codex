@@ -118,6 +118,9 @@ export class ConflictSaveError extends UnretryableSaveError {
 // moved to a new base while the save was out. Retried, and the next save
 // builds on the editor's current base.
 export class RetryConflictError extends Error {}
+// Not sent: the editor's fields moved while the save waited. Tried again at
+// once with the fields as they are now, quietly.
+export class SaveAgainError extends Error {}
 
 // A save refused because the page speaks an older save protocol (see
 // save-protocol.ts). Retried, so the text is kept until the writer reloads.
@@ -276,6 +279,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			}
 		} catch (err) {
 			dirty = true;
+			if (err instanceof SaveAgainError) return enqueue();
 			lastError = err;
 			// The server kept this text as a conflict copy, the durable record now;
 			// replaying it on the next open would only bring a settled copy back.

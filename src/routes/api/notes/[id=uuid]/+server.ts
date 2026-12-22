@@ -6,7 +6,6 @@ import { saveNote } from '#lib/server/notes';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
 import { parseSaveOrder } from '#lib/save-order';
-import { isUuid } from '#lib/slug';
 import { landedAnswer } from '#lib/server/landed-saves';
 import { outdatedApp } from '#lib/server/outdated-app';
 import { noteIsLive } from '#lib/server/universe-scope';
@@ -34,7 +33,6 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		overwrite?: unknown;
 		order?: unknown;
 		account?: unknown;
-		alreadyKept?: unknown;
 	}>(request);
 	// Sent from a device copy of another account than the one signed in now:
 	// the device keeps it, rather than reading the 404 as the note gone.
@@ -52,19 +50,12 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		bodyMd: payload.bodyMd,
 		baseHashes: readBaseHashes(payload.baseHashes),
 		overwrite: payload.overwrite === true,
-		order,
-		alreadyKept:
-			typeof payload.alreadyKept === 'string' && isUuid(payload.alreadyKept)
-				? payload.alreadyKept
-				: null
+		order
 	});
 	if (!result.ok && 'conflict' in result) {
 		// Changed in another tab or device since this editor last saw it; the
 		// editor offers the stored version or keeping its own.
-		return Response.json(
-			{ conflict: true, ...result.conflict, keptId: result.keptId },
-			{ status: 409 }
-		);
+		return Response.json({ conflict: true, ...result.conflict }, { status: 409 });
 	}
 	if (!result.ok) throwActionError(result);
 	return Response.json({

@@ -9,6 +9,8 @@ const device = {
 	records: [] as LocalCopy[],
 	// Every note and entry target, held versions too (recordTargets).
 	targets: [] as string[],
+	// Copies this page stopped sending (unparkedHere).
+	unparked: [] as string[],
 	replay: async (): Promise<ReplayResult> => 'done'
 };
 
@@ -25,7 +27,8 @@ vi.mock('./outbox', async (original) => ({
 	},
 	notices: async () => [],
 	recordTargets: async () => device.targets,
-	replayNow: () => device.replay()
+	replayNow: () => device.replay(),
+	unparkedHere: (copy: LocalCopy) => device.unparked.includes(copy.target)
 }));
 
 const { syncStatus, refreshSyncStatus, replayAndRefresh } = await import('./sync-status.svelte');
@@ -47,6 +50,7 @@ beforeEach(() => {
 	device.records = [copy('note:n1'), copy('note:n2', { parked: true })];
 	device.targets = ['note:n1', 'note:n2', 'characters:c1:st1:held'];
 	device.replay = async () => 'done';
+	device.unparked = [];
 	syncStatus.justSaved = false;
 });
 
@@ -54,6 +58,12 @@ describe('syncStatus.pending', () => {
 	it('counts what goes out on its own, not parked copies or held versions', async () => {
 		await refreshSyncStatus('a');
 		expect(syncStatus).toMatchObject({ scenes: 1, notes: 2, entries: 1, pending: 2, unsent: 2 });
+	});
+
+	it('leaves out a copy this page stopped sending', async () => {
+		device.unparked = ['note:n1'];
+		await refreshSyncStatus('a');
+		expect(syncStatus).toMatchObject({ notes: 2, pending: 1, unsent: 1 });
 	});
 });
 

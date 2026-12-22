@@ -138,8 +138,7 @@ describe('saveNote conflict check', () => {
 		});
 		expect(stale).toEqual({
 			ok: false,
-			conflict: { title: 'Plan', bodyMd: 'Newer, from the desktop.' },
-			keptId: expect.any(String)
+			conflict: { title: 'Plan', bodyMd: 'Newer, from the desktop.' }
 		});
 		expect(await getNote(db, id, ownerId)).toMatchObject({
 			title: 'Plan',

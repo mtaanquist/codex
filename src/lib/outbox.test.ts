@@ -923,15 +923,6 @@ describe('replayOutbox, notes and entries', () => {
 		expect(kept.notices).toHaveLength(1);
 	});
 
-	it('keeps on a parked copy the conflict copy the server kept of it', async () => {
-		const { kept, store } = memoryOutbox([], [], [], [note()]);
-		const { fetcher } = recordServer(() =>
-			Response.json({ conflict: true, keptId: 'kept-1' }, { status: 409 })
-		);
-		await replayOutbox('a', store, fetcher);
-		expect(kept.records[0]).toMatchObject({ parked: true, kept: 'kept-1' });
-	});
-
 	it('takes a scene’s JSON 404 without the app’s mark for a proxy’s, and keeps its text', async () => {
 		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
 		const { fetcher } = server(applied, () =>
@@ -980,16 +971,25 @@ describe('replayOutbox, notes and entries', () => {
 });
 
 describe('eitherSignal', () => {
-	it('aborts when either signal does, with its reason', () => {
+	it('aborts when either signal does, with its reason, and lets go of both once released', () => {
 		for (const which of [0, 1]) {
 			const pair = [new AbortController(), new AbortController()];
 			const both = eitherSignal(pair[0].signal, pair[1].signal);
-			expect(both.aborted).toBe(false);
+			expect(both.signal.aborted).toBe(false);
 			pair[which].abort('why');
-			expect(both.aborted).toBe(true);
-			expect(both.reason).toBe('why');
+			expect(both.signal.aborted).toBe(true);
+			expect(both.signal.reason).toBe('why');
 		}
-		expect(eitherSignal(AbortSignal.abort('now'), new AbortController().signal).aborted).toBe(true);
+		expect(
+			eitherSignal(AbortSignal.abort('now'), new AbortController().signal).signal.aborted
+		).toBe(true);
+		const pair = [new AbortController(), new AbortController()];
+		const removed = vi.spyOn(pair[0].signal, 'removeEventListener');
+		const both = eitherSignal(pair[0].signal, pair[1].signal);
+		both.release();
+		expect(removed).toHaveBeenCalledTimes(1);
+		pair[0].abort();
+		expect(both.signal.aborted).toBe(false);
 	});
 });
 

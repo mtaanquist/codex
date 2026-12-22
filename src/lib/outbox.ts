@@ -63,8 +63,8 @@ export type OutboxStore = {
 	// when it was written again since it was read, and waits for the next replay.
 	sending: (copy: LocalCopy) => Promise<SaveOrder | null>;
 	// The server answered a note's or entry's copy but did not take it: the
-	// copy stays, no longer sent, for its editor to put back (copy.parked, with
-	// copy.kept). 'gone': deleted or written again since (an editor has it).
+	// copy stays, no longer sent, for its editor to put back (copy.parked).
+	// 'gone': deleted or written again since (an editor has it).
 	park: (copy: LocalCopy) => Promise<'parked' | 'gone' | 'failed'>;
 	// Where the offline copy has the scene, for scene.keep.
 	scene: (
@@ -505,13 +505,8 @@ async function sendRecord(
 	if (outdatedApp(response)) return 'outdated';
 	const answer = await appJson(response);
 	if (response.status === 409 && answer?.wrongAccount === true) return 'wrong-account';
-	// The server kept the refused fields as a conflict copy (see refused-edits):
-	// the editor's resend names it, so it is not kept twice.
-	if (response.status === 409 && answer?.conflict === true) {
-		if (typeof answer.keptId === 'string') copy.kept = answer.keptId;
-		return 'conflict';
-	}
-	if (response.status === 409) return 409;
+	// The server kept the refused fields as a conflict copy (see refused-edits).
+	if (response.status === 409) return answer?.conflict === true ? 'conflict' : 409;
 	if (response.status === 404) return appMessage(response, answer) ? 'gone' : 404;
 	if (await refusedAsSent(response)) return 'refused';
 	if (!response.ok || typeof answer?.savedAt !== 'string') return response.status;
@@ -828,7 +823,7 @@ export const idbOutbox: OutboxStore = {
 				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
 				// Written again since: its page is back and sends it itself.
 				if (now?.savedAt !== copy.savedAt) return;
-				store.put({ ...now, parked: true, ...(copy.kept ? { kept: copy.kept } : {}) });
+				store.put({ ...now, parked: true });
 				parked = 'parked';
 			};
 		}).catch(() => (parked = 'failed'));
@@ -942,16 +937,23 @@ export async function sessionFor(
 	return answer === 'signed-out' ? 'signed-out' : 'unknown';
 }
 
-/** Sends what waits, leaving alone the copies of editors open in any tab.
- * signal: stops the sends (a sign-out that waited long enough). */
-// Aborts when either does; AbortSignal.any is missing before Safari 17.4.
-export function eitherSignal(a: AbortSignal, b: AbortSignal): AbortSignal {
+// Aborts when either does (AbortSignal.any is missing before Safari 17.4);
+// release: the request is done, so neither holds a listener for it any more.
+export function eitherSignal(
+	a: AbortSignal,
+	b: AbortSignal
+): { signal: AbortSignal; release: () => void } {
 	const both = new AbortController();
-	for (const one of [a, b]) {
-		if (one.aborted) both.abort(one.reason);
-		else one.addEventListener('abort', () => both.abort(one.reason), { once: true });
+	const pairs = [a, b].map((one) => [one, () => both.abort(one.reason)] as const);
+	const release = () => {
+		for (const [one, abort] of pairs) one.removeEventListener('abort', abort);
+	};
+	for (const [one, abort] of pairs) {
+		if (one.aborted) abort();
+		else one.addEventListener('abort', abort, { once: true });
 	}
-	return both.signal;
+	if (both.signal.aborted) release();
+	return { signal: both.signal, release };
 }
 
 // Copies the server did not take whose park could not be written: this page
@@ -959,14 +961,22 @@ export function eitherSignal(a: AbortSignal, b: AbortSignal): AbortSignal {
 const unparked = new Set<string>();
 const copyKey = (copy: LocalCopy) =>
 	JSON.stringify([copy.account, copy.target, copy.source, copy.savedAt]);
+/** Whether this page stopped sending the copy (its park could not be written). */
+export const unparkedHere = (copy: LocalCopy) => unparked.has(copyKey(copy));
 
+/** Sends what waits, leaving alone the copies of editors open in any tab.
+ * signal: stops the sends (a sign-out that waited long enough). */
 export async function replayNow(account: string, signal?: AbortSignal): Promise<ReplayResult> {
 	// Both stop it: the sign-out's signal and a request's own (a time cap).
-	const fetcher: typeof fetch = (input, init) =>
-		fetch(input, {
-			...init,
-			signal: signal && init?.signal ? eitherSignal(signal, init.signal) : (signal ?? init?.signal)
-		});
+	const fetcher: typeof fetch = async (input, init) => {
+		if (!signal || !init?.signal) return fetch(input, { ...init, signal: signal ?? init?.signal });
+		const both = eitherSignal(signal, init.signal);
+		try {
+			return await fetch(input, { ...init, signal: both.signal });
+		} finally {
+			both.release();
+		}
+	};
 	return replayOutbox(
 		account,
 		idbOutbox,

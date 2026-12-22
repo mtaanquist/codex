@@ -39,9 +39,6 @@ export type LocalCopy<T = unknown> = SavePosition & {
 	// The server answered the outbox's send of it but did not take it
 	// (changed elsewhere, refused, gone): only its editor puts it back.
 	parked?: boolean;
-	// The conflict copy the server kept of it when parked: the editor's
-	// resend names it (alreadyKept), so it is not kept a second time.
-	kept?: string;
 };
 
 // The few operations the keeper needs, so tests can swap in a memory store
@@ -163,7 +160,6 @@ export function parseLocalCopy<T>(
 	if (typeof copy.savedAt !== 'number') return null;
 	if (copy.sent !== undefined && !isOrder(copy.sent)) return null;
 	if (copy.parked !== undefined && typeof copy.parked !== 'boolean') return null;
-	if (copy.kept !== undefined && typeof copy.kept !== 'string') return null;
 	return copy;
 }
 

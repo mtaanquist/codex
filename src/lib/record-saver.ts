@@ -3,6 +3,7 @@ import {
 	ConflictSaveError,
 	keepaliveFits,
 	RetryConflictError,
+	SaveAgainError,
 	saveFailure,
 	saveTimeoutMs
 } from './autosave';
@@ -45,9 +46,7 @@ export type RecordSaver<F> = {
 	// Where this editor's saves stand, and carrying on from a copy a page left
 	// on the device (see local-copies), as the scene saver does.
 	position: () => SavePosition;
-	// kept: the conflict copy the server already kept of the copy (see
-	// LocalCopy.kept), named by the next save so it is not kept twice.
-	resume: (position: Omit<SavePosition, 'order'> & { kept?: string }) => void;
+	resume: (position: Omit<SavePosition, 'order'>) => void;
 	// Saves wait for this first (a restored copy's landed check), but not a
 	// page-hide save, which has no time to wait.
 	holdUntil: (wait: Promise<unknown>) => void;
@@ -81,28 +80,28 @@ export function createRecordSaver<F>(options: {
 	// still reach the server after its retry (see save-order).
 	const source = newSaveSource();
 	let seq = 0;
-	let alreadyKept: string | undefined;
 	let hold: Promise<unknown> | null = null;
 
 	return {
 		url,
 		async save({ keepalive, fields, body }) {
+			// Before any wait, so the device copy written as the save starts
+			// holds its fingerprint and number.
+			// A network error leaves the hash unsettled: the server may have saved it.
+			const { hash, baseHashes } = bases.begin(text(fields));
+			const number = ++seq;
+			const started = generation;
 			if (hold && !keepalive) {
-				const at = generation;
 				await hold;
 				// The editor moved to another base meanwhile (it took the server's
 				// fields back): these may be stale, so the next try reads them again.
-				if (at !== generation) throw new RetryConflictError('base moved while held');
+				if (started !== generation) throw new SaveAgainError('base moved while held');
 			}
-			// A network error leaves the hash unsettled: the server may have saved it.
-			const { hash, baseHashes } = bases.begin(text(fields));
-			const started = generation;
 			const json = JSON.stringify({
 				...body,
 				baseHashes,
 				overwrite: overwrite || undefined,
-				order: { source, seq: ++seq },
-				alreadyKept
+				order: { source, seq: number }
 			});
 			const controller = new AbortController();
 			// Covers reading a refusal's body too. Without it a stalled connection
@@ -120,7 +119,6 @@ export function createRecordSaver<F>(options: {
 					signal: sentKeepalive ? undefined : controller.signal
 				});
 				bases.answered(hash);
-				alreadyKept = undefined;
 				if (response.status === 409) {
 					const answer = (await response.json().catch(() => null)) as
 						(F & { conflict?: boolean }) | null;
@@ -189,7 +187,6 @@ export function createRecordSaver<F>(options: {
 		resume(position) {
 			generation++;
 			bases.resume(position.baseHashes);
-			alreadyKept = position.kept;
 		},
 		holdUntil(wait) {
 			hold = wait.catch(() => {});

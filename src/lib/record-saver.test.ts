@@ -70,18 +70,6 @@ describe('createRecordSaver', () => {
 		expect(saver.saved()).toEqual(noteFields('Plan', 'Newer.'));
 	});
 
-	it('names in its next answered save the conflict copy a resumed copy already has', async () => {
-		const sent = mockFetch([ok, ok]);
-		const saver = noteSaver();
-		saver.resume({ baseHashes: [hashOf(noteFields('Plan', 'Old.'))], kept: 'kept-1' });
-		await saver.save(save('Plan', 'New.'));
-		await saver.save(save('Plan', 'Newer.'));
-		expect(sent.map((body) => (body as { alreadyKept?: string }).alreadyKept)).toEqual([
-			'kept-1',
-			undefined
-		]);
-	});
-
 	it('numbers its saves, so the server can drop an older one that arrives late', async () => {
 		const sent = mockFetch([ok, ok]);
 		const saver = noteSaver();

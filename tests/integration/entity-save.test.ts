@@ -303,8 +303,7 @@ describe('saveEntity conflict check', () => {
 				conflict: {
 					...opened(kind),
 					bodyMd: 'Newer, from the desktop.'
-				} satisfies EntityFields,
-				keptId: expect.any(String)
+				} satisfies EntityFields
 			});
 		}
 		const [character] = await db.select().from(characters).where(eq(characters.id, ids.character));

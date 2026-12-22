@@ -4,6 +4,7 @@ import {
 	notices,
 	recordTargets,
 	replayNow,
+	unparkedHere,
 	waiting,
 	type Notice,
 	type ReplayResult
@@ -57,7 +58,9 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 		const sends = waiting(
 			queued,
 			left(copies),
-			left(sendable.filter((copy) => !copy.parked)).map((copy) => copy.target)
+			left(sendable.filter((copy) => !copy.parked && !unparkedHere(copy))).map(
+				(copy) => copy.target
+			)
 		);
 		Object.assign(syncStatus, waiting(queued, copies, records), {
 			notices: list,
@@ -66,7 +69,7 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 				waiting(
 					queued,
 					copies,
-					sendable.filter((copy) => !copy.parked).map((copy) => copy.target)
+					sendable.filter((copy) => !copy.parked && !unparkedHere(copy)).map((copy) => copy.target)
 				)
 			)
 		});
