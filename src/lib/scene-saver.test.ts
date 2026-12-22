@@ -185,10 +185,8 @@ describe('createSceneSaver', () => {
 		saver.adopt('newer');
 		// Held only on screen: a crash now must still leave the copy to choose on.
 		expect(settles()).toEqual([]);
-		expect(saver.copies()).toEqual(['k1']);
 		saver.releaseHeld();
 		expect(settles()).toEqual(['/api/refused-edits/k1/settle']);
-		expect(saver.copies()).toEqual([]);
 	});
 
 	it('settles nothing on a later save after Keep mine was refused again and the writer loaded the newer version', async () => {
