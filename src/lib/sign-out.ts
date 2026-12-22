@@ -22,6 +22,7 @@ import {
 	notices,
 	openedOnly,
 	replayNow,
+	signedInElsewhere,
 	waiting
 } from './outbox';
 
@@ -110,6 +111,16 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 			});
 			return;
 		}
+		// A tab still showing an account another one replaced in this browser:
+		// nothing of this page's account is counted, sent or removed.
+		if (account && (await signedInElsewhere(account, AbortSignal.timeout(REACH_TIMEOUT_MS)))) {
+			await askConfirm({
+				title: 'Another account is signed in',
+				body: AGREED_FOR_ANOTHER,
+				confirmLabel: 'OK'
+			});
+			return;
+		}
 		const session = page.data.user?.sessionId;
 		if (account && !(await mayDropDeviceCopy(account, session, words, !confirm))) return;
 		// Names the session whose agreement was just recorded: the server says it
@@ -166,8 +177,7 @@ async function mayDropDeviceCopy(
 				await within(sending, STOP_TIMEOUT_MS);
 				if (!ended) throw new Error('the last send did not stop');
 			}
-			// The browser's session is another account's: this page's account is
-			// not the one that would sign out, so nothing is counted or agreed to.
+			// Another account signed in since the check in leave: stop there too.
 			if (sent === 'wrong-account') {
 				await askConfirm({
 					title: 'Another account is signed in',

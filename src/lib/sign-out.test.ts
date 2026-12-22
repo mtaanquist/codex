@@ -3,7 +3,7 @@ import { confirmPrompt } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, agreeToRelease, releases } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox, openedOnly, replayNow } from './outbox';
+import { idbOutbox, openedOnly, replayNow, signedInElsewhere } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1' } } } }));
@@ -31,7 +31,8 @@ vi.mock('./outbox', async (actual) => ({
 	idbOutbox: { ops: vi.fn(async () => []), copies: vi.fn(async () => []) },
 	notices: vi.fn(async () => []),
 	openedOnly: vi.fn(async () => []),
-	replayNow: vi.fn(async () => 'done')
+	replayNow: vi.fn(async () => 'done'),
+	signedInElsewhere: vi.fn(async () => false)
 }));
 
 function submit() {
@@ -204,7 +205,26 @@ describe('signOutSubmit', () => {
 		await settle();
 	});
 
-	it('stops, counting and agreeing to nothing, when the browser is signed in as another account', async () => {
+	it('asks the server whose session it is first, even with nothing queued', async () => {
+		vi.mocked(signedInElsewhere).mockResolvedValueOnce(true);
+		vi.stubGlobal('navigator', { onLine: true });
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(signedInElsewhere).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		// Nothing of this page's account is flushed, counted, agreed to or wiped.
+		expect(openLocalDb).not.toHaveBeenCalled();
+		expect(replayNow).not.toHaveBeenCalled();
+		expect(sent).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
+	});
+
+	it('stops there too when another account signs in during the last send', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
 		vi.mocked(replayNow).mockResolvedValueOnce('wrong-account');
 		vi.stubGlobal('navigator', { onLine: true });

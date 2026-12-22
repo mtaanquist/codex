@@ -186,6 +186,9 @@ describe('sync ops: requests', () => {
 		expect((await send([trash], saveProtocolHeaders, otherId)).status).toBe(409);
 		expect(await liveOrder()).toContainEqual([s1, chapterId]);
 		expect((await send([trash], saveProtocolHeaders, writer.id)).status).toBe(200);
+		// An empty send only asks whose session it is (sign-out checks it first).
+		expect((await send([], saveProtocolHeaders, otherId)).status).toBe(409);
+		expect((await send([], saveProtocolHeaders, writer.id)).status).toBe(200);
 	});
 });
 
