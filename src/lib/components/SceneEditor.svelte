@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { pausedExtension } from '#lib/editor-paused';
 	import type { ResolvedPathname } from '$app/types';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { createAutosave, PAGE_HIDE_WAIT_MS } from '#lib/autosave';
 	import {
 		createSceneSaver,
@@ -334,8 +334,11 @@
 	// offline) goes out again as an edit, built on what it was built on: a
 	// change made elsewhere since meets the conflict check.
 	// Skipped once the writer has typed here: the copy stays for the next open.
+	let restoreSkipped = false;
 	async function restoreLocalCopy() {
 		const copy = await local.read(() => void restoreLocalCopy());
+		// While the page swaps scenes: again if the swap is called off (see below).
+		if (copy && leaving) restoreSkipped = true;
 		if (!copy || !view || tornDown || leaving || autosave.hasUnsaved()) return;
 		if (typeof copy.data.bodyMd !== 'string' || typeof copy.data.title !== 'string') return;
 		const before = storedText(view.state).text;
@@ -345,6 +348,7 @@
 			copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim()
 				? await storedScene(sceneId, copy)
 				: null;
+		if (leaving) restoreSkipped = true;
 		if (
 			!view ||
 			tornDown ||
@@ -827,6 +831,12 @@
 		const extension = pausedExtension(leaving);
 		if (!view) return;
 		view.dispatch({ effects: leavingCompartment.reconfigure(extension) });
+	});
+	// A scene switch called off leaves this editor in place: the copy it skipped goes back now.
+	$effect(() => {
+		if (leaving || !restoreSkipped) return;
+		restoreSkipped = false;
+		untrack(() => void restoreLocalCopy());
 	});
 	$effect(() => {
 		const extension = commandMarkerExtensions(commandMarkers);
