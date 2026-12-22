@@ -554,6 +554,28 @@ describe('a form sent on a provider confirmation', () => {
 		expect(cookies.get('codex-signed-out')).toBeUndefined();
 	});
 
+	it('deleteAccount goes ahead for a page naming a session purged since, without naming it', async () => {
+		const who = await account(true);
+		const cookies = jar();
+		const landed = await Promise.resolve(
+			actions.deleteAccount({
+				request: {
+					formData: async () => form({ password: PASSWORD, 'agreed-session': crypto.randomUUID() })
+				},
+				locals: {
+					user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
+					session: { id: who.sessionId }
+				},
+				cookies,
+				url: new URL('/account/security?/deleteAccount', ORIGIN),
+				setHeaders: () => {}
+			} as never)
+		).catch((err: unknown) => (isRedirect(err) ? err.location : err));
+		expect(landed).toBe('/login');
+		expect((await row(who)).deletionScheduledAt).not.toBeNull();
+		expect(cookies.get('codex-signed-out')).toBeUndefined();
+	});
+
 	it('checks a typed password even with a live grant, on any gated form', async () => {
 		const who = await account(true);
 		const grant = grantFor(who.userId, who.sessionId);
