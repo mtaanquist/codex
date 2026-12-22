@@ -27,6 +27,14 @@ source and number (`sent`) before the send goes, and the device asks for
 both the editor's last save and that send. Not the copy's own source: a page
 back from the back/forward cache would see its newer saves as superseded.
 
+Rollback target 4.4.1 (4.4.1 and v5.0.x, 2026-12-22, #2707, PRs #2737 and #2738). Going back from 5.x leaves
+5.x's service worker in each browser, so a 4.4.1 patch on `staging/v4.4.x`
+serves a `/service-worker.js` that deletes the caches and unregisters itself.
+It leaves IndexedDB alone (Mads: unsent text stays, stuck but not lost) and
+reloads no page. 4.4.x patches never ship migrations: the 5.x migrator compares
+exact journal times, so a 4.4.x migration would make a later 5.x refuse that
+database.
+
 Unsent writing on the sign-in page (v5.0.x, 2026-12-22, #2703). An account
 deleted on one device left its unsent text on its other devices for a sign-in
 that never comes. Mads chose no endpoint saying whether an account exists (it
