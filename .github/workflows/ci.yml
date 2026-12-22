@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # A staging branch's pushes too, so Release can check CI on a patch commit.
+    branches: [main, 'staging/**']
   pull_request:
     branches: [main, 'staging/**']
 
