@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoredWaiting } from './offline-copy';
 import {
 	discardWaiting,
+	mentioned,
 	storedStamp,
 	waitingMarkdown,
 	waitingStamp,
@@ -99,12 +100,41 @@ describe('waitingMarkdown', () => {
 			one({ copies: [{ target: 'note:n3', data: { title: 'Act\n# 2 \\ end', bodyMd: 'x' } }] })
 		]);
 		expect(md).toContain('## Note “Act \\# 2 \\\\ end”\n\nx');
+		const marked = waitingMarkdown([
+			one({ copies: [{ target: 'note:n4', data: { title: '*a* _b_ <i> `c` [d]', bodyMd: 'y' } }] })
+		]);
+		expect(marked).toContain('## Note “\\*a\\* \\_b\\_ \\<i\\> \\`c\\` \\[d\\]”');
 		const wordless = one({
 			ops: [
 				{ seq: 1, op: { id: 'o', type: 'scene.trash', sceneId: 's1' } }
 			] as AccountWaiting['ops']
 		});
 		expect(waitingMarkdown([wordless])).toContain('no words of their own');
+	});
+
+	it('keeps a note that is only a title, and an entry that is only a name', () => {
+		const md = waitingMarkdown([
+			one({
+				copies: [
+					{ target: 'note:n5', data: { title: 'Only a title', bodyMd: '' } },
+					{ target: 'places:p1:st1', data: { name: 'Harbour', bodyMd: ' ', tags: [] } }
+				]
+			})
+		]);
+		expect(md).toContain('## Note “Only a title”\n\nOnly a title');
+		expect(md).toContain('## Character, place or lore entry “Harbour”\n\nHarbour');
+		expect(md).not.toContain('no words of their own');
+	});
+});
+
+describe('mentioned', () => {
+	it('leaves out an account holding only notices without words', () => {
+		const wordless = one({
+			account: 'a2',
+			notices: [{ id: 'k', at: 1, message: 'A scene moved.' }]
+		});
+		const worded = one({ notices: [{ id: 'k', at: 1, message: 'm', text: 'Lost.' }] });
+		expect(mentioned([wordless, worded])).toEqual([worded]);
 	});
 });
 

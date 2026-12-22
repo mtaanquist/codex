@@ -83,9 +83,7 @@ export async function gatherWaiting(signedIn?: string): Promise<AccountWaiting[]
 			if (typeof key[0] === 'string') accounts.add(key[0]);
 		}
 	const found = [...accounts].filter((account) => account !== signedIn && !released(account));
-	// An account with nothing counted (only notices without words) is not
-	// mentioned, so Discard leaves it alone too.
-	return (await Promise.all(found.map(accountWaiting))).filter((one) => waitingWords([one]));
+	return mentioned(await Promise.all(found.map(accountWaiting)));
 }
 
 async function accountWaiting(account: string): Promise<AccountWaiting> {
@@ -115,6 +113,10 @@ async function accountWaiting(account: string): Promise<AccountWaiting> {
 	return { account, copies, ops, notices: kept, scenes, stories };
 }
 
+/** The accounts the page names: one with nothing counted (only notices without
+ * words) is not mentioned, so Discard leaves it alone too. */
+export const mentioned = (all: AccountWaiting[]) => all.filter((one) => waitingWords([one]));
+
 /** What waits, in words ("2 scenes and 1 note"), counted as signing out counts it. */
 export function waitingWords(all: AccountWaiting[]): string {
 	const total = { scenes: 0, notes: 0, entries: 0, other: 0 };
@@ -142,9 +144,15 @@ export function waitingWords(all: AccountWaiting[]): string {
 const tags = (value: unknown) =>
 	Array.isArray(value) && value.length > 0 ? `Tags: ${value.join(', ')}` : '';
 
-// On one line, and a # or \ read as itself, so a title cannot break its heading.
+// On one line, and every ASCII punctuation mark escaped so Markdown shows it as
+// typed: a title cannot break its heading or turn into formatting or HTML.
 const quoted = (title: string | undefined | null, fallback: string) =>
-	title?.trim() ? `“${title.trim().replace(/\s+/g, ' ').replace(/[\\#]/g, '\\$&')}”` : fallback;
+	title?.trim()
+		? `“${title
+				.trim()
+				.replace(/\s+/g, ' ')
+				.replace(/[!-/:-@[-`{-~]/g, '\\$&')}”`
+		: fallback;
 
 /** Every waiting text as one Markdown file, a heading for each with its title
  * and story where the device still holds them. Changes without words (a scene
@@ -154,12 +162,16 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 		'# Writing kept in this browser',
 		`Downloaded ${now.toISOString().slice(0, 10)}. This writing never reached the Codex server.`
 	];
+	let sections = 0;
 	for (const [i, one] of all.entries()) {
 		if (all.length > 1) out.push(`# Earlier sign-in ${i + 1} of ${all.length}`);
 		const inStory = (storyId: string | null | undefined) =>
 			storyId && one.stories[storyId] ? ` in ${quoted(one.stories[storyId], '')}` : '';
-		const section = (heading: string, body: string | null) =>
-			body && out.push(`## ${heading}`, body.trim());
+		const section = (heading: string, body: string | null) => {
+			if (!body) return;
+			out.push(`## ${heading}`, body.trim());
+			sections++;
+		};
 		for (const copy of one.copies) {
 			const held = copy.target.endsWith(':held') ? ' (version kept after a conflict)' : '';
 			const scene = SCENE_TEXT.exec(copy.target);
@@ -180,14 +192,14 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				: `Character, place or lore entry ${quoted(name, '(unnamed)')}`;
 			section(
 				`${heading}${inStory(entryCopyStory(copy.target))}${held}`,
-				// The name is in the heading already.
+				// The name is in the heading already, unless it is all there is.
 				[
 					goneEntryNotice({ ...copy, data: { ...copy.data, name: null, title: null }, savedAt: 0 })
 						.text,
 					tags(copy.data.tags)
 				]
 					.filter(Boolean)
-					.join('\n\n')
+					.join('\n\n') || name
 			);
 		}
 		for (const { op } of one.ops) {
@@ -199,7 +211,7 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 		for (const notice of one.notices)
 			section('Could not be saved', notice.text ? `_${notice.message}_\n\n${notice.text}` : null);
 	}
-	if (!out.some((line) => line.startsWith('## ')))
+	if (sections === 0)
 		out.push('The changes waiting hold no words of their own (a scene moved, for example).');
 	return out.join('\n\n') + '\n';
 }
