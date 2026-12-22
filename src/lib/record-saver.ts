@@ -3,6 +3,7 @@ import {
 	ConflictSaveError,
 	keepaliveFits,
 	RetryConflictError,
+	SaveAgainError,
 	saveFailure,
 	saveTimeoutMs
 } from './autosave';
@@ -46,6 +47,9 @@ export type RecordSaver<F> = {
 	// on the device (see local-copies), as the scene saver does.
 	position: () => SavePosition;
 	resume: (position: Omit<SavePosition, 'order'>) => void;
+	// Saves wait for this first (a restored copy's landed check), but not a
+	// page-hide save, which has no time to wait.
+	holdUntil: (wait: Promise<unknown>) => void;
 };
 
 export function createRecordSaver<F>(options: {
@@ -76,18 +80,28 @@ export function createRecordSaver<F>(options: {
 	// still reach the server after its retry (see save-order).
 	const source = newSaveSource();
 	let seq = 0;
+	let hold: Promise<unknown> | null = null;
 
 	return {
 		url,
 		async save({ keepalive, fields, body }) {
+			// Before any wait, so the device copy written as the save starts
+			// holds its fingerprint and number.
 			// A network error leaves the hash unsettled: the server may have saved it.
 			const { hash, baseHashes } = bases.begin(text(fields));
+			const number = ++seq;
 			const started = generation;
+			if (hold && !keepalive) {
+				await hold;
+				// The editor moved to another base meanwhile (it took the server's
+				// fields back): these may be stale, so the next try reads them again.
+				if (started !== generation) throw new SaveAgainError('base moved while held');
+			}
 			const json = JSON.stringify({
 				...body,
 				baseHashes,
 				overwrite: overwrite || undefined,
-				order: { source, seq: ++seq }
+				order: { source, seq: number }
 			});
 			const controller = new AbortController();
 			// Covers reading a refusal's body too. Without it a stalled connection
@@ -173,6 +187,9 @@ export function createRecordSaver<F>(options: {
 		resume(position) {
 			generation++;
 			bases.resume(position.baseHashes);
+		},
+		holdUntil(wait) {
+			hold = wait.catch(() => {});
 		}
 	};
 }
@@ -193,14 +210,9 @@ export async function restoreLocalCopy<F extends object>(editor: {
 }): Promise<void> {
 	const { local, saver, autosave, text } = editor;
 	const copy = await local.read(() => void restoreLocalCopy(editor));
-	// Typed here already: kept for the next open, without asking anything.
-	if (!copy || autosave.hasUnsaved() || autosave.edits() > 0) return;
-	// A save of it landed, its page closed before the answer (#2698): the server
-	// holds it, and anything since is newer.
-	if (await recordLanded(saver.url, copy, text(copy.data))) return local.drop(copy);
 	const shown = editor.shown();
 	// Typed here already, even if saved: an older copy must not go over it.
-	if (!shown || autosave.hasUnsaved() || autosave.edits() > 0) return;
+	if (!copy || !shown || autosave.hasUnsaved() || autosave.edits() > 0) return;
 	// Only the fields the writer changed in the copy (against what its editor
 	// had saved); the rest as shown now, so a change made elsewhere to them is
 	// not undone. Unless the server holds one of the copy's unanswered saves:
@@ -208,11 +220,22 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	const unanswered = copy.baseHashes.slice(1).includes(textHash(text(shown)));
 	const fields = copy.base && !unanswered ? keptFields(copy.data, copy.base, shown) : copy.data;
 	// Unless the server already holds them (a page-hide save that landed).
-	if (text(fields) !== text(shown)) {
-		saver.resume(copy);
-		editor.show(fields);
-		autosave.schedule();
-		local.writeNow();
-	}
+	if (text(fields) === text(shown)) return local.drop(copy);
+	// Put back at once, not after the network; its save waits for the answer
+	// whether a save of it landed, its page closed before that answer (#2698).
+	const landed = recordLanded(saver.url, copy, text(copy.data));
+	saver.holdUntil(landed);
+	saver.resume(copy);
+	editor.show(fields);
+	autosave.schedule();
+	const putBack = autosave.edits();
+	local.writeNow();
 	local.drop(copy);
+	// Landed, and nothing typed since: the server holds it, and its newer
+	// fields go back. Typed on top: it goes as built, to the conflict check.
+	if ((await landed) && autosave.edits() === putBack && editor.shown()) {
+		saver.adopt(shown);
+		editor.show(shown);
+		autosave.discard();
+	}
 }

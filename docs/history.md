@@ -10,6 +10,21 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Offline replay follow-ups (v5.0.x, 2026-12-22, #2743). Opening a note or
+entry waited on the network (the landed check) before putting its device copy
+back, and typing in that wait skipped the put-back; the copy now goes back at
+once and its save waits for the answer, which takes the server's fields back
+only if nothing was typed since. The outbox asks about the first send under
+its source, since every send under it held the same copy: an earlier send
+that landed before a later one was refused is no longer forgotten. A parked
+conflict copy the editor resends unchanged adds no second conflict copy (the
+server keeps the same words once); merged with what changed since, or typed
+on, it is kept as its own, since those words are newer. Naming the first
+copy to skip the second (`alreadyKept`) was tried in review and dropped: it
+left newer words only on the device. Without Web Locks (plain HTTP), and when a page closes as the
+outbox sends, note and entry copies behave as scene copies already do: one can
+go twice, and the second is a matching conflict copy, nothing lost.
+
 Offline notes and entries on reconnect (v5.0.x, 2026-12-22, #2690, #2698).
 The outbox now sends note and entry copies as it sends scene text, through
 their editors' saves on the copy's bases; held versions (Load newer version)

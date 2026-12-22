@@ -132,6 +132,20 @@ describe('landed note saves', () => {
 		});
 	});
 
+	it('keeps a resend of the same words once, and newer words as their own conflict copy', async () => {
+		await saveNote('Newer elsewhere.', ['Start.'], 'copy-b-page', 1);
+		const kept = () => db.select().from(refusedEdits).where(eq(refusedEdits.entityId, noteId));
+		expect(await saveNote('Mine.', ['Start.'], 'outbox-page', 1)).toMatchObject({ status: 409 });
+		// The editor resends the parked copy as it was: no second copy.
+		expect(await saveNote('Mine.', ['Start.'], 'editor-page', 1)).toMatchObject({ status: 409 });
+		expect(await kept()).toHaveLength(1);
+		// Merged with what changed since, or typed on: those words are kept too.
+		expect(await saveNote('Mine, merged.', ['Start.'], 'editor-page', 2)).toMatchObject({
+			status: 409
+		});
+		expect(await kept()).toHaveLength(2);
+	});
+
 	it("answers only the note's owner, only a well-formed save, and no other account's send", async () => {
 		await saveNote('Sent.', ['Start.'], 'copy-a-page', 1);
 		const sent = noteText('Sent.');

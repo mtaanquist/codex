@@ -448,6 +448,37 @@ describe('restoreLocalCopy', () => {
 		expect(editor.rows.size).toBe(1);
 	});
 
+	it('puts the copy back at once, and sends it once typed on even if a save of it landed', async () => {
+		let answer!: (landed: boolean) => void;
+		const asked = new Promise<boolean>((resolve) => (answer = resolve));
+		const sent: Sent[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				if (init.method === undefined) return Response.json({ landed: await asked });
+				sent.push(JSON.parse(String(init.body)));
+				return ok();
+			})
+		);
+		const copy = noteFields('Plan', 'Typed offline.');
+		const editor = editorWith(copy, [hashOf(noteFields('Plan', 'Old.'))], {
+			shown: noteFields('Plan', 'Newer elsewhere.')
+		});
+		const restoring = editor.restore();
+		await vi.waitFor(() => expect(editor.shown()).toEqual(copy));
+		// Its save waits for the answer.
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(sent).toEqual([]);
+		editor.autosave.schedule();
+		answer(true);
+		await restoring;
+		expect(editor.shown()).toEqual(copy);
+		await vi.waitFor(() => expect(sent).toHaveLength(1));
+		expect(sent[0]).toMatchObject({ bodyMd: 'Typed offline.' });
+		// Done before the next test stubs fetch.
+		await editor.autosave.settle();
+	});
+
 	it('drops a copy whose save landed, its answer lost, over newer fields', async () => {
 		const sent = mockFetch([], true);
 		const editor = editorWith(

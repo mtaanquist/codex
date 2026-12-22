@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+	eitherSignal,
 	sessionFor,
 	inWords,
 	replayOutbox,
@@ -49,7 +50,7 @@ function memoryOutbox(
 			kept.copies = kept.copies.filter((c) => c !== copy);
 			kept.records = kept.records.filter((c) => c !== copy);
 		},
-		park: async (copy) => (copy.parked = true),
+		park: async (copy) => ((copy.parked = true), 'parked' as const),
 		sending: async (copy) =>
 			(copy.sent = { source: copy.sent?.source ?? 'outboxsrc', seq: (copy.sent?.seq ?? 0) + 1 }),
 		scene: async (_, sceneId) =>
@@ -737,7 +738,8 @@ describe('replayOutbox, the outbox’s own sends', () => {
 	});
 
 	it('drops a copy whose earlier send landed with its answer lost, asking for that send', async () => {
-		const left = { ...copy(S1, 'mine'), sent: { source: 'outboxsrc', seq: 1 } };
+		// Its first send landed, its answer lost; a second was refused since.
+		const left = { ...copy(S1, 'mine'), sent: { source: 'outboxsrc', seq: 2 } };
 		const { kept, store } = memoryOutbox([], [left]);
 		const asked: string[] = [];
 		const fetcher = (async (url: string, init: RequestInit) => {
@@ -900,13 +902,25 @@ describe('replayOutbox, notes and entries', () => {
 		}
 	});
 
-	it('says nothing and keeps sending a copy written again before it could be parked', async () => {
+	it('says nothing of a copy deleted or written again before it could be parked, and is done', async () => {
 		const { kept, store } = memoryOutbox([], [], [], [note()]);
-		store.park = async () => false;
+		store.park = async () => 'gone';
 		const { fetcher } = recordServer(() => Response.json({ conflict: true }, { status: 409 }));
-		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
-		expect(kept.records).toHaveLength(1);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		expect(kept.notices).toEqual([]);
+	});
+
+	it('sends a copy whose park could not be written no more from this page, and says so once', async () => {
+		const { kept, store } = memoryOutbox([], [], [], [{ ...note(), savedAt: 77 }]);
+		store.park = async () => 'failed';
+		const { calls, fetcher } = recordServer(() =>
+			Response.json({ conflict: true }, { status: 409 })
+		);
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
+		expect(calls).toHaveLength(1);
+		expect(kept.records).toHaveLength(1);
+		expect(kept.notices).toHaveLength(1);
 	});
 
 	it('takes a scene’s JSON 404 without the app’s mark for a proxy’s, and keeps its text', async () => {
@@ -953,6 +967,29 @@ describe('replayOutbox, notes and entries', () => {
 		expect(open.calls).toEqual([]);
 		expect(kept.records).toHaveLength(1);
 		expect(kept.notices).toEqual([]);
+	});
+});
+
+describe('eitherSignal', () => {
+	it('aborts when either signal does, with its reason, and lets go of both once released', () => {
+		for (const which of [0, 1]) {
+			const pair = [new AbortController(), new AbortController()];
+			const both = eitherSignal(pair[0].signal, pair[1].signal);
+			expect(both.signal.aborted).toBe(false);
+			pair[which].abort('why');
+			expect(both.signal.aborted).toBe(true);
+			expect(both.signal.reason).toBe('why');
+		}
+		expect(
+			eitherSignal(AbortSignal.abort('now'), new AbortController().signal).signal.aborted
+		).toBe(true);
+		const pair = [new AbortController(), new AbortController()];
+		const removed = vi.spyOn(pair[0].signal, 'removeEventListener');
+		const both = eitherSignal(pair[0].signal, pair[1].signal);
+		both.release();
+		expect(removed).toHaveBeenCalledTimes(1);
+		pair[0].abort();
+		expect(both.signal.aborted).toBe(false);
 	});
 });
 

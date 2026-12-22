@@ -521,8 +521,12 @@ export function editedFields(
 }
 
 // The saves a copy's text may have landed through: its editor's last, and
-// the outbox's last send of it.
-const savesOf = (copy: LocalCopy) => (copy.sent ? [copy.order, copy.sent] : [copy.order]);
+// any of the outbox's sends of it. Every send under the outbox's source held
+// this same copy (a copy written again loses sent), so asking for the first
+// counts a later one that landed too (savedLanded), and an earlier one that
+// landed before a later one was refused.
+const savesOf = (copy: LocalCopy) =>
+	copy.sent ? [copy.order, { source: copy.sent.source, seq: 1 }] : [copy.order];
 
 /** The scene as the server holds it, and whether it holds the copy's text
  * (landed) and title (titleLanded) through the copy's own saves or the
@@ -562,7 +566,7 @@ export async function storedScene(
 /** Whether the server holds a note's or entry's copy (its fields' text)
  * through the copy's own saves or the outbox's sends of it (see storedScene).
  * False when it cannot tell: the copy then goes as built. */
-const LANDED_WAIT_MS = 10_000;
+const LANDED_WAIT_MS = 5_000;
 
 export async function recordLanded(
 	url: string,
@@ -578,7 +582,7 @@ export async function recordLanded(
 			sent: textHash(text)
 		});
 		try {
-			// An editor opening waits on this before it shows the copy.
+			// The put-back copy's save waits on this.
 			const signal = AbortSignal.timeout(LANDED_WAIT_MS);
 			const response = await fetcher(`${url}?${query}`, { cache: 'no-store', signal });
 			return response.ok && (await response.json())?.landed === true;
