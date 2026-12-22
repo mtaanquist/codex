@@ -235,6 +235,7 @@ test('the sign-in page offers unsent writing from an earlier sign-in', async ({ 
 
 	await notice.getByRole('button', { name: 'Discard' }).click();
 	await confirmPrompt(page, 'Discard writing');
-	await expect(notice).toContainText('removed from this browser');
+	await expect(page.getByText('The unsent writing was removed from this browser.')).toBeVisible();
+	await expect(notice).toBeHidden();
 	expect(await unsaved(page, account)).toBe(0);
 });

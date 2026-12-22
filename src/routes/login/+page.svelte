@@ -56,7 +56,7 @@
 </svelte:head>
 
 <AuthShell title="Sign in" sub="Back to the desk.">
-	<WaitingText />
+	<WaitingText {shared} />
 	<form method="POST">
 		{#if form?.message}
 			<p class="form-error" role="alert">{form.message}</p>

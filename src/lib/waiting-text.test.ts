@@ -17,8 +17,9 @@ const kept = one({
 		{ target: 'review:s1', data: { bodyMd: 'Reviewed text.' } },
 		{ target: 'note:n1', data: { title: 'Ferry', bodyMd: 'Ask about the ferry.' } },
 		{ target: 'note:n1:held', data: { title: 'Ferry', bodyMd: 'Older words.' } },
-		{ target: 'characters:c1:st1', data: { name: 'Ada', bodyMd: 'Tall.' } },
-		{ target: 'scene:s2', data: { bodyMd: '  ' } }
+		{ target: 'characters:c1:st1', data: { name: 'Ada', bodyMd: 'Tall.', tags: ['crew'] } },
+		{ target: 'scene:s2', data: { bodyMd: '  ' } },
+		{ target: 'scene:s3', data: { bodyMd: ' ', title: 'Renamed' } }
 	],
 	ops: [
 		{ seq: 1, op: { id: 'o1', type: 'thread.reply', threadId: 't1', body: 'Agreed.' } },
@@ -44,14 +45,15 @@ describe('waitingMarkdown', () => {
 			'## Note “Ferry” (version kept after a conflict)\n\nFerry\n\nOlder words.'
 		);
 		expect(md).toContain(
-			'## Character, place or lore entry “Ada” in “The Crossing”\n\nAda\n\nTall.'
+			'## Character, place or lore entry “Ada” in “The Crossing”\n\nAda\n\nTall.\n\nTags: crew'
 		);
 		expect(md).toContain('## Reply to a review comment\n\nAgreed.');
 		expect(md).toContain('## Chapter name\n\nArrival');
 		expect(md).toContain('## Could not be saved\n\n_A reply could not be saved._\n\nLost reply.');
+		expect(md).toContain('## Scene “Renamed”\n\n_No text, only the title._');
 		// Nothing without words: an empty scene, a move, a notice with no text.
 		expect(md).not.toContain('A scene moved.');
-		expect(md.match(/^## /gm)).toHaveLength(8);
+		expect(md.match(/^## /gm)).toHaveLength(9);
 	});
 
 	it('names each earlier sign-in when there are several, and falls back without titles', () => {
@@ -69,7 +71,7 @@ describe('waitingMarkdown', () => {
 describe('waitingWords', () => {
 	it('counts as signing out does, across accounts', () => {
 		expect(waitingWords([kept, one({ copies: [{ target: 'note:n2', data: {} }] })])).toBe(
-			'2 scenes, 2 notes, 1 character, place or lore entry and 3 other changes'
+			'3 scenes, 2 notes, 1 character, place or lore entry and 3 other changes'
 		);
 		expect(waitingWords([one()])).toBe('');
 	});

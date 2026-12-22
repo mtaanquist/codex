@@ -17,8 +17,10 @@ would leak that by id) and no timed wipe: the sign-in page counts what an
 earlier sign-in left (any account, since the device cannot tell a deletion
 from a session that ended) and offers Download, one Markdown file, or Discard,
 sign-out's wipe. It only reads; signing in to the same account sends it as
-before. On a browser marked as a shared computer there is no Download, so the
-next person there cannot read a writer's words in two clicks.
+before. On a browser marked as a shared computer the page does not offer a
+download (the words are still in the browser's storage). Discard reads who is
+signed in and what waits again after its confirm, and never wipes the account
+signed in now.
 
 Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
 #2665, #2667, #2670, #2675, #2678, #2680, #2683). The browser route the roadmap named as the

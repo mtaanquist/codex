@@ -20,7 +20,7 @@ import {
 
 // An unsaved copy as stored (local-copies.ts), read leniently: a copy an
 // older version wrote is the writer's words all the same.
-export type KeptCopy = { target: string; data: Record<string, unknown> };
+type KeptCopy = { target: string; data: Record<string, unknown> };
 
 // One account's waiting things, and the titles the device still holds.
 export type AccountWaiting = {
@@ -118,6 +118,9 @@ export function waitingWords(all: AccountWaiting[]): string {
 	]);
 }
 
+const tags = (value: unknown) =>
+	Array.isArray(value) && value.length > 0 ? `Tags: ${value.join(', ')}` : '';
+
 const quoted = (title: string | undefined | null, fallback: string) =>
 	title?.trim() ? `“${title.trim()}”` : fallback;
 
@@ -142,7 +145,10 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				const row = one.scenes[scene[2]] ?? {};
 				const title = quoted(text(copy.data.title) ?? row.title, 'Untitled scene');
 				const what = scene[1] === 'review' ? `Review edits of scene ${title}` : `Scene ${title}`;
-				section(`${what}${inStory(row.storyId)}${held}`, text(copy.data.bodyMd));
+				// A title changed over an empty text is still the writer's change.
+				const body =
+					text(copy.data.bodyMd) ?? (text(copy.data.title) && '_No text, only the title._');
+				section(`${what}${inStory(row.storyId)}${held}`, body);
 				continue;
 			}
 			const note = copy.target.startsWith('note:');
@@ -152,7 +158,9 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				: `Character, place or lore entry ${quoted(name, '(unnamed)')}`;
 			section(
 				`${heading}${inStory(entryCopyStory(copy.target))}${held}`,
-				goneEntryNotice({ ...copy, savedAt: 0 }).text
+				[goneEntryNotice({ ...copy, savedAt: 0 }).text, tags(copy.data.tags)]
+					.filter(Boolean)
+					.join('\n\n')
 			);
 		}
 		for (const { op } of one.ops) {

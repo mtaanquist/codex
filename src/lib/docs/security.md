@@ -85,7 +85,7 @@ and changes you had not sent yet stay on it, with the scenes they belong to and 
 made elsewhere. They stay until you sign in there again, or until someone clears the site's data in
 that browser's settings, and anyone using that browser can read them until then. The sign-in page in
 that browser says how many are waiting (never the words themselves) and offers to download them as a
-file or discard them; on a browser marked as a shared computer it offers only to discard them. For a lost or shared
+file or discard them; on a browser marked as a shared computer it does not offer a download. For a lost or shared
 device, revoking its session stops it from reaching your account, but does not remove those. See
 [Writing offline](/docs/offline).
 
