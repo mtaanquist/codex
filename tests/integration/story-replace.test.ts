@@ -179,6 +179,34 @@ describe('replaceInStory', () => {
 		);
 	});
 
+	it('settles a waiting conflict copy that holds the text the replace makes', async () => {
+		const [copy] = await db
+			.insert(refusedEdits)
+			.values({ ownerId, entityType: 'scene', entityId: third, bodyMd: 'The village burned.' })
+			.returning();
+		const [burned] = (
+			await findInStory(db, { storyId, chapterId: null }, 'city', WORD)
+		).scenes.filter((scene) => scene.sceneId === third);
+		await replaceInStory(
+			db,
+			{ storyId, chapterId: null },
+			{
+				find: 'city',
+				replace: 'village',
+				options: WORD,
+				scenes: [
+					{
+						sceneId: third,
+						baseHash: burned.baseHash,
+						starts: burned.matches.map((m) => m.start)
+					}
+				]
+			}
+		);
+		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, copy.id));
+		expect(row.settledAt).not.toBeNull();
+	});
+
 	it('records the replaced text since a merge, so a later conflict copy built on it is whole', async () => {
 		expect(await mergeScenes(db, ownerId, storyId, [first, second])).toMatchObject({ ok: true });
 		const [arrival] = (await findInStory(db, { storyId, chapterId: null }, 'glass', WORD)).scenes;

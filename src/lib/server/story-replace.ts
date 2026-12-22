@@ -3,6 +3,7 @@ import type { Database } from './auth';
 import { sceneMarkers, scenes } from './db/schema';
 import { updateMarkerAnchors } from './markers';
 import { recordRevision } from './revisions';
+import { settleCopiesOf } from './refused-edits.ts';
 import { withTextSinceRestructure } from './scene-restructure.ts';
 import { queueSceneMentions } from './jobs';
 import { inLiveStory } from './universe-scope.ts';
@@ -109,14 +110,17 @@ export async function writeReplacement(
 	// History ends on the text as it was, even for a scene that never
 	// went through the editor (an import), so the replace can be undone.
 	await recordRevision(tx, 'scene', sceneId, stored);
-	await tx
+	const [{ title }] = await tx
 		.update(scenes)
 		.set({
 			bodyMd: replaced.body,
 			wordCount: wordCount(replaced.body),
 			textsSinceRestructure: withTextSinceRestructure(replaced.body)
 		})
-		.where(eq(scenes.id, sceneId));
+		.where(eq(scenes.id, sceneId))
+		.returning({ title: scenes.title });
+	// The scene holds a waiting copy's text now: nothing left to choose (as saveSceneBody).
+	await settleCopiesOf(tx, sceneId, replaced.body, title);
 	// A marker whose whole passage was replaced with nothing has nothing
 	// left to point at: detach it, as the autosave's remap does. One that was
 	// already zero-width (a point marker) keeps its place.

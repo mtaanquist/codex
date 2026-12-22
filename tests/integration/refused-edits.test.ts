@@ -13,6 +13,7 @@ import {
 	recordRefusedEdit,
 	REFUSED_EDIT_DAYS,
 	REFUSED_EDITS_PER_ITEM,
+	settleCopiesOf,
 	settleRefusedEdit,
 	WAITING_COPIES_PER_SCENE
 } from '../../src/lib/server/refused-edits';
@@ -227,6 +228,22 @@ describe('refused edits per item', () => {
 			sql`select count(*)::int as n from refused_edits where settled_at is null`
 		);
 		expect(waitingRows.rows[0].n).toBe(WAITING_COPIES_PER_SCENE);
+	});
+});
+
+describe('settleCopiesOf', () => {
+	it("settles a scene's waiting copies of the text it holds now, not one with another title", async () => {
+		const edit = { ownerId, entityType: 'scene' as const, entityId, bodyMd: 'Sent twice.' };
+		const same = await recordRefusedEdit(db, edit);
+		const untitled = await recordRefusedEdit(db, { ...edit, title: null, bodyMd: 'Other.' });
+		const renamed = await recordRefusedEdit(db, { ...edit, title: 'Renamed' });
+		await settleCopiesOf(db, entityId, 'Sent twice.', 'Old title');
+		const settled = new Map(
+			(await db.select().from(refusedEdits)).map((row) => [row.id, row.settledAt !== null])
+		);
+		expect(settled.get(same)).toBe(true);
+		expect(settled.get(untitled)).toBe(false);
+		expect(settled.get(renamed)).toBe(false);
 	});
 });
 
