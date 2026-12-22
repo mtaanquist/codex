@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { addEntity } from './plan';
 
@@ -92,4 +92,42 @@ test('opening a note or an entity without typing sends no save', async ({ page }
 	}
 	expect(saves).toEqual([]);
 	await expect(page.locator('.saved')).toHaveCount(0);
+});
+
+// Typing over a name selected before the client takes over replaces it (#2720).
+// Svelte drops the server-rendered value attribute on hydration and puts the
+// value back, which collapsed the selection: the typing landed after the old
+// name ("VeyraMaren"). The scripts are held until the name is selected, so the
+// client always takes over between the select and the typing.
+test('a name selected before the page is ready is replaced by what is typed', async ({ page }) => {
+	await gotoReady(page, '/');
+
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Earlyname ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, `/universes/earlyname-${stamp}/plan`);
+	await addEntity(page, 'Add character', 'Veyra');
+	await expect(page).toHaveURL(/entity=/);
+	const entityUrl = page.url();
+
+	let release = () => {};
+	const held = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/_app/immutable/**', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.goto(entityUrl, { waitUntil: 'commit' });
+	const name = page.getByPlaceholder('Name', { exact: true });
+	await expect(name).toHaveValue('Veyra');
+	await name.evaluate((el: HTMLInputElement) => el.select());
+	release();
+	await waitForHydration(page);
+	await page.keyboard.insertText('Maren');
+	await expect(name).toHaveValue('Maren');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await page.reload();
+	await expect(name).toHaveValue('Maren');
 });

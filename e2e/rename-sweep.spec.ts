@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoReady, waitForHydration } from './navigate';
+import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { addEntity } from './plan';
 
@@ -38,9 +38,6 @@ test('a rename offers to replace the old name in the prose', async ({ page }) =>
 	await page.getByRole('link', { name: 'Plan' }).click();
 	await addEntity(page, 'Add character', 'Veyra');
 	await expect(page).toHaveURL(/entity=/);
-	// Filled before the entity page hydrates, the name could end up appended
-	// to the old one ("VeyraMaren"), which the sweep then wrote into the prose.
-	await waitForHydration(page);
 	await page.getByPlaceholder('Name', { exact: true }).fill('Maren');
 	const offer = page.locator('.rename-offer');
 	await expect(offer).toContainText('Renamed from "Veyra"');
