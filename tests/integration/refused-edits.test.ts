@@ -100,6 +100,21 @@ describe('recordRefusedEdit', () => {
 		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, declined.id));
 		expect(row.settledAt!.getTime()).toBeGreaterThan(longAgo.getTime());
 	});
+
+	// #2729 item 1.
+	it("takes a new save's whole answer for a copy in History a merge marked partial, not for one waiting", async () => {
+		const scene = { ownerId, entityType: 'scene' as const, entityId };
+		const rested = await recordRefusedEdit(db, { ...scene, bodyMd: 'In History.' });
+		await settleRefusedEdit(db, ownerId, rested);
+		const waitingId = await recordRefusedEdit(db, { ...scene, bodyMd: 'Waiting.' });
+		await db.update(refusedEdits).set({ partial: true });
+		await recordRefusedEdit(db, { ...scene, bodyMd: 'In History.' });
+		await recordRefusedEdit(db, { ...scene, bodyMd: 'Waiting.' });
+		const partialOf = async (id: string) =>
+			(await db.select().from(refusedEdits).where(eq(refusedEdits.id, id)))[0].partial;
+		expect(await partialOf(rested)).toBe(false);
+		expect(await partialOf(waitingId)).toBe(true);
+	});
 });
 
 describe('refused edits per item', () => {

@@ -36,8 +36,8 @@ export class RecordConflict<F extends object> {
 	// holdEdits).
 	kept = $state.raw<HeldEdits<F> | null>(null);
 	#settling = false;
-	// Put back, but its save neither landed nor reached the device copy: the
-	// held copy stays, the only one on the device, until a save lands (saved).
+	// Put back, and its save not yet known to have landed or reached the device
+	// copy: the held copy stays, the only one on the device, until a save lands (saved).
 	#clearHeldOnSave = false;
 
 	#editor: () => ConflictEditor<F>;
@@ -81,7 +81,8 @@ export class RecordConflict<F extends object> {
 				this.kept = before;
 				if (before) held.writeNow();
 				else held.clear();
-				if (!onDevice) this.notSent = 'retry';
+				// Not silent: the writer selects it again once the typing is saved.
+				this.notSent = this.conflict ? 'retry' : false;
 				return;
 			}
 			const stored = this.conflict;
@@ -137,15 +138,17 @@ export class RecordConflict<F extends object> {
 			this.kept = null;
 			saver.keepMine();
 			autosave.schedule();
+			// Set before the flush, so a save landing during it (saved) lets the held copy go too.
+			this.#clearHeldOnSave = true;
 			// Once the save landed, or wrote the editor's own copy, which holds it now.
 			void autosave
 				.flush()
 				.then(async () => {
 					const safe = !autosave.hasUnsaved() || (await local.kept());
 					// A version held again since (Load newer after a refusal) has its own copy.
-					if (this.kept) return;
-					if (safe) held.clear();
-					else this.#clearHeldOnSave = true;
+					if (this.kept || !safe || !this.#clearHeldOnSave) return;
+					this.#clearHeldOnSave = false;
+					held.clear();
 				})
 				.catch(() => {});
 		} finally {

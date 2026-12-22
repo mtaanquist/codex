@@ -80,13 +80,14 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 	if (same) {
 		// Seen again: it counts from now for pruning and sorts as the newest,
 		// and waits for a choice again, unless the writer already declined it:
-		// then it is back in History from now.
+		// then it is back in History from now. A copy in History marked partial
+		// by a merge or split takes this save's own answer: it was computed now.
 		await db
 			.update(refusedEdits)
 			.set({
 				createdAt: sql`clock_timestamp()`,
 				settledAt: sql`case when ${refusedEdits.declined} then clock_timestamp() end`,
-				partial: sql`${refusedEdits.partial} or ${edit.partial ?? false}`
+				partial: sql`case when ${refusedEdits.settledAt} is null then ${refusedEdits.partial} or ${edit.partial ?? false} else ${edit.partial ?? false} end`
 			})
 			.where(eq(refusedEdits.id, same.id));
 		return same.id;
