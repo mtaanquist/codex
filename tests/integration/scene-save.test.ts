@@ -686,6 +686,25 @@ describe('conflict copies (#2051)', () => {
 		expect(await partial()).toBe(true);
 	});
 
+	// PR 2728 review 2: a copy already in History before the merge.
+	it('does not restore a copy settled before a merge over the merged scene', async () => {
+		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop.' }));
+		const id = await refused('Typed offline on the phone.');
+		expect(await settleRefusedEdit(db, ownerId, id, true)).toBe(true);
+		const other = await seedScene(db, storyId, { globalPosition: 9, bodyMd: 'Three.' });
+		expect(await mergeScenes(db, ownerId, storyId, [sceneId, other.id])).toMatchObject({
+			ok: true
+		});
+		const merged = (await stored()).bodyMd;
+		expect(
+			await restoreRefusedEdit(db, ownerId, id, {
+				baseHashes: [textHash(merged)],
+				titleHashes: null
+			})
+		).toMatchObject({ ok: false, code: 'conflict' });
+		expect((await stored()).bodyMd).toBe(merged);
+	});
+
 	it('settles a copy of the text a split or merge leaves the scene holding', async () => {
 		await saveSceneBody(db, sceneId, save({ bodyMd: 'Typed on the laptop. Then more.' }));
 		await refused('Typed on the laptop.');

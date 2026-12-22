@@ -57,6 +57,7 @@
 	import ScenePlayer from './ScenePlayer.svelte';
 	import { deviceSpeechAvailable } from '#lib/speech-device';
 	import { loadPlayerVoice } from '#lib/speech-server';
+	import { partsGiven, withoutCopy, type HeldPart } from '#lib/held-version';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving, type ConflictHolding } from '#lib/conflict-leave';
 	import FormStatus from './FormStatus.svelte';
@@ -262,7 +263,7 @@
 	} | null>(null);
 	// The conflict copies whose text kept holds, and which parts of it each gave
 	// (see loadNewer).
-	let keptCopies: { id: string; body: boolean; title: boolean }[] = [];
+	let keptCopies: HeldPart[] = [];
 	let tornDown = false;
 	// svelte-ignore state_referenced_locally
 	const saver = createSceneSaver(
@@ -421,10 +422,7 @@
 			// parts it gave the held version (all of them on a first load).
 			const newest = saver.copies().at(-1);
 			if (!kept) keptCopies = [];
-			const gave = {
-				body: now.bodyEdited && !kept?.bodyEdited,
-				title: now.titleEdited && !kept?.titleEdited
-			};
+			const gave = partsGiven(kept, now);
 			if (newest && (gave.body || gave.title)) keptCopies.push({ id: newest, ...gave });
 			kept = !kept
 				? now
@@ -739,14 +737,7 @@
 	// the held version with them once nothing of it is left. Other copies wait
 	// for their own choice (#2719).
 	export function dropKept(id: string) {
-		const from = keptCopies.find((copy) => copy.id === id);
-		if (!kept || !from) return;
-		const left = {
-			...kept,
-			bodyEdited: kept.bodyEdited && !from.body,
-			titleEdited: kept.titleEdited && !from.title
-		};
-		kept = left.bodyEdited || left.titleEdited ? left : null;
+		kept = withoutCopy(kept, keptCopies, id);
 	}
 
 	export function keptInTrash(): boolean {

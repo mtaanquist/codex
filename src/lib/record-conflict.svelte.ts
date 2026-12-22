@@ -141,8 +141,11 @@ export class RecordConflict<F extends object> {
 			void autosave
 				.flush()
 				.then(async () => {
-					if (!autosave.hasUnsaved() || (await local.kept())) held.clear();
-					else if (!this.kept) this.#clearHeldOnSave = true;
+					const safe = !autosave.hasUnsaved() || (await local.kept());
+					// A version held again since (Load newer after a refusal) has its own copy.
+					if (this.kept) return;
+					if (safe) held.clear();
+					else this.#clearHeldOnSave = true;
 				})
 				.catch(() => {});
 		} finally {

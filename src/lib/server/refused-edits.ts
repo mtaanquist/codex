@@ -313,7 +313,7 @@ export async function getRefusedEdit(
 }
 
 /** Scenes merged into toId (fromIds), or toId split: their copies still
- * waiting for a choice wait in toId's list, so trashing (and later deleting)
+ * waiting for a choice wait in toId's list (and every copy of toId is marked partial), so trashing (and later deleting)
  * the merged-away scenes takes none of them. Each holds the text of one part
  * as it was, so they are marked partial: keeping one would replace the whole
  * scene, and the writer is offered to copy from it instead. */
@@ -328,6 +328,12 @@ export async function partWaitingCopies(db: Database, fromIds: string[], toId: s
 				waiting()
 			)
 		);
+	// toId's copies already in History hold its whole text from before too:
+	// restored, one would replace the whole scene with a part of it now.
+	await db
+		.update(refusedEdits)
+		.set({ partial: true })
+		.where(and(eq(refusedEdits.entityType, 'scene'), eq(refusedEdits.entityId, toId)));
 	await pruneRefusedEdits(db, 'scene', toId);
 }
 
