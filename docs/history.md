@@ -65,6 +65,14 @@ went with them, as did the "Old database image upgrade" CI job: its musl
 reindex (0131) now runs only on the way through 4.4.0. The old digest queue
 drain went too; 4.4.0's worker empties those queues.
 
+Rollback target 4.4.1 (v5.0.x, 2026-12-22, #2707). Going back from 5.x leaves
+5.x's service worker in each browser, so a 4.4.1 patch on `staging/v4.4.x`
+serves a `/service-worker.js` that deletes the caches and unregisters itself.
+It leaves IndexedDB alone (Mads: unsent text stays, stuck but not lost) and
+reloads no page. 4.4.x patches never ship migrations: the 5.x migrator compares
+exact journal times, so a 4.4.x migration would make a later 5.x refuse that
+database.
+
 Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
 A writer's Assistant, embeddings and narration connections became saved
 profiles, one type each, picked by pointer; the picks made under each are kept

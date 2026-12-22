@@ -945,7 +945,7 @@ minutes after they were queued). 5.0.0 refuses to start on a database older
 than 4.4.0 and says so. If the 5.0.0 worker logs `worker.legacy_queue_jobs`
 when it first starts, some of those digests were still waiting and will not
 be sent; the notifications they list are still in Codex. The worker then
-deletes those old queues. Do not start 4.4.0 again to send them (see below).
+deletes those old queues. Do not start 4.4.x again to send them (see below).
 
 Change the image tag (or pull `latest`) and run `docker compose up -d`. Pending
 migrations apply when the app or worker container starts. Migrations are
@@ -959,8 +959,8 @@ earlier release starts on the restored database. Do not restore `latest` for thi
 dump may be an hourly one of the updated database. Retention can delete the
 dump you noted (past `BACKUP_KEEP_RECENT_HOURS` only the newest dump of each
 day stays), so copy it out of the bucket if you may need it later. A 5.x release refuses to start on a database a later release
-updated and says so, but 4.4.0 does not notice a 5.0 database, so do not
-start 4.4.0 on one.
+updated and says so, but 4.4.x does not notice a 5.0 database, so do not
+start 4.4.0 or 4.4.1 on one.
 
 Without off-site backups (no `BACKUP_S3_*` settings) `run-backup.ts` has
 nowhere to put a dump. Take one on the host instead, right before updating:
@@ -987,14 +987,18 @@ and go back before anyone works offline on 5.0.
 Updating to 5.0.0 again later needs nothing extra: every device that kept
 an offline copy fetches it again once.
 
-4.4.0 does not know about the offline app 5.0 installed in each browser: the
-5.0 service worker stays registered, the stories 5.0 kept on the device stay
-there, and signing out on 4.4.0 does not remove them. Text written offline
-then waits for a 5.0 server that is not there. So after going back, once
-writers have copied out what they wrote since the update, ask each of them to
-clear this site's data in every browser they used (the browser's site settings,
-"Clear data" or "Delete data"), above all on shared computers: 4.4.0 has no
-way to remove it from the server.
+To go back from 5.x, set the image tag to 4.4.1, not 4.4.0. 4.4.x patch
+releases never add migrations, so 4.4.1 runs on the same database as 4.4.0
+and a later 5.x accepts it. On each browser's next visit, 4.4.1 removes the
+offline app 5.x installed (its service worker and cached app), so pages load
+from the server again. It leaves the stories and unsent text 5.x kept on the
+device, and signing out on 4.4.1 does not remove them: that text waits for a
+5.x server. So after going back, once writers have copied out what they wrote
+since the update, ask each of them to clear this site's data in every browser
+they used on a shared computer (the browser's site settings, "Clear data" or
+"Delete data"): 4.4.1 has no way to remove it from the server. 4.4.0 does not
+remove the offline app either, so on 4.4.0 every writer needs to clear the
+site's data in every browser they used.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images
