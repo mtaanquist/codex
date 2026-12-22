@@ -22,7 +22,7 @@ import {
 	notices,
 	openedOnly,
 	replayNow,
-	signedInElsewhere,
+	sessionFor,
 	waiting
 } from './outbox';
 
@@ -30,8 +30,8 @@ import {
 const checked = new WeakSet<HTMLFormElement>();
 // Forms whose check is running: a second click does not start another.
 const leaving = new WeakSet<HTMLFormElement>();
-// This page's session was found ended (a send answered signed out): once the
-// browser is signed in again, the page's session id is stale (see mayDropDeviceCopy).
+// This page's session was found ended (the check answered signed out): once
+// the browser is signed in again, the page's session id is stale (see leave).
 let pageSessionEnded = false;
 
 // How long the reachability check and the last send may take; past that the
@@ -119,9 +119,20 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 			});
 			return;
 		}
+		const whose = account ? await sessionFor(account, AbortSignal.timeout(REACH_TIMEOUT_MS)) : null;
+		if (whose === 'signed-out') pageSessionEnded = true;
+		// Signed in again since (another tab, as the prompt below advises): the
+		// session this page would name may be purged, so the page loads afresh
+		// first, its editors' text saved (or kept on the device) before it goes.
+		else if (whose === 'mine' && pageSessionEnded) {
+			pageSessionEnded = false;
+			await within(flushOpenEditors(), SEND_TIMEOUT_MS);
+			window.location.reload();
+			return;
+		}
 		// A tab still showing an account another one replaced in this browser:
 		// nothing of this page's account is counted, sent or removed.
-		if (account && (await signedInElsewhere(account, AbortSignal.timeout(REACH_TIMEOUT_MS)))) {
+		if (whose === 'elsewhere') {
 			await askConfirm({
 				title: 'Another account is signed in',
 				body: AGREED_FOR_ANOTHER,
@@ -142,7 +153,7 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 		const recorded = releases().some(
 			(release) => release.account === account && release.session === session
 		);
-		if (!recorded) dropAllDraftForms();
+		if (!recorded) dropAllDraftForms(account ?? 'none');
 		checked.add(form);
 		form.requestSubmit(submitter);
 	})().finally(() => leaving.delete(form));
@@ -185,14 +196,6 @@ async function mayDropDeviceCopy(
 				stop.abort();
 				await within(sending, STOP_TIMEOUT_MS);
 				if (!ended) throw new Error('the last send did not stop');
-			}
-			if (sent === 'signed-out') pageSessionEnded = true;
-			// Signed in again since (another tab, as the prompt below advises): the
-			// session this page would name is gone, so the page loads it afresh first.
-			else if (pageSessionEnded && sent === 'done') {
-				pageSessionEnded = false;
-				window.location.reload();
-				return false;
 			}
 			// Another account signed in since the check in leave: stop there too.
 			if (sent === 'wrong-account') {
@@ -303,14 +306,9 @@ async function checkReleases(
 		keepFor(signedIn as string);
 		list = list.filter((release) => release.account !== signedIn);
 	}
-	// This tab's brief forms go once its writer's sign-out or deletion landed:
-	// not again later, when they may be another account's.
-	if (
-		list.some(
-			(release) => release.ended && !release.wiped && (!signedIn || release.account === signedIn)
-		)
-	)
-		dropAllDraftForms();
+	// Each tab's brief forms of an account go once its sign-out or deletion
+	// landed, in whichever tab loads; another account's stay.
+	for (const release of list) if (release.ended) dropAllDraftForms(release.account);
 	for (const release of list) {
 		// Not carried out (yet): the request is on its way, failed, or never went.
 		if (!release.ended) continue;

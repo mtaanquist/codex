@@ -697,14 +697,21 @@ export function dismissNotice(account: string, id: string): Promise<void> {
 	});
 }
 
-/** Whether the browser's session is another account's than account, asked of
- * the server with an empty send: a replay with nothing to send asks nothing,
- * and an open editor's save names no account. False for any other answer
- * (taken, signed out, outdated, slowed, no answer): it cannot tell, and the
- * sign-out removes nothing until the server has carried it out anyway. */
-export async function signedInElsewhere(account: string, signal?: AbortSignal): Promise<boolean> {
+/** Whose the browser's session is, asked of the server with an empty send
+ * (a replay with nothing to send asks nothing, and an open editor's save names
+ * no account): this account's, another's, none, or unknown for any other
+ * answer (outdated, slowed, no answer), when the sign-out goes on as before:
+ * it removes nothing until the server has carried it out anyway. */
+export async function sessionFor(
+	account: string,
+	signal?: AbortSignal
+): Promise<'mine' | 'elsewhere' | 'signed-out' | 'unknown'> {
 	const fetcher: typeof fetch = (input, init) => fetch(input, { ...init, signal });
-	return (await postOps(account, [], fetcher)) === 'wrong-account';
+	const answer = await postOps(account, [], fetcher);
+	// Only the app's answer to the send proves a live session of this account.
+	if (Array.isArray(answer)) return 'mine';
+	if (answer === 'wrong-account') return 'elsewhere';
+	return answer === 'signed-out' ? 'signed-out' : 'unknown';
 }
 
 /** Sends what waits, leaving alone the copies of editors open in any tab.

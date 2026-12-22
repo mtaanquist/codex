@@ -3,7 +3,7 @@ import { confirmPrompt } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, agreeToRelease, releases } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox, openedOnly, replayNow, signedInElsewhere } from './outbox';
+import { idbOutbox, openedOnly, replayNow, sessionFor } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1' } } } }));
@@ -33,7 +33,7 @@ vi.mock('./outbox', async (actual) => ({
 	notices: vi.fn(async () => []),
 	openedOnly: vi.fn(async () => []),
 	replayNow: vi.fn(async () => 'done'),
-	signedInElsewhere: vi.fn(async () => false)
+	sessionFor: vi.fn(async () => 'mine')
 }));
 
 function submit() {
@@ -225,9 +225,17 @@ describe('signOutSubmit', () => {
 		// the session this page names is gone, so it would be refused.
 		const reload = vi.fn();
 		vi.stubGlobal('window', { location: { reload } });
-		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
-		vi.mocked(replayNow).mockResolvedValueOnce('done');
-		vi.stubGlobal('navigator', { onLine: true });
+		vi.mocked(sessionFor).mockResolvedValueOnce('signed-out');
+		submit();
+		await settle();
+		await settle();
+		// Still signed out, or not known (nothing proves a live session): no reload.
+		vi.mocked(sessionFor).mockResolvedValueOnce('unknown');
+		submit();
+		await settle();
+		await settle();
+		expect(reload).not.toHaveBeenCalled();
+		vi.clearAllMocks();
 		const sent = submit();
 		await settle();
 		await settle();
@@ -265,12 +273,12 @@ describe('signOutSubmit', () => {
 	});
 
 	it('asks the server whose session it is first, even with nothing queued', async () => {
-		vi.mocked(signedInElsewhere).mockResolvedValueOnce(true);
+		vi.mocked(sessionFor).mockResolvedValueOnce('elsewhere');
 		vi.stubGlobal('navigator', { onLine: true });
 		const sent = submit();
 		await settle();
 		await settle();
-		expect(signedInElsewhere).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(sessionFor).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
 		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
 		confirmPrompt.pending?.answer(true);
 		await settle();
@@ -381,7 +389,7 @@ describe('signOutSubmit', () => {
 		await settle();
 		expect(wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
 		// No release to wait on: the tab's brief forms go now.
-		expect(dropAllDraftForms).toHaveBeenCalled();
+		expect(dropAllDraftForms).toHaveBeenCalledWith('a1');
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 });
@@ -418,7 +426,7 @@ describe('checkDeviceData', () => {
 		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
 		expect(releaseWiped).toHaveBeenCalledWith('a1');
 		// The tab's brief forms go with it, once the sign-out or deletion landed.
-		expect(dropAllDraftForms).toHaveBeenCalled();
+		expect(dropAllDraftForms).toHaveBeenCalledWith('a1');
 		await signOut.checkDeviceData(false);
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(1);
 		// Another account signed in on the page: checked again.
@@ -426,11 +434,13 @@ describe('checkDeviceData', () => {
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(2);
 	});
 
-	it('leaves the brief forms of a later page alone once the release was wiped', async () => {
-		// Another account's tab after the wipe: the forms are now its own.
+	it("drops only the released account's brief forms, in a tab that loads after the wipe too", async () => {
+		// Another tab of the account, with a half-written brief, lands after the
+		// first one wiped; another account's forms in it stay (see draft-forms).
 		const { signOut, dropAllDraftForms } = await load([{ ...ended, wiped: Date.now() }]);
 		await signOut.checkDeviceData(false);
-		expect(dropAllDraftForms).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).toHaveBeenCalledWith('a1');
+		expect(dropAllDraftForms).toHaveBeenCalledTimes(1);
 	});
 
 	it('wipes nothing for a sign-out the server has not carried out', async () => {
