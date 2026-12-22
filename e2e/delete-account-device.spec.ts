@@ -212,3 +212,30 @@ test('a sign-out the server refuses says why, and removes nothing', async ({ pag
 	await gotoReady(page, '/account');
 	await expect(page).toHaveURL('/account');
 });
+
+// #2703: an account deleted on another device leaves its unsent words here,
+// for a sign-in that never comes. The sign-in page offers them for download or
+// discards them, showing only how many there are.
+test('the sign-in page offers unsent writing from an earlier sign-in', async ({ page }) => {
+	const account = crypto.randomUUID();
+	await gotoReady(page, '/login');
+	await typeOffline(page, account, crypto.randomUUID());
+	await gotoReady(page, '/login');
+	const notice = page.getByRole('region', { name: 'Unsent writing in this browser' });
+	await expect(notice).toContainText('1 note');
+	await expect(notice).not.toContainText('Ask about the ferry.');
+
+	const downloading = page.waitForEvent('download');
+	await notice.getByRole('button', { name: 'Download' }).click();
+	const file = await (await downloading).createReadStream();
+	let text = '';
+	for await (const chunk of file) text += chunk;
+	expect(text).toContain('## Note “Ferry”');
+	expect(text).toContain('Ask about the ferry.');
+
+	await notice.getByRole('button', { name: 'Discard' }).click();
+	await confirmPrompt(page, 'Discard writing');
+	await expect(page.getByText('The unsent writing was removed from this browser.')).toBeVisible();
+	await expect(notice).toBeHidden();
+	expect(await unsaved(page, account)).toBe(0);
+});
