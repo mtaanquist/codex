@@ -8,10 +8,13 @@ export function keepEarlySelection(): () => void {
 	if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return () => {};
 	const { value, selectionStart: start, selectionEnd: end, selectionDirection } = el;
 	if (start === null || end === null) return () => {};
-	// After Svelte's own microtask, which drops the input's value attribute.
+	// shortcut: relies on Svelte queueing remove_input_defaults as a microtask
+	// before this one; re-check (e2e/early-typing.spec.ts) when upgrading Svelte.
 	return () =>
 		queueMicrotask(() => {
 			if (document.activeElement !== el || el.value !== value) return;
+			// Leave an untouched selection alone so an IME composition is not cut short.
+			if (el.selectionStart === start && el.selectionEnd === end) return;
 			el.setSelectionRange(start, end, selectionDirection ?? undefined);
 		});
 }
