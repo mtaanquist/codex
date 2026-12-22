@@ -235,8 +235,10 @@
 		if (!view || tornDown || paused || autosave.hasUnsaved() || view.state.doc.toString() !== now)
 			return;
 		if (edited && !landed) {
-			saver.resume(copy);
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
+			// A filtered dispatch would leave the copy as the only place its text is.
+			if (view.state.doc.toString() !== bodyMd) return;
+			saver.resume(copy);
 			local.writeNow();
 		}
 		local.drop(copy);

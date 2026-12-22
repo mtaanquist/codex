@@ -42,14 +42,14 @@ function configure(p: FakeProvider | null, providerLogout: string | null = 'true
 function event(
 	url: string,
 	cookies: Jar,
-	session: { id: string } | null = null,
+	session: { id: string; userId?: string } | null = null,
 	form?: Record<string, string>
 ) {
 	return {
 		url: new URL(url, ORIGIN),
 		cookies,
 		getClientAddress: () => '203.0.113.50',
-		locals: { user: null, session },
+		locals: { user: session?.userId ? { id: session.userId } : null, session },
 		request: new Request(new URL(url, ORIGIN), {
 			method: form ? 'POST' : 'GET',
 			headers: { 'user-agent': 'vitest' },
@@ -93,7 +93,12 @@ async function passwordSession() {
 }
 
 // agreed: the session the page recorded the writer's agreement for.
-async function signOut(session: { id: string }, agreed: string | null = session.id) {
+async function signOut(
+	session: { id: string; userId: string },
+	agreed: string | null = session.id,
+	// An older session of the same account, which a page may still name.
+	agreedOlder = false
+) {
 	const jar = cookieJar();
 	jar.set(SESSION_COOKIE, 'whatever');
 	const form: Record<string, string> = agreed === null ? {} : { 'agreed-session': agreed };
@@ -103,8 +108,8 @@ async function signOut(session: { id: string }, agreed: string | null = session.
 	expect(jar.get(SESSION_COOKIE)).toBeUndefined();
 	// The browser's pages learn which session ended, to remove its device data,
 	// only when the page recorded the writer's agreement for that very session.
-	if (agreed === session.id) {
-		expect(jar.get('codex-signed-out')).toBe(session.id);
+	if (agreed === session.id || agreedOlder) {
+		expect(jar.get('codex-signed-out')).toBe(agreed);
 		expect(jar.setWith.get('codex-signed-out')).toMatchObject({ path: '/', httpOnly: false });
 	} else {
 		expect(jar.get('codex-signed-out')).toBeUndefined();
@@ -178,6 +183,18 @@ describe('a sign-out with OIDC_PROVIDER_LOGOUT on', () => {
 		const session = await passwordSession();
 		await signOut(session, null);
 		await signOut(session, crypto.randomUUID());
+		await signOut(session, 'not a session');
+	});
+
+	it("names an older session of the account that the page still holds, not another account's", async () => {
+		const older = await passwordSession();
+		const session = await createSession(db, older.userId, {});
+		await signOut(session, older.id, true);
+		const [stranger] = await db
+			.insert(users)
+			.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		await signOut(session, (await createSession(db, stranger.id, {})).id);
 	});
 
 	it('ends at Codex when the provider has no end_session_endpoint', async () => {

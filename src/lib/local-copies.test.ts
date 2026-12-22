@@ -285,6 +285,39 @@ describe('localCopyKeeper', () => {
 		expect(held.size).toBe(0);
 	});
 
+	it("holds a held version's lock apart from its editor's, which shares its source", async () => {
+		const held = new Set<string>();
+		vi.stubGlobal('navigator', {
+			locks: {
+				request: (name: string, run: () => Promise<void>) => {
+					held.add(name);
+					return run().then(() => held.delete(name));
+				}
+			}
+		});
+		const { store } = memoryStore();
+		const keeper = (target: string) =>
+			localCopyKeeper<{ bodyMd: string }>({
+				account: 'user-1',
+				target,
+				store,
+				snapshot: () => ({
+					data: { bodyMd: 'one' },
+					baseHashes: ['abc'],
+					order: { source: 'sourceAAAA', seq: 2 }
+				})
+			});
+		const local = keeper('note:1');
+		const heldVersion = keeper('note:1:held');
+		local.writeNow();
+		heldVersion.writeNow();
+		await flush();
+		expect(held).toEqual(new Set(['codex-local:sourceAAAA', 'codex-local:sourceAAAA:held']));
+		heldVersion.release();
+		await flush();
+		expect(held).toEqual(new Set(['codex-local:sourceAAAA']));
+	});
+
 	it('keeps its lock when its copy could not be deleted', async () => {
 		const held = new Set<string>();
 		vi.stubGlobal('navigator', {

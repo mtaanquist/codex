@@ -331,6 +331,20 @@ describe('sync ops: when the server moved on', () => {
 		});
 	});
 
+	it('keeps a part as a copy even when built on the text the merged scene holds', async () => {
+		// The merge target was empty: the merged scene holds the part's text as it was.
+		const saved = await saveSceneBody(db, s1, {
+			bodyMd: 'The quick fox, offline.',
+			anchors: null,
+			baseHashes: [textHash('The quick fox.')],
+			overwrite: false,
+			partial: true
+		});
+		expect(saved).toMatchObject({ ok: false, keptId: expect.any(String) });
+		const [row] = await db.select().from(scenes).where(eq(scenes.id, s1));
+		expect(row.bodyMd).toBe('The quick fox.');
+	});
+
 	it('follows merges to the live scene, and brings back none whose merge ended in the trash or gone', async () => {
 		const s3 = (
 			await seedScene(db, storyId, { chapterId, positionInChapter: 3, globalPosition: 3 })

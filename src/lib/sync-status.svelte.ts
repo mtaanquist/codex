@@ -42,7 +42,7 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 		]);
 		const opened = await openedOnly(account, live);
 		const left = copies.filter(
-			(copy) => !live.has(lockName(copy.source)) && !openTargets.includes(copy.target)
+			(copy) => !live.has(lockName(copy.source, copy.target)) && !openTargets.includes(copy.target)
 		);
 		const sends = waiting(queued, left);
 		Object.assign(syncStatus, waiting(queued, copies, opened), {

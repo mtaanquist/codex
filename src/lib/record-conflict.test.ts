@@ -107,6 +107,22 @@ describe('RecordConflict', () => {
 		expect(held.drop).toHaveBeenCalledWith(copy);
 	});
 
+	it('leaves a held copy read after the editor went for the next open', async () => {
+		const { state, flow, held, leave } = editor(
+			{ title: null, bodyMd: 'Written elsewhere.' },
+			{ title: null, bodyMd: 'Written elsewhere.' }
+		);
+		leave({
+			data: { title: null, bodyMd: 'Typed here.' },
+			base: { title: null, bodyMd: 'Saved before.' }
+		} as LocalCopy<NoteFields>);
+		(state as { shown: NoteFields | null }).shown = null;
+		await flow.restoreHeld();
+		expect(flow.kept).toBeNull();
+		expect(held.writeNow).not.toHaveBeenCalled();
+		expect(held.drop).not.toHaveBeenCalled();
+	});
+
 	it('loads nothing when the edits typed since could not be sent', async () => {
 		const { state, autosave, flow } = editor(
 			{ title: null, bodyMd: 'Typed here.' },

@@ -159,14 +159,16 @@
 					<section class="cc-column" aria-labelledby="cc-scene-head">
 						<div class="cc-head">
 							<h3 id="cc-scene-head">In the scene now</h3>
-							<button
-								class="btn btn-sm btn-secondary"
-								type="button"
-								disabled={busy}
-								onclick={() => choose(() => onKeepScene(copy!))}
-							>
-								{copy.partial ? "I'm done with this copy" : "Keep the scene's version"}
-							</button>
+							{#if !copy.partial}
+								<button
+									class="btn btn-sm btn-secondary"
+									type="button"
+									disabled={busy}
+									onclick={() => choose(() => onKeepScene(copy!))}
+								>
+									Keep the scene's version
+								</button>
+							{/if}
 						</div>
 						{#if titlesDiffer}
 							<p class="cc-title">Title: {copy.current.title || 'none'}</p>
@@ -227,6 +229,16 @@
 		</div>
 		<div class="modal-foot">
 			<div class="modal-foot-note">The scene stays as it is until you choose.</div>
+			{#if copy?.partial}
+				<button
+					class="btn btn-sm btn-secondary"
+					type="button"
+					disabled={busy}
+					onclick={() => choose(() => onKeepScene(copy!))}
+				>
+					I'm done with this copy
+				</button>
+			{/if}
 			<button class="btn btn-sm btn-secondary" type="button" disabled={busy} onclick={close}>
 				Decide later
 			</button>

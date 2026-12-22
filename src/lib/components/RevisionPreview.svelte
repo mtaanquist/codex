@@ -48,11 +48,14 @@
 	const paragraphs = $derived(revision.bodyMd.split(/\n\n+/).filter((part) => part.trim() !== ''));
 
 	let copied = $state(false);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 	let copyFailed = $state(false);
 	async function copyText() {
 		try {
 			await navigator.clipboard.writeText(revision.bodyMd);
 			copied = true;
+			clearTimeout(copiedTimer);
+			copiedTimer = setTimeout(() => (copied = false), 3000);
 			copyFailed = false;
 		} catch {
 			copyFailed = true;

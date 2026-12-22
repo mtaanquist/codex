@@ -56,12 +56,6 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	const outdated = outdatedApp(request);
 	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
-	// A scene in the trash still takes the save: saveSceneBody keeps the text.
-	const row =
-		(await ownedScene(db, locals.user!.id, params.id)) ??
-		(await sceneInTrash(db, locals.user!.id, params.id));
-	if (!row) error(404, 'Scene not found');
-
 	const payload = await readJson<{
 		title?: unknown;
 		bodyMd?: unknown;
@@ -71,7 +65,18 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		overwrite?: unknown;
 		order?: unknown;
 		partial?: unknown;
+		account?: unknown;
 	}>(request);
+	// Sent from a device copy of another account than the one signed in now:
+	// the device keeps it, rather than reading the 404 as the scene gone.
+	if (payload.account !== undefined && payload.account !== locals.user!.id) {
+		return Response.json({ wrongAccount: true }, { status: 409 });
+	}
+	// A scene in the trash still takes the save: saveSceneBody keeps the text.
+	const row =
+		(await ownedScene(db, locals.user!.id, params.id)) ??
+		(await sceneInTrash(db, locals.user!.id, params.id));
+	if (!row) error(404, 'Scene not found');
 	if (typeof payload.bodyMd !== 'string') {
 		error(400, 'bodyMd must be a string');
 	}

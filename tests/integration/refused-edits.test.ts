@@ -13,6 +13,7 @@ import {
 	recordRefusedEdit,
 	REFUSED_EDIT_DAYS,
 	REFUSED_EDITS_PER_ITEM,
+	settleCopiesOf,
 	settleRefusedEdit,
 	WAITING_COPIES_PER_SCENE
 } from '../../src/lib/server/refused-edits';
@@ -80,6 +81,25 @@ describe('recordRefusedEdit', () => {
 		await recordRefusedEdit(db, { ...edit, title: null });
 		expect(await db.select().from(refusedEdits)).toHaveLength(2);
 	});
+	it('keeps a declined copy refused again in History from now', async () => {
+		const longAgo = new Date(Date.now() - (REFUSED_EDIT_DAYS + 5) * 86_400_000);
+		const [declined] = await db
+			.insert(refusedEdits)
+			.values({
+				ownerId,
+				entityType: 'scene',
+				entityId,
+				bodyMd: 'Declined.',
+				declined: true,
+				createdAt: longAgo,
+				settledAt: longAgo
+			})
+			.returning();
+		await recordRefusedEdit(db, { ownerId, entityType: 'scene', entityId, bodyMd: 'Declined.' });
+		await purgeRefusedEdits(db);
+		const [row] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, declined.id));
+		expect(row.settledAt!.getTime()).toBeGreaterThan(longAgo.getTime());
+	});
 });
 
 describe('refused edits per item', () => {
@@ -113,7 +133,7 @@ describe('refused edits per item', () => {
 		expect(ids).not.toContain(settled);
 	});
 
-	it('settles the oldest waiting copies past the cap into History, deleting none', async () => {
+	it('settles the oldest waiting copies but the first past the cap into History, deleting none', async () => {
 		await db.insert(refusedEdits).values(
 			Array.from({ length: WAITING_COPIES_PER_SCENE + 2 }, (_, i) => ({
 				ownerId,
@@ -127,7 +147,7 @@ describe('refused edits per item', () => {
 		const rows = await db.select().from(refusedEdits);
 		expect(rows).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
 		const settledBodies = rows.filter((row) => row.settledAt !== null).map((row) => row.bodyMd);
-		expect(settledBodies.sort()).toEqual(['Copy 0', 'Copy 1']);
+		expect(settledBodies.sort()).toEqual(['Copy 1', 'Copy 2']);
 		// Kept in History like a new one: listed first, with the time it was
 		// typed, and not purged for its age.
 		const listed = await listRefusedEdits(db, ownerId, 'scene', entityId);
@@ -139,7 +159,7 @@ describe('refused edits per item', () => {
 				.sort()
 		).toEqual(settled.map((row) => row.id).sort());
 		expect(listed.slice(0, 2).map((row) => row.createdAt.getTime())).toContain(
-			Date.UTC(2026, 0, 1, 0, 0)
+			Date.UTC(2026, 0, 1, 0, 1)
 		);
 		await purgeRefusedEdits(db);
 		expect(await db.select().from(refusedEdits)).toHaveLength(WAITING_COPIES_PER_SCENE + 2);
@@ -192,9 +212,38 @@ describe('refused edits per item', () => {
 		await pruneRefusedEdits(db, 'scene', entityId);
 		await pruneRefusedEdits(db, 'scene', entityId);
 		const bodies = (await db.select().from(refusedEdits)).map((row) => row.bodyMd);
-		expect(bodies).toContain('Copy 0');
 		expect(bodies).toContain('Copy 1');
+		expect(bodies).toContain('Copy 2');
 		expect(bodies).not.toContain('Chosen on 0.');
+	});
+
+	it('keeps the first copy waiting through a flood of stale copies', async () => {
+		const edit = { ownerId, entityType: 'scene' as const, entityId };
+		const first = await recordRefusedEdit(db, { ...edit, bodyMd: 'Genuine.' });
+		for (let i = 0; i < WAITING_COPIES_PER_SCENE + REFUSED_EDITS_PER_ITEM + 10; i++)
+			await recordRefusedEdit(db, { ...edit, bodyMd: `Stale ${i}` });
+		const [kept] = await db.select().from(refusedEdits).where(eq(refusedEdits.id, first));
+		expect(kept).toMatchObject({ bodyMd: 'Genuine.', settledAt: null });
+		const waitingRows = await db.execute(
+			sql`select count(*)::int as n from refused_edits where settled_at is null`
+		);
+		expect(waitingRows.rows[0].n).toBe(WAITING_COPIES_PER_SCENE);
+	});
+});
+
+describe('settleCopiesOf', () => {
+	it("settles a scene's waiting copies of the text it holds now, not one with another title", async () => {
+		const edit = { ownerId, entityType: 'scene' as const, entityId, bodyMd: 'Sent twice.' };
+		const same = await recordRefusedEdit(db, edit);
+		const untitled = await recordRefusedEdit(db, { ...edit, title: null, bodyMd: 'Other.' });
+		const renamed = await recordRefusedEdit(db, { ...edit, title: 'Renamed' });
+		await settleCopiesOf(db, entityId, 'Sent twice.', 'Old title');
+		const settled = new Map(
+			(await db.select().from(refusedEdits)).map((row) => [row.id, row.settledAt !== null])
+		);
+		expect(settled.get(same)).toBe(true);
+		expect(settled.get(untitled)).toBe(false);
+		expect(settled.get(renamed)).toBe(false);
 	});
 });
 

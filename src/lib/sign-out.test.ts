@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
+import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, agreeToRelease } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
@@ -15,6 +16,7 @@ vi.mock('./local-copies', () => ({
 	agreeToRelease: vi.fn(() => true),
 	releases: vi.fn(() => [])
 }));
+vi.mock('./draft-forms', () => ({ dropAllDraftForms: vi.fn() }));
 vi.mock('./offline-copy', () => ({
 	dropAppShell: vi.fn(async () => {}),
 	wipeAccount: vi.fn(async () => {}),
@@ -259,6 +261,8 @@ describe('signOutSubmit', () => {
 		// The form names the session agreed for: only then does the server say it ended.
 		expect(field.value).toBe('s1');
 		expect(wipeAccount).not.toHaveBeenCalled();
+		// Its brief forms too: a refused deletion keeps them.
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 
@@ -293,14 +297,17 @@ describe('checkDeviceData', () => {
 		const offline = await import('./offline-copy');
 		const confirm = await import('./confirm.svelte');
 		const signOut = await import('./sign-out');
-		return { signOut, offline, confirm, keepFor: localCopies.keepFor, reload };
+		const { dropAllDraftForms } = await import('./draft-forms');
+		return { signOut, offline, confirm, keepFor: localCopies.keepFor, reload, dropAllDraftForms };
 	}
 	const ended = { account: 'a1', session: 's1', ended: true };
 
 	it('wipes every released account but the one signed in, and the provider page waits on the same', async () => {
-		const { signOut, offline } = await load([ended]);
+		const { signOut, offline, dropAllDraftForms } = await load([ended]);
 		await signOut.checkDeviceData(false);
-		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
+		// The tab's brief forms go with it, once the sign-out or deletion landed.
+		expect(dropAllDraftForms).toHaveBeenCalled();
 		await signOut.checkDeviceData(false);
 		expect(offline.wipeAccount).toHaveBeenCalledTimes(1);
 		// Another account signed in on the page: checked again.
@@ -310,10 +317,13 @@ describe('checkDeviceData', () => {
 
 	it('wipes nothing for a sign-out the server has not carried out', async () => {
 		// The request failed, never went, or a deletion was refused.
-		const { signOut, offline, keepFor } = await load([{ account: 'a1', session: 's1' }]);
+		const { signOut, offline, keepFor, dropAllDraftForms } = await load([
+			{ account: 'a1', session: 's1' }
+		]);
 		await signOut.checkDeviceData(false);
 		await signOut.checkDeviceData('a1', 's1');
 		expect(offline.wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
 		expect(keepFor).not.toHaveBeenCalled();
 	});
 
@@ -341,7 +351,7 @@ describe('checkDeviceData', () => {
 		const { signOut, offline, reload } = await load([ended]);
 		await signOut.checkDeviceData('a1', 's1');
 		expect(offline.dropAppShell).toHaveBeenCalled();
-		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		expect(offline.wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal), true);
 		expect(reload).toHaveBeenCalled();
 	});
 

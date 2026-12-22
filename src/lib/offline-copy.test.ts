@@ -296,4 +296,13 @@ describe('wipeAccount', () => {
 		expect(request).toHaveBeenCalledWith('codex-sync:a1', expect.anything(), expect.any(Function));
 		vi.unstubAllGlobals();
 	});
+
+	it('wipes nothing once in the lock when the account signed in again meanwhile', async () => {
+		const request = vi.fn((_name: string, _options: unknown, run: () => Promise<void>) => run());
+		vi.stubGlobal('navigator', { locks: { request } });
+		// No release recorded: it would fail on the missing device database if it went on.
+		await expect(wipeAccount('a1', undefined, true)).resolves.toBeUndefined();
+		expect(request).toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
 });

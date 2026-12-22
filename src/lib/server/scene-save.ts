@@ -226,6 +226,8 @@ export async function saveSceneBody(
 		const titleChanged = current.title !== title;
 		if (
 			(save.baseHashes && bodyChanged && !save.baseHashes.includes(textHash(current.bodyMd))) ||
+			// A part of the scene never lands over the whole: it waits as a copy to take from.
+			(save.partial && bodyChanged) ||
 			(save.titleHashes &&
 				titleChanged &&
 				!save.titleHashes.includes(textHash(current.title ?? '')))

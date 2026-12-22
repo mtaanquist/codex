@@ -56,6 +56,8 @@ export type OutboxStore = {
 	notice: (account: string, notice: Notice) => Promise<void>;
 	// The text landed: the offline copy holds it now (see keepSavedScene).
 	saved: (account: string, sceneId: string, fields: SavedScene) => Promise<void>;
+	// Drops a scene's row from the offline copy.
+	forget: (account: string, sceneId: string) => Promise<void>;
 	// Counts a send the server answered but did not take, on the stored item;
 	// returns the count so far.
 	opFailed: (account: string, seq: number) => Promise<number>;
@@ -109,7 +111,8 @@ export async function replayOutbox(
 ): Promise<ReplayResult> {
 	const queued = await store.ops(account);
 	const all = await store.copies(account);
-	const open = (copy: SceneCopy) => live.has(lockName(copy.source)) || live.has(copy.target);
+	const open = (copy: SceneCopy) =>
+		live.has(lockName(copy.source, copy.target)) || live.has(copy.target);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
 	if (queued.length === 0 && copies.length === 0) return 'done';
 
@@ -293,6 +296,7 @@ export async function replayOutbox(
 		// An accept queued offline is not in the device's text: built on its own
 		// bases, the copy meets the conflict check and the accepted text stays.
 		let outcome = await sendText(
+			account,
 			copy,
 			recreated.has(sceneId),
 			fetcher,
@@ -301,7 +305,13 @@ export async function replayOutbox(
 		);
 		// Kept as a copy in the merged scene, as the keep's notice said.
 		if (into && outcome === 'conflict') outcome = 'saved';
-		if (outcome === 'offline' || outcome === 'signed-out' || outcome === 'outdated') return outcome;
+		if (
+			outcome === 'offline' ||
+			outcome === 'signed-out' ||
+			outcome === 'outdated' ||
+			outcome === 'wrong-account'
+		)
+			return outcome;
 		if (typeof outcome === 'number') {
 			if ((await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
@@ -315,6 +325,11 @@ export async function replayOutbox(
 			await store.notice(account, notice(TEXT_NOTICE[outcome](titled(copy)), kept));
 		}
 		await store.dropCopy(copy);
+	}
+	// A scene merged away elsewhere, its text through: its row goes, so the
+	// offline view does not offer it for another edit (another partial copy).
+	for (const sceneId of merged.keys()) {
+		if (!textLeft.has(sceneId)) await store.forget(account, sceneId);
 	}
 	for (const { seq, sceneId } of textWaits) {
 		if (textLeft.has(sceneId)) {
@@ -345,6 +360,7 @@ const TEXT_NOTICE = {
 // (on an empty scene when scene.keep made it again). into: the scene it was
 // merged into, which takes the text, without the title, as a partial copy.
 async function sendText(
+	account: string,
 	copy: SceneCopy,
 	// Only this replay's scene.keep says so: an empty scene may have been emptied
 	// elsewhere, and the text then meets the conflict check.
@@ -362,6 +378,7 @@ async function sendText(
 	| 'offline'
 	| 'signed-out'
 	| 'outdated'
+	| 'wrong-account'
 	// An answer that took nothing (a 5xx, a proxy's page): this copy waits.
 	| number
 > {
@@ -405,7 +422,9 @@ async function sendText(
 				titleHashes: sendTitle ? titleBases : undefined,
 				baseHashes,
 				order: { source: newSaveSource(), seq: 1 },
-				partial: into ? true : undefined
+				partial: into ? true : undefined,
+				// Another account signed in since (another tab) must not take this text.
+				account
 			})
 		});
 	} catch {
@@ -416,6 +435,7 @@ async function sendText(
 	// Only the app's own answers end the copy: a proxy's or a gateway's 2xx,
 	// 409 or 410 (a login page, an HTML error) took nothing, and the copy waits.
 	const body = await appJson(response);
+	if (response.status === 409 && body?.wrongAccount === true) return 'wrong-account';
 	if (response.status === 409)
 		return body?.conflict !== true ? 409 : body.setAside === true ? 'setAside' : 'conflict';
 	if (response.status === 410) return typeof body?.message === 'string' ? 'trash' : 410;
@@ -556,7 +576,7 @@ export async function openedOnly(
 	return (await unsaved(account)).flatMap((value) => {
 		const { target, source } = value as { target?: unknown; source?: unknown };
 		if (typeof target !== 'string' || SCENE_TEXT.test(target)) return [];
-		return typeof source === 'string' && live.has(lockName(source)) ? [] : [target];
+		return typeof source === 'string' && live.has(lockName(source, target)) ? [] : [target];
 	});
 }
 
@@ -627,6 +647,10 @@ export const idbOutbox: OutboxStore = {
 		};
 	},
 	saved: keepSavedScene,
+	forget: (account, sceneId) =>
+		run([ROWS_STORE], 'readwrite', (tx) => {
+			tx.objectStore(ROWS_STORE).delete([account, 'scenes', sceneId]);
+		}),
 	opFailed: (account, seq) => countFailure(OPS_STORE, [account, seq]),
 	copyFailed: (copy) => countFailure(UNSAVED_STORE, [copy.account, copy.target, copy.source]),
 	notice: (account, item) =>

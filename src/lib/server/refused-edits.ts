@@ -22,8 +22,9 @@ export const REFUSED_EDIT_DAYS = 90;
 // conflict, a save into a scene in the trash): past it the oldest go.
 export const REFUSED_EDITS_PER_ITEM = 40;
 // The most conflict copies one scene keeps waiting for a choice (a stale
-// offline replayer could add any number): past it the oldest are settled
-// into History, where the count and age limits above apply.
+// offline replayer could add any number): past it the oldest but the first
+// are settled into History, where the count and age limits above apply. The
+// first (likely the genuine one) keeps waiting, so a flood cannot prune it unseen.
 export const WAITING_COPIES_PER_SCENE = 200;
 
 // A scene's conflict copy the writer has not chosen on yet.
@@ -32,7 +33,7 @@ const waiting = () =>
 
 // When a refused edit came to rest in History, for its order there, its age
 // and the count prune: a copy that waited counts from when it was settled, so
-// one settled by the cap (likely the first, genuine one) is kept like a new one.
+// one settled by the cap is kept like a new one.
 // The count prune keeps saves into the trash before any conflict copy: such a
 // save may be the only copy of its text.
 const inHistorySince = () =>
@@ -73,12 +74,13 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 		.limit(1);
 	if (same) {
 		// Seen again: it counts from now for pruning and sorts as the newest,
-		// and waits for a choice again, unless the writer already declined it.
+		// and waits for a choice again, unless the writer already declined it:
+		// then it is back in History from now.
 		await db
 			.update(refusedEdits)
 			.set({
 				createdAt: sql`clock_timestamp()`,
-				settledAt: sql`case when ${refusedEdits.declined} then ${refusedEdits.settledAt} end`,
+				settledAt: sql`case when ${refusedEdits.declined} then clock_timestamp() end`,
 				partial: sql`${refusedEdits.partial} or ${edit.partial ?? false}`
 			})
 			.where(eq(refusedEdits.id, same.id));
@@ -103,7 +105,8 @@ export async function recordRefusedEdit(db: Database, edit: RefusedEdit): Promis
 /**
  * Keeps the item's newest REFUSED_EDITS_PER_ITEM refused edits, besides
  * conflict copies still waiting for the writer's choice, which are never
- * dropped: past WAITING_COPIES_PER_SCENE the oldest stop waiting and join History.
+ * dropped: past WAITING_COPIES_PER_SCENE the oldest but the first stop waiting
+ * and join History.
  */
 export async function pruneRefusedEdits(
 	db: Database,
@@ -122,8 +125,14 @@ export async function pruneRefusedEdits(
 		update refused_edits set settled_at = clock_timestamp() where id in (
 			select id from refused_edits
 			where entity_type = ${entityType} and entity_id = ${entityId} and ${waiting()}
+				and id <> (
+					select id from refused_edits
+					where entity_type = ${entityType} and entity_id = ${entityId} and ${waiting()}
+					order by created_at, id
+					limit 1
+				)
 			order by created_at desc, id desc
-			offset ${WAITING_COPIES_PER_SCENE}
+			offset ${WAITING_COPIES_PER_SCENE - 1}
 		)
 	`);
 }

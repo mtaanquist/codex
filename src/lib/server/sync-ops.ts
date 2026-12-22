@@ -205,6 +205,9 @@ export async function applyOps(
 		}
 		// After the commit: a mention rebuild or an email for a change that
 		// rolled back would be wrong.
+		// shortcut: runs only on the request that applied the op, so a lost answer
+		// (the resend gets the recorded result) never sends the email or rebuild;
+		// queue it as a job inside the op's transaction if that is ever reported.
 		await after?.().catch((err) =>
 			logEvent('error', 'sync_op_follow_up_failed', { type: op.type, ...errorFields(err) })
 		);
