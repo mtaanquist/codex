@@ -10,6 +10,14 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Rollback target 4.4.1 (4.4.1 and v5.0.x, 2026-12-22, #2707, PRs #2737 and #2738). Going back from 5.x leaves
+5.x's service worker in each browser, so a 4.4.1 patch on `staging/v4.4.x`
+serves a `/service-worker.js` that deletes the caches and unregisters itself.
+It leaves IndexedDB alone (Mads: unsent text stays, stuck but not lost) and
+reloads no page. 4.4.x patches never ship migrations: the 5.x migrator compares
+exact journal times, so a 4.4.x migration would make a later 5.x refuse that
+database.
+
 Offline writing (v5.0.0, 2026-12-19, #2049, lanes #2050 to #2055, PRs #2663,
 #2665, #2667, #2670, #2675, #2678, #2680, #2683). The browser route the roadmap named as the
 alternative to a desktop local store; the desktop app (#850) moved to v6.0.0
@@ -64,14 +72,6 @@ one-off data migrations (0068, 0080, 0083, 0094, 0125, 0127, 0158 to 0160)
 went with them, as did the "Old database image upgrade" CI job: its musl
 reindex (0131) now runs only on the way through 4.4.0. The old digest queue
 drain went too; 4.4.0's worker empties those queues.
-
-Rollback target 4.4.1 (v5.0.x, 2026-12-22, #2707). Going back from 5.x leaves
-5.x's service worker in each browser, so a 4.4.1 patch on `staging/v4.4.x`
-serves a `/service-worker.js` that deletes the caches and unregisters itself.
-It leaves IndexedDB alone (Mads: unsent text stays, stuck but not lost) and
-reloads no page. 4.4.x patches never ship migrations: the 5.x migrator compares
-exact journal times, so a 4.4.x migration would make a later 5.x refuse that
-database.
 
 Connection profiles (v4.4.0, 2026-12-15, #2412, lanes #2413 to #2418).
 A writer's Assistant, embeddings and narration connections became saved

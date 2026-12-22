@@ -954,13 +954,26 @@ forward-only, so take a dump right before updating
 it prints; when it says nothing changed, note the key of the newest dump in the
 bucket instead. Restoring that dump by its key is the only way back to an
 earlier release: follow "Restore drill" above with that key, and set the image tag
-back to the earlier release before its step 3 (bringing the stack back), so the
+back to the earlier release (4.4.1 when going back from 5.x, see below) before its step 3 (bringing the stack back), so the
 earlier release starts on the restored database. Do not restore `latest` for this: after the update the newest
 dump may be an hourly one of the updated database. Retention can delete the
 dump you noted (past `BACKUP_KEEP_RECENT_HOURS` only the newest dump of each
 day stays), so copy it out of the bucket if you may need it later. A 5.x release refuses to start on a database a later release
 updated and says so, but 4.4.x does not notice a 5.0 database, so do not
 start 4.4.0 or 4.4.1 on one.
+
+Going back from 5.x to 4.4 means 4.4.1, not 4.4.0 (the image tag, or the
+v4.4.1 tag if you build from source). 4.4.x patch releases never add
+migrations, so 4.4.1 runs on the same database as 4.4.0 and a later 5.x
+accepts it. On each browser's next visit, 4.4.1 removes the offline app 5.x
+installed (its service worker and cached app files). It leaves the stories and
+unsent text 5.x kept on the device: they stay in the browser, but 4.4.1 cannot
+open or send them, and signing out on 4.4.1 does not remove them. So writers
+must copy out what they wrote since the update before you go back, then close
+and reopen their Codex tabs. On a shared computer, ask them to clear this
+site's data afterwards (the browser's site settings, "Clear data" or "Delete
+data"). If you already went back to 4.4.0, switch to 4.4.1: 4.4.0 leaves the
+offline app in place.
 
 Without off-site backups (no `BACKUP_S3_*` settings) `run-backup.ts` has
 nowhere to put a dump. Take one on the host instead, right before updating:
@@ -969,7 +982,8 @@ nowhere to put a dump. Take one on the host instead, right before updating:
 docker compose exec -T db pg_dump -U codex -Fc codex > codex-before-update.dump
 ```
 
-To go back with it, set the image tag to the earlier release, then restore it
+To go back with it, set the image tag to the earlier release (4.4.1 when going
+back from 5.x), then restore it
 into an empty database:
 
 ```sh
@@ -986,19 +1000,6 @@ Before going back, ask writers to copy out what they wrote since the update,
 and go back before anyone works offline on 5.0.
 Updating to 5.0.0 again later needs nothing extra: every device that kept
 an offline copy fetches it again once.
-
-To go back from 5.x, set the image tag to 4.4.1, not 4.4.0. 4.4.x patch
-releases never add migrations, so 4.4.1 runs on the same database as 4.4.0
-and a later 5.x accepts it. On each browser's next visit, 4.4.1 removes the
-offline app 5.x installed (its service worker and cached app), so pages load
-from the server again. It leaves the stories and unsent text 5.x kept on the
-device, and signing out on 4.4.1 does not remove them: that text waits for a
-5.x server. So after going back, once writers have copied out what they wrote
-since the update, ask each of them to clear this site's data in every browser
-they used on a shared computer (the browser's site settings, "Clear data" or
-"Delete data"): 4.4.1 has no way to remove it from the server. 4.4.0 does not
-remove the offline app either, so on 4.4.0 every writer needs to clear the
-site's data in every browser they used.
 
 After updating to the release that adds plans and storage limits, run
 **Site admin > Usage & storage > Recount images** once if anyone uploaded images
