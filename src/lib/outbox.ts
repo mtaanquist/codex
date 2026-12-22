@@ -128,12 +128,18 @@ export async function replayOutbox(
 	fetcher: typeof fetch = fetch,
 	// The locks of open editors, and the targets of this tab's: they send
 	// their copies themselves.
-	live: Set<string> = new Set()
+	live: Set<string> = new Set(),
+	// The same read again right before each send, for an editor opened since.
+	liveNow: () => Promise<Set<string>> = async () => live
 ): Promise<ReplayResult> {
 	const queued = await store.ops(account);
 	const all = await store.copies(account);
-	const open = (copy: LocalCopy) =>
-		live.has(lockName(copy.source, copy.target)) || live.has(copy.target);
+	const openIn = (locks: Set<string>, copy: LocalCopy) =>
+		locks.has(lockName(copy.source, copy.target)) || locks.has(copy.target);
+	const open = (copy: LocalCopy) => openIn(live, copy);
+	// Null, so the copy is left: an editor took it since the replay began.
+	const sending = async (copy: LocalCopy) =>
+		openIn(await liveNow(), copy) ? null : store.sending(copy);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
 	// A parked copy waits for its editor (see park).
 	const records = (await store.records(account))
@@ -331,7 +337,7 @@ export async function replayOutbox(
 			recreated.has(sceneId),
 			fetcher,
 			(fields) => store.saved(account, sceneId, fields),
-			() => store.sending(copy),
+			() => sending(copy),
 			into
 		);
 		// Kept as a copy in the merged scene, as the keep's notice said.
@@ -345,8 +351,13 @@ export async function replayOutbox(
 			for (const message of skipped.values()) await store.notice(account, notice(message));
 			return outcome;
 		}
-		if (outcome === 'kept' || typeof outcome === 'number') {
-			if (outcome !== 'kept' && (await store.copyFailed(copy)) === TELL_AFTER) {
+		// Taken by an editor since it was read: its text is left, but the editor sends it.
+		if (outcome === 'kept') {
+			textLeft.add(sceneId);
+			continue;
+		}
+		if (typeof outcome === 'number') {
+			if ((await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(titled(copy), `HTTP ${outcome}`));
 			}
 			kept = true;
@@ -375,7 +386,7 @@ export async function replayOutbox(
 		await store.dropOp(account, seq);
 	}
 	for (const copy of records) {
-		const outcome = await sendRecord(account, copy, fetcher, () => store.sending(copy));
+		const outcome = await sendRecord(account, copy, fetcher, () => sending(copy));
 		if (
 			outcome === 'offline' ||
 			outcome === 'signed-out' ||
@@ -383,8 +394,9 @@ export async function replayOutbox(
 			outcome === 'wrong-account'
 		)
 			return outcome;
-		if (outcome === 'kept' || typeof outcome === 'number') {
-			if (outcome !== 'kept' && (await store.copyFailed(copy)) === TELL_AFTER) {
+		if (outcome === 'kept') continue;
+		if (typeof outcome === 'number') {
+			if ((await store.copyFailed(copy)) === TELL_AFTER) {
 				await store.notice(account, stuckNotice(named(copy), `HTTP ${outcome}`));
 			}
 			kept = true;
@@ -995,10 +1007,6 @@ export async function replayNow(account: string, signal?: AbortSignal): Promise<
 			both.release();
 		}
 	};
-	return replayOutbox(
-		account,
-		idbOutbox,
-		fetcher,
-		new Set([...(await heldLocks()), ...openTargets])
-	);
+	const live = async () => new Set([...(await heldLocks()), ...openTargets]);
+	return replayOutbox(account, idbOutbox, fetcher, await live(), live);
 }

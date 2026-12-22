@@ -54,12 +54,20 @@ const put = (route: Route, id: string, body: Record<string, unknown>, user = own
 		} as never)
 	);
 
-const ask = (route: Route, id: string, source: string, seq: number, text: string, user = ownerId) =>
+const ask = (
+	route: Route,
+	id: string,
+	source: string,
+	seq: number,
+	text: string,
+	user = ownerId,
+	story?: string
+) =>
 	call(() =>
 		route.GET({
 			params: { id },
 			url: new URL(
-				`http://localhost/x/${id}?${new URLSearchParams({ source, seq: String(seq), sent: textHash(text) })}`
+				`http://localhost/x/${id}?${new URLSearchParams({ source, seq: String(seq), sent: textHash(text), ...(story ? { story } : {}) })}`
 			),
 			locals: { user: { id: user } }
 		} as never)
@@ -100,7 +108,9 @@ describe('landed note saves', () => {
 		await saveNote('Newer elsewhere.', ['Sent.'], 'copy-b-page', 1);
 		expect(await ask(noteRoute, noteId, 'copy-a-page', 1, noteText('Sent.'))).toEqual({
 			status: 200,
-			landed: true
+			landed: true,
+			// The page takes back the fields held now, not the older ones it read.
+			fields: noteFields('Plan', 'Newer elsewhere.')
 		});
 		// Typed over after that save went, or a save never made: not landed.
 		expect(await ask(noteRoute, noteId, 'copy-a-page', 1, noteText('Sent, and more.'))).toEqual({
@@ -196,7 +206,22 @@ describe('landed entry saves', () => {
 		});
 		const asked = (bodyMd: string, user = ownerId) =>
 			ask(characterRoute, characterId, 'copy-a-page', 1, entityFieldsText(fields(bodyMd)), user);
-		expect(await asked('Sent.')).toEqual({ status: 200, landed: true });
+		expect(await asked('Sent.')).toMatchObject({
+			status: 200,
+			landed: true,
+			fields: { bodyMd: 'Newer elsewhere.' }
+		});
+		expect(
+			await ask(
+				characterRoute,
+				characterId,
+				'copy-a-page',
+				1,
+				entityFieldsText(fields('Sent.')),
+				ownerId,
+				storyId
+			)
+		).toEqual({ status: 200, landed: true, fields: fields('Newer elsewhere.') });
 		expect(await asked('Other.')).toEqual({ status: 200, landed: false });
 		expect(await asked('Sent.', otherId)).toEqual({ status: 404 });
 	});

@@ -18,13 +18,15 @@ type Sent = {
 	order: { source: string; seq: number };
 };
 
-// landed: what the check whether a device copy's save landed answers (a GET).
-function mockFetch(responders: (() => Response)[], landed = false) {
+// landed: the item's fields as they are now when the check whether a device
+// copy's save landed (a GET) answers that it did.
+function mockFetch(responders: (() => Response)[], landed?: NoteFields) {
 	const sent: Sent[] = [];
 	vi.stubGlobal(
 		'fetch',
 		vi.fn(async (_url: string, init: RequestInit) => {
-			if (init.method === undefined) return Response.json({ landed });
+			if (init.method === undefined)
+				return Response.json(landed ? { landed: true, fields: landed } : { landed: false });
 			sent.push(JSON.parse(String(init.body)));
 			const next = responders.shift();
 			if (!next) throw new Error('no response queued');
@@ -415,7 +417,13 @@ describe('restoreLocalCopy', () => {
 				shown: () => shown,
 				show: (fields) => (shown = fields)
 			});
-		return { rows, restore, shown: () => shown, autosave };
+		return {
+			rows,
+			restore,
+			shown: () => shown,
+			show: (fields: NoteFields) => (shown = fields),
+			autosave
+		};
 	}
 
 	it('saves the copy on what it was built on, under its own save numbers', async () => {
@@ -479,19 +487,51 @@ describe('restoreLocalCopy', () => {
 		await editor.autosave.settle();
 	});
 
-	it('drops a copy whose save landed, its answer lost, over newer fields', async () => {
-		const sent = mockFetch([], true);
+	it('takes back the fields the server holds now once a save of the copy landed, though the page read older ones', async () => {
+		// The page loaded before that save committed; newer fields were saved since.
+		const sent = mockFetch([], noteFields('Plan', 'Newer elsewhere.'));
 		const editor = editorWith(
 			noteFields('Plan', 'Typed offline.'),
 			[hashOf(noteFields('Plan', 'Old.'))],
-			{
-				shown: noteFields('Plan', 'Newer elsewhere.')
-			}
+			{ shown: noteFields('Plan', 'Old.') }
 		);
 		await editor.restore();
 		expect(editor.shown()).toEqual(noteFields('Plan', 'Newer elsewhere.'));
 		await vi.waitFor(() => expect(editor.rows.size).toBe(0));
-		expect(sent).toEqual([]);
+		await editor.autosave.settle();
+		// At most the quiet retry of the fields now shown, on their own base.
+		expect(sent.every((body) => body.bodyMd === 'Newer elsewhere.')).toBe(true);
+		expect(
+			sent.every((body) => body.baseHashes[0] === hashOf(noteFields('Plan', 'Newer elsewhere.')))
+		).toBe(true);
+	});
+
+	it('takes nothing back once the fields changed after the put-back without an edit', async () => {
+		let answer!: () => void;
+		const asked = new Promise<void>((resolve) => (answer = resolve));
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				if (init.method !== undefined) return ok();
+				await asked;
+				return Response.json({ landed: true, fields: noteFields('Plan', 'Newer elsewhere.') });
+			})
+		);
+		const editor = editorWith(
+			noteFields('Plan', 'Typed offline.'),
+			[hashOf(noteFields('Plan', 'Old.'))],
+			{
+				shown: noteFields('Plan', 'Old.')
+			}
+		);
+		const restoring = editor.restore();
+		await vi.waitFor(() => expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline.')));
+		// An accepted suggestion: shown, not typed.
+		editor.show(noteFields('Plan', 'Typed offline, improved.'));
+		answer();
+		await restoring;
+		expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline, improved.'));
+		await editor.autosave.settle();
 	});
 
 	it('puts back only the fields the copy changed, keeping a rename made elsewhere', async () => {

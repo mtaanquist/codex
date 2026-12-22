@@ -757,14 +757,37 @@ describe('replayOutbox, the outbox’s own sends', () => {
 		expect(kept).toMatchObject({ copies: [], notices: [] });
 	});
 
-	it('sends nothing for a copy written again since it was read', async () => {
+	it('sends nothing for a copy written again since it was read, and leaves it to its page', async () => {
 		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
 		store.sending = async () => null;
 		const { calls, fetcher } = server(applied);
-		expect(await replayOutbox('a', store, fetcher)).toBe('offline');
+		expect(await replayOutbox('a', store, fetcher)).toBe('done');
 		expect(calls).toHaveLength(1);
 		expect(kept.copies).toHaveLength(1);
 		expect(kept.attempts.size).toBe(0);
+	});
+
+	it('sends nothing for a copy whose editor opened while the replay ran', async () => {
+		const scene = copy(S1, 'mine');
+		const { kept, store } = memoryOutbox(
+			[],
+			[scene],
+			[],
+			[
+				{
+					...scene,
+					titleHashes: undefined,
+					target: 'note:n1',
+					data: { title: null, bodyMd: 'x' }
+				} as RecordCopy
+			]
+		);
+		const { calls, fetcher } = server(applied);
+		const opened = async () => new Set([`scene:${S1}`, 'note:n1']);
+		expect(await replayOutbox('a', store, fetcher, new Set(), opened)).toBe('done');
+		expect(calls.map((call) => call.url)).toEqual(['/api/sync/ops']);
+		expect(kept.copies).toHaveLength(1);
+		expect(kept.records).toHaveLength(1);
 	});
 });
 

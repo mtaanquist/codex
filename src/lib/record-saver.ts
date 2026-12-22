@@ -207,6 +207,8 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	// The fields as the editor shows them; null before it is mounted.
 	shown: () => F | null;
 	show: (fields: F) => void;
+	// The story an entry editor is opened in (its notes there are its fields).
+	story?: string;
 }): Promise<void> {
 	const { local, saver, autosave, text } = editor;
 	const copy = await local.read(() => void restoreLocalCopy(editor));
@@ -223,19 +225,32 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	if (text(fields) === text(shown)) return local.drop(copy);
 	// Put back at once, not after the network; its save waits for the answer
 	// whether a save of it landed, its page closed before that answer (#2698).
-	const landed = recordLanded(saver.url, copy, text(copy.data));
+	const landed = recordLanded(saver.url, copy, text(copy.data), undefined, editor.story);
 	saver.holdUntil(landed);
 	saver.resume(copy);
 	editor.show(fields);
 	autosave.schedule();
 	const putBack = autosave.edits();
 	local.writeNow();
+	const answer = await landed;
+	// Only now: the copy holds the record of the outbox's sends (sent), and a
+	// page closed during the wait leaves it for the next open.
 	local.drop(copy);
-	// Landed, and nothing typed since: the server holds it, and its newer
-	// fields go back. Typed on top: it goes as built, to the conflict check.
-	if ((await landed) && autosave.edits() === putBack && editor.shown()) {
-		saver.adopt(shown);
-		editor.show(shown);
+	// Landed, and nothing changed here since (typed, or an accepted suggestion):
+	// the server holds it, and its fields as they are now go back, not the
+	// page's, which may have been read before that save committed. Otherwise
+	// it goes as built, to the conflict check.
+	const now = editor.shown();
+	const current = answer?.fields;
+	if (
+		current &&
+		typeof current === 'object' &&
+		now &&
+		autosave.edits() === putBack &&
+		text(now) === text(fields)
+	) {
+		saver.adopt(current as F);
+		editor.show(current as F);
 		autosave.discard();
 	}
 }
