@@ -16,13 +16,21 @@ describe('DiffView', () => {
 		expect(text('from')).not.toContain('New line.');
 		expect(text('to')).toContain('New line.');
 		expect(text('to')).not.toContain('Old line.');
-		expect(html('to')).toContain('Only in this version');
+		expect(html('to')).toContain('Only here');
 	});
 
 	it('marks only the changed words side by side', () => {
 		const from = html('from', 'One two three.', 'One four three.');
-		expect(from).toMatch(/Only in this version:\s*<\/span>two</);
+		expect(from).toMatch(/Only here:\s*<\/span>two</);
 		expect(from).toContain('<span>One </span>');
+	});
+
+	// #2713: a changed phrase is one marked part, counted up front.
+	it('joins changed words split only by a space, and says how many parts differ', () => {
+		const to = html('to', 'One two three four.', 'One six seven four.');
+		expect(to.match(/Only here/g)).toHaveLength(1);
+		expect(to).toMatch(/Only here:\s*<\/span>six seven</);
+		expect(to).toContain('1 part differs from the other version');
 	});
 
 	it('shows both, added and removed, without a side', () => {

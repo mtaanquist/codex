@@ -529,6 +529,9 @@ async function boundTo(db: Database, owner: string): Promise<string> {
 	return `${owner}@${id}.${timeline}.${database}@${epoch ?? ''}`;
 }
 
+// shortcut: a long-running write transaction anywhere in the cluster holds
+// xmin back, so every delta sync meanwhile resends what changed since it
+// began (#2713); nothing is lost. Watch sync traffic, and bound the resend if it shows.
 async function snapshot(db: Database): Promise<{ xmin: string; xmax: string }> {
 	const result = await db.execute(
 		sql`select pg_snapshot_xmin(s)::text as xmin, pg_snapshot_xmax(s)::text as xmax

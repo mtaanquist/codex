@@ -1,6 +1,14 @@
 <script module lang="ts">
 	import { diffLines, diffWordsWithSpace, type Change } from 'diff';
 
+	// Too different to compare in time: each text whole, as only in its version.
+	const whole = (from: string, to: string): Change[] => [
+		{ value: from, removed: true, added: false, count: 1 },
+		{ value: to, added: true, removed: false, count: 1 }
+	];
+	const byLine = (from: string, to: string) =>
+		diffLines(from, to, { timeout: 200 }) ?? whole(from, to);
+
 	// Side by side, by word, so a changed word does not mark its whole
 	// paragraph; by line when two long texts differ too much to compare in time.
 	// The two columns of one compare share the last answer: diffed once, and alike.
@@ -10,9 +18,26 @@
 			last = {
 				from,
 				to,
-				parts: diffWordsWithSpace(from, to, { timeout: 200 }) ?? diffLines(from, to)
+				parts: diffWordsWithSpace(from, to, { timeout: 200 }) ?? byLine(from, to)
 			};
 		return last.parts;
+	}
+
+	// One column's parts, with changed words split only by a space joined into
+	// one marked part, so a screen reader announces a changed phrase once.
+	function columnParts(parts: Change[], side: 'from' | 'to'): Change[] {
+		const mine = parts.filter((part) => (side === 'from' ? !part.added : !part.removed));
+		const marked = (part?: Change) => !!part && (part.added || part.removed);
+		const joined: Change[] = [];
+		for (let i = 0; i < mine.length; i++) {
+			const part = mine[i];
+			const prev = joined.at(-1);
+			const bridge = !marked(part) && /^[ \t]+$/.test(part.value) && marked(mine[i + 1]);
+			if (prev && marked(prev) && (marked(part) || bridge))
+				joined[joined.length - 1] = { ...prev, value: prev.value + part.value };
+			else joined.push(part);
+		}
+		return joined;
 	}
 </script>
 
@@ -29,21 +54,20 @@
 		class: className = ''
 	}: { from: string; to: string; side?: 'from' | 'to'; class?: string } = $props();
 
-	const parts = $derived(
-		(side ? sideParts(from, to) : diffLines(from, to)).filter((part) =>
-			side === 'from' ? !part.added : side === 'to' ? !part.removed : true
-		)
-	);
+	const parts = $derived(side ? columnParts(sideParts(from, to), side) : byLine(from, to));
+	const marked = $derived(parts.filter((part) => part.added || part.removed).length);
 </script>
 
 <div class="diff-view {className}">
-	{#each parts as part, index (index)}{#if side && (part.added || part.removed)}<mark
+	{#if side}<span class="visually-hidden">
+			{marked === 0
+				? 'Nothing here differs from the other version.'
+				: `${marked} ${marked === 1 ? 'part differs' : 'parts differ'} from the other version, each marked "only here".`}
+		</span>{/if}{#each parts as part, index (index)}{#if side && (part.added || part.removed)}<mark
 				class="diff-only"
 			>
-				<span class="visually-hidden">Only in this version: </span>{part.value}<span
-					class="visually-hidden"
-				>
-					(end of that part)
+				<span class="visually-hidden">Only here: </span>{part.value}<span class="visually-hidden">
+					(end)
 				</span>
 			</mark>{:else if part.added}<ins class="diff-add">
 				<span class="visually-hidden">Added: </span>{part.value}<span class="visually-hidden">
