@@ -138,6 +138,10 @@ export async function replayOutbox(
 		locks.has(lockName(copy.source, copy.target)) || locks.has(copy.target);
 	const open = (copy: LocalCopy) => openIn(live, copy);
 	// Null, so the copy is left: an editor took it since the replay began.
+	// shortcut: an editor that reads the copy between this check and the send
+	// record misses that record, so one of the two saves can make a needless
+	// conflict copy (no words lost); take the copy's Web Lock for the send if
+	// that shows up.
 	const sending = async (copy: LocalCopy) =>
 		openIn(await liveNow(), copy) ? null : store.sending(copy);
 	const copies = all.filter((copy) => !open(copy)).sort((a, b) => a.savedAt - b.savedAt);
@@ -818,6 +822,9 @@ export const idbOutbox: OutboxStore = {
 			const key = [copy.account, copy.target, copy.source];
 			store.get(key).onsuccess = (event) => {
 				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
+				// shortcut: savedAt (ms) stands for "not written again since it was read",
+				// as in dropCopy; two writes in one ms make at worst a needless conflict
+				// copy; give copies a write counter if that shows up.
 				if (now?.savedAt !== copy.savedAt) return;
 				order = { source: now.sent?.source ?? newSaveSource(), seq: (now.sent?.seq ?? 0) + 1 };
 				store.put({ ...now, sent: order });
@@ -836,6 +843,9 @@ export const idbOutbox: OutboxStore = {
 				const now = (event.target as IDBRequest<LocalCopy | undefined>).result;
 				// Written again since: its page is back and sends it itself.
 				if (now?.savedAt !== copy.savedAt) return;
+				// shortcut: its editor resends it on its old bases and is refused again;
+				// the same words are kept once, merged words make a second conflict copy;
+				// record the refusal's stored version on the copy if that is noisy.
 				store.put({ ...now, parked: true });
 				parked = 'parked';
 			};

@@ -127,6 +127,9 @@ export async function handleEntityLanded(
 	const story = url.searchParams.get('story');
 	return landedAnswer(url, row?.landedSaves, async () => {
 		// Like the PUT: only a live story of the owner's in this universe.
+		// shortcut: a story trashed during the restore leaves its notes out, so the
+		// next save meets a needless conflict copy (no words lost); answer them
+		// from the trashed story too if that shows up.
 		const ownStory =
 			story && isUuid(story) && (await ownsStoryInUniverse(db, story, userId, row.universeId));
 		return entityFields({

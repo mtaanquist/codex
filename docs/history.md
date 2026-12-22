@@ -10,6 +10,17 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Staging review round 3 (v5.0.x, 2026-12-22, #2749). A landed answer with
+nothing taken back (the writer typed on) now makes the copy the saver's base,
+so the next save is not refused against the writer's own text; a held save
+takes its bases after the hold; the status no longer says "until you open it"
+while that note or entry is open here. Known limits, each a `shortcut:` in the
+code, that at worst make a needless conflict copy and lose no words: the
+outbox's open-editor re-check before its send record, both copies kept when a
+page closes during the landed wait, a parked copy refused again when its
+editor opens, `savedAt` as the "not written again" check, and a landed answer
+without story notes for a story trashed mid-restore.
+
 Staging review round 2 (v5.0.x, 2026-12-22, #2746). The landed take-back
 put back the fields the page had read, which can be older than the save that
 landed; the landed answer now carries the fields the server holds, and only

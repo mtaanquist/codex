@@ -36,6 +36,9 @@ export type RecordSaver<F> = {
 	// so the next save is not taken for a change made elsewhere, and a
 	// conflict notice the accept caused (reporting after) goes.
 	rebase: (before: F, after: F) => void;
+	// A save of these fields (a copy's, from a page now gone) is known to
+	// have landed: the next save builds on them.
+	landed: (fields: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
 	// What tells the fields the writer changed in this window: saved, or while
@@ -86,9 +89,8 @@ export function createRecordSaver<F>(options: {
 		url,
 		async save({ keepalive, fields, body }) {
 			// Before any wait, so the device copy written as the save starts
-			// holds its fingerprint and number.
-			// A network error leaves the hash unsettled: the server may have saved it.
-			const { hash, baseHashes } = bases.begin(text(fields));
+			// holds its number (and its fingerprint, unless held: nothing is sent
+			// while held, and the bases may change with the landed answer).
 			const number = ++seq;
 			const started = generation;
 			if (hold && !keepalive) {
@@ -97,6 +99,8 @@ export function createRecordSaver<F>(options: {
 				// fields back): these may be stale, so the next try reads them again.
 				if (started !== generation) throw new SaveAgainError('base moved while held');
 			}
+			// A network error leaves the hash unsettled: the server may have saved it.
+			const { hash, baseHashes } = bases.begin(text(fields));
 			const json = JSON.stringify({
 				...body,
 				baseHashes,
@@ -181,6 +185,12 @@ export function createRecordSaver<F>(options: {
 			// settled too; one that reported anything else is a real conflict.
 			if (conflictHash === textHash(text(after))) report(null);
 		},
+		landed(fields) {
+			// Added beside the base, not over it: a newer base (a rebase, or a
+			// page-hide save answered meanwhile) must stay.
+			const hash = textHash(text(fields));
+			if (!bases.knows(hash)) bases.resume([...bases.current(), hash]);
+		},
 		saved: () => saved,
 		base: () => conflictSaved ?? saved,
 		position: () => ({ baseHashes: bases.current(), order: { source, seq } }),
@@ -235,6 +245,9 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	const answer = await landed;
 	// Only now: the copy holds the record of the outbox's sends (sent), and a
 	// page closed during the wait leaves it for the next open.
+	// shortcut: closed during the wait, both this copy and the put-back (new
+	// source, old bases) stay, and a replay can make a needless conflict copy;
+	// carry sent over to the put-back if that shows up.
 	local.drop(copy);
 	// Landed, and nothing changed here since (typed, or an accepted suggestion):
 	// the server holds it, and its fields as they are now go back, not the
@@ -252,5 +265,9 @@ export async function restoreLocalCopy<F extends object>(editor: {
 		saver.adopt(current as F);
 		editor.show(current as F);
 		autosave.discard();
+	} else if (answer) {
+		// Typed on meanwhile: the server holds the copy, so the next save
+		// builds on it rather than meeting the writer's own text as a conflict.
+		saver.landed(copy.data);
 	}
 }

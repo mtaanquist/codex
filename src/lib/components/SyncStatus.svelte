@@ -56,6 +56,8 @@
 			[syncStatus.entries, ...ENTRY_WORDS]
 		]);
 		if (kept) {
+			// Not "until you open it" while one of them is open here.
+			if (syncStatus.openHere) return `${kept} kept on this device`;
 			const it = syncStatus.notes + syncStatus.entries === 1 ? 'it' : 'them';
 			return `${kept} kept on this device until you open ${it}`;
 		}
