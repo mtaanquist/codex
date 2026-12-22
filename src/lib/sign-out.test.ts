@@ -131,9 +131,23 @@ describe('signOutSubmit', () => {
 		}
 	});
 
-	it('does not hang on a wipe that never ends', async () => {
+	it('removes nothing before the server has signed out, and leaves the brief forms to it', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(releases).mockReturnValueOnce([{ account: 'a1', session: 's1' }]);
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(agreeToRelease).toHaveBeenLastCalledWith('a1', 's1');
+		expect(sent).toHaveBeenCalled();
+		// The next page load does, once the server named the session it ended.
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
+	});
+
+	it('does not hang on a wipe that never ends, on a device that cannot record the sign-out', async () => {
 		vi.useFakeTimers();
 		try {
+			vi.mocked(agreeToRelease).mockReturnValueOnce(false);
 			vi.mocked(wipeAccount).mockImplementationOnce(() => new Promise(() => {}));
 			const sent = submit();
 			await vi.advanceTimersByTimeAsync(STOP_TIMEOUT_MS);
@@ -258,6 +272,7 @@ describe('signOutSubmit', () => {
 
 	it('keeps unsaved text again when the writer stays after the device data could not be removed', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(agreeToRelease).mockReturnValueOnce(false);
 		vi.mocked(wipeAccount).mockRejectedValueOnce(new Error('broken'));
 		const sent = submit();
 		await settle();

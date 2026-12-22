@@ -45,13 +45,14 @@ const within = <T>(work: Promise<T>, ms: number): Promise<T | undefined> => {
 };
 
 /** The sign-out forms' onsubmit: sends what waits on this device first; if
- * anything is still only here, asks before it goes; then removes everything
- * this account keeps in the browser and signs out. */
+ * anything is still only here, asks before it goes; then signs out. Everything
+ * the account keeps in the browser goes once the server has signed it out (the
+ * next page load, checkDeviceData), so a refused sign-out removes nothing. */
 export const signOutSubmit = leaveSubmit();
 
 /** The account deletion form's onsubmit: asked first (confirm), then the same
- * as signing out, except the device is wiped only once the deletion lands (the
- * next page load, checkDeviceData), so a refused password removes nothing. */
+ * as signing out: the device is wiped once the deletion lands, so a refused
+ * password removes nothing. */
 export const deleteAccountSubmit = (confirm: ConfirmOptions) => leaveSubmit(confirm);
 
 // The words of each way out.
@@ -122,18 +123,19 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 			return;
 		}
 		const session = page.data.user?.sessionId;
-		if (account && !(await mayDropDeviceCopy(account, session, words, !confirm))) return;
+		if (account && !(await mayDropDeviceCopy(account, session, words))) return;
 		// Names the session whose agreement was just recorded: the server says it
 		// ended (SIGNED_OUT_COOKIE) only for that one, never for a sign-out that
 		// skipped this check and an older agreement left on the device.
 		const field = form.elements?.namedItem(AGREED_FIELD) as HTMLInputElement | null;
 		if (field && account && session && typeof indexedDB !== 'undefined') field.value = session;
-		// A deletion's drop waits until it lands (checkReleases): a refused one keeps
-		// them. That needs its agreement recorded; without one, they go now.
+		// The tab's brief forms go once the server carried it out (checkReleases):
+		// a refused one keeps them. That needs the agreement recorded; without one,
+		// they go now.
 		const recorded = releases().some(
 			(release) => release.account === account && release.session === session
 		);
-		if (!confirm || !recorded) dropAllDraftForms();
+		if (!recorded) dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
 	})();
@@ -142,8 +144,7 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 async function mayDropDeviceCopy(
 	account: string,
 	session: string | undefined,
-	words: Words,
-	wipeNow: boolean
+	words: Words
 ): Promise<boolean> {
 	// No device database (some private windows): nothing is kept here. One that
 	// fails to open (another tab blocks it) may hold text, so it is asked about below.
@@ -219,14 +220,16 @@ async function mayDropDeviceCopy(
 			if (!ok) return false;
 		}
 		// Recorded before the request: once the server carried it out, no tab
-		// keeps copies for the account, and every page load removes its data, so
-		// no one page has to.
+		// keeps copies for the account, and every page load removes its data. Not
+		// before: a sign-out or deletion the server refuses (a stale page of an
+		// account replaced in this browser, a wrong password) removes nothing.
 		const recorded = agreeToRelease(account, session);
 		// The shell holds the account: without it, a failed load lands on the
 		// static offline page rather than the account's library.
 		await dropAppShell().catch(() => {});
-		// A device that cannot record it removes it now, deleting too.
-		if (!wipeNow && recorded) return true;
+		// shortcut: a device that cannot record it (storage blocked) removes it
+		// now, before the server answers; record it elsewhere (a cookie) if that is reported.
+		if (recorded) return true;
 		// A wipe that never ends (another tab blocks the database, or holds the
 		// sync lock) is a failed one, and one still waiting for the lock stops:
 		// a writer who stays keeps what they type next.

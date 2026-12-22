@@ -172,3 +172,23 @@ test('a sign-out that skipped its check after a refused deletion removes nothing
 	await waitForHydration(page);
 	expect(await unsaved(page, account)).toBe(1);
 });
+
+test('a sign-out from a page of an account replaced in this browser removes nothing', async ({
+	page,
+	context
+}) => {
+	const { account, noteId } = await leavingAccount(page);
+	await gotoReady(page, '/account');
+	await typeOffline(page, account, noteId);
+	// Another account signs in in another tab; this one still shows the first.
+	await context.clearCookies();
+	const other = await context.newPage();
+	await leavingAccount(other);
+	await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+	await expect(page.getByRole('alertdialog')).toContainText('Another account is signed in');
+	await confirmPrompt(page, 'OK');
+	expect(await unsaved(page, account)).toBe(1);
+	// The other account is still signed in.
+	await gotoReady(other, '/account');
+	await expect(other).toHaveURL('/account');
+});

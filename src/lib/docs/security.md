@@ -78,7 +78,7 @@ first and then open the link from the email again.
 The sessions list shows where you are signed in. Revoke any one of them, or sign
 out everywhere else at once, if you used a shared or lost device. Signing out
 everywhere else asks for your password. Signing out in a browser removes the copy of your
-stories that Codex keeps there, so it needs a connection. A session that ends any other way (revoked
+stories that Codex keeps there, once the server has signed you out, so it needs a connection. A session that ends any other way (revoked
 from this list, signed out everywhere else, ended by a new password, or simply run out) removes less:
 that browser drops its copy of your stories the next time it opens Codex with a connection, but words
 and changes you had not sent yet stay on it, with the scenes they belong to and any notes about changes
