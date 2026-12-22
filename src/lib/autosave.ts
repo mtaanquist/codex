@@ -284,7 +284,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 				// Discarded meanwhile with nothing typed since: there is nothing left to send.
 				if (discards !== sentDiscards && edits === sentEdits) return setStatus('saved');
 				dirty = true;
-				return enqueue();
+				// Again within this run, so a settle or flush already waiting covers it.
+				await run();
+				return;
 			}
 			dirty = true;
 			lastError = err;

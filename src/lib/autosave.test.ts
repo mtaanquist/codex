@@ -65,6 +65,21 @@ describe('createAutosave', () => {
 		expect(statuses.at(-1)).toBe('saved');
 	});
 
+	it('settle covers the quiet retry of a save whose fields moved', async () => {
+		const { calls, save } = manualSave();
+		const autosave = createAutosave({ debounceMs: 100, save });
+		autosave.schedule();
+		vi.advanceTimersByTime(100);
+		await tick();
+		const settled = autosave.settle();
+		calls[0].reject(new SaveAgainError('moved'));
+		await tick();
+		await tick();
+		expect(calls).toHaveLength(2);
+		calls[1].resolve();
+		expect(await settled).toBe(true);
+	});
+
 	it('sends nothing more when the held save was discarded with nothing typed since', async () => {
 		const { calls, save } = manualSave();
 		const statuses: SaveStatus[] = [];
