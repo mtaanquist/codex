@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { confirmPrompt } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
-import { openLocalDb, agreeToRelease } from './local-copies';
+import { openLocalDb, agreeToRelease, releases } from './local-copies';
 import { wipeAccount } from './offline-copy';
 import { idbOutbox, openedOnly, replayNow } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
@@ -250,6 +250,7 @@ describe('signOutSubmit', () => {
 
 	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(releases).mockReturnValueOnce([{ account: 'a1', session: 's1' }]);
 		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
 		const field = { value: '' };
 		const form = {
@@ -299,6 +300,8 @@ describe('signOutSubmit', () => {
 		await settle();
 		await settle();
 		expect(wipeAccount).toHaveBeenCalledWith('a1', expect.any(AbortSignal));
+		// No release to wait on: the tab's brief forms go now.
+		expect(dropAllDraftForms).toHaveBeenCalled();
 		expect(form.requestSubmit).toHaveBeenCalled();
 	});
 });

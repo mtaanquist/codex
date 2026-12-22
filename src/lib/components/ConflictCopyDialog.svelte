@@ -83,6 +83,7 @@
 	}
 	let copied = $state(false);
 	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => () => clearTimeout(copiedTimer));
 	async function copyText() {
 		try {
 			await navigator.clipboard.writeText(copy!.bodyMd);

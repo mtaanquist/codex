@@ -241,7 +241,7 @@
 		if (edited && !landed) {
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			// A filtered dispatch would leave the copy as the only place its text is.
-			if (view.state.doc.toString() !== bodyMd) return;
+			if (view.state.doc.toString() !== view.state.toText(bodyMd).toString()) return;
 			saver.resume(copy);
 			local.writeNow();
 		}

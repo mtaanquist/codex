@@ -117,8 +117,12 @@ function leave(event: SubmitEvent, confirm?: ConfirmOptions): void {
 		// skipped this check and an older agreement left on the device.
 		const field = form.elements?.namedItem(AGREED_FIELD) as HTMLInputElement | null;
 		if (field && account && session && typeof indexedDB !== 'undefined') field.value = session;
-		// A deletion's drop waits until it lands (checkReleases): a refused one keeps them.
-		if (!confirm) dropAllDraftForms();
+		// A deletion's drop waits until it lands (checkReleases): a refused one keeps
+		// them. That needs its agreement recorded; without one, they go now.
+		const recorded = releases().some(
+			(release) => release.account === account && release.session === session
+		);
+		if (!confirm || !recorded) dropAllDraftForms();
 		checked.add(form);
 		form.requestSubmit(submitter);
 	})();

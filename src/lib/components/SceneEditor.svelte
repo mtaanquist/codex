@@ -366,7 +366,7 @@
 		if (bodyMd !== storedText(view.state).text || keptTitle !== titleValue) {
 			view.dispatch({ changes: changeTo(view.state, bodyMd) });
 			// A filtered dispatch would leave the copy as the only place its text is.
-			if (storedText(view.state).text !== bodyMd) return;
+			if (storedText(view.state).text !== view.state.toText(bodyMd).toString()) return;
 			saver.resume(copy);
 			titleValue = keptTitle;
 			scheduleSave();
