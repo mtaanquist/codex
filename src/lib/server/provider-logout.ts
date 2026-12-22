@@ -54,7 +54,9 @@ export async function markSignedOut(
 		path: '/',
 		httpOnly: false,
 		sameSite: 'lax',
-		maxAge: 60 * 60 * 24 * 30
+		// The longest browsers keep a cookie: a device that only opens the static
+		// offline page for a long while still learns the session ended.
+		maxAge: 60 * 60 * 24 * 400
 	});
 }
 export const PROVIDER_LOGOUT_COOKIE_OPTIONS = {
