@@ -5,6 +5,7 @@ import { flushOpenEditors } from './autosave';
 import { dropAllDraftForms } from './draft-forms';
 import {
 	AGREED_FIELD,
+	AGREED_FOR_ANOTHER,
 	agreeToRelease,
 	keepFor,
 	openLocalDb,
@@ -159,6 +160,16 @@ async function mayDropDeviceCopy(
 				stop.abort();
 				await within(sending, STOP_TIMEOUT_MS);
 				if (!ended) throw new Error('the last send did not stop');
+			}
+			// The browser's session is another account's: this page's account is
+			// not the one that would sign out, so nothing is counted or agreed to.
+			if (sent === 'wrong-account') {
+				await askConfirm({
+					title: 'Another account is signed in',
+					body: AGREED_FOR_ANOTHER,
+					confirmLabel: 'OK'
+				});
+				return false;
 			}
 		}
 		const [queued, copies, kept, opened] = await Promise.all([

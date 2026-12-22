@@ -209,6 +209,9 @@ export const SIGNED_OUT_COOKIE = 'codex-signed-out';
 // The sign-out and deletion forms' field naming the session the page recorded
 // an agreement for: the server sets SIGNED_OUT_COOKIE only when it matches.
 export const AGREED_FIELD = 'agreed-session';
+// Said when the page names another account than the browser's session.
+export const AGREED_FOR_ANOTHER =
+	'Another account is signed in in this browser, so nothing was changed. Reload this page to see which account it is.';
 export type Release = { account: string; session?: string; ended?: boolean };
 
 function endedSession(): string | null {

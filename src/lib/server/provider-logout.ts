@@ -11,6 +11,32 @@ import { sessions } from './db/schema.ts';
 // configured provider again (see providerLogoutUrl).
 export const PROVIDER_LOGOUT_COOKIE = 'oidc_logout';
 
+// Whether a session a page names (AGREED_FIELD) is one of this account's:
+// this one, or an older one that a page still names (its layout data does not
+// reload on client navigation).
+async function ownSession(db: Database, userId: string, sessionId: string, agreed: string) {
+	if (agreed === sessionId) return true;
+	if (!isUuid(agreed)) return false;
+	const [older] = await db
+		.select({ id: sessions.id })
+		.from(sessions)
+		.where(and(eq(sessions.id, agreed), eq(sessions.userId, userId)));
+	return !!older;
+}
+
+/** A sign-out or deletion form sent from a page that still shows another
+ * account than the browser's session: its writer agreed to end that account's
+ * session, not this one, so the request is refused. */
+export async function agreedForAnother(
+	db: Database,
+	userId: string | undefined,
+	sessionId: string | undefined,
+	agreed: FormDataEntryValue | null | undefined
+): Promise<boolean> {
+	if (!userId || !sessionId || typeof agreed !== 'string' || agreed === '') return false;
+	return !(await ownSession(db, userId, sessionId, agreed));
+}
+
 /** Tells this browser's pages the session a sign-out or account deletion ended
  * (SIGNED_OUT_COOKIE in local-copies.ts): the device data its writer agreed to
  * remove goes from then on. Readable by the page; a session id is not secret. */
@@ -21,18 +47,9 @@ export async function markSignedOut(
 	sessionId: string | undefined,
 	agreed: FormDataEntryValue | null | undefined
 ) {
-	// Only for the session the page recorded the writer's agreement for: this
-	// one, or an older one of the same account that a page still names (its
-	// layout data does not reload on client navigation).
+	// Only for the session the page recorded the writer's agreement for.
 	if (!userId || !sessionId || typeof agreed !== 'string') return;
-	if (agreed !== sessionId) {
-		if (!isUuid(agreed)) return;
-		const [older] = await db
-			.select({ id: sessions.id })
-			.from(sessions)
-			.where(and(eq(sessions.id, agreed), eq(sessions.userId, userId)));
-		if (!older) return;
-	}
+	if (!(await ownSession(db, userId, sessionId, agreed))) return;
 	cookies.set(SIGNED_OUT_COOKIE, agreed, {
 		path: '/',
 		httpOnly: false,

@@ -10,6 +10,7 @@ vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1'
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
 vi.mock('./local-copies', () => ({
 	AGREED_FIELD: 'agreed-session',
+	AGREED_FOR_ANOTHER: 'Another account is signed in in this browser',
 	keepFor: vi.fn(),
 	storeReleases: vi.fn(),
 	openLocalDb: vi.fn(),
@@ -200,6 +201,23 @@ describe('signOutSubmit', () => {
 		expect(confirmPrompt.pending?.body).not.toContain('connect to the internet');
 		confirmPrompt.pending?.answer(false);
 		await settle();
+	});
+
+	it('stops, counting and agreeing to nothing, when the browser is signed in as another account', async () => {
+		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
+		vi.mocked(replayNow).mockResolvedValueOnce('wrong-account');
+		vi.stubGlobal('navigator', { onLine: true });
+		const sent = submit();
+		await settle();
+		await settle();
+		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
+		expect(openedOnly).not.toHaveBeenCalled();
+		confirmPrompt.pending?.answer(true);
+		await settle();
+		expect(sent).not.toHaveBeenCalled();
+		expect(agreeToRelease).not.toHaveBeenCalled();
+		expect(wipeAccount).not.toHaveBeenCalled();
+		expect(dropAllDraftForms).not.toHaveBeenCalled();
 	});
 
 	it('asks before signing out when the device data could not be removed', async () => {

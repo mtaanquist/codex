@@ -179,22 +179,37 @@ describe('a sign-out with OIDC_PROVIDER_LOGOUT on', () => {
 	});
 
 	it('names the ended session to the page only when its sign-out check ran for it', async () => {
-		// Before hydration or without JS, or with an older session's agreement.
+		// Before hydration or without JS: the form names no session.
 		const session = await passwordSession();
 		await signOut(session, null);
-		await signOut(session, crypto.randomUUID());
-		await signOut(session, 'not a session');
+		await signOut(session, '');
 	});
 
-	it("names an older session of the account that the page still holds, not another account's", async () => {
+	it('names an older session of the account that the page still holds', async () => {
 		const older = await passwordSession();
 		const session = await createSession(db, older.userId, {});
 		await signOut(session, older.id, true);
+	});
+
+	it('refuses a sign-out from a page that names a session not of this account', async () => {
+		const session = await passwordSession();
 		const [stranger] = await db
 			.insert(users)
 			.values({ email: 'other@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
 			.returning({ id: users.id });
-		await signOut(session, (await createSession(db, stranger.id, {})).id);
+		const theirs = (await createSession(db, stranger.id, {})).id;
+		for (const agreed of [theirs, crypto.randomUUID(), 'not a session']) {
+			const jar = cookieJar();
+			jar.set(SESSION_COOKIE, 'whatever');
+			const refused = await Promise.resolve(
+				logoutRoute.POST(event('/logout', jar, session, { 'agreed-session': agreed }) as never)
+			).catch((err: unknown) => err);
+			expect(refused, agreed).toMatchObject({ status: 409 });
+			expect(jar.get(SESSION_COOKIE)).toBe('whatever');
+			expect(jar.get('codex-signed-out')).toBeUndefined();
+		}
+		const rows = await db.select().from(sessions);
+		expect(rows.every((row) => row.revokedAt === null)).toBe(true);
 	});
 
 	it('ends at Codex when the provider has no end_session_endpoint', async () => {

@@ -533,6 +533,27 @@ describe('a form sent on a provider confirmation', () => {
 		expect(cookies.get('codex-signed-out')).toBe(who.sessionId);
 	});
 
+	it('deleteAccount refuses a form from a page that shows another account', async () => {
+		const who = await account(true);
+		const other = await account(true);
+		const cookies = jar();
+		const refused = await actions.deleteAccount({
+			request: {
+				formData: async () => form({ password: PASSWORD, 'agreed-session': other.sessionId })
+			},
+			locals: {
+				user: { id: who.userId, email: who.email, displayName: 'W', role: 'user' },
+				session: { id: who.sessionId }
+			},
+			cookies,
+			url: new URL('/account/security?/deleteAccount', ORIGIN),
+			setHeaders: () => {}
+		} as never);
+		expect(refused).toMatchObject({ status: 409, data: { scope: 'delete' } });
+		expect((await row(who)).deletionScheduledAt).toBeNull();
+		expect(cookies.get('codex-signed-out')).toBeUndefined();
+	});
+
 	it('checks a typed password even with a live grant, on any gated form', async () => {
 		const who = await account(true);
 		const grant = grantFor(who.userId, who.sessionId);
