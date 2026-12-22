@@ -53,7 +53,11 @@ try {
 	}
 } finally {
 	rmSync(work, { recursive: true, force: true });
-	await dropDatabases();
+	// Not thrown: an error from the check above is the one to see.
+	await dropDatabases().catch((err) => {
+		console.error('Could not drop the baseline databases:', err);
+		process.exitCode = 1;
+	});
 }
 
 async function dropDatabases(...names: string[]) {

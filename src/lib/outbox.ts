@@ -777,7 +777,14 @@ export const idbOutbox: OutboxStore = {
 			await run<{ seq: number; op: SyncOp }[]>([OPS_STORE], 'readonly', (tx) =>
 				tx.objectStore(OPS_STORE).getAll(range(account))
 			)
-		).map(({ seq, op }) => ({ seq, op })),
+		)
+			// A row not shaped as one (another version, a damaged store) is skipped,
+			// so it does not hide everything else that waits.
+			.flatMap((row) =>
+				typeof row?.seq === 'number' && row.op && typeof row.op === 'object'
+					? [{ seq: row.seq, op: row.op }]
+					: []
+			),
 	dropOp: (account, seq) =>
 		run([OPS_STORE], 'readwrite', (tx) => void tx.objectStore(OPS_STORE).delete([account, seq])),
 	copies: async (account) =>
@@ -892,7 +899,13 @@ export async function notices(account: string): Promise<Notice[]> {
 	const rows = await run<{ value: Notice }[]>([META_STORE], 'readonly', (tx) =>
 		tx.objectStore(META_STORE).getAll(IDBKeyRange.bound([account, 'notice:'], [account, 'notice;']))
 	);
-	return rows.map((row) => row.value).sort((a, b) => a.at - b.at);
+	return rows
+		.flatMap((row) =>
+			row?.value && typeof row.value === 'object' && typeof row.value.message === 'string'
+				? [row.value]
+				: []
+		)
+		.sort((a, b) => a.at - b.at);
 }
 
 export function dismissNotice(account: string, id: string): Promise<void> {

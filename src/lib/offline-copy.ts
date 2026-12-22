@@ -245,9 +245,12 @@ export function goneEntryNotice(copy: {
 	// A note's copy holds its title where an entry's holds its name.
 	const { summaryMd, bodyMd, storyNotesMd, details } = copy.data;
 	const name = copy.data.name ?? copy.data.title;
+	// A detail with no value says nothing ("Age: ").
 	const lines = Array.isArray(details)
-		? details.map((detail: { label?: unknown; value?: unknown }) =>
-				[detail.label, detail.value].filter((part) => typeof part === 'string').join(': ')
+		? details.flatMap((detail: { label?: unknown; value?: unknown } | null) =>
+				typeof detail?.value === 'string' && detail.value.trim()
+					? [[detail.label, detail.value].filter((part) => typeof part === 'string').join(': ')]
+					: []
 			)
 		: [];
 	const label =

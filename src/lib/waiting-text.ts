@@ -141,6 +141,10 @@ export function waitingWords(all: AccountWaiting[]): string {
 	]);
 }
 
+// A code fence longer than any run of backticks in the words.
+const fence = (words: string) =>
+	'`'.repeat(Math.max(3, ...(words.match(/`+/g) ?? []).map((run) => run.length + 1)));
+
 const tags = (value: unknown) =>
 	Array.isArray(value) && value.length > 0 ? `Tags: ${value.join(', ')}` : '';
 
@@ -160,16 +164,20 @@ const quoted = (title: string | undefined | null, fallback: string) =>
 export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string {
 	const out = [
 		'# Writing kept in this browser',
-		`Downloaded ${now.toISOString().slice(0, 10)}. This writing never reached the Codex server.`
+		`Downloaded ${now.toISOString().slice(0, 10)}. This writing never reached the Codex server. Each piece follows its heading, between two lines of \`\`\` marks, exactly as it was written.`
 	];
 	let sections = 0;
 	for (const [i, one] of all.entries()) {
 		if (all.length > 1) out.push(`# Earlier sign-in ${i + 1} of ${all.length}`);
 		const inStory = (storyId: string | null | undefined) =>
 			storyId && one.stories[storyId] ? ` in ${quoted(one.stories[storyId], '')}` : '';
-		const section = (heading: string, body: string | null) => {
-			if (!body) return;
-			out.push(`## ${heading}`, body.trim());
+		// The words fenced, so a line of them that looks like a heading (or a
+		// rule) cannot pass for one of the file's; remark: what the file says about them.
+		const section = (heading: string, words: string | null, remark?: string) => {
+			if (!words && !remark) return;
+			out.push(`## ${heading}`);
+			if (remark) out.push(`_${remark}_`);
+			if (words) out.push(`${fence(words)}\n${words}\n${fence(words)}`);
 			sections++;
 		};
 		for (const copy of one.copies) {
@@ -179,10 +187,17 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				const row = one.scenes[scene[2]] ?? {};
 				const title = quoted(text(copy.data.title) ?? row.title, 'Untitled scene');
 				const what = scene[1] === 'review' ? `Review edits of scene ${title}` : `Scene ${title}`;
-				// A title changed over an empty text is still the writer's change.
-				const body =
-					text(copy.data.bodyMd) ?? (text(copy.data.title) && '_No text, only the title._');
-				section(`${what}${inStory(row.storyId)}${held}`, body);
+				// Emptied text, or a title changed over it, is still the writer's change.
+				const words = text(copy.data.bodyMd);
+				section(
+					`${what}${inStory(row.storyId)}${held}`,
+					words,
+					words
+						? undefined
+						: text(copy.data.title)
+							? 'No text, only the title.'
+							: 'The text was cleared on this device.'
+				);
 				continue;
 			}
 			const note = copy.target.startsWith('note:');
@@ -190,16 +205,19 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 			const heading = note
 				? `Note ${quoted(name, '(untitled)')}`
 				: `Character, place or lore entry ${quoted(name, '(unnamed)')}`;
-			section(
-				`${heading}${inStory(entryCopyStory(copy.target))}${held}`,
-				// The name is in the heading already, unless it is all there is.
+			// The name is in the heading already, unless it is all there is.
+			const words =
 				[
 					goneEntryNotice({ ...copy, data: { ...copy.data, name: null, title: null }, savedAt: 0 })
 						.text,
 					tags(copy.data.tags)
 				]
 					.filter(Boolean)
-					.join('\n\n') || name
+					.join('\n\n') || name;
+			section(
+				`${heading}${inStory(entryCopyStory(copy.target))}${held}`,
+				words,
+				words ? undefined : 'Its words were cleared on this device.'
 			);
 		}
 		for (const { op } of one.ops) {
@@ -209,7 +227,7 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				section('Chapter name', text(op.title));
 		}
 		for (const notice of one.notices)
-			section('Could not be saved', notice.text ? `_${notice.message}_\n\n${notice.text}` : null);
+			if (text(notice.text)) section('Could not be saved', notice.text!, notice.message);
 	}
 	if (all.length === 0) out.push('Nothing is waiting in this browser any more.');
 	else if (sections === 0)

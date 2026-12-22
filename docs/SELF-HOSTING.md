@@ -967,10 +967,12 @@ v4.4.1 tag if you build from source). 4.4.x patch releases never add
 migrations, so 4.4.1 runs on the same database as 4.4.0 and a later 5.x
 accepts it. On each browser's next visit, 4.4.1 removes the offline app 5.x
 installed (its service worker and cached app files). It leaves the stories and
-unsent text 5.x kept on the device: they stay in the browser, but 4.4.1 cannot
-open or send them, and signing out on 4.4.1 does not remove them. So writers
-must copy out what they wrote since the update before you go back, then close
-and reopen their Codex tabs. On a shared computer, ask them to clear this
+unsent text 5.x kept on the device: they stay in the browser, pages loaded from
+4.4.1 do not open or send them, and signing out on 4.4.1 does not remove them.
+A 5.x tab left open across the rollback can still send its unsent text: it
+lands only where the text it was based on is still the server's, and is kept
+as a conflict copy otherwise. So writers must copy out what they wrote since the
+update before you go back, then close and reopen their Codex tabs. On a shared computer, ask them to clear this
 site's data afterwards (the browser's site settings, "Clear data" or "Delete
 data"). If you already went back to 4.4.0, switch to 4.4.1: 4.4.0 leaves the
 offline app in place.

@@ -45,9 +45,13 @@
 		};
 	});
 
-	const say = (words: string) => {
+	// Cleared first, so the same words said again are a new paragraph, focused and read again.
+	const say = async (words: string) => {
+		done = '';
+		await tick();
 		done = words;
-		void tick().then(() => status?.focus());
+		await tick();
+		status?.focus();
 	};
 
 	async function download() {
@@ -142,9 +146,11 @@
 		<h2 id="waiting-text-title">Unsent writing in this browser</h2>
 		<p class="auth-lede">
 			This browser still holds writing that was never sent to the server: {what}. Sign in to the
-			same account to send it{shared
-				? '. This is a shared computer, so Codex does not offer a download here.'
-				: ', or download a copy.'}
+			same account to get it back: scenes are then sent on their own, and notes, characters, places
+			and lore when you open them.
+			{shared
+				? 'This is a shared computer, so Codex does not offer a download here.'
+				: 'Or download a copy.'}
 		</p>
 		<div class="waiting-text-actions">
 			{#if !shared}
