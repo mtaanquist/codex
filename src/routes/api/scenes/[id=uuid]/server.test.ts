@@ -11,7 +11,8 @@ vi.mock('#lib/server/scene-access', () => ({
 	sceneInTrash: async () => null
 }));
 vi.mock('#lib/server/jobs', () => ({ queueSceneMentions: async () => {} }));
-vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites: () => {} }));
+const rateLimitWrites = vi.hoisted(() => vi.fn());
+vi.mock('#lib/server/write-guard', () => ({ rateLimitWrites }));
 vi.mock('#lib/server/scene-save', () => ({
 	saveSceneBody: async () => ({ ok: true, bodyChanged: false, wordCount: 1 })
 }));
@@ -21,7 +22,7 @@ const { GET, PUT } = await import('./+server');
 
 async function statusFor(
 	baseHashes: string[],
-	fields: { bodyMd?: string; title?: string; order?: unknown } = {}
+	fields: { bodyMd?: string; title?: string; order?: unknown; account?: unknown } = {}
 ): Promise<number> {
 	const body = JSON.stringify({ bodyMd: 'Words.', baseHashes, ...fields });
 	const event = {
@@ -60,6 +61,19 @@ describe('scene save order', () => {
 		expect(await statusFor(hashes(1))).toBe(200);
 		expect(await statusFor(hashes(1), { order: { source: 'editor-copy-1', seq: -1 } })).toBe(400);
 		expect(await statusFor(hashes(1), { order: 'late' })).toBe(400);
+	});
+});
+
+describe('scene save account', () => {
+	it('refuses only another account named, before the rate limit counts it', async () => {
+		rateLimitWrites.mockClear();
+		expect(await statusFor(hashes(1), { account: 'someone-else' })).toBe(409);
+		expect(rateLimitWrites).not.toHaveBeenCalled();
+		// Missing or unreadable: no account named, so the save goes on.
+		for (const account of [undefined, null, 5, { id: 'x' }])
+			expect(await statusFor(hashes(1), { account })).toBe(200);
+		expect(await statusFor(hashes(1), { account: 'user' })).toBe(200);
+		expect(rateLimitWrites).toHaveBeenCalledTimes(5);
 	});
 });
 
