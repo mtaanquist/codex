@@ -3,7 +3,7 @@ import { confirmPrompt } from './confirm.svelte';
 import { dropAllDraftForms } from './draft-forms';
 import { openLocalDb, agreeToRelease, releases } from './local-copies';
 import { wipeAccount } from './offline-copy';
-import { idbOutbox, openedOnly, replayNow, sessionFor } from './outbox';
+import { idbOutbox, recordTargets, replayNow, sessionFor } from './outbox';
 import { deleteAccountSubmit, SEND_TIMEOUT_MS, signOutSubmit, STOP_TIMEOUT_MS } from './sign-out';
 
 vi.mock('$app/state', () => ({ page: { data: { user: { id: 'a1', sessionId: 's1' } } } }));
@@ -31,7 +31,7 @@ vi.mock('./outbox', async (actual) => ({
 	...(await actual<typeof import('./outbox')>()),
 	idbOutbox: { ops: vi.fn(async () => []), copies: vi.fn(async () => []) },
 	notices: vi.fn(async () => []),
-	openedOnly: vi.fn(async () => []),
+	recordTargets: vi.fn(async () => []),
 	replayNow: vi.fn(async () => 'done'),
 	sessionFor: vi.fn(async () => 'mine')
 }));
@@ -180,7 +180,11 @@ describe('signOutSubmit', () => {
 
 	it('asks before removing a note or entry kept only on this device, naming it', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
-		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1', 'characters:c1:s1', 'characters:c1:']);
+		vi.mocked(recordTargets).mockResolvedValueOnce([
+			'note:n1',
+			'characters:c1:s1',
+			'characters:c1:'
+		]);
 		const sent = submit();
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
@@ -195,7 +199,7 @@ describe('signOutSubmit', () => {
 
 	it('does not ask to connect while online', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
-		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(recordTargets).mockResolvedValueOnce(['note:n1']);
 		vi.stubGlobal('navigator', { onLine: true });
 		submit();
 		await settle();
@@ -208,7 +212,7 @@ describe('signOutSubmit', () => {
 
 	it('says the session ended when what waits could not be sent for it', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
-		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(recordTargets).mockResolvedValueOnce(['note:n1']);
 		vi.mocked(replayNow).mockResolvedValueOnce('signed-out');
 		vi.stubGlobal('navigator', { onLine: true });
 		submit();
@@ -249,7 +253,7 @@ describe('signOutSubmit', () => {
 
 	it('says to reload first when this page is too old to send', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
-		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(recordTargets).mockResolvedValueOnce(['note:n1']);
 		vi.mocked(replayNow).mockResolvedValueOnce('outdated');
 		vi.stubGlobal('navigator', { onLine: true });
 		submit();
@@ -302,7 +306,7 @@ describe('signOutSubmit', () => {
 		await settle();
 		await settle();
 		expect(confirmPrompt.pending?.title).toBe('Another account is signed in');
-		expect(openedOnly).not.toHaveBeenCalled();
+		expect(recordTargets).not.toHaveBeenCalled();
 		confirmPrompt.pending?.answer(true);
 		await settle();
 		expect(sent).not.toHaveBeenCalled();
@@ -342,7 +346,7 @@ describe('signOutSubmit', () => {
 	it('deleting the account asks, then about what is only on this device, and leaves the wipe to the landing', async () => {
 		vi.mocked(openLocalDb).mockResolvedValueOnce({} as IDBDatabase);
 		vi.mocked(releases).mockReturnValueOnce([{ account: 'a1', session: 's1' }]);
-		vi.mocked(openedOnly).mockResolvedValueOnce(['note:n1']);
+		vi.mocked(recordTargets).mockResolvedValueOnce(['note:n1']);
 		const field = { value: '' };
 		const form = {
 			requestSubmit: vi.fn(),

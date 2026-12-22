@@ -10,6 +10,23 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Offline notes and entries on reconnect (v5.0.x, 2026-12-22, #2690, #2698).
+The outbox now sends note and entry copies as it sends scene text, through
+their editors' saves on the copy's bases; held versions (Load newer version)
+still wait for their editor, since sending one would undo the writer's
+choice. The outbox drops a note or entry copy only after a confirmed save or
+landed record: one changed elsewhere, refused or gone (a trashed universe
+answers 404 too) is parked for its editor with a notice, since a notice's
+words would leave out tags, details and category, and conflict copies are
+pruned on the server. Notes
+and entries gained `landed_saves` (migration 0169) of their fields' hash, and
+the editor and the outbox ask it before sending a copy. The outbox's sends
+were numbered under a fresh source each time, so a landed send whose answer
+was lost could not be asked about; each copy now records the outbox's own
+source and number (`sent`) before the send goes, and the device asks for
+both the editor's last save and that send. Not the copy's own source: a page
+back from the back/forward cache would see its newer saves as superseded.
+
 Rollback target 4.4.1 (4.4.1 and v5.0.x, 2026-12-22, #2707, PRs #2737 and #2738). Going back from 5.x leaves
 5.x's service worker in each browser, so a 4.4.1 patch on `staging/v4.4.x`
 serves a `/service-worker.js` that deletes the caches and unregisters itself.

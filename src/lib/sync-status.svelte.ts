@@ -1,8 +1,8 @@
-import { heldLocks, lockName, openTargets } from './local-copies';
+import { heldLocks, lockName, openTargets, type LocalCopy } from './local-copies';
 import {
 	idbOutbox,
 	notices,
-	openedOnly,
+	recordTargets,
 	replayNow,
 	waiting,
 	type Notice,
@@ -15,12 +15,15 @@ import {
 export const syncStatus = $state({
 	scenes: 0,
 	other: 0,
-	// Notes and entries whose text is sent once they are opened again.
+	// Notes and entries with fields kept here, held versions too.
 	notes: 0,
 	entries: 0,
-	// Of scenes and other, those no open editor sends itself: what the next
-	// send takes, shown while online.
+	// Of all these, those no open editor sends itself, not held versions nor
+	// parked copies: what the next send takes, shown while online.
 	unsent: 0,
+	// Everything that goes out on its own, open editors' too (not held or
+	// parked copies, which wait for their editor): what "All changes saved" waits on.
+	pending: 0,
 	notices: [] as Notice[],
 	online: true,
 	signedOut: false,
@@ -34,24 +37,37 @@ let savedTimer: ReturnType<typeof setTimeout> | undefined;
 /** Counts again what waits on this device for account. */
 export async function refreshSyncStatus(account: string): Promise<void> {
 	try {
-		const [queued, copies, list, live] = await Promise.all([
+		const [queued, copies, list, live, sendable] = await Promise.all([
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
 			notices(account),
-			heldLocks()
+			heldLocks(),
+			idbOutbox.records(account)
 		]);
-		const opened = await openedOnly(account, live);
-		const left = copies.filter(
-			// As replayNow skips them: an editor's own copy, or one an editor puts back.
-			(copy) =>
-				!live.has(lockName(copy.source, copy.target)) &&
-				!live.has(copy.target) &&
-				!openTargets.includes(copy.target)
+		const records = await recordTargets(account, live);
+		// As replayNow skips them: an editor's own copy, or one an editor puts back.
+		const left = <T extends LocalCopy>(list: T[]) =>
+			list.filter(
+				(copy) =>
+					!live.has(lockName(copy.source, copy.target)) &&
+					!live.has(copy.target) &&
+					!openTargets.includes(copy.target)
+			);
+		const sends = waiting(
+			queued,
+			left(copies),
+			left(sendable.filter((copy) => !copy.parked)).map((copy) => copy.target)
 		);
-		const sends = waiting(queued, left);
-		Object.assign(syncStatus, waiting(queued, copies, opened), {
+		Object.assign(syncStatus, waiting(queued, copies, records), {
 			notices: list,
-			unsent: sends.scenes + sends.other
+			unsent: sends.scenes + sends.other + sends.notes + sends.entries,
+			pending: ((all) => all.scenes + all.other + all.notes + all.entries)(
+				waiting(
+					queued,
+					copies,
+					sendable.filter((copy) => !copy.parked).map((copy) => copy.target)
+				)
+			)
 		});
 	} catch {
 		// No device database (a private window): nothing is kept, nothing waits.
@@ -64,15 +80,15 @@ export async function replayAndRefresh(
 	account: string
 ): Promise<{ result: ReplayResult; sent: boolean }> {
 	await refreshSyncStatus(account);
-	const before = syncStatus.scenes + syncStatus.other;
+	const before = syncStatus.pending;
 	const result = await replayNow(account).catch(() => 'offline' as const);
 	syncStatus.signedOut = result === 'signed-out';
 	syncStatus.wrongAccount = result === 'wrong-account';
 	await refreshSyncStatus(account);
-	if (result === 'done' && before > 0 && syncStatus.scenes + syncStatus.other === 0) {
+	if (result === 'done' && before > 0 && syncStatus.pending === 0) {
 		syncStatus.justSaved = true;
 		clearTimeout(savedTimer);
 		savedTimer = setTimeout(() => (syncStatus.justSaved = false), 5000);
 	}
-	return { result, sent: syncStatus.scenes + syncStatus.other < before };
+	return { result, sent: syncStatus.pending < before };
 }

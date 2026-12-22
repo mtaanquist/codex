@@ -322,7 +322,7 @@ scenes (
   updated_at            timestamptz not null,
   merged_into           uuid,                            -- the scene a merge folded this one into, while it sits in the trash for it; no foreign key
   texts_since_restructure jsonb,                         -- fingerprints of the texts held since the last merge or split, newest first, capped; null if never
-  landed_saves          jsonb not null default '[]',         -- [source, seq, text hash, title hash] of the 50 newest editor copies' last landed saves (migration 0166)
+  landed_saves          jsonb not null default '[]',         -- [source, seq, text hash, title hash] of the 50 newest editor copies' last landed saves (migration 0166); notes, characters, places and lore entries keep the same of their fields' text (record-fields), with no title hash (0169)
   sync_xid              xid8,                            -- null until the row changes after 0162 or a restore; see Offline sync
 )
 ```

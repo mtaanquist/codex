@@ -20,7 +20,7 @@ import {
 	inWords,
 	NOTE_WORDS,
 	notices,
-	openedOnly,
+	recordTargets,
 	replayNow,
 	sessionFor,
 	waiting
@@ -208,7 +208,7 @@ async function mayDropDeviceCopy(
 			idbOutbox.ops(account),
 			idbOutbox.copies(account),
 			notices(account),
-			openedOnly(account)
+			recordTargets(account)
 		]);
 		const { scenes, other, notes, entries } = waiting(queued, copies, opened);
 		// Every kind the wipe removes, named: scenes, notes, entries, the rest.

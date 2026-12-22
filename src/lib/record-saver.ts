@@ -8,7 +8,7 @@ import {
 } from './autosave';
 import { createSaveBases } from './save-bases';
 import { newSaveSource } from './save-order';
-import type { LocalKeeper, SavePosition } from './local-copies';
+import { recordLanded, type LocalKeeper, type SavePosition } from './local-copies';
 import { keptFields } from './record-fields';
 import { textHash } from './text-hash';
 
@@ -20,6 +20,8 @@ import { textHash } from './text-hash';
 // the writer's own fields until they choose.
 
 export type RecordSaver<F> = {
+	// The record's save endpoint.
+	url: string;
 	save: (opts: { keepalive: boolean; fields: F; body: Record<string, unknown> }) => Promise<void>;
 	// The editor now shows these stored fields, so the next save builds on them.
 	adopt: (stored: F) => void;
@@ -76,6 +78,7 @@ export function createRecordSaver<F>(options: {
 	let seq = 0;
 
 	return {
+		url,
 		async save({ keepalive, fields, body }) {
 			// A network error leaves the hash unsettled: the server may have saved it.
 			const { hash, baseHashes } = bases.begin(text(fields));
@@ -190,9 +193,14 @@ export async function restoreLocalCopy<F extends object>(editor: {
 }): Promise<void> {
 	const { local, saver, autosave, text } = editor;
 	const copy = await local.read(() => void restoreLocalCopy(editor));
+	// Typed here already: kept for the next open, without asking anything.
+	if (!copy || autosave.hasUnsaved() || autosave.edits() > 0) return;
+	// A save of it landed, its page closed before the answer (#2698): the server
+	// holds it, and anything since is newer.
+	if (await recordLanded(saver.url, copy, text(copy.data))) return local.drop(copy);
 	const shown = editor.shown();
 	// Typed here already, even if saved: an older copy must not go over it.
-	if (!copy || !shown || autosave.hasUnsaved() || autosave.edits() > 0) return;
+	if (!shown || autosave.hasUnsaved() || autosave.edits() > 0) return;
 	// Only the fields the writer changed in the copy (against what its editor
 	// had saved); the rest as shown now, so a change made elsewhere to them is
 	// not undone. Unless the server holds one of the copy's unanswered saves:

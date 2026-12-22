@@ -6,9 +6,25 @@ import { saveNote } from '#lib/server/notes';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
 import { parseSaveOrder } from '#lib/save-order';
+import { landedAnswer } from '#lib/server/landed-saves';
+import { outdatedApp } from '#lib/server/outdated-app';
+import { noteIsLive } from '#lib/server/universe-scope';
+import { notes } from '#lib/server/db/schema';
+import { and, eq } from 'drizzle-orm';
+
+// Whether a device copy's save landed (see landedAnswer).
+export const GET: RequestHandler = async ({ params, url, locals }) => {
+	const [row] = await db
+		.select({ landedSaves: notes.landedSaves })
+		.from(notes)
+		.where(and(eq(notes.id, params.id), eq(notes.ownerId, locals.user!.id), noteIsLive()));
+	return landedAnswer(url, row?.landedSaves);
+};
 
 // Debounced autosave target for the note editor.
 export const PUT: RequestHandler = async ({ params, request, locals }) => {
+	const outdated = outdatedApp(request);
+	if (outdated) return outdated;
 	rateLimitWrites(locals.user!.id);
 	const payload = await readJson<{
 		title?: unknown;
@@ -16,7 +32,13 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		baseHashes?: unknown;
 		overwrite?: unknown;
 		order?: unknown;
+		account?: unknown;
 	}>(request);
+	// Sent from a device copy of another account than the one signed in now:
+	// the device keeps it, rather than reading the 404 as the note gone.
+	if (payload.account !== undefined && payload.account !== locals.user!.id) {
+		return Response.json({ wrongAccount: true }, { status: 409 });
+	}
 	if (typeof payload.bodyMd !== 'string') {
 		error(400, 'bodyMd must be a string');
 	}
