@@ -431,52 +431,6 @@ test('keeping the scene’s version over a held editor settles the copy for good
 	await expect(page.locator('.ce-list li')).toHaveCount(0);
 });
 
-test('keeping the scene’s version over a held version leaves a newer conflict waiting', async ({
-	page
-}) => {
-	test.slow();
-	await refusedScene(page, `Mole ${Date.now()}`);
-	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	await page.getByRole('button', { name: 'Load newer version' }).click();
-	await expect(page.getByRole('button', { name: 'Put my edits back' })).toBeVisible();
-
-	// Changed elsewhere again, then typed on here: a second conflict beside the held version.
-	const other = await page.context().newPage();
-	await gotoReady(other, page.url());
-	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
-	await expect(otherEditor).toContainText('Rain. The ferry left at dawn.');
-	const landed = saved(other);
-	await otherEditor.click();
-	await other.keyboard.press('ControlOrMeta+Home');
-	await other.keyboard.type('Wind. ');
-	await landed;
-	await other.close();
-	const refused = page.waitForResponse(
-		(r) => isScenePut(r.url(), r.request().method()) && r.status() === 409
-	);
-	await editor.click();
-	await page.keyboard.press('ControlOrMeta+End');
-	await page.keyboard.type(' Later.');
-	await refused;
-	const list = page.locator('.ce-list li');
-	await expect(list).toHaveCount(2);
-
-	// The held version's copy (the older) opens as it is, and only it goes.
-	await list
-		.last()
-		.getByRole('button', { name: /Compare and choose/ })
-		.click();
-	const compare = page.getByRole('dialog');
-	await expect(compare).toContainText('It was late.');
-	await compare.getByRole('button', { name: "Keep the scene's version" }).click();
-	await expect(compare).toHaveCount(0);
-	await expect(list).toHaveCount(1);
-	await expect(page.getByRole('button', { name: 'Put my edits back' })).toHaveCount(0);
-	// The edits typed since still wait for the writer's choice, on screen.
-	await expect(editor).toContainText('Later.');
-	await expect(page.getByRole('button', { name: 'Load newer version' })).toBeVisible();
-});
-
 test('a copy from before a merge is only copied from, then settled', async ({ page, context }) => {
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	const universe = await seedUniverse(`Weir ${Date.now()}vale`);
