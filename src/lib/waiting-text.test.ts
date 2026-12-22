@@ -67,20 +67,33 @@ describe('waitingMarkdown', () => {
 	it('puts every waiting text under a heading with its title and story', () => {
 		const md = waitingMarkdown([kept], new Date('2026-12-22T10:00:00Z'));
 		expect(md).toContain('Downloaded 2026-12-22.');
-		expect(md).toContain('## Scene “Dawn” in “The Crossing”\n\nThe ferry left at dawn.');
-		expect(md).toContain('## Review edits of scene “Dawn” in “The Crossing”\n\nReviewed text.');
-		expect(md).toContain('## Note “Ferry”\n\nAsk about the ferry.');
-		expect(md).toContain('## Note “Ferry” (version kept after a conflict)\n\nOlder words.');
+		expect(md).toContain('## Scene “Dawn” in “The Crossing”\n\n```\nThe ferry left at dawn.\n```');
 		expect(md).toContain(
-			'## Character, place or lore entry “Ada” in “The Crossing”\n\nTall.\n\nTags: crew'
+			'## Review edits of scene “Dawn” in “The Crossing”\n\n```\nReviewed text.\n```'
 		);
-		expect(md).toContain('## Reply to a review comment\n\nAgreed.');
-		expect(md).toContain('## Chapter name\n\nArrival');
-		expect(md).toContain('## Could not be saved\n\n_A reply could not be saved._\n\nLost reply.');
-		expect(md).toContain('## Scene “Renamed”\n\n_No text, only the title._');
-		// Nothing without words: an empty scene, a move, a notice with no text.
+		expect(md).toContain('## Note “Ferry”\n\n```\nAsk about the ferry.\n```');
+		expect(md).toContain(
+			'## Note “Ferry” (version kept after a conflict)\n\n```\nOlder words.\n```'
+		);
+		expect(md).toContain(
+			'## Character, place or lore entry “Ada” in “The Crossing”\n\n```\nTall.\n\nTags: crew\n```'
+		);
+		expect(md).toContain('## Reply to a review comment\n\n```\nAgreed.\n```');
+		expect(md).toContain('## Chapter name\n\n```\nArrival\n```');
+		expect(md).toContain(
+			'## Could not be saved\n\n_A reply could not be saved._\n\n```\nLost reply.\n```'
+		);
+		expect(md).toContain('## Scene “Renamed”\n\n_No text, only the title._\n\n## ');
+		// Text cleared on the device counts, so the file says so too.
+		expect(md).toContain('## Scene Untitled scene\n\n_No text on this device._');
+		// Words that look like the file's own headings stay inside their fence.
+		const tricky = waitingMarkdown([
+			one({ copies: [{ target: 'scene:s4', data: { bodyMd: '## Scene “X”\n```js\n```' } }] })
+		]);
+		expect(tricky).toContain('````\n## Scene “X”\n```js\n```\n````');
+		// Nothing without words: a move, a notice with no text.
 		expect(md).not.toContain('A scene moved.');
-		expect(md.match(/^## /gm)).toHaveLength(9);
+		expect(md.match(/^## /gm)).toHaveLength(10);
 	});
 
 	it('names each earlier sign-in when there are several, and falls back without titles', () => {
@@ -89,17 +102,17 @@ describe('waitingMarkdown', () => {
 			one({ account: 'a2', copies: [{ target: 'note:n2', data: { bodyMd: 'More.' } }] })
 		]);
 		expect(md).toContain('# Earlier sign-in 1 of 2');
-		expect(md).toContain('## Scene Untitled scene\n\nWords.');
+		expect(md).toContain('## Scene Untitled scene\n\n```\nWords.\n```');
 		expect(md).toContain('# Earlier sign-in 2 of 2');
 		expect(md).not.toContain('no words of their own');
-		expect(md).toContain('## Note (untitled)\n\nMore.');
+		expect(md).toContain('## Note (untitled)\n\n```\nMore.\n```');
 	});
 
 	it('keeps a title on its heading line, and says when nothing has words', () => {
 		const md = waitingMarkdown([
 			one({ copies: [{ target: 'note:n3', data: { title: 'Act\n# 2 \\ end', bodyMd: 'x' } }] })
 		]);
-		expect(md).toContain('## Note “Act # 2 \\\\ end”\n\nx');
+		expect(md).toContain('## Note “Act # 2 \\\\ end”\n\n```\nx\n```');
 		const marked = waitingMarkdown([
 			one({ copies: [{ target: 'note:n4', data: { title: '*a* _b_ <i> `c` [d]', bodyMd: 'y' } }] })
 		]);
@@ -126,8 +139,8 @@ describe('waitingMarkdown', () => {
 				]
 			})
 		]);
-		expect(md).toContain('## Note “Only a title”\n\nOnly a title');
-		expect(md).toContain('## Character, place or lore entry “Harbour”\n\nHarbour');
+		expect(md).toContain('## Note “Only a title”\n\n```\nOnly a title\n```');
+		expect(md).toContain('## Character, place or lore entry “Harbour”\n\n```\nHarbour\n```');
 		expect(md).not.toContain('no words of their own');
 	});
 });

@@ -240,7 +240,7 @@ describe('goneEntryNotice', () => {
 				tags: ['x'],
 				summaryMd: null,
 				bodyMd: 'Rows the ferry.',
-				details: [{ label: 'Age', value: '40' }],
+				details: [{ label: 'Age', value: '40' }, { label: 'Eyes', value: ' ' }, { label: 'Home' }],
 				storyNotesMd: ''
 			}
 		});
