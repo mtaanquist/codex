@@ -171,7 +171,6 @@ describe('createSceneSaver', () => {
 			new Response(JSON.stringify({ conflict: true, bodyMd: 'newer', title: null, keptId: 'k1' }), {
 				status: 409
 			});
-		let saver: ReturnType<typeof createSceneSaver>;
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string) => {
@@ -183,7 +182,7 @@ describe('createSceneSaver', () => {
 			})
 		);
 		const settles = () => urls.filter((url) => url.endsWith('/settle'));
-		saver = createSceneSaver('s', 'a', () => {});
+		const saver = createSceneSaver('s', 'a', () => {});
 		await expect(saver.save(save('ab'))).rejects.toThrow();
 		expect(settles()).toEqual([]);
 		// The retry is refused with the same text: the copy stays listed.
