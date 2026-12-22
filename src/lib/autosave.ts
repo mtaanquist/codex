@@ -81,8 +81,8 @@ export type Autosave = {
 	isDirty: () => boolean;
 	// isDirty, or a save is still on its way and may yet fail.
 	hasUnsaved: () => boolean;
-	// Whether any edit came in since the editor opened, saved or not.
-	edited: () => boolean;
+	// How many edits came in since the editor opened, saved or not.
+	edits: () => number;
 	// After settle answered false: whether the last save failed on the way
 	// ('offline'), was refused in a way worth sending again ('retry'), was
 	// refused as it stands, such as over a length limit ('refused'), or needs
@@ -411,8 +411,8 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		hasUnsaved() {
 			return dirty || inFlight || pageHideSaves > 0;
 		},
-		edited() {
-			return edits > 0;
+		edits() {
+			return edits;
 		},
 		notSentReason() {
 			if (lastError instanceof RetryConflictError) return 'retry';

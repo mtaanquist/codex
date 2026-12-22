@@ -228,7 +228,8 @@
 		// While typing is paused: again once it is not (see below).
 		if (copy && paused) restoreSkipped = true;
 		// Typed here already, even if saved: an older copy must not go over it.
-		if (!copy || !view || tornDown || paused || autosave.hasUnsaved() || autosave.edited()) return;
+		if (!copy || !view || tornDown || paused || autosave.hasUnsaved() || autosave.edits() > 0)
+			return;
 		const { bodyMd } = copy.data;
 		if (typeof bodyMd !== 'string') return;
 		// A copy that changed nothing would only meet a newer text as a conflict.
@@ -242,7 +243,7 @@
 			tornDown ||
 			paused ||
 			autosave.hasUnsaved() ||
-			autosave.edited() ||
+			autosave.edits() > 0 ||
 			view.state.doc.toString() !== now
 		)
 			return;

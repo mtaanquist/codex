@@ -192,7 +192,7 @@ export async function restoreLocalCopy<F extends object>(editor: {
 	const copy = await local.read(() => void restoreLocalCopy(editor));
 	const shown = editor.shown();
 	// Typed here already, even if saved: an older copy must not go over it.
-	if (!copy || !shown || autosave.hasUnsaved() || autosave.edited()) return;
+	if (!copy || !shown || autosave.hasUnsaved() || autosave.edits() > 0) return;
 	// Only the fields the writer changed in the copy (against what its editor
 	// had saved); the rest as shown now, so a change made elsewhere to them is
 	// not undone. Unless the server holds one of the copy's unanswered saves:
