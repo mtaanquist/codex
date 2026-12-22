@@ -266,6 +266,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 		try {
 			const saving = options.save({ keepalive: false });
 			// After the save started, so the copy holds its fingerprint and number.
+			// shortcut: a save held after a restore takes its fingerprint only once the
+			// hold ends, so this copy lacks it; a crash then plus no landed answer on the
+			// next open gives a needless conflict copy. Write again after the hold if seen.
 			written = local?.writeNow();
 			await saving;
 			failures = 0;

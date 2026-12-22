@@ -186,7 +186,10 @@ export function createRecordSaver<F>(options: {
 			if (conflictHash === textHash(text(after))) report(null);
 		},
 		landed(fields) {
-			bases.landed(textHash(text(fields)));
+			// Added beside the base, not over it: a newer base (a rebase, or a
+			// page-hide save answered meanwhile) must stay.
+			const hash = textHash(text(fields));
+			if (!bases.knows(hash)) bases.resume([...bases.current(), hash]);
 		},
 		saved: () => saved,
 		base: () => conflictSaved ?? saved,

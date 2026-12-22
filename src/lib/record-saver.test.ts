@@ -484,7 +484,7 @@ describe('restoreLocalCopy', () => {
 		expect(editor.shown()).toEqual(noteFields('Plan', 'Typed offline, and on.'));
 		await vi.waitFor(() => expect(sent.at(-1)?.bodyMd).toBe('Typed offline, and on.'));
 		// Built on the copy the server holds, not refused against the writer's own text.
-		expect(sent[0].baseHashes).toEqual([hashOf(copy)]);
+		expect(sent[0].baseHashes).toContain(hashOf(copy));
 		// Done before the next test stubs fetch.
 		await editor.autosave.settle();
 	});
