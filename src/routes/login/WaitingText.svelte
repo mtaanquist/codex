@@ -136,7 +136,9 @@
 	</section>
 {/if}
 <!-- Focused once it says something, which reads it out (no live region: it would say it twice). -->
-<p class="auth-note waiting-status" tabindex="-1" bind:this={status}>{done}</p>
+{#if done}
+	<p class="auth-note waiting-status" tabindex="-1" bind:this={status}>{done}</p>
+{/if}
 
 <style>
 	.waiting-text {
@@ -155,8 +157,5 @@
 	}
 	.waiting-status {
 		margin: 0 0 var(--space-5);
-	}
-	.waiting-status:empty {
-		margin: 0;
 	}
 </style>
