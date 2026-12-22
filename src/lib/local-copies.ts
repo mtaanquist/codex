@@ -169,6 +169,7 @@ export type LocalKeeper<T> = {
 // Only then: a page holding a Web Lock is kept out of the back-forward cache.
 // Where the browser has no Web Locks, every other copy counts as left behind.
 // A held version's keeper has a lock of its own: it shares its editor's source.
+// A tab still on an older version holds it under the plain name meanwhile: its held copy is restored here too (shown twice, nothing lost).
 export const lockName = (source: string, target: string) =>
 	`codex-local:${source}${target.endsWith(':held') ? ':held' : ''}`;
 
