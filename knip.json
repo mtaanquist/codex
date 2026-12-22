@@ -10,5 +10,5 @@
 	"playwright": {
 		"entry": ["e2e/**/*.ts"]
 	},
-	"ignoreBinaries": ["pg_restore", "psql"]
+	"ignoreBinaries": ["diff", "pg_dump", "pg_restore", "psql"]
 }
