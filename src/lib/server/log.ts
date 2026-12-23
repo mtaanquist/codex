@@ -20,10 +20,11 @@ export function logEvent(
 const MAX_ERROR_CHARS = 10_000;
 export function errorFields(error: unknown): { message: string; stack?: string } {
 	if (error instanceof Error) {
+		const message = error.message.slice(0, MAX_ERROR_CHARS);
 		return {
-			message: error.message.slice(0, MAX_ERROR_CHARS),
-			// The stack starts with the message, which would push the frames out.
-			stack: error.stack?.replace(error.message, '').slice(0, MAX_ERROR_CHARS)
+			message,
+			// The stack starts with the message: cut there too, so the frames stay.
+			stack: error.stack?.replace(error.message, () => message).slice(0, 2 * MAX_ERROR_CHARS)
 		};
 	}
 	return { message: String(error).slice(0, MAX_ERROR_CHARS) };

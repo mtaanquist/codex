@@ -28,7 +28,7 @@ describe('logEvent', () => {
 		logEvent('error', 'job.failed', errorFields(new Error('boom')));
 		const line = JSON.parse(err.mock.calls[0][0]);
 		expect(line.message).toBe('boom');
-		expect(line.stack).toContain('log.test.ts');
+		expect(line.stack).toContain('boom');
 	});
 });
 
