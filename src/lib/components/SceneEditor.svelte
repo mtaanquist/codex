@@ -518,7 +518,9 @@
 	// The writer's own version waits for their choice, or is held to put back.
 	const holding = (): ConflictHolding => (conflict ? 'conflict' : kept ? 'kept' : null);
 	const holdsOwnVersion = () => holding() !== null;
-	guardConflictLeaving('scene', holding, autosave);
+	// The story page asks about unsaved text itself; the offline page does not.
+	// svelte-ignore state_referenced_locally
+	guardConflictLeaving('scene', holding, autosave, offline ? { local } : undefined);
 
 	// Why the last Ctrl/Cmd+Alt+M made no marker; cleared by the next edit.
 	let markError = $state<string | null>(null);
