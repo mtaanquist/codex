@@ -351,6 +351,14 @@ describe('createSceneSaver', () => {
 		expect(sent[1].baseHashes).toEqual([textHash('ab')]);
 	});
 
+	it('keeps a save answered by a gateway error as an accepted base', async () => {
+		const sent = mockFetch([() => new Response('', { status: 502 }), ok]);
+		const saver = createSceneSaver('s', 'a', () => {});
+		await expect(saver.save(save('ab'))).rejects.toThrow();
+		await saver.save(save('abc'));
+		expect(sent[1].baseHashes).toEqual([textHash('a'), textHash('ab')]);
+	});
+
 	it('keeps a save lost to a network error as an accepted base', async () => {
 		const sent = mockFetch([networkError, ok]);
 		const saver = createSceneSaver('s', 'a', () => {});

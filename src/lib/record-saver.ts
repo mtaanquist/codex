@@ -122,7 +122,7 @@ export function createRecordSaver<F>(options: {
 					// waits on it.
 					signal: sentKeepalive ? undefined : controller.signal
 				});
-				bases.answered(hash);
+				bases.answered(hash, response.status);
 				if (response.status === 409) {
 					const answer = (await response.json().catch(() => null)) as
 						(F & { conflict?: boolean }) | null;

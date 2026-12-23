@@ -150,7 +150,7 @@ async function save(id: string, entry: Held, keepalive: boolean): Promise<void> 
 		setError(edit, 'Could not save your changes to the draft. It will be tried again.');
 		throw err;
 	}
-	bases.answered(hash);
+	bases.answered(hash, response.status);
 	// A newer save has landed since; this answer says nothing about it.
 	if (mine < entry.applied) return;
 	if (!response.ok) {
