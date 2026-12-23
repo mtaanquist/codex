@@ -84,7 +84,7 @@
 		}
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', flow.holding, autosave);
+	guardConflictLeaving('note', flow.holding, autosave, { local });
 
 	// Same contract as SceneEditor's, for the checkpoint form.
 	export async function flushSave(): Promise<void> {

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { seedStory, seedUniverse } from './library';
 import { addEntity } from './plan';
+import { confirmPrompt } from './confirm';
 
 // An entry's "In this book" notes belong to one story. A link from one story's
 // Plan page to the same entry in another story's must not carry them over.
@@ -40,6 +41,35 @@ test("the same entry opened in another story shows that story's own notes", asyn
 	await expect(notes).toHaveValue('Alpha notes on Yuri.');
 	await gotoReady(page, `/stories/${second.slug}/plan${query}`);
 	await expect(notes).toHaveValue('Beta notes on Yuri.');
+});
+
+// A half-filled row is in no save, so leaving the entry asks first.
+test('leaving an entry with a detail half filled in asks first', async ({ page }) => {
+	const universe = await seedUniverse('Half detail');
+	const story = await seedStory(universe.id, 'Gamma');
+	await gotoReady(page, `/stories/${story.slug}/plan`);
+	await addEntity(page, 'Add character', 'Yuri');
+	await addEntity(page, 'Add character', 'Maren');
+	await expect(page).toHaveURL(/entity=/);
+	const other = page.url();
+	await page.locator('.ent-row', { hasText: 'Yuri' }).click();
+	await expect(page).not.toHaveURL(other);
+	const entry = page.url();
+	await page.getByRole('button', { name: 'Add detail' }).click();
+	await page.getByLabel('Detail value').fill('Tall');
+
+	const write = page.getByRole('link', { name: 'Write', exact: true });
+	await write.click();
+	await confirmPrompt(page, 'Cancel');
+	expect(page.url()).toBe(entry);
+	await expect(page.locator('.detail-cell', { hasText: 'Tall' })).toBeVisible();
+	// A Back press is held and goes on the same way.
+	await page.goBack();
+	await confirmPrompt(page, 'Cancel');
+	await expect(page).toHaveURL(entry);
+	await page.goBack();
+	await confirmPrompt(page, 'Leave without it');
+	await expect(page).toHaveURL(other);
 });
 
 // The entry's last save goes out after the page has moved on to the next one.

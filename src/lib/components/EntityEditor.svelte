@@ -447,7 +447,19 @@
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving(noun, flow.holding, autosave);
+	let galleryEditor = $state<EntityGallery>();
+	guardConflictLeaving(noun, flow.holding, autosave, {
+		local,
+		other: () => galleryEditor?.autosave,
+		unfinished: () =>
+			halfFilledDetails(details).length > 0
+				? {
+						title: 'Leave with a detail half filled in?',
+						body: 'A detail needs both a label and a value to be saved. If you leave now, the half-filled one is lost.',
+						confirmLabel: 'Leave without it'
+					}
+				: null
+	});
 
 	// Same contract as SceneEditor's, for the checkpoint form.
 	export async function flushSave(): Promise<void> {
@@ -990,6 +1002,7 @@
 
 	{#if assetsConfigured}
 		<EntityGallery
+			bind:this={galleryEditor}
 			{entityId}
 			initial={gallery}
 			onStatus={(status) => {

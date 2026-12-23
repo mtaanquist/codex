@@ -68,7 +68,8 @@
 		current: (id) => images.find((image) => image.id === id)
 	});
 	let saveProblem = '';
-	const autosave = createAutosave({
+	// The entry's editor asks about its unsaved text before leaving.
+	export const autosave = createAutosave({
 		debounceMs: 800,
 		onStatus: (status) => {
 			onStatus?.(status);
