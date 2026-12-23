@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { isBaseHashList } from '#lib/save-bases';
 import { MAX_PROSE_CHARS } from './prose-limit.ts';
+import { MAX_EMAIL_LENGTH } from './signup.ts';
 
 // Server-side request validation shared by the API routes.
 
@@ -33,9 +34,6 @@ export function checkNoNull(value: string, what: string): void {
 export function formText(data: FormData, key: string): string {
 	return String(data.get(key) ?? '');
 }
-
-// The longest email address there can be (RFC 5321).
-export const MAX_EMAIL_LENGTH = 254;
 
 // The email field of a form anyone can post, as accounts store it. Cut one past
 // the limit: still refused as too long, but never logged or echoed whole.

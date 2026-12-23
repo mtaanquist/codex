@@ -9,7 +9,6 @@ import { isUniqueViolation } from './db-errors.ts';
 import { rateLimit } from './rate-limit.ts';
 import { MIN_PASSWORD } from '#lib/password';
 import { SIGNUP_NOTE_MAX } from '#lib/signup-note';
-import { MAX_EMAIL_LENGTH } from './validation.ts';
 
 export type RegisterResult =
 	// invited: a valid invite code was spent. approved: the account skipped
@@ -25,6 +24,8 @@ export const INVITE_REQUIRED = 'An invite code is needed to create an account he
 export const SIGNUPS_CLOSED = 'This Codex is not taking new accounts.';
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// The longest email address there can be (RFC 5321).
+export const MAX_EMAIL_LENGTH = 254;
 
 export const VERIFY_TTL_MINUTES = 60 * 24;
 // Per-address, so repeated sign-ups for one email cannot bomb it with

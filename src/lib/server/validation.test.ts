@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formEmail, formText, MAX_EMAIL_LENGTH } from './validation';
+import { MAX_EMAIL_LENGTH } from './signup';
+import { formEmail, formText } from './validation';
 
 describe('formText', () => {
 	it('returns the field value, or an empty string when it is missing', () => {
