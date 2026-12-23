@@ -65,6 +65,7 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 	await page.getByRole('button', { name: 'Verify and turn on' }).click();
 	await expect(page.getByText('Treat these like passwords')).toBeVisible();
 	await expect(page.getByText(/you are asked for a code each time you sign in/)).toBeVisible();
+	const recoveryCode = await page.locator('.recovery-grid code').first().innerText();
 
 	// Sign out and back in: the password alone now leads to the code prompt.
 	// The enrolment code's step is spent, so sign in with the next step's code
@@ -86,9 +87,11 @@ test('two-factor: enrol, sign in with a code, and turn it back off', async ({ pa
 	await page.getByRole('link', { name: 'Security' }).click();
 
 	// Turn it off again so repeated local runs start clean. Turning off now
-	// re-confirms the password, so fill the field on that form first.
+	// re-confirms the password and a code, so fill that form first.
 	const turnOff = page.locator('form', { has: page.getByRole('button', { name: 'Turn off' }) });
 	await turnOff.getByLabel('Current password').fill('e2e-password');
+	// The enrolment and sign-in codes are spent, so use a recovery code.
+	await turnOff.getByLabel('Authenticator or recovery code').fill(recoveryCode);
 	await turnOff.getByRole('button', { name: 'Turn off' }).click();
 	const confirm = page.getByRole('alertdialog');
 	await expect(confirm).toContainText('Turn off two-factor authentication?');
