@@ -24,7 +24,7 @@ import { deleteRefusedEdits } from './refused-edits.ts';
 import { scheduleObjectDeletions } from './assets.ts';
 import { untrash } from './slugs.ts';
 import { holdCountQuota, lockStorageOwners } from './quotas.ts';
-import { ENTITY_TYPES, entityTable } from './entity-lookups.ts';
+import { ENTITY_TYPES, entityTable, type EntityType } from './entity-lookups.ts';
 import { deleteStoryWithin, trashedFor, type Tx } from './story-delete.ts';
 import { ownedUniverseRow } from './universe-scope.ts';
 import { BY_WRITER, recordActivityEvent } from './activity-events.ts';
@@ -262,18 +262,18 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
-		await deleteRefusedEdits(tx, noteIds);
+		await deleteRefusedEdits(tx, 'note', noteIds);
 	}
 
-	// Entity history is polymorphic (no FK), so it goes by the entity ids.
-	const entityIds: string[] = [];
+	// Entity history is polymorphic (no FK), so it goes by type and entity id.
+	const entityIds: [EntityType, string[]][] = [];
 	for (const type of ENTITY_TYPES) {
 		const table = entityTable(type);
 		const rows = await tx
 			.select({ id: table.id })
 			.from(table)
 			.where(eq(table.universeId, universeId));
-		entityIds.push(...rows.map((row) => row.id));
+		entityIds.push([type, rows.map((row) => row.id)]);
 	}
 	// Gallery rows point at the entities and their images; the images
 	// themselves are detached and marked below like the rest.
@@ -286,10 +286,13 @@ export async function purgeUniverseWithin(tx: Tx, universeId: string): Promise<v
 		await tx.delete(table).where(eq(table.universeId, universeId));
 	}
 	// History after the rows, as for notes above.
-	if (entityIds.length > 0) {
-		await tx.delete(revisions).where(inArray(revisions.entityId, entityIds));
+	for (const [type, ids] of entityIds) {
+		if (ids.length === 0) continue;
+		await tx
+			.delete(revisions)
+			.where(and(eq(revisions.entityType, type), inArray(revisions.entityId, ids)));
+		await deleteRefusedEdits(tx, type, ids);
 	}
-	await deleteRefusedEdits(tx, entityIds);
 	await tx.delete(entityCategories).where(eq(entityCategories.universeId, universeId));
 	// The 30 days start now, even over an earlier mark: that mark may be stale
 	// (a run that saw the image in use again would only clear it later).

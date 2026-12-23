@@ -291,7 +291,7 @@ export async function deleteNote(db: Database, noteId: string, userId: string): 
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), eq(revisions.entityId, noteId)));
-		await deleteRefusedEdits(tx, [noteId]);
+		await deleteRefusedEdits(tx, 'note', [noteId]);
 	});
 	return true;
 }
