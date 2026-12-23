@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
@@ -304,14 +304,22 @@ export type RevisionRow = {
 	createdAt: Date;
 };
 
-// The timeline for one open item, newest first. Bodies stay out of the
+// The timeline for one open item, newest first: its newest autosaves, up to the
+// limit, and every other entry, so a checkpoint never drops off the list. Bodies stay out of the
 // listing; they are fetched one at a time for preview and diff.
 export async function listRevisions(
 	db: Database,
 	entityType: RevisionEntityType,
 	entityId: string,
-	limit = 50
+	autosaves = 50
 ): Promise<RevisionRow[]> {
+	const item = and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId));
+	const newestAutosaves = db
+		.select({ id: revisions.id })
+		.from(revisions)
+		.where(and(item, eq(revisions.reason, 'autosave')))
+		.orderBy(desc(revisions.createdAt))
+		.limit(autosaves);
 	return await db
 		.select({
 			id: revisions.id,
@@ -320,9 +328,16 @@ export async function listRevisions(
 			createdAt: revisions.createdAt
 		})
 		.from(revisions)
-		.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
-		.orderBy(desc(revisions.createdAt))
-		.limit(limit);
+		.where(
+			and(
+				item,
+				or(
+					sql`${revisions.reason} is distinct from 'autosave'`,
+					inArray(revisions.id, newestAutosaves)
+				)
+			)
+		)
+		.orderBy(desc(revisions.createdAt));
 }
 
 export async function getRevision(

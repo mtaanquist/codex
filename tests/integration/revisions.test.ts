@@ -150,6 +150,26 @@ describe('recordRevision', () => {
 		expect(bodies).toEqual(['oops', 'Save 18.', 'Save 12.', 'Save 6.']);
 	});
 
+	it('lists every checkpoint, however many autosaves came after it', async () => {
+		const id = randomUUID();
+		await recordRevision(db, 'scene', id, 'Marked.', 'checkpoint', { label: 'Act one done' });
+		await db.insert(revisions).values(
+			Array.from({ length: 3 }, (_, i) => ({
+				entityType: 'scene' as const,
+				entityId: id,
+				bodyMd: `Autosave ${i}.`,
+				reason: 'autosave' as const,
+				createdAt: new Date(Date.now() + (i + 1) * 60_000)
+			}))
+		);
+		const rows = await listRevisions(db, 'scene', id, 2);
+		expect(rows.map((row) => row.label ?? row.reason)).toEqual([
+			'autosave',
+			'autosave',
+			'Act one done'
+		]);
+	});
+
 	it('stores the word count of each body, including a coalesced one', async () => {
 		const id = randomUUID();
 		const wordsOf = async () =>

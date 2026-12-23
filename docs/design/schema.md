@@ -754,7 +754,7 @@ revisions (
   body_md       text not null,
   word_count    integer,         -- of body_md, stored at write time; null on old rows
   reason        text,            -- 'autosave' | 'checkpoint' | 'restore' | 'suggestion'
-  started_at    timestamptz,     -- when an autosave row was first written; null on others and old rows
+  started_at    timestamptz,     -- when an autosave row was first written; null on others, review base texts and old rows
   created_at    timestamptz not null
 )
 
