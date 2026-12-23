@@ -1,5 +1,6 @@
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import {
+	type Annotation,
 	Compartment,
 	Transaction,
 	type ChangeSpec,
@@ -159,11 +160,12 @@ export function changeTo(state: EditorState, text: string): ChangeSpec {
 export function showNewerText(
 	view: { state: EditorState; dispatch: (spec: TransactionSpec) => void },
 	stored: string,
-	historyCompartment: Compartment
+	historyCompartment: Compartment,
+	...annotations: Annotation<unknown>[]
 ) {
 	view.dispatch({
 		changes: changeTo(view.state, stored),
-		annotations: Transaction.addToHistory.of(false),
+		annotations: [Transaction.addToHistory.of(false), ...annotations],
 		// Taking history out of the state drops its steps; putting it back
 		// starts an empty one.
 		effects: historyCompartment.reconfigure([])

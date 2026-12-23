@@ -179,3 +179,42 @@ test('keeping my text after a conflict keeps a rename made in another window', a
 	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Renamed elsewhere');
 	await expect(page.locator('.cm-content')).toContainText('Old text. Mine.');
 });
+
+test('undo after loading a newer version does not bring the replaced text back', async ({
+	page
+}) => {
+	test.slow();
+	await gotoReady(page, '/');
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Undovale ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, `/universes/undovale-${stamp}/notes`);
+	await page.getByRole('button', { name: 'New note' }).click();
+	const text = page.getByRole('textbox', { name: 'Note text' });
+	await text.click();
+	await page.keyboard.type('Old text.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	await other.getByRole('textbox', { name: 'Note text' }).click();
+	await other.keyboard.press('ControlOrMeta+End');
+	await other.keyboard.type(' Newer.');
+	await expect(other.locator('.saved')).toHaveText(/Saved just now/);
+	await other.close();
+
+	await text.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Mine.');
+	await page.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(text).toHaveText('Old text. Newer.');
+	await text.click();
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(text).toHaveText('Old text. Newer.');
+	// Typing here still undoes.
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' More.');
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(text).toHaveText('Old text. Newer.');
+});
