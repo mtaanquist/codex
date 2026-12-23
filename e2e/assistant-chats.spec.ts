@@ -954,3 +954,43 @@ test('a stored reply cut short with no text shows a line that is not sent back',
 	await expect(panel.locator('.chat-scroll')).toContainText('Here.');
 	expect(sent[0].map((m) => m.content)).toEqual(['First', 'Second']);
 });
+
+// "Replace selection" swaps the whole selection, so it is offered only for a
+// rewrite of all of it.
+test('a rewrite is never offered for part of a selection', async ({ page }) => {
+	const { panel } = await freshStoryPanel(page, 'Rewrite');
+	await page.getByRole('button', { name: 'New chapter' }).click();
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
+	await page.getByRole('button', { name: 'New scene' }).click();
+	await expect(page).toHaveURL(/scene=/);
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	const composer = page.getByPlaceholder('Ask about', { exact: false });
+	const last = panel.locator('.msg.assistant-msg').last();
+	const rewrite = async (text: string) => {
+		await editor.fill(text);
+		await editor.press('ControlOrMeta+a');
+		await composer.fill('/rewrite tighten it');
+		await composer.press('Enter');
+	};
+	const replies = [
+		{ text: 'Half a sent', cutOff: true },
+		{ text: 'The gate held.', cutOff: false }
+	];
+	await page.route('**/api/assistant/coauthor', (route) =>
+		route.fulfill({ status: 200, json: replies.shift() })
+	);
+
+	await rewrite('The gate stood. '.repeat(130));
+	await expect(last).toContainText('too long to rewrite in one go');
+	expect(replies).toHaveLength(2);
+
+	const replace = panel.getByRole('button', { name: 'Replace selection' });
+	await rewrite('The gate stood open.');
+	await expect(last).toContainText('stopped at the length limit');
+	await expect(replace).toHaveCount(0);
+
+	await rewrite('The gate stood open.');
+	await expect(last).toContainText('The gate held.');
+	await replace.click();
+	await expect(editor).toHaveText('The gate held.');
+});

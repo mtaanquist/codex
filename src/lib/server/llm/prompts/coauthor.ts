@@ -4,6 +4,7 @@
 // reject; it is never written to the prose on its own.
 
 import { type LanguageSetting } from '../../../writing-languages.ts';
+import { MAX_REWRITE_CHARS } from '../../../assistant-slash.ts';
 import { IN_CONTEXT, PROSE_FORMAT, type WorldSource } from './format.ts';
 import { languageRule } from './language.ts';
 import type { PreferenceSetting } from '../../../assistant-preferences.ts';
@@ -13,8 +14,10 @@ import { contentLimitsLine, houseStyleLine } from './preferences.ts';
 // text leading up to the cursor. Lets a brief like "continue from here" land.
 export type CoauthorReference = { kind: 'selection' | 'cursor'; text: string };
 
-export const MAX_COAUTHOR_REFERENCE_CHARS = 2000;
+export const MAX_COAUTHOR_REFERENCE_CHARS = MAX_REWRITE_CHARS;
 
+// A longer passage is cut: it only shows where the writer is. A caller whose reply
+// replaces the passage has to refuse one over the limit instead.
 export function readCoauthorReference(raw: unknown): CoauthorReference | null {
 	if (!raw || typeof raw !== 'object') return null;
 	const kind = (raw as { kind?: unknown }).kind;
@@ -24,9 +27,9 @@ export function readCoauthorReference(raw: unknown): CoauthorReference | null {
 	return { kind, text: text.trim().slice(0, MAX_COAUTHOR_REFERENCE_CHARS) };
 }
 
-// `rewrite` is for a caller that knows the passage is to be replaced (the
-// rewrite prompt an outside app is given); in the app a selection may as well
-// be the place to continue from, so the brief decides.
+// `rewrite` is for a caller that knows the passage is to be replaced (/rewrite,
+// and the rewrite prompt an outside app is given); from the Write panel a
+// selection may as well be the place to continue from, so the brief decides.
 export function buildCoauthorMessage(
 	instruction: string,
 	reference?: CoauthorReference | null,
