@@ -1250,6 +1250,10 @@ export const revisions = pgTable(
 		reason: text('reason'),
 		// Optional checkpoint name given by the user.
 		label: text('label'),
+		// When an autosave entry was first written; created_at moves with every
+		// save rolled into it. Null on other entries and on rows from before the
+		// column existed.
+		startedAt: timestamp('started_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [

@@ -754,13 +754,14 @@ revisions (
   body_md       text not null,
   word_count    integer,         -- of body_md, stored at write time; null on old rows
   reason        text,            -- 'autosave' | 'checkpoint' | 'restore' | 'suggestion'
+  started_at    timestamptz,     -- when an autosave row was first written; null on others and old rows
   created_at    timestamptz not null
 )
 
 -- index on (entity_type, entity_id, created_at desc) for timeline queries
 ```
 
-Inserted on debounced save; autosaves within two minutes coalesce into one row. `word_count` lets Insights read a day's words without re-counting bodies. Later optimisation: snapshot every N revisions, store diffs between snapshots. Don't bother until the table grows large.
+Inserted on debounced save; an autosave within two minutes of the last one rolls into the same row (moving `created_at`) until the row spans ten minutes (`started_at`). `word_count` lets Insights read a day's words without re-counting bodies. Later optimisation: snapshot every N revisions, store diffs between snapshots. Don't bother until the table grows large.
 
 Revisions hold only text the item really had. A save refused because the item changed in another window (save-bases, #2264) is kept in `refused_edits` instead, so it never counts as words written, never shows as activity, and never blocks History from recording the same text when a later save stores it.
 

@@ -126,7 +126,7 @@ Every debounced save produces a revision. Manual checkpoints can be added at any
 - **Per-story** via the History section of story settings: every revision in every scene, chapter, and story-scoped note, across time.
 - **Per-universe** via the History section of universe settings: broadens the same lens to every change anywhere in the universe, including worldbuilding entities.
 
-Every revision is kept indefinitely; consecutive autosaves within two minutes coalesce into one row. A selected revision can be previewed in the centre column (with a clear banner indicating preview mode) or restored, which, crucially, creates a new revision on top of the current one rather than overwriting it. Restoration is therefore reversible.
+Every revision is kept indefinitely; an autosave within two minutes of the last one rolls into the same row, which covers at most ten minutes of writing. A selected revision can be previewed in the centre column (with a clear banner indicating preview mode) or restored, which, crucially, creates a new revision on top of the current one rather than overwriting it. Restoration is therefore reversible.
 
 A diff view sits alongside the timeline. Any two revisions can be compared, and a previewed revision is shown as a diff against the current text by default, with insertions and deletions marked inline. It is the same diff component wherever changes need to be shown, including a reviewer's suggested edits (see the review feature in `schema.md`), so it is built once and reused.
 
