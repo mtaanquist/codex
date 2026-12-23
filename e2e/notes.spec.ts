@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
 // The Notes view: reach it from the editor's right-rail Notes panel, write a
@@ -119,6 +119,21 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await expect(notesTab.locator('.seg-count')).toHaveText('2');
 	await notesTab.click();
 	await expect(page.locator('.panel-body:not([hidden])')).toContainText('Ledger follow-up');
+
+	// A thought typed as one long line outlives a reload, and is saved whole.
+	const thought = `${'The keeper lied about the bridge. '.repeat(6)}Ask him who paid.`;
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await jot.getByRole('textbox').fill(thought);
+	await page.reload();
+	await waitForHydration(page);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(jot.getByRole('textbox')).toHaveValue(thought);
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await page.locator('.qn-saved').getByRole('link', { name: 'Open the note' }).click();
+	await expect(page.locator('.cm-content')).toHaveText(thought);
+	await gotoReady(page, `/stories/attached-${stamp}`);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(jot.getByRole('textbox')).toHaveValue('');
 });
 
 // New note is a plain form post, so the note opens on a full page load and its

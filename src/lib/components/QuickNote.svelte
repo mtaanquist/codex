@@ -5,17 +5,20 @@
 	import { modLabel } from '#lib/keys';
 	import { quickNote, openQuickNote, closeQuickNote } from '#lib/quick-note.svelte';
 	import { apiErrorMessage } from '#lib/format';
+	import { dropDraftForm, keepDraftForm, readDraftForm } from '#lib/draft-forms';
+	import { splitQuickNote } from '#lib/quick-note-draft';
 
 	// The quick-note jot: a small card floating over the editor, opened with
 	// Ctrl/Cmd+Alt+N or from the command palette, that saves a thought to the
 	// story's notes (attached to the open scene when there is one) and hands
-	// focus straight back. The draft survives closing the card unsaved; only
-	// saving or clearing empties it.
+	// focus straight back. The draft survives closing the card unsaved and
+	// leaving the page (see draft-forms); only saving or clearing empties it.
 
 	let {
 		storyId,
 		sceneId = null
 	}: {
+		// The page keys the card by it: each story has a draft of its own.
 		storyId: string;
 		// The open scene; a note made while one is open attaches to it.
 		sceneId?: string | null;
@@ -25,7 +28,12 @@
 	let mod = $state<'Cmd' | 'Ctrl'>('Ctrl');
 	onMount(() => (mod = modLabel()));
 
-	let text = $state('');
+	// svelte-ignore state_referenced_locally
+	let text = $state(
+		readDraftForm('quick-note', storyId, (value) =>
+			typeof value === 'string' ? value : undefined
+		) ?? ''
+	);
 	let saving = $state(false);
 	let message = $state<string | null>(null);
 	// The open scene was trashed: the card offers a story note instead.
@@ -51,27 +59,26 @@
 		restoreTo = null;
 	}
 
-	// The first line names the note; the rest is its body.
-	function splitDraft(draft: string): { title: string; bodyMd: string } {
-		const lines = draft.split('\n');
-		const title = (lines[0] ?? '').trim().slice(0, 120);
-		const bodyMd = lines.slice(1).join('\n').trim();
-		return { title, bodyMd: bodyMd || title };
-	}
-
 	async function save(onStory = false) {
 		const draft = text.trim();
 		if (!draft || saving) return;
+		// Read now: the writer may be in another story when the answer comes.
+		const noteStoryId = storyId;
 		saving = true;
 		message = null;
 		try {
-			const { title, bodyMd } = splitDraft(draft);
+			const { title, bodyMd } = splitQuickNote(draft);
 			let response: Response;
 			try {
 				response = await fetch('/api/notes', {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ storyId, sceneId: onStory ? null : sceneId, title, bodyMd })
+					body: JSON.stringify({
+						storyId: noteStoryId,
+						sceneId: onStory ? null : sceneId,
+						title,
+						bodyMd
+					})
 				});
 			} catch {
 				message = 'Could not reach Codex. Your text is still here; try again.';
@@ -85,6 +92,7 @@
 			sceneTrashed = false;
 			const data = (await response.json()) as { href: ResolvedPathname };
 			text = '';
+			dropDraftForm('quick-note', noteStoryId);
 			savedHref = data.href;
 			// The Notes panel behind the card picks up the new note.
 			await refreshAll();
@@ -129,6 +137,8 @@
 			class="qn-text"
 			rows="4"
 			placeholder="Jot it down; the first line becomes the title."
+			readonly={saving}
+			oninput={(event) => keepDraftForm('quick-note', storyId, event.currentTarget.value)}
 			onkeydown={onCardKeydown}></textarea>
 		{#if message}
 			<p class="qn-error" role="alert">{message}</p>
