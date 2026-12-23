@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { ResolvedPathname } from '$app/types';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { refreshAll } from '$app/navigation';
 	import { modLabel } from '#lib/keys';
 	import { quickNote, openQuickNote, closeQuickNote } from '#lib/quick-note.svelte';
@@ -24,16 +24,24 @@
 		sceneId?: string | null;
 	} = $props();
 
+	function storedDraft(story: string): string {
+		return (
+			readDraftForm('quick-note', story, (value) =>
+				typeof value === 'string' ? value : undefined
+			) ?? ''
+		);
+	}
+	// Set once the writer leaves the story: a save answered later must not touch
+	// the card of the page they are on now.
+	let gone = false;
+	onDestroy(() => (gone = true));
+
 	// The platform's command modifier for the hint line; SSR says Ctrl.
 	let mod = $state<'Cmd' | 'Ctrl'>('Ctrl');
 	onMount(() => (mod = modLabel()));
 
 	// svelte-ignore state_referenced_locally
-	let text = $state(
-		readDraftForm('quick-note', storyId, (value) =>
-			typeof value === 'string' ? value : undefined
-		) ?? ''
-	);
+	let text = $state(storedDraft(storyId));
 	let saving = $state(false);
 	let message = $state<string | null>(null);
 	// The open scene was trashed: the card offers a story note instead.
@@ -92,11 +100,12 @@
 			sceneTrashed = false;
 			const data = (await response.json()) as { href: ResolvedPathname };
 			text = '';
-			dropDraftForm('quick-note', noteStoryId);
+			// Back in the story before the answer, the writer may have added to it.
+			if (storedDraft(noteStoryId).trim() === draft) dropDraftForm('quick-note', noteStoryId);
 			savedHref = data.href;
 			// The Notes panel behind the card picks up the new note.
 			await refreshAll();
-			close();
+			if (!gone) close();
 		} finally {
 			saving = false;
 		}

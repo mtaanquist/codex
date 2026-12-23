@@ -194,3 +194,43 @@ test('keeping my text after a conflict keeps a rename made in another window', a
 	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Renamed elsewhere');
 	await expect(page.locator('.cm-content')).toContainText('Old text. Mine.');
 });
+
+// A slow save answered after the writer left and came back must not drop the
+// words added since, nor close the card they are typing in.
+test('a quick note saved late keeps words added since', async ({ page }) => {
+	await gotoReady(page, '/');
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Latejot ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, '/');
+	await startStoryInUniverse(page, `Latejot ${stamp}`);
+	await page.getByLabel('New story').fill(`Late ${stamp}`);
+	await page.getByRole('button', { name: 'Create story' }).click();
+	await expect(page).toHaveURL(`/stories/late-${stamp}`);
+	await waitForHydration(page);
+
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/api/notes', async (route) => {
+		await gate;
+		await route.continue();
+	});
+	const box = page.locator('.quick-note').getByRole('textbox');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await box.fill('Ask the miller.');
+	const saved = page.waitForResponse('**/api/notes');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(page).toHaveURL('/');
+	await page.goBack();
+	await expect(box).toHaveValue('Ask the miller.');
+	await box.fill('Ask the miller. And his son.');
+	release();
+	await saved;
+	await expect(box).toHaveValue('Ask the miller. And his son.');
+	await page.reload();
+	await waitForHydration(page);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(box).toHaveValue('Ask the miller. And his son.');
+});
