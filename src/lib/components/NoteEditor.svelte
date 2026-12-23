@@ -5,7 +5,7 @@
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
 	import { proseExtensions, showNewerText } from '#lib/editor';
-	import { createAutosave, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
@@ -89,6 +89,7 @@
 	// Same contract as SceneEditor's, for the checkpoint form.
 	export async function flushSave(): Promise<void> {
 		await autosave.flush();
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
 	}
 	export function isDirty(): boolean {
 		return autosave.hasUnsaved();

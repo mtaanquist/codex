@@ -48,7 +48,11 @@
 
 	let label = $state('');
 	let saving = $state(false);
-	let failure = $state<string | null>(null);
+	// About the open item: another one starts without it.
+	let failure = $derived.by<string | null>(() => {
+		void entityId;
+		return null;
+	});
 
 	// Autosaves coalesce in storage, but older ones still accrue over a long
 	// session. Show checkpoints plus the most recent autosave by default; the
@@ -73,6 +77,8 @@
 		event.preventDefault();
 		saving = true;
 		failure = null;
+		// Read now: the page can move to another item while the save runs.
+		const body = JSON.stringify({ entityType, entityId, label });
 		try {
 			// The checkpoint copies the stored text.
 			if (editor && !(await flushEditors([editor]))) {
@@ -82,7 +88,7 @@
 			const response = await fetch('/api/revisions', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entityType, entityId, label })
+				body
 			});
 			if (response.ok) {
 				label = '';
