@@ -17,6 +17,7 @@
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	let saveStatus = $state<SaveStatus>('idle');
+	let editor = $state<EntityEditor>();
 	// The board's new-story form swaps in when the button is clicked; a
 	// failed submit reloads the page, so reopen it to show the message.
 	let creatingStory = $state(false);
@@ -162,6 +163,7 @@
 			{:else if data.selected}
 				{#key data.selected.id}
 					<EntityEditor
+						bind:this={editor}
 						kind={data.selectedKind}
 						entity={data.selected}
 						categories={data.categories}
@@ -220,6 +222,7 @@
 			revisionRows={data.revisionRows}
 			refusedRows={data.refusedRows}
 			previewId={data.revisionPreview?.id}
+			{editor}
 			relationships={data.relationships}
 			mentionTotal={data.mentionTotal}
 		>
