@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { fail, type Cookies } from '@sveltejs/kit';
 import { isUuid } from '#lib/slug';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
@@ -18,7 +18,7 @@ import {
 	listThreads,
 	readReviewerToken,
 	reviewerAccess,
-	REVIEWER_COOKIE
+	reviewerCookie
 } from '#lib/server/review';
 import { gatherStory } from '#lib/server/export';
 import { reviewMentionData } from '#lib/server/mention-entities';
@@ -45,19 +45,23 @@ const cookieOptions = {
 	maxAge: 30 * 24 * 60 * 60
 };
 
-// The reviewer for this request, when the cookie holds one with live access
+// The reviewer for this request, when the story's cookie holds one with live access
 // to the invitation's story.
-async function currentReviewer(token: string, cookieValue: string | undefined) {
+async function currentReviewer(token: string, cookies: Cookies) {
 	const resolved = await invitationByToken(db, token);
 	if (resolved.status !== 'ok') return { resolved, access: null };
-	const reviewerId = readReviewerToken(cookieValue);
+	const reviewerId = readReviewerToken(
+		cookies.get(reviewerCookie(resolved.invitation.storyId)) ??
+			// Guests who joined before 5.0.5 hold the one shared cookie.
+			cookies.get('reviewer')
+	);
 	if (!reviewerId) return { resolved, access: null };
 	const access = await reviewerAccess(db, reviewerId, resolved.invitation.storyId);
 	return { resolved, access };
 }
 
 export const load: PageServerLoad = async ({ params, cookies, locals }) => {
-	const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+	const { resolved, access } = await currentReviewer(params.token, cookies);
 	if (resolved.status !== 'ok') {
 		return { state: resolved.status };
 	}
@@ -69,7 +73,12 @@ export const load: PageServerLoad = async ({ params, cookies, locals }) => {
 			userId: locals.user.id,
 			displayName: locals.user.displayName
 		});
-		if (reviewer) cookies.set(REVIEWER_COOKIE, issueReviewerToken(reviewer.id), cookieOptions);
+		if (reviewer)
+			cookies.set(
+				reviewerCookie(resolved.invitation.storyId),
+				issueReviewerToken(reviewer.id),
+				cookieOptions
+			);
 	}
 	if (!reviewer) {
 		return { state: 'join' as const, storyTitle: resolved.storyTitle };
@@ -125,11 +134,15 @@ export const actions: Actions = {
 			email: formText(data, 'email')
 		});
 		if (!reviewer) return fail(400, { message: 'Enter a name to review under.' });
-		cookies.set(REVIEWER_COOKIE, issueReviewerToken(reviewer.id), cookieOptions);
+		cookies.set(
+			reviewerCookie(resolved.invitation.storyId),
+			issueReviewerToken(reviewer.id),
+			cookieOptions
+		);
 		return { joined: true };
 	},
 	comment: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+		const { resolved, access } = await currentReviewer(params.token, cookies);
 		if (resolved.status !== 'ok' || !access) {
 			return fail(403, { message: 'This link no longer works.' });
 		}
@@ -166,7 +179,7 @@ export const actions: Actions = {
 		return { commented: true };
 	},
 	suggest: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+		const { resolved, access } = await currentReviewer(params.token, cookies);
 		if (resolved.status !== 'ok' || !access) {
 			return fail(403, { message: 'This link no longer works.' });
 		}
@@ -202,7 +215,7 @@ export const actions: Actions = {
 		return { suggested: true };
 	},
 	reply: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+		const { resolved, access } = await currentReviewer(params.token, cookies);
 		if (resolved.status !== 'ok' || !access) {
 			return fail(403, { message: 'This link no longer works.' });
 		}
@@ -234,7 +247,7 @@ export const actions: Actions = {
 	// created on the first reply. Guests discuss here like in any thread; the
 	// Assistant only ever answers when the owner replies, never a guest.
 	replySuggestion: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+		const { resolved, access } = await currentReviewer(params.token, cookies);
 		if (resolved.status !== 'ok' || !access) {
 			return fail(403, { message: 'This link no longer works.' });
 		}
@@ -269,7 +282,7 @@ export const actions: Actions = {
 	},
 	// A reviewer retracting a comment of their own.
 	deleteComment: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+		const { resolved, access } = await currentReviewer(params.token, cookies);
 		if (resolved.status !== 'ok' || !access) {
 			return fail(403, { message: 'This link no longer works.' });
 		}
@@ -287,7 +300,7 @@ export const actions: Actions = {
 	},
 	// A reviewer retracting a suggestion of their own while it is still pending.
 	deleteSuggestion: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies.get(REVIEWER_COOKIE));
+		const { resolved, access } = await currentReviewer(params.token, cookies);
 		if (resolved.status !== 'ok' || !access) {
 			return fail(403, { message: 'This link no longer works.' });
 		}

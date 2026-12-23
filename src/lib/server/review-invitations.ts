@@ -11,7 +11,9 @@ import { EMAIL_RE } from './signup.ts';
 
 const REVIEWER_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-export const REVIEWER_COOKIE = 'reviewer';
+// One cookie per story, so joining a second review keeps the first identity. The
+// id is hashed because it is the address of an unlisted story's public page.
+export const reviewerCookie = (storyId: string) => `reviewer-${hashToken(storyId).slice(0, 16)}`;
 
 export async function createReviewInvitation(
 	db: Database,
