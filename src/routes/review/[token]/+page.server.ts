@@ -150,6 +150,7 @@ export const actions: Actions = {
 			storyId: resolved.invitation.storyId,
 			sceneId,
 			anchor,
+			original: data.has('original') ? formText(data, 'original') : undefined,
 			author: { reviewerId: access.reviewer.id },
 			body
 		});
