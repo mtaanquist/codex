@@ -338,10 +338,17 @@ export async function partWaitingCopies(db: Database, fromIds: string[], toId: s
 	await pruneRefusedEdits(db, 'scene', toId);
 }
 
-/** Drops the refused edits of items that are deleted for good. */
-export async function deleteRefusedEdits(db: Database, entityIds: string[]): Promise<void> {
+/** Drops the refused edits of items of one type that are deleted for good. The
+ * type matters: ids are unique per table only, and offline ops choose theirs. */
+export async function deleteRefusedEdits(
+	db: Database,
+	entityType: RefusedEntityType,
+	entityIds: string[]
+): Promise<void> {
 	if (entityIds.length === 0) return;
-	await db.delete(refusedEdits).where(inArray(refusedEdits.entityId, entityIds));
+	await db
+		.delete(refusedEdits)
+		.where(and(eq(refusedEdits.entityType, entityType), inArray(refusedEdits.entityId, entityIds)));
 }
 
 /** Drops refused edits in History longer than REFUSED_EDIT_DAYS, except copies still waiting. */

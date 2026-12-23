@@ -244,8 +244,12 @@ function orderOf(name: string): number {
 
 const ASSET_FILE = new RegExp(`^(${UUID_BODY})\\.[A-Za-z0-9]+$`);
 // A bundled asset link as the exporter writes it: ../ steps up to a relative
-// assets/ folder, the original asset id as the file name.
-const BUNDLED_ASSET_LINK = new RegExp(`(?:\\.\\./)*assets/(${UUID_BODY})\\.[A-Za-z0-9]+`, 'g');
+// assets/ folder, the original asset id as the file name. The lookbehind starts a
+// match only at the first step, or a long run of ../ takes quadratic time.
+const BUNDLED_ASSET_LINK = new RegExp(
+	`(?<!\\.\\./)(?:\\.\\./)*assets/(${UUID_BODY})\\.[A-Za-z0-9]+`,
+	'g'
+);
 
 // Rewrites bundled asset links through the importer's old-id -> new-path map;
 // a null mapping leaves the link untouched.

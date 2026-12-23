@@ -129,6 +129,47 @@ describe('recordRevision', () => {
 		expect(await listRevisions(db, 'scene', id)).toHaveLength(2);
 	});
 
+	it('starts a new autosave entry after ten minutes of writing without a pause', async () => {
+		const id = randomUUID();
+		for (let i = 1; i <= 20; i++) {
+			await recordRevision(db, 'scene', id, `Save ${i}.`);
+			// 110 seconds pass before the next save.
+			await db
+				.update(revisions)
+				.set({
+					startedAt: sql`${revisions.startedAt} - interval '110 seconds'`,
+					createdAt: sql`${revisions.createdAt} - interval '110 seconds'`
+				})
+				.where(eq(revisions.entityId, id));
+		}
+		await recordRevision(db, 'scene', id, 'oops');
+		const rows = await listRevisions(db, 'scene', id);
+		const bodies = await Promise.all(
+			rows.map(async (row) => (await getRevision(db, row.id, 'scene', id))?.bodyMd)
+		);
+		expect(bodies).toEqual(['oops', 'Save 18.', 'Save 12.', 'Save 6.']);
+	});
+
+	it('lists every checkpoint, however many autosaves came after it', async () => {
+		const id = randomUUID();
+		await recordRevision(db, 'scene', id, 'Marked.', 'checkpoint', { label: 'Act one done' });
+		await db.insert(revisions).values(
+			Array.from({ length: 3 }, (_, i) => ({
+				entityType: 'scene' as const,
+				entityId: id,
+				bodyMd: `Autosave ${i}.`,
+				reason: 'autosave' as const,
+				createdAt: new Date(Date.now() + (i + 1) * 60_000)
+			}))
+		);
+		const rows = await listRevisions(db, 'scene', id, 2);
+		expect(rows.map((row) => row.label ?? row.reason)).toEqual([
+			'autosave',
+			'autosave',
+			'Act one done'
+		]);
+	});
+
 	it('stores the word count of each body, including a coalesced one', async () => {
 		const id = randomUUID();
 		const wordsOf = async () =>

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { advisoryLock } from './row-locks.ts';
 import type { Database } from './auth.ts';
 import {
@@ -47,6 +47,9 @@ export type RevisionReason = 'autosave' | 'checkpoint' | 'restore' | 'suggestion
 // instead of appending, so a writing burst leaves one timeline entry rather
 // than one per pause. A gap longer than this starts a fresh autosave entry.
 const AUTOSAVE_COALESCE_MS = 2 * 60 * 1000;
+// The longest stretch one entry covers, so steady writing with no such gap still
+// leaves earlier text to go back to.
+const AUTOSAVE_ENTRY_MS = 10 * 60 * 1000;
 
 // A scene revision pinned as the base of a review thread or suggestion is the
 // exact text those anchors diff against, so it must never be coalesced into:
@@ -111,7 +114,8 @@ export async function recordRevision(
 				sameBody: sql<boolean>`${revisions.bodyMd} = ${bodyMd}`,
 				snapshot: revisions.snapshot,
 				reason: revisions.reason,
-				createdAt: revisions.createdAt
+				createdAt: revisions.createdAt,
+				startedAt: revisions.startedAt
 			})
 			.from(revisions)
 			.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
@@ -124,11 +128,19 @@ export async function recordRevision(
 			latest &&
 			latest.reason === 'autosave' &&
 			Date.now() - latest.createdAt.getTime() < AUTOSAVE_COALESCE_MS &&
+			Date.now() - (latest.startedAt ?? latest.createdAt).getTime() < AUTOSAVE_ENTRY_MS &&
 			!(entityType === 'scene' && (await isPinnedBaseRevision(tx, latest.id)))
 		) {
 			await tx
 				.update(revisions)
-				.set({ bodyMd, wordCount: words, snapshot, createdAt: sql`clock_timestamp()` })
+				.set({
+					bodyMd,
+					wordCount: words,
+					snapshot,
+					// An entry from before the column has only its last save to go by.
+					startedAt: latest.startedAt ?? latest.createdAt,
+					createdAt: sql`clock_timestamp()`
+				})
 				.where(eq(revisions.id, latest.id));
 			return { recorded: true };
 		}
@@ -140,6 +152,7 @@ export async function recordRevision(
 			snapshot,
 			reason,
 			label: options.label?.trim() || null,
+			startedAt: sql`clock_timestamp()`,
 			createdAt: sql`clock_timestamp()`
 		});
 		return { recorded: true };
@@ -291,14 +304,22 @@ export type RevisionRow = {
 	createdAt: Date;
 };
 
-// The timeline for one open item, newest first. Bodies stay out of the
+// The timeline for one open item, newest first: its newest autosaves, up to the
+// limit, and every other entry, so a checkpoint never drops off the list. Bodies stay out of the
 // listing; they are fetched one at a time for preview and diff.
 export async function listRevisions(
 	db: Database,
 	entityType: RevisionEntityType,
 	entityId: string,
-	limit = 50
+	autosaves = 50
 ): Promise<RevisionRow[]> {
+	const item = and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId));
+	const newestAutosaves = db
+		.select({ id: revisions.id })
+		.from(revisions)
+		.where(and(item, eq(revisions.reason, 'autosave')))
+		.orderBy(desc(revisions.createdAt))
+		.limit(autosaves);
 	return await db
 		.select({
 			id: revisions.id,
@@ -307,9 +328,16 @@ export async function listRevisions(
 			createdAt: revisions.createdAt
 		})
 		.from(revisions)
-		.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
-		.orderBy(desc(revisions.createdAt))
-		.limit(limit);
+		.where(
+			and(
+				item,
+				or(
+					sql`${revisions.reason} is distinct from 'autosave'`,
+					inArray(revisions.id, newestAutosaves)
+				)
+			)
+		)
+		.orderBy(desc(revisions.createdAt));
 }
 
 export async function getRevision(

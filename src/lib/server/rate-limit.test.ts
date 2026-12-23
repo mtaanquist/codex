@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
 	importLimit,
@@ -38,6 +40,21 @@ describe('rateLimit', () => {
 		expect(rateLimit('a', 1, 1000, 0).allowed).toBe(true);
 		expect(rateLimit('a', 1, 1000, 0).allowed).toBe(false);
 		expect(rateLimit('b', 1, 1000, 0).allowed).toBe(true);
+	});
+});
+
+describe('the memory a limit holds', () => {
+	it('does not grow with the length of its keys', () => {
+		setFlagsFromString('--expose-gc');
+		const gc = runInNewContext('gc') as () => void;
+		gc();
+		const before = process.memoryUsage().heapUsed;
+		for (let i = 0; i < 100; i++) {
+			// Built at run time, so every key is a string of its own.
+			rateLimit(`login:${Buffer.alloc(500_000, 'x').toString('latin1')}${i}`, 1, 1000, 0);
+		}
+		gc();
+		expect(process.memoryUsage().heapUsed - before).toBeLessThan(10_000_000);
 	});
 });
 

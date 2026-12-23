@@ -13,7 +13,7 @@ import { reserveToken } from '#lib/server/tokens';
 import { queueEmail } from '#lib/server/jobs';
 import { notifyAdmins } from '#lib/server/notify';
 import { logEvent } from '#lib/server/log';
-import { formText } from '#lib/server/validation';
+import { formEmail, formText } from '#lib/server/validation';
 
 // An invite link (/signup?code=...) prefills the code field. The mode decides
 // which face the page shows: closed, code required, or the form.
@@ -27,12 +27,11 @@ export const load: PageServerLoad = async ({ url }) => {
 export const actions: Actions = {
 	default: async ({ request, url, getClientAddress }) => {
 		const data = await request.formData();
-		const email = formText(data, 'email');
+		const email = formEmail(data);
 		const password = formText(data, 'password');
 		const displayName = formText(data, 'displayName');
 		const inviteCode = formText(data, 'inviteCode');
 		const note = formText(data, 'note');
-		const cleanEmail = email.trim().toLowerCase();
 		const mode = await signupMode(db);
 		// Whether this sign-up waits in the approval queue. Derived from the
 		// form rather than the result so a duplicate email renders the same
@@ -41,8 +40,8 @@ export const actions: Actions = {
 
 		// On the limit, return the same response without registering or mailing,
 		// so the page still reveals nothing about whether the address is taken.
-		if (!signupAllowed(getClientAddress(), cleanEmail)) {
-			logEvent('warn', 'signup.rate_limited', { email: cleanEmail });
+		if (!signupAllowed(getClientAddress(), email)) {
+			logEvent('warn', 'signup.rate_limited', { email });
 			return { sent: true, pendingApproval };
 		}
 
@@ -56,7 +55,7 @@ export const actions: Actions = {
 
 		if (result.ok) {
 			const tokenId = await reserveToken(db, result.userId, 'email_verify', VERIFY_TTL_MINUTES);
-			await queueEmail({ tokenId, to: cleanEmail, origin: publicOrigin(url) });
+			await queueEmail({ tokenId, to: email, origin: publicOrigin(url) });
 
 			// Let the admins know there is someone to review (or that someone
 			// joined, on an invite or an open instance). Goes through the
@@ -64,7 +63,7 @@ export const actions: Actions = {
 			await notifyAdmins(
 				db,
 				'account_pending',
-				signupNotification({ displayName, email: cleanEmail, ...result })
+				signupNotification({ displayName, email, ...result })
 			);
 		}
 

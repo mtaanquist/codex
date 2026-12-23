@@ -10,7 +10,7 @@ import { authTokens, userIdentities, users } from './db/schema.ts';
 import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-in-methods.ts';
 import { rateLimit } from './rate-limit.ts';
 import { DUMMY_HASH, verifyPassword } from './password.ts';
-import { EMAIL_RE } from './signup.ts';
+import { EMAIL_RE, MAX_EMAIL_LENGTH } from './signup.ts';
 import { hashToken, issueToken, revokeTokens } from './tokens.ts';
 import {
 	checkSignInCode,
@@ -589,9 +589,6 @@ export async function confirmPendingLink(
 		throw err;
 	}
 }
-
-// The longest email address there can be (RFC 5321).
-const MAX_EMAIL_LENGTH = 254;
 
 // A provider's email claim as it may be shown or stored: an address of at
 // most 254 characters, trimmed and lowercased as sign-up does, or null. The

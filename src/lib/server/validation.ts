@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { isBaseHashList } from '#lib/save-bases';
 import { MAX_PROSE_CHARS } from './prose-limit.ts';
+import { MAX_EMAIL_LENGTH } from './signup.ts';
 
 // Server-side request validation shared by the API routes.
 
@@ -32,6 +33,15 @@ export function checkNoNull(value: string, what: string): void {
 // A form field as a string: '' when it is missing.
 export function formText(data: FormData, key: string): string {
 	return String(data.get(key) ?? '');
+}
+
+// The email field of a form anyone can post, as accounts store it. Cut one past
+// the limit: still refused as too long, but never logged or echoed whole.
+export function formEmail(data: FormData): string {
+	return formText(data, 'email')
+		.trim()
+		.toLowerCase()
+		.slice(0, MAX_EMAIL_LENGTH + 1);
 }
 
 // The fingerprints an autosave sends for its conflict check (see save-bases).

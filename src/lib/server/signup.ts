@@ -24,6 +24,8 @@ export const INVITE_REQUIRED = 'An invite code is needed to create an account he
 export const SIGNUPS_CLOSED = 'This Codex is not taking new accounts.';
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// The longest email address there can be (RFC 5321).
+export const MAX_EMAIL_LENGTH = 254;
 
 export const VERIFY_TTL_MINUTES = 60 * 24;
 // Per-address, so repeated sign-ups for one email cannot bomb it with
@@ -80,7 +82,9 @@ export async function registerUser(
 	if (mode === 'none') return { ok: false, reason: SIGNUPS_CLOSED };
 	const email = input.email.trim().toLowerCase();
 	const displayName = input.displayName.trim();
-	if (!EMAIL_RE.test(email)) return { ok: false, reason: 'Enter a valid email address.' };
+	if (email.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
+		return { ok: false, reason: 'Enter a valid email address.' };
+	}
 	if (input.password.length < MIN_PASSWORD) {
 		return { ok: false, reason: `Use a password of at least ${MIN_PASSWORD} characters.` };
 	}
