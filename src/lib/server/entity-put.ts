@@ -60,6 +60,9 @@ export async function handleEntityPut(
 	checkProseLength(payload.bodyMd);
 	const order = parseSaveOrder(payload.order);
 	if (order === 'invalid') error(400, 'order must name the copy saving and number the save');
+	for (const id of [payload.categoryId, payload.storyId]) {
+		if (typeof id === 'string' && !isUuid(id)) error(400, 'categoryId and storyId must be ids');
+	}
 	const rawTags = kind === 'lore' ? payload.keywords : payload.aliases;
 	const tags = Array.isArray(rawTags)
 		? rawTags.filter((tag): tag is string => typeof tag === 'string')
