@@ -1,3 +1,4 @@
+import { hasNullCharacter } from '../../prose-limit';
 import { sql } from 'drizzle-orm';
 import { advisoryLock } from '../../row-locks.ts';
 import { STAGING_LOCK_TIMEOUT_MS, STAGING_TRANSACTION_TIMEOUT_MS } from '../../mcp/constants.ts';
@@ -110,13 +111,6 @@ export async function dispatchToolCall(
 // Postgres: a lock was not available within lock_timeout.
 const LOCK_NOT_AVAILABLE = '55P03';
 const STAGING_BUSY = 'Another call is still running. Try again.';
-
-function hasNullCharacter(value: unknown): boolean {
-	if (typeof value === 'string') return value.includes('\u0000');
-	if (Array.isArray(value)) return value.some(hasNullCharacter);
-	if (value && typeof value === 'object') return Object.values(value).some(hasNullCharacter);
-	return false;
-}
 
 // What a throw inside a handler becomes. A database error is never quoted:
 // its message is the statement with its parameters.

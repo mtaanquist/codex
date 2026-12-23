@@ -349,9 +349,18 @@ export const actions: Actions = {
 			if (!Number.isFinite(n) || n < 0) {
 				return fail(400, { action: 'goals', message: 'Enter a word target of zero or more.' });
 			}
+			// The column is a 32-bit integer.
+			if (n > 2_147_483_647) {
+				return fail(400, { action: 'goals', message: 'That word target is too large.' });
+			}
 			targetWords = Math.trunc(n) > 0 ? Math.trunc(n) : null;
 		}
-		const deadline = /^\d{4}-\d{2}-\d{2}$/.test(rawDeadline) ? rawDeadline : null;
+		// A day that does not exist (2026-02-31) reads back as another one, or none.
+		const day = new Date(`${rawDeadline}T00:00:00Z`);
+		const deadline =
+			!Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === rawDeadline
+				? rawDeadline
+				: null;
 		await db.update(stories).set({ targetWords, deadline }).where(eq(stories.id, story.id));
 		return { action: 'goals', saved: true };
 	},
