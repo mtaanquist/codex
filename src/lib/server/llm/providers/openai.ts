@@ -182,6 +182,8 @@ function parseFinishReason(raw: unknown): FinishReason | undefined {
 	if (typeof raw !== 'string' || !raw) return undefined;
 	if (raw === 'stop') return 'stop';
 	if (raw === 'length') return 'length';
+	// Filtered out, sometimes halfway: what text there is must not pass for a whole reply.
+	if (raw === 'content_filter') return 'refusal';
 	// 'function_call' is the pre-tools spelling some endpoints still send.
 	if (raw === 'tool_calls' || raw === 'function_call') return 'toolCalls';
 	return 'other';
