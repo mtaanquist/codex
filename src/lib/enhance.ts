@@ -1,11 +1,13 @@
 import { enhance as kitEnhance, type SubmitFunction } from '$app/forms';
+import { flashActivity } from '#lib/activity.svelte';
 import { timeLimited } from '#lib/submit-time-limit';
 
 // SvelteKit's enhance, but a result stays on the page that submitted it: kit 3 goes to
 // the action's URL, and a `?/action` drops the page's own query (?scene=, ?entity=).
 // Redirects are still followed; `navigate: true` to update() opts back in. update() also
 // hands focus back to the editor kit's applyAction took it from, or the keys typed next
-// would be dropped (#1356).
+// would be dropped (#1356). A request that failed (offline, a server fault) says so
+// instead of swapping the page, with all that is typed on it, for the error page.
 export function enhance<
 	Success extends Record<string, unknown> | undefined,
 	Failure extends Record<string, unknown> | undefined
@@ -15,8 +17,20 @@ export function enhance<
 		timeLimited<Success, Failure>(async (input) => {
 			const callback = await submit?.(input);
 			return async (opts) => {
-				const update: typeof opts.update = (options) =>
-					keepEditorFocus(() => opts.update({ navigate: false, ...options }));
+				const update: typeof opts.update = async (options) => {
+					if (opts.result.type === 'error') {
+						const { status, message } = opts.result.error;
+						flashActivity(
+							'failed',
+							'That did not go through',
+							status < 500
+								? message
+								: 'Codex could not be reached, or failed. Try again in a moment.'
+						);
+						return;
+					}
+					await keepEditorFocus(() => opts.update({ navigate: false, ...options }));
+				};
 				if (callback) await callback({ ...opts, update });
 				else await update();
 			};
