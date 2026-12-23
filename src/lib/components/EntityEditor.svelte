@@ -37,7 +37,7 @@
 	import { renderReplyMarkdown } from '#lib/markdown';
 
 	let {
-		kind,
+		kind: openKind,
 		entity,
 		categories = [],
 		assetsConfigured = false,
@@ -45,7 +45,7 @@
 		relationTypes = [],
 		relationships = [],
 		targets = {},
-		storyId,
+		storyId: openStoryId,
 		storyNotesMd,
 		membership = null,
 		entityHref,
@@ -128,9 +128,12 @@
 	};
 
 	const SAVE_DEBOUNCE_MS = 800;
-	// kind never changes for an instance; the page keys this component by
-	// entity id.
+	// Read once: the page keys this component by entity and story, and the last
+	// save runs after the page has moved on, when the props already name the next.
 	// svelte-ignore state_referenced_locally
+	const kind = openKind;
+	// svelte-ignore state_referenced_locally
+	const storyId = openStoryId;
 	const ENDPOINT = kind === 'character' ? 'characters' : kind === 'place' ? 'places' : 'lore';
 	// svelte-ignore state_referenced_locally
 	const noun = kind === 'lore' ? 'lore entry' : kind;
@@ -628,11 +631,6 @@
 			showNewerText(view, fields.bodyMd, historyCompartment);
 	}
 
-	// The last save runs after the page has moved on, when the prop can already
-	// name the next story: these notes belong to the one they were typed in.
-	// svelte-ignore state_referenced_locally
-	const openedInStory = storyId;
-
 	// The full set of editable fields, shared by the debounced save and the
 	// page-hide flush so both write the same shape.
 	function savePayload(bodyMd: string): Record<string, unknown> {
@@ -642,8 +640,8 @@
 			bodyMd,
 			details
 		};
-		if (openedInStory) {
-			payload.storyId = openedInStory;
+		if (storyId) {
+			payload.storyId = storyId;
 			payload.storyNotesMd = notes;
 		}
 		if (kind === 'character' || kind === 'place') {

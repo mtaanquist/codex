@@ -41,3 +41,27 @@ test("the same entry opened in another story shows that story's own notes", asyn
 	await gotoReady(page, `/stories/${second.slug}/plan${query}`);
 	await expect(notes).toHaveValue('Beta notes on Yuri.');
 });
+
+// The entry's last save goes out after the page has moved on to the next one.
+test('moving from a character to a lore entry at once keeps the aliases', async ({ page }) => {
+	const universe = await seedUniverse('Alias keeper');
+	const story = await seedStory(universe.id, 'Aliased');
+	await gotoReady(page, `/stories/${story.slug}/plan`);
+	await addEntity(page, 'Add Lore entry', 'The Treaty');
+	await expect(page.getByRole('button', { name: 'Add keyword' })).toBeVisible();
+	await addEntity(page, 'Add character', 'Yuri');
+	await page.getByRole('button', { name: 'Add alias' }).click();
+	await page.getByRole('textbox', { name: 'Add alias' }).fill('The Quiet One');
+	await page.getByRole('textbox', { name: 'Add alias' }).press('Enter');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	const saved = page.waitForResponse((response) => response.request().method() === 'PUT');
+	await page.getByPlaceholder('Notes that apply only to this story.').fill('Limps.');
+	await page.locator('.ent-row', { hasText: 'The Treaty' }).click();
+	await expect(page.getByRole('button', { name: 'Add keyword' })).toBeVisible();
+	await saved;
+	await page.locator('.ent-row', { hasText: 'Yuri' }).click();
+	await expect(page.getByRole('button', { name: 'Add alias' })).toBeVisible();
+	await page.reload();
+	await expect(page.getByText('The Quiet One')).toBeVisible();
+});
