@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { asc, eq, type SQL } from 'drizzle-orm';
+import { and, asc, eq, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -15,6 +15,7 @@ import {
 	loreEntries,
 	notes,
 	places,
+	revisions,
 	scenes,
 	stories,
 	tags,
@@ -22,6 +23,10 @@ import {
 } from '../../src/lib/server/db/schema';
 import { buildStoryZip, gatherStory, inMemoryAsset } from '../../src/lib/server/export';
 import { parseStoryZip } from '../../src/lib/import-markdown';
+import { accountActivity } from '../../src/lib/server/activity-log';
+import { writingActivity } from '../../src/lib/server/insights';
+import { saveSceneBody } from '../../src/lib/server/scene-save';
+import { textHash } from '../../src/lib/text-hash';
 import { previewImport, runImport } from '../../src/lib/server/import-story';
 import { checkTagNames, setStoryList, setStoryTags, storyTagView } from '../../src/lib/server/tags';
 import type { Database } from '../../src/lib/server/auth';
@@ -195,6 +200,50 @@ describe('previewImport', () => {
 });
 
 describe('runImport', () => {
+	it('starts History on the imported text, and counts only the words written after it', async () => {
+		const result = await runImport(db, universe, await exportPlan(await seedStory()));
+		const [scene] = await db
+			.select()
+			.from(scenes)
+			.where(and(eq(scenes.storyId, result.storyId), eq(scenes.title, 'Departure')));
+		const count = async () => {
+			const daily = (await writingActivity(db, universe.id, 'UTC', 1, result.storyId)).daily;
+			const log = await accountActivity(db, universe.ownerId, 'UTC');
+			return [
+				daily.at(-1)!.words,
+				log.rows.filter((row) => row.kind === 'scene').map((row) => row.change)
+			];
+		};
+		expect(await count()).toEqual([0, []]);
+
+		await saveSceneBody(db, scene.id, {
+			title: scene.title,
+			bodyMd: 'The gate opened at dawn.',
+			anchors: null,
+			baseHashes: [textHash(scene.bodyMd)],
+			overwrite: false
+		});
+		const history = await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason })
+			.from(revisions)
+			.where(eq(revisions.entityId, scene.id))
+			.orderBy(asc(revisions.createdAt));
+		expect(history).toEqual([
+			{ bodyMd: 'The gate opened.', reason: 'import' },
+			{ bodyMd: 'The gate opened at dawn.', reason: 'autosave' }
+		]);
+		expect(await count()).toEqual([2, [2]]);
+
+		const imported = await db.select().from(notes).where(eq(notes.storyId, result.storyId));
+		const noteTexts = await db
+			.select({ bodyMd: revisions.bodyMd })
+			.from(revisions)
+			.where(eq(revisions.entityType, 'note'));
+		expect(noteTexts.map((row) => row.bodyMd).sort()).toEqual(
+			imported.map((note) => note.bodyMd).sort()
+		);
+	});
+
 	it('round-trips a story export: chapters, scenes, statuses, and notes', async () => {
 		const original = await seedStory();
 		const plan = await exportPlan(original);

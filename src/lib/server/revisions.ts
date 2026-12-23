@@ -41,7 +41,7 @@ import type { ActionFailure } from './action-result.ts';
 export type RevisionEntityType =
 	'scene' | 'character' | 'place' | 'lore_entry' | 'chapter' | 'note';
 
-export type RevisionReason = 'autosave' | 'checkpoint' | 'restore' | 'suggestion';
+export type RevisionReason = 'autosave' | 'checkpoint' | 'restore' | 'suggestion' | 'import';
 
 // Consecutive autosaves within this window roll the same revision row forward
 // instead of appending, so a writing burst leaves one timeline entry rather
@@ -157,6 +157,19 @@ export async function recordRevision(
 		});
 		return { recorded: true };
 	});
+}
+
+// History starts on text a scene or note was created with (an import, a saved draft),
+// or the first edit would leave nothing to go back to. Its own reason, so the counts of
+// words written (insights.ts, activity-log.ts) start from it instead of adding it.
+export async function recordFirstText(
+	tx: Database,
+	entityType: 'scene' | 'note',
+	entityId: string,
+	bodyMd: string,
+	label?: string
+): Promise<void> {
+	if (bodyMd) await recordRevision(tx, entityType, entityId, bodyMd, 'import', { label });
 }
 
 // A scene text change made outside the editor (a review accept, a restore),
