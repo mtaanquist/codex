@@ -101,6 +101,7 @@ const galleryImageRoute =
 const reviewRoute = await import('../../src/routes/api/assistant/review/+server');
 const recapRoute = await import('../../src/routes/api/assistant/recap/+server');
 const enrichRoute = await import('../../src/routes/api/assistant/enrich/+server');
+const shelfPage = await import('../../src/routes/@[handle]/+page.server');
 const adminPage = await import('../../src/routes/admin/[[section]]/+page.server');
 const adminLayout = await import('../../src/routes/admin/+layout.server');
 const publishedPage = await import('../../src/routes/admin/published/+page.server');
@@ -923,6 +924,22 @@ describe('universe routes refuse another user', () => {
 		const body = { find: 'Alpha', replace: 'Omega' };
 		await expectRefused(proseReplaceRoute.POST, event(B, { params, body }));
 		await expectAllowed(proseReplaceRoute.POST, event(A, { params, body }));
+	});
+});
+
+describe('the public author page', () => {
+	it('never carries the account name behind a pen name', async () => {
+		for (const profilePublic of [false, true]) {
+			await db
+				.update(users)
+				.set({ handle: 'pen', displayName: 'Real Name', penName: 'Pen', profilePublic })
+				.where(eq(users.id, A.id));
+			const data = await shelfPage.load(
+				event(null, { method: 'GET', params: { handle: 'pen' } }) as never
+			);
+			expect(data).toMatchObject({ author: 'Pen' });
+			expect(JSON.stringify(data)).not.toContain('Real Name');
+		}
 	});
 });
 

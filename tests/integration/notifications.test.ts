@@ -424,10 +424,11 @@ describe('reviewer digests', () => {
 			.insert(reviewComments)
 			.values({ threadId: thread.id, authorUserId: owner.id, bodyMd: 'Will tighten.' });
 
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, owner.id));
 		const digest = await buildReviewerDigest(db, guest.id, 'https://codex.test');
 		expect(digest).not.toBeNull();
 		expect(digest!.email.to).toBe('maren@example.com');
-		expect(digest!.email.subject).toBe('owner replied on "Halden"');
+		expect(digest!.email.subject).toBe('A. Vane replied on "Halden"');
 		expect(digest!.email.text).toContain('Will tighten.');
 		expect(digest!.email.text).toContain('/review-email-opt-out?token=');
 

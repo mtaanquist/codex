@@ -624,11 +624,11 @@ describe('public profile and avatar', () => {
 		await db.update(users).set({ profilePublic: true }).where(eq(users.id, authorId));
 		const profile = await publicProfile(db, 'inkwright');
 		expect(profile).toMatchObject({
-			penName: 'A. Vane',
 			bioMd: 'Writes about salt and sea.',
 			commissionsOpen: true,
 			commissionsMd: 'Short fiction.'
 		});
+		expect(profile).not.toHaveProperty('displayName');
 		expect(profile!.links).toEqual([{ label: 'Site', url: 'https://vane.test' }]);
 	});
 
