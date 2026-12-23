@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
-import { pickFromLibraryMenu } from './library';
+import { pickFromLibraryMenu, seedStory, seedUniverse } from './library';
 import { addEntity } from './plan';
 import { confirmPrompt } from './confirm';
 
@@ -71,4 +71,31 @@ test('an entry gallery uploads, saves a caption, reorders and removes', async ({
 	await confirmPrompt(page, 'Remove image');
 	await expect(items).toHaveCount(0);
 	await expect(page.getByRole('button', { name: '+ Add images' })).toBeFocused();
+});
+
+// The last save goes out after the page has moved on to the next entry.
+test('a caption typed just before opening another entry is saved', async ({ page }) => {
+	test.skip(!process.env.ASSET_S3_BUCKET, 'needs image storage (ASSET_S3_BUCKET)');
+	const universe = await seedUniverse('Late caption');
+	const story = await seedStory(universe.id, 'Captions');
+	await gotoReady(page, `/stories/${story.slug}/plan`);
+	await addEntity(page, 'Add character', 'Ines');
+	await expect(page).toHaveURL(/entity=/);
+	const first = page.url();
+	await addEntity(page, 'Add character', 'Yuri');
+	await expect(page).not.toHaveURL(first);
+	const row = (name: string) => page.locator('.ent-row', { hasText: name });
+	await row('Ines').click();
+	await expect(page).toHaveURL(first);
+	await page
+		.locator('input[type="file"][accept*="image/avif"]')
+		.setInputFiles([{ name: 'one.png', mimeType: 'image/png', buffer: PNG }]);
+	await expect(page.locator('.gallery-item')).toHaveCount(1);
+
+	const patched = page.waitForResponse((r) => r.request().method() === 'PATCH');
+	await page.getByLabel('Caption for image 1').fill('Sword');
+	await row('Yuri').click();
+	expect((await patched).ok()).toBe(true);
+	await gotoReady(page, first);
+	await expect(page.getByLabel('Caption for image 1')).toHaveValue('Sword');
 });
