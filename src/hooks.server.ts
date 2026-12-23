@@ -198,6 +198,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return new Response(message, { status: 403, headers });
 	}
 
+	// A null character in an address or its query would fail in the database.
+	if (event.url.href.includes('%00')) {
+		const headers = new Headers({ 'content-type': 'text/plain' });
+		setSecurityHeaders(headers, event.url);
+		return new Response('Bad request', { status: 400, headers });
+	}
+
 	if (ignoresSession(event.url.pathname)) {
 		const response = await resolve(event);
 		setSecurityHeaders(response.headers, event.url);

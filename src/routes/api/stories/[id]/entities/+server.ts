@@ -7,6 +7,7 @@ import { queueUniverseMentions } from '#lib/server/jobs';
 import { ownedStory } from '#lib/server/story-access';
 import { readJson } from '#lib/server/validation';
 import { rateLimitWrites } from '#lib/server/write-guard';
+import { isUuid } from '#lib/slug';
 
 const TYPES = ['character', 'place', 'lore_entry'] as const;
 
@@ -22,6 +23,9 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	}>(request);
 	if (!TYPES.includes(payload.type as (typeof TYPES)[number]) || typeof payload.name !== 'string') {
 		error(400, 'type and name are required');
+	}
+	if (typeof payload.categoryId === 'string' && !isUuid(payload.categoryId)) {
+		error(400, 'categoryId must name a category');
 	}
 	const result = await createStoryEntity(
 		db,

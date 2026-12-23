@@ -15,6 +15,7 @@ import { completeDetailed, type CompletionResult } from '#lib/server/llm/gateway
 import type { ChatMessage } from '#lib/server/llm/providers/types';
 import { storyLanguage } from '#lib/server/language';
 import { storyAssistantPreferences } from '#lib/server/assistant-preferences';
+import { isUuid } from '#lib/slug';
 
 // Co-author: the writer gives a brief and the Assistant drafts a passage,
 // grounded in the assembled world and the current scene. The result is returned
@@ -32,6 +33,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		rewrite?: unknown;
 	}>(request, locals);
 	const sceneId = typeof payload.sceneId === 'string' ? payload.sceneId : undefined;
+	if (sceneId !== undefined && !isUuid(sceneId)) error(400, 'sceneId must name a scene.');
 	const instruction = typeof payload.instruction === 'string' ? payload.instruction.trim() : '';
 	// Where the writer is in the prose; an unusable reference is just dropped.
 	const reference = readCoauthorReference(payload.reference);

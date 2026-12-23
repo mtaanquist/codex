@@ -31,6 +31,14 @@ describe('gallery text save', () => {
 		expect(calls.every((call) => call.init.keepalive)).toBe(true);
 	});
 
+	it('gives a save a time limit, but not one that must outlive the page', () => {
+		const { saver, calls } = setup({ a: text('A') });
+		saver.mark('a');
+		void saver.save({ keepalive: false });
+		void saver.save({ keepalive: true });
+		expect(calls.map((call) => !!call.init.signal)).toEqual([true, false]);
+	});
+
 	// A regular save still on its way dies with the page.
 	it('resends the images of a save still in flight on page hide', async () => {
 		const { saver, calls } = setup({ a: text('A'), b: text('B') });

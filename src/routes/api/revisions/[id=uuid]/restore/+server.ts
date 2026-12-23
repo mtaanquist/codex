@@ -6,6 +6,7 @@ import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { restoreRevision, type RevisionEntityType } from '#lib/server/revisions';
 import { readJson } from '#lib/server/validation';
 import { rateLimitWrites } from '#lib/server/write-guard';
+import { isUuid } from '#lib/slug';
 
 const REVISABLE = ['scene', 'character', 'place', 'lore_entry', 'note'] as const;
 
@@ -17,7 +18,8 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const payload = await readJson<{ entityType?: unknown; entityId?: unknown }>(request);
 	if (
 		!REVISABLE.includes(payload.entityType as (typeof REVISABLE)[number]) ||
-		typeof payload.entityId !== 'string'
+		typeof payload.entityId !== 'string' ||
+		!isUuid(payload.entityId)
 	) {
 		error(400, 'entityType and entityId are required');
 	}

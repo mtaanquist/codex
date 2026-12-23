@@ -354,7 +354,7 @@
 		// A save of this text or title its page never heard back about may have
 		// landed, and newer ones been saved on top of it: then it is not put back.
 		const stored =
-			copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim()
+			!offline && (copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim())
 				? await storedScene(sceneId, copy)
 				: null;
 		if (leaving) restoreSkipped = true;

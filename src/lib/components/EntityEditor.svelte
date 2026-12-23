@@ -16,7 +16,7 @@
 		type RelationTypeOption,
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
-	import { createAutosave, worstSaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, worstSaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { page } from '$app/state';
 	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
@@ -447,6 +447,15 @@
 	const scheduleSave = autosave.schedule;
 	guardConflictLeaving(noun, flow.holding, autosave);
 
+	// Same contract as SceneEditor's, for the checkpoint form.
+	export async function flushSave(): Promise<void> {
+		await autosave.flush();
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
+	}
+	export function isDirty(): boolean {
+		return autosave.hasUnsaved();
+	}
+
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
 			method: 'PUT',
@@ -628,6 +637,11 @@
 			showNewerText(view, fields.bodyMd, historyCompartment);
 	}
 
+	// The last save runs after the page has moved on, when the prop can already
+	// name the next story: these notes belong to the one they were typed in.
+	// svelte-ignore state_referenced_locally
+	const openedInStory = storyId;
+
 	// The full set of editable fields, shared by the debounced save and the
 	// page-hide flush so both write the same shape.
 	function savePayload(bodyMd: string): Record<string, unknown> {
@@ -637,8 +651,8 @@
 			bodyMd,
 			details
 		};
-		if (storyId) {
-			payload.storyId = storyId;
+		if (openedInStory) {
+			payload.storyId = openedInStory;
 			payload.storyNotesMd = notes;
 		}
 		if (kind === 'character' || kind === 'place') {

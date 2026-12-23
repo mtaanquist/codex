@@ -1,11 +1,12 @@
 import { error } from '@sveltejs/kit';
 import { isBaseHashList } from '#lib/save-bases';
-import { MAX_PROSE_CHARS } from './prose-limit.ts';
+import { hasNullCharacter, MAX_PROSE_CHARS } from './prose-limit.ts';
 import { MAX_EMAIL_LENGTH } from './signup.ts';
 
 // Server-side request validation shared by the API routes.
 
 export { MAX_PROSE_CHARS };
+const NULL_REFUSED = 'The text contains a null character, which cannot be saved. Remove it.';
 // A name shown wherever the author is rendered.
 export const MAX_DISPLAY_NAME = 120;
 
@@ -15,6 +16,7 @@ export const MAX_DISPLAY_NAME = 120;
 export async function readJson<T = Record<string, unknown>>(request: Request): Promise<T> {
 	const body = await request.json().catch(() => null);
 	if (body === null || typeof body !== 'object') error(400, 'The request was not understood.');
+	if (hasNullCharacter(body)) error(400, NULL_REFUSED);
 	return body as T;
 }
 
@@ -24,15 +26,11 @@ export function checkProseLength(value: string): void {
 	if (value.length > MAX_PROSE_CHARS) error(413, 'that is too long to save');
 }
 
-// Postgres text cannot hold a null character, so a value carrying one is
-// refused here instead of failing in the insert.
-export function checkNoNull(value: string, what: string): void {
-	if (value.includes('\u0000')) error(400, `${what} must not contain a null character.`);
-}
-
 // A form field as a string: '' when it is missing.
 export function formText(data: FormData, key: string): string {
-	return String(data.get(key) ?? '');
+	const value = String(data.get(key) ?? '');
+	if (hasNullCharacter(value)) error(400, NULL_REFUSED);
+	return value;
 }
 
 // The email field of a form anyone can post, as accounts store it. Cut one past

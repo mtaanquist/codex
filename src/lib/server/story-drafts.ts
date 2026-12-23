@@ -21,7 +21,7 @@ import {
 	storyDrafts
 } from './db/schema.ts';
 import type { ActionFailure } from './action-result.ts';
-import { recordRevision, STORY_IN_TRASH, writeSceneText } from './revisions.ts';
+import { recordFirstText, recordRevision, STORY_IN_TRASH, writeSceneText } from './revisions.ts';
 import { advisoryLock, lockStoryScenes } from './row-locks.ts';
 import { uniqueSlug } from './slugs.ts';
 import { isSerializationFailure, isUniqueViolation } from './db-errors.ts';
@@ -671,6 +671,7 @@ export async function newStoryFromDraft(
 						wordCount: wordCount(scene.bodyMd)
 					})
 					.returning({ id: scenes.id });
+				await recordFirstText(tx, 'scene', row.id, scene.bodyMd, 'From a saved draft');
 				sceneIds.set(scene.id, row.id);
 			};
 			for (const [index, chapter] of outline.chapters.entries()) {
@@ -698,15 +699,19 @@ export async function newStoryFromDraft(
 			for (const scene of outline.unfiled) await insertScene(scene, null, null);
 
 			for (const note of content.notes) {
-				await tx.insert(notes).values({
-					ownerId: userId,
-					universeId: story.universeId,
-					storyId: created.id,
-					sceneId: note.sceneId ? (sceneIds.get(note.sceneId) ?? null) : null,
-					title: note.title,
-					bodyMd: note.bodyMd,
-					pinned: note.pinned
-				});
+				const [row] = await tx
+					.insert(notes)
+					.values({
+						ownerId: userId,
+						universeId: story.universeId,
+						storyId: created.id,
+						sceneId: note.sceneId ? (sceneIds.get(note.sceneId) ?? null) : null,
+						title: note.title,
+						bodyMd: note.bodyMd,
+						pinned: note.pinned
+					})
+					.returning({ id: notes.id });
+				await recordFirstText(tx, 'note', row.id, note.bodyMd, 'From a saved draft');
 			}
 
 			// Story notes and memberships only for entities that still exist.

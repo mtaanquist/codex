@@ -556,6 +556,10 @@ describe('newStoryFromDraft', () => {
 		expect(copied[1].chapterId).toBeNull();
 		const [note] = await db.select().from(notes).where(eq(notes.storyId, copy.id));
 		expect(note.sceneId).toBe(copied[0].id);
+		for (const { id, bodyMd } of [copied[0], note]) {
+			const history = await db.select().from(revisions).where(eq(revisions.entityId, id));
+			expect(history).toMatchObject([{ bodyMd, reason: 'import', label: 'From a saved draft' }]);
+		}
 		const [overlay] = await db
 			.select()
 			.from(characterStoryNotes)

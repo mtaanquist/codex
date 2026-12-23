@@ -1,16 +1,16 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
 import { db } from './db';
 import { queueUniverseMentions } from './jobs';
 import {
 	characters,
 	characterStoryMemberships,
-	entityCategories,
 	loreEntries,
 	places,
 	placeStoryMemberships
 } from './db/schema';
+import { categoryInUniverse } from './entity-lookups';
 import { formText } from './validation';
+import { isUuid } from '../slug';
 
 type PlanScope = {
 	universeId: string;
@@ -83,16 +83,7 @@ export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScop
 			if (!title) {
 				return fail(400, { kind: 'lore', categoryId, message: 'Give the entry a title.' });
 			}
-			const [category] = await db
-				.select({ id: entityCategories.id })
-				.from(entityCategories)
-				.where(
-					and(
-						eq(entityCategories.id, categoryId),
-						eq(entityCategories.universeId, scope.universeId)
-					)
-				);
-			if (!category) {
+			if (!isUuid(categoryId) || !(await categoryInUniverse(db, categoryId, scope.universeId))) {
 				return fail(400, { kind: 'lore', categoryId, message: 'That category does not exist.' });
 			}
 			const [entry] = await db

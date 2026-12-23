@@ -188,6 +188,25 @@ describe('threads and comments', () => {
 		expect(thread.comments[0].isOwner).toBe(false);
 	});
 
+	it('refuses a comment placed on text that has since moved', async () => {
+		const start = BODY.indexOf('brown');
+		const comment = (original: string) =>
+			createThread(db, {
+				storyId,
+				sceneId,
+				anchor: { start, end: start + original.length },
+				original,
+				author: { userId: authorId },
+				body: 'On these words.'
+			});
+		expect(await comment('brown fox')).toMatchObject({ ok: true });
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'Added. ' + BODY })
+			.where(eq(scenes.id, sceneId));
+		expect(await comment('brown fox')).toMatchObject({ ok: false });
+	});
+
 	it('re-anchors after edits and flags a destroyed range', async () => {
 		const { id } = await invite();
 		const robin = await guest(id);
