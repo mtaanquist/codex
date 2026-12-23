@@ -441,7 +441,7 @@ describe('openaiProvider.respond', () => {
 
 	it('reports the finish reason, normalised', async () => {
 		const seen: (string | undefined)[] = [];
-		for (const reason of ['stop', 'length', 'tool_calls', 'content_filter', undefined]) {
+		for (const reason of ['stop', 'length', 'tool_calls', 'content_filter', 'odd', undefined]) {
 			const http: HttpRequest = async () =>
 				jsonResponse(200, {
 					choices: [{ message: { content: 'x' }, ...(reason ? { finish_reason: reason } : {}) }]
@@ -453,7 +453,7 @@ describe('openaiProvider.respond', () => {
 			);
 			seen.push(result.finishReason);
 		}
-		expect(seen).toEqual(['stop', 'length', 'toolCalls', 'other', undefined]);
+		expect(seen).toEqual(['stop', 'length', 'toolCalls', 'refusal', 'other', undefined]);
 	});
 
 	it('flags a truncated tool call so the caller can refuse to run it', async () => {

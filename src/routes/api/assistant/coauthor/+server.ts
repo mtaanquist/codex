@@ -1,4 +1,5 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
+import { MAX_REWRITE_CHARS } from '#lib/assistant-slash';
 import { db } from '#lib/server/db';
 import {
 	readAssistantPayload,
@@ -10,7 +11,7 @@ import { assembleContext, buildSystemMessage } from '#lib/server/llm/context/ass
 import { contextBudgetTokens } from '#lib/server/llm/context/budgets';
 import { modelContextWindow, resolveLlmConfig } from '#lib/server/llm/config';
 import { buildCoauthorMessage, readCoauthorReference } from '#lib/server/llm/prompts/coauthor';
-import { complete } from '#lib/server/llm/gateway';
+import { completeDetailed, type CompletionResult } from '#lib/server/llm/gateway';
 import type { ChatMessage } from '#lib/server/llm/providers/types';
 import { storyLanguage } from '#lib/server/language';
 import { storyAssistantPreferences } from '#lib/server/assistant-preferences';
@@ -28,11 +29,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		sceneId?: unknown;
 		instruction?: unknown;
 		reference?: unknown;
+		rewrite?: unknown;
 	}>(request, locals);
 	const sceneId = typeof payload.sceneId === 'string' ? payload.sceneId : undefined;
 	const instruction = typeof payload.instruction === 'string' ? payload.instruction.trim() : '';
 	// Where the writer is in the prose; an unusable reference is just dropped.
 	const reference = readCoauthorReference(payload.reference);
+	const rewrite = payload.rewrite === true;
+	const passage = (payload.reference as { text?: unknown } | null | undefined)?.text;
+	if (rewrite && typeof passage === 'string' && passage.trim().length > MAX_REWRITE_CHARS) {
+		error(400, 'That passage is too long to rewrite in one go.');
+	}
 	if (!instruction) error(400, 'Tell the Assistant what to write.');
 	if (instruction.length > 2000) error(400, 'That brief is too long.');
 	const story = await requireAssistantStory(userId, payload.storyId);
@@ -50,15 +57,16 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	const task: ChatMessage = {
 		role: 'user',
 		content: buildCoauthorMessage(instruction, reference, {
+			rewrite,
 			language: await storyLanguage(db, story.id, userId),
 			preferences: await storyAssistantPreferences(db, story.id, userId)
 		})
 	};
 	const messages: ChatMessage[] = context ? [buildSystemMessage(context), task] : [task];
 
-	let text: string;
+	let result: CompletionResult;
 	try {
-		text = await complete(db, {
+		result = await completeDetailed(db, {
 			userId,
 			storyId: story.id,
 			role: 'coauthor',
@@ -71,7 +79,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		throwAssistantError(err, 'The Assistant could not draft that passage.');
 	}
 
-	return new Response(JSON.stringify({ text: text.trim() }), {
-		headers: { 'content-type': 'application/json' }
-	});
+	return new Response(
+		JSON.stringify({ text: result.content.trim(), cutOff: result.cutOff === true }),
+		{
+			headers: { 'content-type': 'application/json' }
+		}
+	);
 };

@@ -15,6 +15,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { Provider, StreamEvent } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
+import { MAX_REWRITE_CHARS } from '../../src/lib/assistant-slash';
 import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 
 // The shared assistant endpoint wrapper: the SSE pump persists a reply only
@@ -62,6 +63,7 @@ const chatRoute = await import('../../src/routes/api/assistant/chat/+server');
 const chatsRoute = await import('../../src/routes/api/assistant/chats/[id]/+server');
 const modelsRoute = await import('../../src/routes/api/assistant/models/+server');
 const contextRoute = await import('../../src/routes/api/assistant/context/+server');
+const coauthorRoute = await import('../../src/routes/api/assistant/coauthor/+server');
 const rereadRoute = await import('../../src/routes/api/assistant/pattern-reread/+server');
 
 let userId: string;
@@ -1220,6 +1222,66 @@ describe('the model list', () => {
 			'universe-model'
 		]);
 		await expectStatus(getModels(`?universeId=${universeId}`, other.id), 404);
+	});
+});
+
+describe('writing and rewriting a passage', () => {
+	function coauthor(body: object, as = userId) {
+		return coauthorRoute.POST({
+			request: new Request('http://localhost/api/assistant/coauthor', {
+				method: 'POST',
+				body: JSON.stringify({ storyId, sceneId, instruction: 'Tighten it.', ...body })
+			}),
+			locals: { user: { id: as } }
+		} as unknown as Parameters<typeof coauthorRoute.POST>[0]) as Promise<Response>;
+	}
+
+	// A provider that answers with the given reply; `prompts` collects what it was sent.
+	function replying(content: string, finishReason: 'stop' | 'length' = 'stop') {
+		const prompts: string[] = [];
+		providerSlot.current = {
+			...streamingProvider(async function* () {}),
+			async respond(req) {
+				prompts.push(JSON.stringify(req.messages));
+				return { content, toolCalls: [], finishReason };
+			}
+		};
+		return prompts;
+	}
+
+	const selection = (text: string) => ({ reference: { kind: 'selection', text } });
+
+	it('sends a passage at the limit whole, and refuses a longer one', async () => {
+		const prompts = replying('Shorter.');
+		const longest = `${'x'.repeat(MAX_REWRITE_CHARS - 8)}THE-TAIL`;
+		const response = await coauthor({ rewrite: true, ...selection(longest) });
+		expect(await response.json()).toEqual({ text: 'Shorter.', cutOff: false });
+		expect(prompts[0]).toContain('THE-TAIL');
+		expect(prompts[0]).toContain('Rewrite this passage of the current scene:');
+		await expectStatus(coauthor({ rewrite: true, ...selection(`x${longest}`) }), 400);
+		expect(prompts).toHaveLength(1);
+	});
+
+	it('takes a longer selection as the place to write from', async () => {
+		replying('More.');
+		const response = await coauthor(selection('x'.repeat(MAX_REWRITE_CHARS + 1)));
+		expect(response.status).toBe(200);
+	});
+
+	it('says when the reply stopped at the length limit', async () => {
+		replying('Half a sent', 'length');
+		const response = await coauthor({ rewrite: true, ...selection('A passage.') });
+		expect(await response.json()).toEqual({ text: 'Half a sent', cutOff: true });
+	});
+
+	it("refuses another writer's story", async () => {
+		const prompts = replying('Never.');
+		const [other] = await db
+			.insert(users)
+			.values({ email: 'o@example.com', displayName: 'O', passwordHash: 'x', role: 'user' })
+			.returning({ id: users.id });
+		await expectStatus(coauthor({}, other.id), 404);
+		expect(prompts).toHaveLength(0);
 	});
 });
 

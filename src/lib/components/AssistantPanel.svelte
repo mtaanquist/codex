@@ -92,7 +92,8 @@
 		isSlashCommand,
 		slashQuery,
 		slashArgs,
-		type SlashCommand
+		type SlashCommand,
+		MAX_REWRITE_CHARS
 	} from '#lib/assistant-slash';
 	import Icon from './Icon.svelte';
 	import AssistantProposal from './AssistantProposal.svelte';
@@ -232,6 +233,9 @@
 		// A /rewrite reply: its affordance replaces the selection rather than
 		// inserting at the cursor.
 		rewrite?: boolean;
+		// A /write or /rewrite reply that stopped at the length limit, so it ends
+		// early; it is never offered in place of the selection.
+		cutOff?: boolean;
 	};
 	type StreamEvent =
 		| { type: 'token'; text: string }
@@ -909,15 +913,13 @@
 	// POST a brief (and optional selection) to the buffered co-author endpoint and
 	// fill the empty assistant reply already pushed. Shared by /write and /rewrite;
 	// the endpoint returns the whole passage as JSON, not a token stream.
-	async function runCoauthor(
-		payload: {
-			storyId: string;
-			sceneId: string | null;
-			instruction: string;
-			reference?: { kind: 'selection'; text: string };
-		},
-		opts: { rewrite?: boolean } = {}
-	): Promise<boolean> {
+	async function runCoauthor(payload: {
+		storyId: string;
+		sceneId: string | null;
+		instruction: string;
+		reference?: { kind: 'selection'; text: string };
+		rewrite?: boolean;
+	}): Promise<boolean> {
 		busy = true;
 		const controller = new AbortController();
 		pending = controller;
@@ -936,10 +938,11 @@
 				markUnsaved(true);
 				return false;
 			}
-			const { text } = (await response.json()) as { text?: string };
+			const { text, cutOff } = (await response.json()) as { text?: string; cutOff?: boolean };
 			reply.content = text?.trim() || 'The Assistant did not return a passage.';
 			if (!text?.trim()) markUnsaved(true);
-			else if (opts.rewrite) reply.rewrite = true;
+			else if (cutOff) reply.cutOff = true;
+			else if (payload.rewrite) reply.rewrite = true;
 			return true;
 		} catch {
 			if (controller.signal.aborted) {
@@ -1069,6 +1072,12 @@
 			assistantSay('Select the passage you want rewritten first, then type /rewrite.');
 			return false;
 		}
+		if (selection.length > MAX_REWRITE_CHARS) {
+			assistantSay(
+				`That passage is too long to rewrite in one go. Select at most ${MAX_REWRITE_CHARS} characters (about 350 words) and try again.`
+			);
+			return false;
+		}
 		if (!how) {
 			assistantSay('Say how to rewrite it, like "/rewrite tighten this and cut the adverbs".');
 			return false;
@@ -1077,15 +1086,13 @@
 		const ask: Message = { role: 'user', content: `/rewrite ${how}` };
 		if (sceneId) ask.reference = { sceneId, text: selection };
 		messages = [...messages, ask, { role: 'assistant', content: '' }];
-		return runCoauthor(
-			{
-				storyId: scope.storyId,
-				sceneId,
-				instruction: how,
-				reference: { kind: 'selection', text: selection }
-			},
-			{ rewrite: true }
-		);
+		return runCoauthor({
+			storyId: scope.storyId,
+			sceneId,
+			instruction: how,
+			reference: { kind: 'selection', text: selection },
+			rewrite: true
+		});
 	}
 
 	// /copyedit: kick a full mechanics + prose + lore review at the current scope,
@@ -1867,6 +1874,11 @@
 						{#if message.failed}
 							<p class="stopped-note">
 								This reply was not saved. {message.failed}
+							</p>
+						{/if}
+						{#if message.cutOff}
+							<p class="stopped-note">
+								This passage stopped at the length limit, so it may end early.
 							</p>
 						{/if}
 						{#if message.stopped === 'budget'}
