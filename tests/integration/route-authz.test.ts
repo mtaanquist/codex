@@ -5,11 +5,13 @@ import { isHttpError } from '@sveltejs/kit';
 import type pg from 'pg';
 import {
 	assets,
+	chapters,
 	characters,
 	entityGalleryImages,
 	characterStoryMemberships,
 	entityCategories,
 	entityRelationships,
+	entitySuggestions,
 	loreEntries,
 	mentionPins,
 	notes,
@@ -27,6 +29,8 @@ import {
 	tags
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { peekToken, issueToken } from '../../src/lib/server/tokens';
+import { MAX_MATCHES } from '../../src/lib/server/story-replace';
 import { textHash } from '../../src/lib/text-hash';
 import { storyTagView } from '../../src/lib/server/tags';
 import { ensureBuiltInRelationTypes, ensureTestDatabase } from './test-db';
@@ -101,6 +105,19 @@ const galleryImageRoute =
 const reviewRoute = await import('../../src/routes/api/assistant/review/+server');
 const recapRoute = await import('../../src/routes/api/assistant/recap/+server');
 const enrichRoute = await import('../../src/routes/api/assistant/enrich/+server');
+const arcJobRoute = await import('../../src/routes/api/assistant/arc-job/+server');
+const coauthorRoute = await import('../../src/routes/api/assistant/coauthor/+server');
+const continuationRoute = await import('../../src/routes/api/assistant/continuation/+server');
+const enrichJobRoute = await import('../../src/routes/api/assistant/enrich-job/+server');
+const summariesJobRoute = await import('../../src/routes/api/assistant/summaries-job/+server');
+const entitySuggestionRoute =
+	await import('../../src/routes/api/assistant/entity-suggestions/[id=uuid]/+server');
+const findReplaceRoute = await import('../../src/routes/api/stories/[id]/find-replace/+server');
+const liveRoute = await import('../../src/routes/api/stories/[id]/live/+server');
+const badgeRoute = await import('../../src/routes/api/entities/[id=uuid]/badge/+server');
+const verifyEmailPage = await import('../../src/routes/verify-email/+page.server');
+const confirmEmailChangePage = await import('../../src/routes/confirm-email-change/+page.server');
+const cancelDeletionPage = await import('../../src/routes/cancel-deletion/+page.server');
 const adminPage = await import('../../src/routes/admin/[[section]]/+page.server');
 const adminLayout = await import('../../src/routes/admin/+layout.server');
 const publishedPage = await import('../../src/routes/admin/published/+page.server');
@@ -624,26 +641,41 @@ describe('note routes refuse another user', () => {
 	});
 });
 
-describe('notes pages refuse another user', () => {
-	const pages = () =>
-		[
-			[storyNotesPage, s.storyA.id],
-			[universeNotesPage, s.universeA.id]
-		] as const;
+// Every load and action under a story or a universe, found by glob so a new page
+// or action is covered without a row here. The handlers check the owner before
+// they read the form, so an empty one is enough.
+describe('story and universe pages refuse another user', () => {
+	const pages = Object.entries(
+		import.meta.glob<{ load: Handler; actions?: Record<string, Handler> }>([
+			'../../src/routes/stories/[[]id[]]/**/+page.server.ts',
+			'../../src/routes/universes/[[]id[]]/**/+page.server.ts'
+		])
+	);
 
-	it('loads and acts on the story and universe notes pages for the owner only', async () => {
-		for (const [page, id] of pages()) {
-			const params = { id };
-			const form = new FormData();
-			form.set('noteId', s.noteA.id);
-			form.set('pinned', 'true');
-			await expectRefused(page.load as Handler, event(B, { method: 'GET', params }));
-			for (const action of Object.values(page.actions)) {
-				await expectRefused(action as Handler, event(B, { params, form }));
-			}
-		}
+	it('finds the pages', () => {
+		expect(pages.length).toBeGreaterThanOrEqual(11);
 	});
 
+	it.each(pages)('%s', async (path, importPage) => {
+		const page = await importPage();
+		const id = path.includes('/stories/') ? s.storyA.id : s.universeA.id;
+		const params = { id, draft: '00000000-0000-4000-8000-000000000000' };
+		const handlers = [['load', page.load] as const, ...Object.entries(page.actions ?? {})];
+		const before = await snapshot();
+		for (const [name, handler] of handlers) {
+			resetRateLimits();
+			const ev =
+				name === 'load'
+					? event(B, { method: 'GET', params })
+					: event(B, { params, form: new FormData() });
+			const status = await statusOf(handler, ev).catch((err: unknown) => `not refused: ${err}`);
+			expect(status, name).toBe(404);
+		}
+		expect(await snapshot()).toEqual(before);
+	});
+});
+
+describe('notes pages', () => {
 	it('opens a note only on the page of its own scope', async () => {
 		const [universeNote] = await db
 			.insert(notes)
@@ -710,6 +742,33 @@ describe('entity routes refuse another user', () => {
 			await expectRefused(cardRoute.GET, event(B, { method: 'GET', params: { id } }));
 			await expectAllowed(cardRoute.GET, event(A, { method: 'GET', params: { id } }));
 		}
+	});
+});
+
+describe('badge and suggestion routes refuse another user', () => {
+	it('PUT and DELETE /api/entities/[id]/badge', async () => {
+		for (const [method, body] of [['PUT', { color: null }], ['DELETE']] as const) {
+			const ev = (user: TestUser) => event(user, { method, params: { id: s.charA1.id }, body });
+			await expectRefused(badgeRoute[method], ev(B));
+			await expectAllowed(badgeRoute[method], ev(A));
+		}
+	});
+
+	it('POST /api/assistant/entity-suggestions/[id]', async () => {
+		const [row] = await db
+			.insert(entitySuggestions)
+			.values({
+				ownerId: A.id,
+				entityKind: 'character',
+				entityId: s.charA1.id,
+				field: 'alias',
+				value: 'Al'
+			})
+			.returning();
+		const ev = (user: TestUser) =>
+			event(user, { params: { id: row.id }, body: { decision: 'accept' } });
+		await expectRefused(entitySuggestionRoute.POST, ev(B));
+		await expectAllowed(entitySuggestionRoute.POST, ev(A));
 	});
 });
 
@@ -903,11 +962,77 @@ describe('story routes refuse another user', () => {
 		await expectAllowed(storyEntitiesRoute.POST, event(A, { params: { id: s.storyA.id }, body }));
 	});
 
+	it('GET /api/stories/[id]/live', async () => {
+		const get = (user: TestUser) => event(user, { method: 'GET', params: { id: s.storyA.id } });
+		await expectRefused(liveRoute.GET, get(B));
+		await expectAllowed(liveRoute.GET, get(A));
+	});
+
 	it('POST /api/stories/[id]/assistant-proposal', async () => {
 		const body = { sceneId: s.sceneA1.id, before: 'Second part here.', confirmed: null };
 		await expectRefused(proposalRoute.POST, event(B, { params: { id: s.storyA.id }, body }));
 		await expectAllowed(proposalRoute.POST, event(A, { params: { id: s.storyA.id }, body }));
 	});
+});
+
+describe('find and replace', () => {
+	const payload = () => ({
+		find: 'Alpha',
+		replace: 'Omega',
+		scenes: [{ sceneId: s.sceneA1.id, baseHash: textHash(s.sceneA1.bodyMd), starts: [0] }]
+	});
+	const post = (user: TestUser, body: unknown) =>
+		event(user, { params: { id: s.storyA.id }, body });
+
+	it('GET and POST refuse another user', async () => {
+		const get = (user: TestUser) =>
+			event(user, { method: 'GET', params: { id: s.storyA.id }, path: '/?q=Alpha' });
+		await expectRefused(findReplaceRoute.GET, get(B));
+		await expectAllowed(findReplaceRoute.GET, get(A));
+		await expectRefused(findReplaceRoute.POST, post(B, payload()));
+		await expectAllowed(findReplaceRoute.POST, post(A, payload()));
+		const [after] = await db.select().from(scenes).where(eq(scenes.id, s.sceneA1.id));
+		expect(after.bodyMd).toBe('Omega walks in. Second part here.');
+	});
+
+	it('refuses a chapter of another story and too many matches', async () => {
+		const [chapterB] = await db
+			.insert(chapters)
+			.values({ storyId: s.storyB.id, title: 'CB', position: 1 })
+			.returning();
+		await expectRefused(
+			findReplaceRoute.POST,
+			post(A, { ...payload(), chapterId: chapterB.id }),
+			404
+		);
+		const starts = Array.from({ length: MAX_MATCHES + 1 }, (_, i) => i);
+		await expectRefused(
+			findReplaceRoute.POST,
+			post(A, { ...payload(), scenes: [{ ...payload().scenes[0], starts }] }),
+			400
+		);
+	});
+});
+
+// A mail scanner opens links before the reader does.
+describe('opening an emailed link does not spend it', () => {
+	for (const [kind, page] of [
+		['email_verify', verifyEmailPage],
+		['email_change', confirmEmailChangePage],
+		['deletion_cancel', cancelDeletionPage]
+	] as const) {
+		it(kind, async () => {
+			const token = await issueToken(db, A.id, kind, 60);
+			const before = await snapshot();
+			const path = `/?token=${token}`;
+			expect(await page.load(event(null, { method: 'GET', path }) as never)).toEqual({
+				valid: true
+			});
+			expect(await snapshot()).toEqual(before);
+			await page.actions.default(event(null, { path }) as never);
+			expect(await peekToken(db, kind, token)).toBeNull();
+		});
+	}
 });
 
 describe('universe routes refuse another user', () => {
@@ -949,6 +1074,19 @@ describe('assistant routes refuse another user', () => {
 				);
 			}
 		}
+	});
+});
+
+describe('Assistant job and generation routes refuse another user', () => {
+	it.each([
+		['arc-job', arcJobRoute.POST, () => ({ characterId: s.charA1.id })],
+		['coauthor', coauthorRoute.POST, () => ({ storyId: s.storyA.id, instruction: 'Write.' })],
+		['continuation', continuationRoute.POST, () => ({ storyId: s.storyA.id, textBefore: 'And' })],
+		['enrich-job, a story', enrichJobRoute.POST, () => ({ storyId: s.storyA.id })],
+		['enrich-job, a universe', enrichJobRoute.POST, () => ({ universeId: s.universeA.id })],
+		['summaries-job', summariesJobRoute.POST, () => ({ storyId: s.storyA.id })]
+	])('%s', async (_name, handler, body) => {
+		await expectRefused(handler as Handler, event(B, { body: body() }));
 	});
 });
 
