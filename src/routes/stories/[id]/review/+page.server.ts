@@ -136,6 +136,7 @@ export const actions: Actions = {
 			storyId: story.id,
 			sceneId,
 			anchor,
+			original: data.has('original') ? formText(data, 'original') : undefined,
 			author: { userId: locals.user!.id },
 			body: formText(data, 'body')
 		});
