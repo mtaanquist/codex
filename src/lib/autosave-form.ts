@@ -183,8 +183,11 @@ export const autosaveSubmit: SubmitFunction = ({
 				update({ reset: false, refreshAll: moving() ? false : undefined })
 			);
 		}
-		if (result.type !== 'success') leavingTo = null;
-		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
+		if (result.type !== 'success') {
+			const held = leavingTo !== null;
+			leavingTo = null;
+			if (held) await showNotSaved(formElement, startedAt);
+		} else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
 	return answer;
 };
