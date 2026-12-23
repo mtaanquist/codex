@@ -588,8 +588,12 @@ test('a details page left open does not replace text written in another window',
 		});
 
 	await fill(other, '#st-description', 'Written in the other window.');
-	// Another field here: the description stays.
+	const oldUrl = page.url();
+	await fill(other, '#st-title', `Renamed ${crypto.randomUUID().slice(0, 8)}`);
+	await expect(other).not.toHaveURL(oldUrl);
+	// Another field here: the description stays, and the page follows the rename.
 	await fill(page, '#st-author', 'A. Vane');
+	await expect(page).toHaveURL(other.url());
 	await page.reload();
 	await expect(page.locator('#st-description')).toHaveValue('Written in the other window.');
 	await expect(page.locator('#st-author')).toHaveValue('A. Vane');
@@ -603,9 +607,14 @@ test('a details page left open does not replace text written in another window',
 	const notice = page.getByRole('group', { name: 'Changed in another window' });
 	await expect(notice.getByRole('textbox')).toHaveValue('Longer, in the other window.');
 	await expect(page.locator('#st-description')).toHaveValue('Mine.');
-	await save(page, () => notice.getByRole('button', { name: 'Keep what I wrote here' }).click());
-	await expect(notice).toBeHidden();
-	await page.reload();
+	// Leaving waits for the choice, then goes on.
+	const chosenAt = page.url();
+	await page.getByRole('link', { name: 'Library' }).first().click();
+	await expect(notice).toBeInViewport();
+	expect(page.url()).toBe(chosenAt);
+	await notice.getByRole('button', { name: 'Keep what I wrote here' }).click();
+	await expect(page).toHaveURL('/');
+	await gotoReady(page, chosenAt);
 	await expect(page.locator('#st-description')).toHaveValue('Mine.');
 
 	// A universe's form too, taking the other version.

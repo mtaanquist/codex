@@ -1,4 +1,4 @@
-import { CHANGED_ELSEWHERE, readFieldBases } from '#lib/details-fields';
+import { CHANGED_ELSEWHERE, PAGE_SLUG, readFieldBases } from '#lib/details-fields';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
@@ -420,7 +420,8 @@ export const actions: Actions = {
 		);
 		if (!saved) error(404, 'Not found');
 		if (typeof saved !== 'string') {
-			return fail(409, {
+			// Not 409: that reloads the page data over what the writer has not saved.
+			return fail(422, {
 				action: 'update',
 				message: CHANGED_ELSEWHERE,
 				conflicts: saved.conflicts
@@ -428,8 +429,8 @@ export const actions: Actions = {
 		}
 		const slug = saved;
 		if (fandomChanged) await setUniverseFandom(db, universe.id, fandomId);
-		// A changed slug moves this page's own URL.
-		if (slug !== universe.slug) redirect(303, `/universes/${slug}`);
+		// A changed slug moves this page's own URL, also when another window changed it.
+		if (slug !== (data.get(PAGE_SLUG) ?? universe.slug)) redirect(303, `/universes/${slug}`);
 		return { action: 'update', saved: true };
 	},
 	saveCategories: async ({ request, params, locals }) => {

@@ -32,13 +32,16 @@
 		description: data.story.descriptionMd ?? '',
 		styleNotes: data.story.styleNotes ?? ''
 	}));
-	const details = new DetailsForm(() => ({
-		title: data.story.title,
-		author: data.story.author,
-		brief: data.story.brief,
-		description: data.story.descriptionMd,
-		styleNotes: data.story.styleNotes
-	}));
+	const details = new DetailsForm(
+		() => ({
+			title: data.story.title,
+			author: data.story.author,
+			brief: data.story.brief,
+			description: data.story.descriptionMd,
+			styleNotes: data.story.styleNotes
+		}),
+		() => data.story.slug
+	);
 </script>
 
 <div class="admin-block-head">

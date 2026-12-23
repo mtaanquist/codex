@@ -1,4 +1,4 @@
-import { CHANGED_ELSEWHERE, readFieldBases } from '#lib/details-fields';
+import { CHANGED_ELSEWHERE, PAGE_SLUG, readFieldBases } from '#lib/details-fields';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
 import { and, eq } from 'drizzle-orm';
@@ -310,15 +310,16 @@ export const actions: Actions = {
 		);
 		if (!saved) error(404, 'Not found');
 		if (typeof saved !== 'string') {
-			return fail(409, {
+			// Not 409: that reloads the page data over what the writer has not saved.
+			return fail(422, {
 				action: 'update',
 				message: CHANGED_ELSEWHERE,
 				conflicts: saved.conflicts
 			});
 		}
 		const slug = saved;
-		// A changed slug moves this page's own URL.
-		if (slug !== story.slug) redirect(303, `/stories/${slug}/settings`);
+		// A changed slug moves this page's own URL, also when another window changed it.
+		if (slug !== (data.get(PAGE_SLUG) ?? story.slug)) redirect(303, `/stories/${slug}/settings`);
 		return { action: 'update', saved: true };
 	},
 	saveAssistantPreferences: async ({ request, params, locals }) => {

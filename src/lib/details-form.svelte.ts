@@ -1,20 +1,25 @@
 import type { SubmitFunction } from '$app/forms';
 import { autosaveSubmit } from '#lib/autosave-form';
-import { baseField, detailText, type FieldConflict } from '#lib/details-fields';
+import { baseField, detailText, PAGE_SLUG, type FieldConflict } from '#lib/details-fields';
 import { createSaveBases, type SaveBases } from '#lib/save-bases';
 
 type TextField = HTMLInputElement | HTMLTextAreaElement;
 
 // The page's side of details-fields: keeps each text field's fingerprints for
 // one autosaving details form, and holds a conflict until the writer chooses.
-// loaded: the fields as the page data has them, by the name they post under.
+// loaded: the fields as the page data has them, by the name they post under;
+// slug: the item's slug in the page data.
+// shortcut: a text box keeps showing the text it loaded after a save kept newer
+// stored text (an edit there then conflicts); show the newer one if writers ask.
 export class DetailsForm {
 	conflicts = $state<FieldConflict[]>([]);
 	#loaded: () => Record<string, string | null>;
+	#slug: () => string;
 	#bases: Record<string, SaveBases>;
 	#seen: Record<string, string>;
 
-	constructor(loaded: () => Record<string, string | null>) {
+	constructor(loaded: () => Record<string, string | null>, slug: () => string) {
+		this.#slug = slug;
 		this.#loaded = loaded;
 		const texts = Object.entries(loaded()).map(([name, text]) => [name, detailText(text)] as const);
 		this.#seen = Object.fromEntries(texts);
@@ -45,6 +50,7 @@ export class DetailsForm {
 			}
 		});
 		if (queued) return;
+		input.formData.set(PAGE_SLUG, this.#slug());
 		const sent = Object.entries(this.#bases).map(([name, bases]) => {
 			const { hash, baseHashes } = bases.begin(detailText(String(input.formData.get(name) ?? '')));
 			input.formData.set(baseField(name), baseHashes.join(' '));

@@ -55,10 +55,13 @@
 		void universeId;
 		return untrack(
 			() =>
-				new DetailsForm(() => ({
-					name: data.universe.name,
-					description: data.universe.descriptionMd
-				}))
+				new DetailsForm(
+					() => ({
+						name: data.universe.name,
+						description: data.universe.descriptionMd
+					}),
+					() => data.universe.slug
+				)
 		);
 	});
 

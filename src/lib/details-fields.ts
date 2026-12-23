@@ -10,6 +10,9 @@ import { toLf } from './line-endings';
 const BASE_PREFIX = 'base:';
 export const baseField = (name: string) => `${BASE_PREFIX}${name}`;
 
+// The slug of the address the form's page is at.
+export const PAGE_SLUG = 'pageSlug';
+
 export const CHANGED_ELSEWHERE =
 	'Changed in another window too. Nothing here is saved until you choose which text to keep.';
 
