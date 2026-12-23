@@ -23,6 +23,7 @@ import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
 import { rewriteBundledAssetLinks, type ImportedNote, type ImportPlan } from '../import-markdown';
 import { effectiveAssetConfig, createAsset, deleteAsset, s3AssetStore } from './assets';
 import { createStoryEntity } from './create-entity';
+import { recordFirstText } from './revisions';
 import { queueAutoIndex, queueUniverseMentions } from './jobs';
 import { IMAGE_EXTENSIONS } from './media-types';
 import { accountLimits, holdCountQuota, holdStoryQuota, quotaFailure } from './quotas';
@@ -399,6 +400,7 @@ export async function runImport(
 							wordCount: wordCount(bodyMd)
 						})
 						.returning({ id: scenes.id });
+					await recordFirstText(tx, 'scene', row.id, bodyMd);
 					return row.id;
 				};
 				// New scene ids by plan position, for notebook notes attached to a scene.
@@ -486,17 +488,22 @@ export async function runImport(
 					at.chapter === null ? unfiledSceneIds[at.index] : chapterSceneIds[at.chapter][at.index];
 
 				for (const note of plan.freeformNotes ?? []) {
-					await tx.insert(notes).values({
-						ownerId: universe.ownerId,
-						universeId: universe.id,
-						storyId: story.id,
-						sceneId: note.scene ? sceneIdAt(note.scene) : null,
-						title: note.title,
-						bodyMd: rewrite(note.bodyMd),
-						pinned: note.pinned,
-						// Undefined falls back to the column default for older zips.
-						createdAt: note.createdAt ?? undefined
-					});
+					const bodyMd = rewrite(note.bodyMd);
+					const [row] = await tx
+						.insert(notes)
+						.values({
+							ownerId: universe.ownerId,
+							universeId: universe.id,
+							storyId: story.id,
+							sceneId: note.scene ? sceneIdAt(note.scene) : null,
+							title: note.title,
+							bodyMd,
+							pinned: note.pinned,
+							// Undefined falls back to the column default for older zips.
+							createdAt: note.createdAt ?? undefined
+						})
+						.returning({ id: notes.id });
+					await recordFirstText(tx, 'note', row.id, bodyMd);
 					freeformNotesCreated += 1;
 				}
 

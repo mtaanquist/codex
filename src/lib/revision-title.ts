@@ -5,6 +5,7 @@ const TITLE: Record<string, string> = {
 	checkpoint: 'Checkpoint',
 	restore: 'Restored',
 	suggestion: 'Suggestion accepted',
+	import: 'Imported',
 	autosave: 'Autosave'
 };
 

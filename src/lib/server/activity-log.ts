@@ -108,7 +108,8 @@ export async function accountActivity(
 	const zone = bound.zone;
 
 	// Per item, through the revisions index: the last revision before the
-	// window (the count its first day is compared with), once per item that
+	// window, or the text it was imported with (the count its first day is
+	// compared with), once per item that
 	// has a save in the window, then the last revision of each day in the
 	// window (its end-of-day count). Bodies are read only for the picked rows.
 	// Materialized so the planner cannot fold the baseline into the day rows.
@@ -120,13 +121,15 @@ export async function accountActivity(
 			left join lateral (
 				select true as found, rv.word_count, rv.body_md
 				from revisions rv
-				where rv.entity_type = i.kind and rv.entity_id = i.id and rv.created_at < ${bound.at}
+				where rv.entity_type = i.kind and rv.entity_id = i.id
+					and (rv.created_at < ${bound.at} or rv.reason = 'import')
 				order by rv.created_at desc, rv.id desc
 				limit 1
 			) b on true
 			where exists (
 				select 1 from revisions w
 				where w.entity_type = i.kind and w.entity_id = i.id and w.created_at >= ${bound.at}
+					and w.reason is distinct from 'import'
 			)
 		)
 		select t.kind, t.id, t.name, t.context, t.story_slug, t.universe_slug, t.baseline,
@@ -138,6 +141,7 @@ export async function accountActivity(
 				select ((r.created_at at time zone ${zone})::date)::text as day, r.created_at, r.id
 				from revisions r
 				where r.entity_type = t.kind and r.entity_id = t.id and r.created_at >= ${bound.at}
+					and r.reason is distinct from 'import'
 			) x
 			order by x.day, x.created_at desc, x.id desc
 		) p
