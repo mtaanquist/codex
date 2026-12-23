@@ -341,9 +341,9 @@
 							method="POST"
 							action="?/renameChapter"
 							use:enhance={() =>
-								async ({ update }) => {
+								async ({ result, update }) => {
 									await update();
-									renamingChapterId = null;
+									if (result.type !== 'error') renamingChapterId = null;
 								}}
 						>
 							<input type="hidden" name="chapterId" value={chapter.id} />
