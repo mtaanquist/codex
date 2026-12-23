@@ -126,18 +126,35 @@
 		entries: number;
 	};
 	let nextKey = 0;
-	// The plain form POST reloads the page, so the initial value is the
-	// fresh one every time this component mounts.
-	// svelte-ignore state_referenced_locally
-	let drafts = $state<CategoryDraft[]>(
+	const storedDrafts = (): CategoryDraft[] =>
 		data.categories.map((category) => ({
 			key: nextKey++,
 			id: category.id,
 			name: category.name,
 			color: category.color,
 			entries: category.entries
-		}))
-	);
+		}));
+	let drafts = $state(storedDrafts());
+	// Posted by id: a category this page never loaded is not one the writer deleted.
+	let deletedCategories = $state<string[]>([]);
+	let savingCategories = $state(false);
+
+	function deleteDraft(draft: CategoryDraft) {
+		drafts = drafts.filter((row) => row !== draft);
+		if (draft.id) deletedCategories.push(draft.id);
+	}
+
+	// A refusal keeps the edited list; a save shows it as stored.
+	const categoriesSubmit: SubmitFunction = () => {
+		savingCategories = true;
+		return async ({ result, update }) => {
+			await reloadKeepingTyped(() => update({ reset: false }));
+			savingCategories = false;
+			if (result.type !== 'success') return;
+			drafts = storedDrafts();
+			deletedCategories = [];
+		};
+	};
 
 	const categoriesPayload = $derived(
 		JSON.stringify(drafts.map((draft) => ({ id: draft.id, name: draft.name, color: draft.color })))
@@ -924,7 +941,12 @@
 					badges. A category can only be deleted once nothing uses it.
 				</p>
 			</div>
-			<form method="POST" action="?/saveCategories">
+			<form
+				method="POST"
+				action="?/saveCategories"
+				use:enhance={categoriesSubmit}
+				inert={savingCategories}
+			>
 				{#if form?.action === 'categories' && form.message}
 					<p class="form-error" role="alert">{form.message}</p>
 				{/if}
@@ -990,7 +1012,7 @@
 								title={draft.entries > 0 ? 'Move or delete its entries first' : 'Delete category'}
 								aria-label="Delete category"
 								disabled={draft.entries > 0}
-								onclick={() => (drafts = drafts.filter((row) => row !== draft))}
+								onclick={() => deleteDraft(draft)}
 							>
 								<Icon name="plus" size={13} />
 							</button>
@@ -1015,6 +1037,7 @@
 					<span class="plus">+</span><span>Add category</span>
 				</button>
 				<input type="hidden" name="categories" value={categoriesPayload} />
+				<input type="hidden" name="deleted" value={JSON.stringify(deletedCategories)} />
 				<div class="settings-actions">
 					<button class="btn btn-primary" type="submit">Save categories</button>
 				</div>

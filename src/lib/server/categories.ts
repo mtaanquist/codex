@@ -37,14 +37,15 @@ export type CategorySave = {
 const CATEGORY_NAME_MAX = 60;
 
 /**
- * Applies the edited category list: rows arrive in display order; existing
- * categories missing from the list are deleted. Returns a user-facing
- * reason on rejection.
+ * Applies the edited category list: rows arrive in display order, with the ids
+ * the writer deleted from it. A category in neither was added elsewhere since
+ * the list was loaded, and stays. Returns a user-facing reason on rejection.
  */
 export async function saveCategories(
 	db: Database,
 	owner: { universeId: string; ownerId: string },
-	rows: CategorySave[]
+	rows: CategorySave[],
+	deleted: string[] = []
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
 	if (rows.length === 0) {
 		return { ok: false, reason: 'Keep at least one category; lore entries need a home.' };
@@ -60,30 +61,36 @@ export async function saveCategories(
 		}
 	}
 
-	const existing = await listCategories(db, owner.universeId);
-	const existingIds = new Set(existing.map((category) => category.id));
-	const keptIds = new Set(rows.filter((row) => row.id).map((row) => row.id as string));
-	for (const id of keptIds) {
-		if (!existingIds.has(id)) return { ok: false, reason: 'That category does not exist.' };
-	}
-	const removed = existing.filter((category) => !keptIds.has(category.id));
-	for (const category of removed) {
-		if (category.entries > 0) {
-			return {
-				ok: false,
-				reason: `"${category.name}" still has entries; move or delete them first.`
-			};
+	return await db.transaction(async (tx) => {
+		const existing = await listCategories(tx, owner.universeId);
+		const existingIds = new Set(existing.map((category) => category.id));
+		const keptIds = new Set(rows.filter((row) => row.id).map((row) => row.id as string));
+		for (const id of keptIds) {
+			if (!existingIds.has(id)) {
+				const name = rows.find((row) => row.id === id)!.name.trim();
+				return { ok: false, reason: `"${name}" was deleted elsewhere; remove it from the list.` };
+			}
 		}
-	}
-
-	await db.transaction(async (tx) => {
+		const removed = existing
+			.map((category) => category.id)
+			.filter((id) => deleted.includes(id) && !keptIds.has(id));
 		if (removed.length > 0) {
-			await tx.delete(entityCategories).where(
-				inArray(
-					entityCategories.id,
-					removed.map((category) => category.id)
-				)
-			);
+			// Locked before the count, so no entry is filed under one meanwhile.
+			await tx
+				.select({ id: entityCategories.id })
+				.from(entityCategories)
+				.where(inArray(entityCategories.id, removed))
+				.orderBy(entityCategories.id)
+				.for('update');
+			for (const category of await listCategories(tx, owner.universeId)) {
+				if (removed.includes(category.id) && category.entries > 0) {
+					return {
+						ok: false,
+						reason: `"${category.name}" still has entries; move or delete them first.`
+					};
+				}
+			}
+			await tx.delete(entityCategories).where(inArray(entityCategories.id, removed));
 		}
 		for (const [index, row] of rows.entries()) {
 			const values = { name: row.name.trim(), color: row.color, sortOrder: index };
@@ -102,8 +109,8 @@ export async function saveCategories(
 				});
 			}
 		}
+		return { ok: true };
 	});
-	return { ok: true };
 }
 
 /** The Contents card's tiles: what the universe holds right now. */
