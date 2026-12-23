@@ -7,8 +7,8 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { refreshAll } from '$app/navigation';
 	import { EditorView } from '@codemirror/view';
-	import { EditorState } from '@codemirror/state';
-	import { proseExtensions } from '#lib/editor';
+	import { Compartment, EditorState } from '@codemirror/state';
+	import { proseExtensions, showNewerText } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
 	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
@@ -606,6 +606,9 @@
 		});
 	}
 
+	const historyCompartment = new Compartment();
+	// Undo history is cleared with the text (see showNewerText), or undo would bring
+	// the replaced version back and save it.
 	function show(fields: EntityFields) {
 		name = fields.name;
 		if (kind === 'lore') keywords = [...fields.tags];
@@ -622,7 +625,7 @@
 		if (fields.categoryId !== undefined) categoryValue = fields.categoryId ?? '';
 		if (fields.storyNotesMd !== undefined) notes = fields.storyNotesMd;
 		if (view && view.state.doc.toString() !== fields.bodyMd)
-			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+			showNewerText(view, fields.bodyMd, historyCompartment);
 	}
 
 	// The full set of editable fields, shared by the debounced save and the
@@ -667,7 +670,8 @@
 					onDocChanged: scheduleSave,
 					// Descriptions are notes, not manuscript: plain prose with no
 					// markdown styling. Existing text is stored untouched.
-					plain: true
+					plain: true,
+					compartments: { history: historyCompartment }
 				})
 			})
 		});

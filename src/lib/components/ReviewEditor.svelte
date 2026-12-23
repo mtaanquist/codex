@@ -17,6 +17,7 @@
 		commandMarkerExtensions,
 		nonPrintingFor,
 		proseExtensions,
+		showNewerText,
 		type MarkVisibility
 	} from '#lib/editor';
 	import { mentionExtensions, type MentionEntity } from '#lib/editor-mentions';
@@ -293,7 +294,9 @@
 			const newer = conflict.bodyMd;
 			saver.adopt(newer);
 			settle(newer);
-			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: newer } });
+			// Undo history goes with it (see showNewerText), or undo would bring the
+			// replaced version back and save it.
+			showNewerText(view, newer, historyCompartment);
 			// What is shown now is what the server holds: nothing to save.
 			autosave.discard();
 		} finally {
@@ -314,7 +317,7 @@
 			if (!delivered) return;
 			const mine = kept;
 			kept = null;
-			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: mine } });
+			showNewerText(view, mine, historyCompartment);
 			saver.keepMine();
 			autosave.schedule();
 			void autosave.flush();
@@ -360,6 +363,7 @@
 	let commands = $state<MarkVisibility>(commandMarkers);
 	const nonPrintingCompartment = new Compartment();
 	const alignmentCompartment = new Compartment();
+	const historyCompartment = new Compartment();
 	const pausedCompartment = new Compartment();
 
 	function toggleNonPrinting() {
@@ -645,10 +649,7 @@
 					// refused when a second change lands before it goes.
 					syncingFromServer = true;
 					try {
-						view.dispatch({
-							changes: { from: 0, to: view.state.doc.length, insert: incoming },
-							annotations: landsWhilePaused.of(true)
-						});
+						showNewerText(view, incoming, historyCompartment, landsWhilePaused.of(true));
 					} finally {
 						syncingFromServer = false;
 					}
@@ -724,7 +725,8 @@
 						commandMarkers: commands,
 						compartments: {
 							nonPrinting: nonPrintingCompartment,
-							alignment: alignmentCompartment
+							alignment: alignmentCompartment,
+							history: historyCompartment
 						}
 					}),
 					pausedCompartment.of(pausedExtension(paused)),
