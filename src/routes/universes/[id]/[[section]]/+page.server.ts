@@ -1,3 +1,4 @@
+import { CHANGED_ELSEWHERE, readFieldBases } from '#lib/details-fields';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
@@ -403,13 +404,29 @@ export const actions: Actions = {
 				message: 'That setting is no longer on the list. Pick another.'
 			});
 		}
-		const slug = await saveUniverseDetails(db, locals.user!.id, universe, {
-			name,
-			descriptionMd,
-			establishedSetting,
-			language
-		});
-		if (!slug) error(404, 'Not found');
+		const bases = readFieldBases(data, ['name', 'description']);
+		if (!bases) error(400, 'The form was not understood.');
+		const saved = await saveUniverseDetails(
+			db,
+			locals.user!.id,
+			universe,
+			{
+				name,
+				descriptionMd,
+				establishedSetting,
+				language
+			},
+			bases
+		);
+		if (!saved) error(404, 'Not found');
+		if (typeof saved !== 'string') {
+			return fail(409, {
+				action: 'update',
+				message: CHANGED_ELSEWHERE,
+				conflicts: saved.conflicts
+			});
+		}
+		const slug = saved;
 		if (fandomChanged) await setUniverseFandom(db, universe.id, fandomId);
 		// A changed slug moves this page's own URL.
 		if (slug !== universe.slug) redirect(303, `/universes/${slug}`);

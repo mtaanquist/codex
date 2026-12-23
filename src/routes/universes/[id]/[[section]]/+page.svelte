@@ -8,8 +8,9 @@
 	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
+	import { DetailsForm } from '#lib/details-form.svelte';
+	import DetailsConflict from '#lib/components/DetailsConflict.svelte';
 	import {
-		autosaveSubmit,
 		autosubmitForm,
 		flushBeforeNavigate,
 		flushFocusedField,
@@ -48,6 +49,18 @@
 	let fandomQuery = $state('');
 	let established = $derived(data.universe.establishedSetting);
 	let detailsForm = $state<HTMLFormElement>();
+	// Afresh for another universe, not on a refresh of this one.
+	const universeId = $derived(data.universe.id);
+	const details = $derived.by(() => {
+		void universeId;
+		return untrack(
+			() =>
+				new DetailsForm(() => ({
+					name: data.universe.name,
+					description: data.universe.descriptionMd
+				}))
+		);
+	});
 
 	// The Details forms save on change instead of with a button; see
 	// #lib/autosave-form.
@@ -421,7 +434,8 @@
 				method="POST"
 				action="{resolve('/universes/[id]/[[section]]', { id: data.universe.id })}?/update"
 				bind:this={detailsForm}
-				use:enhance={autosaveSubmit}
+				use:enhance={(input) => details.submit(input)}
+				onfocusin={(event) => details.seen(event)}
 				onchange={onDetailsChange}
 			>
 				<!-- Keyed by universe, so moving to another universe's settings starts
@@ -526,6 +540,7 @@
 						differ.
 					</span>
 				</div>
+				<DetailsConflict {details} labels={{ name: 'Name', description: 'Description' }} />
 				<div class="settings-actions">
 					<FormStatus
 						error={form?.action === 'update' && form.message ? form.message : null}

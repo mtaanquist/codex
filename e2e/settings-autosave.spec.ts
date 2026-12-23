@@ -567,3 +567,54 @@ test('a field saved by a Back press goes to its own story, not the one Back goes
 	await gotoReady(page, `/stories/${first.slug}/settings/goals`);
 	await expect(target).toHaveValue('');
 });
+
+// Two windows on the same form: each save posts every field (#2764).
+test('a details page left open does not replace text written in another window', async ({
+	page
+}) => {
+	const { universeUrl } = await newStory(page);
+	const other = await page.context().newPage();
+	await gotoReady(other, page.url());
+	const save = async (on: Page, action: () => Promise<unknown>) => {
+		const answered = on.waitForResponse(/\?\/update$/);
+		await action();
+		await answered;
+		await expect(on.getByText('Saving...')).toBeHidden();
+	};
+	const fill = (on: Page, field: string, text: string) =>
+		save(on, async () => {
+			await on.locator(field).fill(text);
+			await on.locator(field).blur();
+		});
+
+	await fill(other, '#st-description', 'Written in the other window.');
+	// Another field here: the description stays.
+	await fill(page, '#st-author', 'A. Vane');
+	await page.reload();
+	await expect(page.locator('#st-description')).toHaveValue('Written in the other window.');
+	await expect(page.locator('#st-author')).toHaveValue('A. Vane');
+
+	// The same field in both: nothing is replaced until the writer chooses.
+	await fill(other, '#st-description', 'Longer, in the other window.');
+	const answered = page.waitForResponse(/\?\/update$/);
+	await page.locator('#st-description').fill('Mine.');
+	await page.locator('#st-description').blur();
+	await answered;
+	const notice = page.getByRole('group', { name: 'Changed in another window' });
+	await expect(notice.getByRole('textbox')).toHaveValue('Longer, in the other window.');
+	await expect(page.locator('#st-description')).toHaveValue('Mine.');
+	await save(page, () => notice.getByRole('button', { name: 'Keep what I wrote here' }).click());
+	await expect(notice).toBeHidden();
+	await page.reload();
+	await expect(page.locator('#st-description')).toHaveValue('Mine.');
+
+	// A universe's form too, taking the other version.
+	await gotoReady(page, universeUrl);
+	await gotoReady(other, universeUrl);
+	await fill(other, '#u-description', 'A world, in the other window.');
+	await page.locator('#u-description').fill('My world.');
+	await page.locator('#u-description').blur();
+	await save(page, () => notice.getByRole('button', { name: 'Use the other version' }).click());
+	await page.reload();
+	await expect(page.locator('#u-description')).toHaveValue('A world, in the other window.');
+});

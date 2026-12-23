@@ -3,13 +3,15 @@
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
-	import { autosaveSubmit, autosubmitForm } from '#lib/autosave-form';
+	import { autosubmitForm } from '#lib/autosave-form';
 	import { inheritedChoiceLabel } from '#lib/assistant-preferences';
 	import {
 		normaliseLanguage,
 		WRITING_LANGUAGES,
 		writingLanguageLabel
 	} from '#lib/writing-languages';
+	import { DetailsForm } from '#lib/details-form.svelte';
+	import DetailsConflict from '#lib/components/DetailsConflict.svelte';
 	import type { ActionData, PageData } from './$types';
 	import { untrack } from 'svelte';
 	import { bookLabel } from '#lib/series';
@@ -30,6 +32,13 @@
 		description: data.story.descriptionMd ?? '',
 		styleNotes: data.story.styleNotes ?? ''
 	}));
+	const details = new DetailsForm(() => ({
+		title: data.story.title,
+		author: data.story.author,
+		brief: data.story.brief,
+		description: data.story.descriptionMd,
+		styleNotes: data.story.styleNotes
+	}));
 </script>
 
 <div class="admin-block-head">
@@ -43,7 +52,8 @@
 	<form
 		method="POST"
 		action="{resolve('/stories/[id]/settings/[[section]]', { id: data.story.id })}?/update"
-		use:enhance={autosaveSubmit}
+		use:enhance={details.submit}
+		onfocusin={details.seen}
 		onchange={autosubmitForm}
 	>
 		<div class="field">
@@ -145,6 +155,16 @@
 				help. The Assistant reads this and judges the prose against it. Readers never see it.
 			</p>
 		</div>
+		<DetailsConflict
+			{details}
+			labels={{
+				title: 'Title',
+				author: 'Author',
+				brief: 'Brief',
+				description: 'Description',
+				styleNotes: 'Genre and style'
+			}}
+		/>
 		<div class="settings-actions">
 			<FormStatus
 				error={form?.action === 'update' && form.message ? form.message : null}
