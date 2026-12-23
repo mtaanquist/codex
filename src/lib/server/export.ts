@@ -638,8 +638,9 @@ export async function buildAccountExport(
 		.where(and(eq(universes.ownerId, userId), isNull(universes.deletedAt)))
 		.orderBy(asc(universes.createdAt));
 
+	const uName = uniqueNamer();
 	for (const universe of universeList) {
-		const uDir = `universes/${slugify(universe.name, universe.id)}`;
+		const uDir = `universes/${uName(slugify(universe.name, universe.id))}`;
 		docs.push(...(await gatherUniverseDocs(db, universe, uDir, loadReviews, userId)));
 	}
 	return packDocs(docs, loadAssets, 'codex-export.zip');
