@@ -72,18 +72,18 @@ export async function beginEnrollment(
 	userId: string,
 	accountEmail: string
 ): Promise<{ ok: true; secret: string; otpauthUri: string } | { ok: false; reason: string }> {
-	if (await isTotpEnabled(db, userId)) {
-		return { ok: false, reason: 'Two-factor authentication is already on.' };
-	}
 	const secret = generateSecret();
 	const encrypted = encryptSecret(secret);
-	await db
+	const [started] = await db
 		.insert(userTotp)
 		.values({ userId, secret: encrypted })
 		.onConflictDoUpdate({
 			target: userTotp.userId,
-			set: { secret: encrypted, confirmedAt: null, lastUsedAt: null, createdAt: sql`now()` }
-		});
+			set: { secret: encrypted, lastUsedAt: null, createdAt: sql`now()` },
+			setWhere: isNull(userTotp.confirmedAt)
+		})
+		.returning({ userId: userTotp.userId });
+	if (!started) return { ok: false, reason: 'Two-factor authentication is already on.' };
 	return { ok: true, secret, otpauthUri: otpauthUri(secret, accountEmail, ISSUER) };
 }
 
@@ -123,18 +123,29 @@ export async function confirmEnrollment(
 		return { ok: false, reason: 'That code is not right. Check your app and try again.' };
 	}
 	const recoveryCodes = generateRecoveryCodes();
-	await db.transaction(async (tx) => {
+	const confirmed = await db.transaction(async (tx) => {
 		// The confirming code's step is recorded so it cannot be replayed at the
-		// next sign-in.
-		await tx
+		// next sign-in. No row matches when a submit alongside this one confirmed
+		// the setup, or started it again with a new secret.
+		const [updated] = await tx
 			.update(userTotp)
 			.set({ confirmedAt: sql`now()`, lastUsedAt: sql`now()`, lastUsedStep: step })
-			.where(eq(userTotp.userId, userId));
+			.where(
+				and(
+					eq(userTotp.userId, userId),
+					isNull(userTotp.confirmedAt),
+					eq(userTotp.secret, row.secret)
+				)
+			)
+			.returning({ userId: userTotp.userId });
+		if (!updated) return false;
 		await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
 		await tx
 			.insert(totpRecoveryCodes)
 			.values(recoveryCodes.map((c) => ({ userId, codeHash: hashRecoveryCode(c) })));
+		return true;
 	});
+	if (!confirmed) return { ok: false, reason: 'Start setup again.' };
 	return { ok: true, recoveryCodes };
 }
 
