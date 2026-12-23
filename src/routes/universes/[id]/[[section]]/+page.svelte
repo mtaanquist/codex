@@ -136,12 +136,12 @@
 		}));
 	let drafts = $state(storedDrafts());
 	// Posted by id: a category this page never loaded is not one the writer deleted.
-	let deletedCategories = $state<string[]>([]);
+	let deletedCategories = $state<CategoryDraft[]>([]);
 	let savingCategories = $state(false);
 
 	function deleteDraft(draft: CategoryDraft) {
 		drafts = drafts.filter((row) => row !== draft);
-		if (draft.id) deletedCategories.push(draft.id);
+		if (draft.id) deletedCategories.push(draft);
 	}
 
 	// A refusal keeps the edited list; a save shows it as stored.
@@ -150,6 +150,12 @@
 		return async ({ result, update }) => {
 			await reloadKeepingTyped(() => update({ reset: false }));
 			savingCategories = false;
+			if (result.type === 'failure' && result.data?.inUse) {
+				// Not deletable after all: back in the list, or every later save is refused.
+				const back = deletedCategories.filter((row) => row.id === result.data!.inUse);
+				deletedCategories = deletedCategories.filter((row) => !back.includes(row));
+				drafts = [...drafts, ...back];
+			}
 			if (result.type !== 'success') return;
 			drafts = storedDrafts();
 			deletedCategories = [];
@@ -1037,7 +1043,11 @@
 					<span class="plus">+</span><span>Add category</span>
 				</button>
 				<input type="hidden" name="categories" value={categoriesPayload} />
-				<input type="hidden" name="deleted" value={JSON.stringify(deletedCategories)} />
+				<input
+					type="hidden"
+					name="deleted"
+					value={JSON.stringify(deletedCategories.map((row) => row.id))}
+				/>
 				<div class="settings-actions">
 					<button class="btn btn-primary" type="submit">Save categories</button>
 				</div>

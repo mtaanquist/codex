@@ -35,20 +35,22 @@ export type CategorySave = {
 };
 
 const CATEGORY_NAME_MAX = 60;
+const KEEP_ONE = 'Keep at least one category; lore entries need a home.';
 
 /**
  * Applies the edited category list: rows arrive in display order, with the ids
  * the writer deleted from it. A category in neither was added elsewhere since
- * the list was loaded, and stays. Returns a user-facing reason on rejection.
+ * the list was loaded, and stays; a row deleted elsewhere is skipped. Returns a
+ * user-facing reason on rejection, and the deleted category that caused it.
  */
 export async function saveCategories(
 	db: Database,
 	owner: { universeId: string; ownerId: string },
 	rows: CategorySave[],
 	deleted: string[] = []
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<{ ok: true } | { ok: false; reason: string; inUse?: string }> {
 	if (rows.length === 0) {
-		return { ok: false, reason: 'Keep at least one category; lore entries need a home.' };
+		return { ok: false, reason: KEEP_ONE };
 	}
 	for (const row of rows) {
 		const name = row.name.trim();
@@ -64,13 +66,9 @@ export async function saveCategories(
 	return await db.transaction(async (tx) => {
 		const existing = await listCategories(tx, owner.universeId);
 		const existingIds = new Set(existing.map((category) => category.id));
-		const keptIds = new Set(rows.filter((row) => row.id).map((row) => row.id as string));
-		for (const id of keptIds) {
-			if (!existingIds.has(id)) {
-				const name = rows.find((row) => row.id === id)!.name.trim();
-				return { ok: false, reason: `"${name}" was deleted elsewhere; remove it from the list.` };
-			}
-		}
+		const kept = rows.filter((row) => !row.id || existingIds.has(row.id));
+		if (kept.length === 0) return { ok: false, reason: KEEP_ONE };
+		const keptIds = new Set(kept.map((row) => row.id));
 		const removed = existing
 			.map((category) => category.id)
 			.filter((id) => deleted.includes(id) && !keptIds.has(id));
@@ -86,13 +84,14 @@ export async function saveCategories(
 				if (removed.includes(category.id) && category.entries > 0) {
 					return {
 						ok: false,
+						inUse: category.id,
 						reason: `"${category.name}" still has entries; move or delete them first.`
 					};
 				}
 			}
 			await tx.delete(entityCategories).where(inArray(entityCategories.id, removed));
 		}
-		for (const [index, row] of rows.entries()) {
+		for (const [index, row] of kept.entries()) {
 			const values = { name: row.name.trim(), color: row.color, sortOrder: index };
 			if (row.id) {
 				await tx

@@ -447,7 +447,9 @@ export const actions: Actions = {
 			})),
 			deleted.filter((id) => typeof id === 'string')
 		);
-		if (!result.ok) return fail(400, { action: 'categories', message: result.reason });
+		if (!result.ok) {
+			return fail(400, { action: 'categories', message: result.reason, inUse: result.inUse });
+		}
 		return { action: 'categories', saved: true };
 	},
 	saveAssistantModels: async ({ request, params, locals }) => {
