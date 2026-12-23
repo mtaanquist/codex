@@ -628,6 +628,11 @@
 			showNewerText(view, fields.bodyMd, historyCompartment);
 	}
 
+	// The last save runs after the page has moved on, when the prop can already
+	// name the next story: these notes belong to the one they were typed in.
+	// svelte-ignore state_referenced_locally
+	const openedInStory = storyId;
+
 	// The full set of editable fields, shared by the debounced save and the
 	// page-hide flush so both write the same shape.
 	function savePayload(bodyMd: string): Record<string, unknown> {
@@ -637,8 +642,8 @@
 			bodyMd,
 			details
 		};
-		if (storyId) {
-			payload.storyId = storyId;
+		if (openedInStory) {
+			payload.storyId = openedInStory;
 			payload.storyNotesMd = notes;
 		}
 		if (kind === 'character' || kind === 'place') {

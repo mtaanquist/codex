@@ -18,12 +18,26 @@ test("the same entry opened in another story shows that story's own notes", asyn
 	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 
 	// As a notification's link does: a client navigation, not a page load.
-	const href = `/stories/${second.slug}/plan${query}`;
-	await page.evaluate((to) => {
-		const link = Object.assign(document.createElement('a'), { href: to });
-		document.body.append(link);
-		link.click();
-	}, href);
-	await expect(page).toHaveURL(href);
+	const open = async (slug: string) => {
+		const href = `/stories/${slug}/plan${query}`;
+		await page.evaluate((to) => {
+			const link = Object.assign(document.createElement('a'), { href: to });
+			document.body.append(link);
+			link.click();
+		}, href);
+		await expect(page).toHaveURL(href);
+	};
+	await open(second.slug);
 	await expect(notes).toHaveValue('');
+
+	// Left before the pause that saves: the words still go to the story they were typed in.
+	const saved = page.waitForResponse((response) => response.request().method() === 'PUT');
+	await notes.fill('Beta notes on Yuri.');
+	await open(first.slug);
+	await saved;
+	await expect(notes).toHaveValue('Alpha notes on Yuri.');
+	await page.reload();
+	await expect(notes).toHaveValue('Alpha notes on Yuri.');
+	await gotoReady(page, `/stories/${second.slug}/plan${query}`);
+	await expect(notes).toHaveValue('Beta notes on Yuri.');
 });
