@@ -538,13 +538,13 @@ const LANDED_WAIT_MS = 5_000;
 export async function storedScene(
 	sceneId: string,
 	copy: LocalCopy<{ bodyMd: string; title?: string }>,
-	fetcher: typeof fetch = fetch
+	fetcher: typeof fetch = fetch,
+	// One limit for both requests: an editor shows the copy once this answers.
+	signal = AbortSignal.timeout(LANDED_WAIT_MS)
 ): Promise<{ bodyMd: string; title: string | null; landed: boolean; titleLanded: boolean } | null> {
 	let found: { bodyMd: string; title: string | null } | null = null;
 	let landed = false;
 	let titleLanded = false;
-	// One limit for both requests: the copy is not shown until this answers.
-	const signal = AbortSignal.timeout(LANDED_WAIT_MS);
 	for (const order of savesOf(copy)) {
 		const query = new URLSearchParams({
 			source: order.source,
