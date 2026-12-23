@@ -22,7 +22,8 @@ export function errorFields(error: unknown): { message: string; stack?: string }
 	if (error instanceof Error) {
 		return {
 			message: error.message.slice(0, MAX_ERROR_CHARS),
-			stack: error.stack?.slice(0, MAX_ERROR_CHARS)
+			// The stack starts with the message, which would push the frames out.
+			stack: error.stack?.replace(error.message, '').slice(0, MAX_ERROR_CHARS)
 		};
 	}
 	return { message: String(error).slice(0, MAX_ERROR_CHARS) };

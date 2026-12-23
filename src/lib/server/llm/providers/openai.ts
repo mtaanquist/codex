@@ -181,7 +181,8 @@ function contentText(raw: unknown): string {
 function parseFinishReason(raw: unknown): FinishReason | undefined {
 	if (typeof raw !== 'string' || !raw) return undefined;
 	if (raw === 'stop') return 'stop';
-	if (raw === 'length') return 'length';
+	// insufficient_system_resource is DeepSeek's name for a reply it broke off.
+	if (raw === 'length' || raw === 'insufficient_system_resource') return 'length';
 	// Filtered out, sometimes halfway: what text there is must not pass for a whole reply.
 	if (raw === 'content_filter') return 'refusal';
 	// 'function_call' is the pre-tools spelling some endpoints still send.
@@ -381,6 +382,8 @@ export const openaiProvider: Provider = {
 			usage?: unknown;
 		};
 		const choice = json?.choices?.[0];
+		// OpenRouter's mark for a reply that failed partway, as in the stream.
+		if (choice?.finish_reason === 'error') throw new Error(CLOSED_EARLY);
 		const message = choice?.message ?? {};
 		const finishReason = parseFinishReason(choice?.finish_reason);
 		return {

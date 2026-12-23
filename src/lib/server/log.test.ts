@@ -28,7 +28,7 @@ describe('logEvent', () => {
 		logEvent('error', 'job.failed', errorFields(new Error('boom')));
 		const line = JSON.parse(err.mock.calls[0][0]);
 		expect(line.message).toBe('boom');
-		expect(line.stack).toContain('boom');
+		expect(line.stack).toContain('log.test.ts');
 	});
 });
 
@@ -41,5 +41,6 @@ describe('errorFields', () => {
 	it('cuts a message that holds a value of any length', () => {
 		const { message, stack } = errorFields(new Error('x'.repeat(1_000_000)));
 		expect(message.length + stack!.length).toBeLessThan(50_000);
+		expect(stack).toContain('log.test.ts');
 	});
 });
