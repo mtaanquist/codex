@@ -565,6 +565,15 @@ describe('reviewer digests', () => {
 		const past = new Date(Date.now() - 1000);
 		await db.update(reviewInvitations).set({ revokedAt: past });
 		expect(await heard()).toEqual({ bell: 0, email: false });
+		// Their account joined again through a new link to the same story.
+		const [renewed] = await db
+			.insert(reviewInvitations)
+			.values({ storyId: story.id, createdBy: owner.id, tokenHash: 'renewed' })
+			.returning();
+		await db
+			.insert(reviewers)
+			.values({ invitationId: renewed.id, displayName: 'Reader', userId: account.id });
+		expect(await heard()).toEqual({ bell: 2, email: false });
 		await db.update(reviewInvitations).set({ revokedAt: null, expiresAt: past });
 		expect(await heard()).toEqual({ bell: 0, email: false });
 

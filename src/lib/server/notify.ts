@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, exists, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Database } from './auth';
 import {
 	notifications,
@@ -6,6 +7,7 @@ import {
 	reviewers,
 	reviewInvitations,
 	reviewSuggestions,
+	reviewThreads,
 	stories,
 	users
 } from './db/schema';
@@ -94,9 +96,30 @@ async function fanOutToReviewers(
 	}
 }
 
-// The reviewers a condition names, leaving out those whose link was revoked or
-// has expired: they can no longer read the review, so they hear nothing from it.
-async function openReviewers(db: Database, which: SQL | undefined): Promise<ReviewerRow[]> {
+// The reviewers a condition names who can still open the review the thread is in.
+// Those whose link was revoked or has expired hear nothing from it, unless they
+// have an account and joined through another link that is open.
+async function openReviewers(
+	db: Database,
+	threadId: string,
+	which: SQL | undefined
+): Promise<ReviewerRow[]> {
+	const joined = alias(reviewers, 'joined');
+	const story = db
+		.select({ id: reviewThreads.storyId })
+		.from(reviewThreads)
+		.where(eq(reviewThreads.id, threadId));
+	const canOpen = db
+		.select({ id: joined.id })
+		.from(joined)
+		.innerJoin(reviewInvitations, eq(joined.invitationId, reviewInvitations.id))
+		.where(
+			and(
+				or(eq(joined.id, reviewers.id), eq(joined.userId, reviewers.userId)),
+				inArray(reviewInvitations.storyId, story),
+				invitationIsOpen()
+			)
+		);
 	return db
 		.select({
 			reviewerId: reviewers.id,
@@ -105,8 +128,7 @@ async function openReviewers(db: Database, which: SQL | undefined): Promise<Revi
 			optedOut: reviewers.emailOptOutAt
 		})
 		.from(reviewers)
-		.innerJoin(reviewInvitations, eq(reviewers.invitationId, reviewInvitations.id))
-		.where(and(which, invitationIsOpen()));
+		.where(and(which, exists(canOpen)));
 }
 
 function commentedIn(db: Database, threadId: string): SQL {
@@ -126,7 +148,11 @@ export async function notifyThreadReviewers(
 	threadId: string,
 	payload: NotificationPayload
 ): Promise<void> {
-	await fanOutToReviewers(db, await openReviewers(db, commentedIn(db, threadId)), payload);
+	await fanOutToReviewers(
+		db,
+		await openReviewers(db, threadId, commentedIn(db, threadId)),
+		payload
+	);
 }
 
 // A reply in a suggestion's discussion reaches the suggestion's own reviewer
@@ -143,7 +169,11 @@ export async function notifySuggestionDiscussion(
 			.from(reviewSuggestions)
 			.where(eq(reviewSuggestions.id, target.suggestionId))
 	);
-	const rows = await openReviewers(db, or(ofSuggestion, commentedIn(db, target.threadId)));
+	const rows = await openReviewers(
+		db,
+		target.threadId,
+		or(ofSuggestion, commentedIn(db, target.threadId))
+	);
 	await fanOutToReviewers(db, rows, payload);
 }
 
