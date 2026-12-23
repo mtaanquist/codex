@@ -654,8 +654,7 @@ export function bulkDecisionNote(
 
 // What the reply box says when a reply did not go through, or null when it
 // did. A failure keeps the typed text, so the writer can fix it and send again.
-export const REPLY_NOT_SENT =
-	'Your reply may not have been sent. Check your connection and try again.';
+export const REPLY_NOT_SENT = 'This may not have been sent. Check your connection and try again.';
 export function replyFailure(result: ActionResult): string | null {
 	if (result.type === 'success' || result.type === 'redirect') return null;
 	if (result.type === 'failure' && typeof result.data?.message === 'string') {

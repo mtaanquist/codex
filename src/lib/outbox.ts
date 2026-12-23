@@ -16,6 +16,7 @@ import {
 	type LocalCopy
 } from './local-copies';
 import { keepSavedScene, signedOut, type SavedScene } from './offline-copy';
+import { SAVE_TIMEOUT_MS, saveTimeoutMs } from './autosave';
 import { newSaveSource, type SaveOrder } from './save-order';
 import {
 	entityFieldsText,
@@ -508,12 +509,14 @@ async function sendRecord(
 	if (await recordLanded(url, copy, text, fetcher)) return 'saved';
 	const order = await sending();
 	if (!order) return 'kept';
+	const sent = JSON.stringify({ ...body, baseHashes: copy.baseHashes, order, account });
 	let response: Response;
 	try {
 		response = await fetcher(url, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
-			body: JSON.stringify({ ...body, baseHashes: copy.baseHashes, order, account })
+			body: sent,
+			signal: AbortSignal.timeout(saveTimeoutMs(sent))
 		});
 	} catch {
 		return 'offline';
@@ -561,7 +564,10 @@ async function sendText(
 > {
 	const empty = [textHash('')];
 	const title = copy.data.title?.trim();
-	const stored = remade || into ? null : await storedScene(sceneOf(copy), copy, fetcher);
+	const limit = AbortSignal.timeout(SAVE_TIMEOUT_MS);
+	const stored = remade || into ? null : await storedScene(sceneOf(copy), copy, fetcher, limit);
+	// No answer in all that time: sending now could leave out a rename that never landed.
+	if (!stored && limit.aborted) return 'offline';
 	const titleBases = remade ? empty : copy.titleHashes;
 	let bodyMd = copy.data.bodyMd;
 	let baseHashes = remade ? empty : copy.baseHashes;
@@ -590,21 +596,24 @@ async function sendText(
 	}
 	const order = await sending();
 	if (!order) return 'kept';
+	const sent = JSON.stringify({
+		bodyMd,
+		title: sendTitle ? title : undefined,
+		titleHashes: sendTitle ? titleBases : undefined,
+		baseHashes,
+		order,
+		partial: into ? true : undefined,
+		// Another account signed in since (another tab) must not take this text.
+		account
+	});
 	let response: Response;
 	try {
 		response = await fetcher(`/api/scenes/${into ?? sceneOf(copy)}`, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json', ...saveProtocolHeaders },
-			body: JSON.stringify({
-				bodyMd,
-				title: sendTitle ? title : undefined,
-				titleHashes: sendTitle ? titleBases : undefined,
-				baseHashes,
-				order,
-				partial: into ? true : undefined,
-				// Another account signed in since (another tab) must not take this text.
-				account
-			})
+			body: sent,
+			// Holds the sync lock: a dead connection must not hold it for good.
+			signal: AbortSignal.timeout(saveTimeoutMs(sent))
 		});
 	} catch {
 		return 'offline';

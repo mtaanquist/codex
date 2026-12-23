@@ -4,6 +4,7 @@ import {
 	localCopyKeeper,
 	openTargets,
 	parseLocalCopy,
+	storedScene,
 	unedited,
 	type LocalCopy,
 	type LocalKeeper,
@@ -618,5 +619,26 @@ describe('agreeToRelease', () => {
 			}
 		});
 		expect(signingOut.agreeToRelease('user-1')).toBe(false);
+	});
+});
+
+describe('storedScene', () => {
+	it('stops waiting for a server that never answers', async () => {
+		const limit = new AbortController();
+		vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+		const copy = {
+			data: { bodyMd: 'Mine.', title: 'T' },
+			order: { source: 'sourceAAAA', seq: 2 }
+		} as LocalCopy<{ bodyMd: string; title: string }>;
+		const fetcher = vi.fn(
+			(_url: string, init: RequestInit) =>
+				new Promise<Response>((_, reject) =>
+					init.signal!.addEventListener('abort', () => reject(init.signal!.reason))
+				)
+		);
+		const asked = storedScene('scene-1', copy, fetcher as unknown as typeof fetch);
+		limit.abort();
+		expect(await asked).toBeNull();
+		expect(fetcher).toHaveBeenCalledOnce();
 	});
 });
