@@ -41,5 +41,6 @@ describe('errorFields', () => {
 	it('cuts a message that holds a value of any length', () => {
 		const { message, stack } = errorFields(new Error('x'.repeat(1_000_000)));
 		expect(message.length + stack!.length).toBeLessThan(50_000);
+		expect(stack).toContain('log.test.ts');
 	});
 });

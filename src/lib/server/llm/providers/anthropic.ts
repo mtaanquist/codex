@@ -255,12 +255,13 @@ function parseContent(
 }
 
 // The Messages API reports stop_reason; max_tokens is its name for a reply cut
-// off at the token cap, and pause_turn for a server-side search loop that
+// off at the token cap, model_context_window_exceeded for one cut off at the
+// model's own limit, and pause_turn for a server-side search loop that
 // stopped partway and is resumed with another request.
 function parseStopReason(raw: unknown): FinishReason | undefined {
 	if (typeof raw !== 'string' || !raw) return undefined;
 	if (raw === 'end_turn' || raw === 'stop_sequence') return 'stop';
-	if (raw === 'max_tokens') return 'length';
+	if (raw === 'max_tokens' || raw === 'model_context_window_exceeded') return 'length';
 	if (raw === 'tool_use') return 'toolCalls';
 	if (raw === 'refusal') return 'refusal';
 	if (raw === 'pause_turn') return 'paused';

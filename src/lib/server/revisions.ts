@@ -305,13 +305,16 @@ export type RevisionRow = {
 };
 
 // The timeline for one open item, newest first: its newest autosaves, up to the
-// limit, and every other entry, so a checkpoint never drops off the list. Bodies stay out of the
-// listing; they are fetched one at a time for preview and diff.
+// limit, and every other entry, so a checkpoint never drops off the list.
+// Bodies stay out of the listing; they are fetched one at a time for preview
+// and diff.
+// shortcut: older autosaves are kept but not listed, page the list when a
+// writer reaches the limit (at most some 80 hours of writing on one item).
 export async function listRevisions(
 	db: Database,
 	entityType: RevisionEntityType,
 	entityId: string,
-	autosaves = 50
+	autosaves = 500
 ): Promise<RevisionRow[]> {
 	const item = and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId));
 	const newestAutosaves = db

@@ -165,7 +165,7 @@ describe('anthropicProvider.respond', () => {
 			);
 			seen.push(result.finishReason);
 		}
-		expect(seen).toEqual(['stop', 'length', 'toolCalls', 'refusal', 'paused', 'other', undefined]);
+		expect(seen).toEqual(['stop', 'length', 'toolCalls', 'refusal', 'paused', 'length', undefined]);
 	});
 
 	it('ignores a tuned temperature', async () => {

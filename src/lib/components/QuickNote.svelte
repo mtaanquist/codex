@@ -101,6 +101,8 @@
 			const data = (await response.json()) as { href: ResolvedPathname };
 			text = '';
 			// Back in the story before the answer, the writer may have added to it.
+			// shortcut: a card opened before the answer still shows the saved text and
+			// can save it twice, tell the open card once writers report doubles.
 			if (storedDraft(noteStoryId).trim() === draft) dropDraftForm('quick-note', noteStoryId);
 			savedHref = data.href;
 			// The Notes panel behind the card picks up the new note.

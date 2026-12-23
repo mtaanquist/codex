@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openaiProvider } from './openai';
+import { billedUsage } from './types';
 import type { Connection, HttpRequest, HttpResponse, StreamEvent } from './types';
 
 function encode(parts: string[]): AsyncIterable<Uint8Array> {
@@ -441,7 +442,15 @@ describe('openaiProvider.respond', () => {
 
 	it('reports the finish reason, normalised', async () => {
 		const seen: (string | undefined)[] = [];
-		for (const reason of ['stop', 'length', 'tool_calls', 'content_filter', 'odd', undefined]) {
+		for (const reason of [
+			'stop',
+			'length',
+			'insufficient_system_resource',
+			'tool_calls',
+			'content_filter',
+			'odd',
+			undefined
+		]) {
 			const http: HttpRequest = async () =>
 				jsonResponse(200, {
 					choices: [{ message: { content: 'x' }, ...(reason ? { finish_reason: reason } : {}) }]
@@ -453,7 +462,20 @@ describe('openaiProvider.respond', () => {
 			);
 			seen.push(result.finishReason);
 		}
-		expect(seen).toEqual(['stop', 'length', 'toolCalls', 'refusal', 'other', undefined]);
+		expect(seen).toEqual(['stop', 'length', 'length', 'toolCalls', 'refusal', 'other', undefined]);
+	});
+
+	it('fails a reply the endpoint marks as broken off', async () => {
+		const http: HttpRequest = async () =>
+			jsonResponse(200, {
+				choices: [{ message: { content: 'Half a sent' }, finish_reason: 'error' }],
+				usage: { prompt_tokens: 10, completion_tokens: 2 }
+			});
+		const error = await openaiProvider
+			.respond({ model: 'm', messages: [], maxTokens: 16 }, conn, http)
+			.catch((e: unknown) => e);
+		expect(String(error)).toContain('before the reply finished');
+		expect(billedUsage(error)).toEqual({ promptTokens: 10, completionTokens: 2 });
 	});
 
 	it('flags a truncated tool call so the caller can refuse to run it', async () => {
