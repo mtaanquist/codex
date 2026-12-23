@@ -22,6 +22,7 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
+	storyDrafts,
 	universes,
 	users,
 	publications,
@@ -659,7 +660,17 @@ describe('story and universe pages refuse another user', () => {
 	it.each(pages)('%s', async (path, importPage) => {
 		const page = await importPage();
 		const id = path.includes('/stories/') ? s.storyA.id : s.universeA.id;
-		const params = { id, draft: '00000000-0000-4000-8000-000000000000' };
+		// A real draft: an unknown one answers 404 to anybody.
+		const [draft] = await db
+			.insert(storyDrafts)
+			.values({
+				storyId: s.storyA.id,
+				ownerId: A.id,
+				label: 'Draft 1',
+				content: { scenes: [], chapters: [] } as never
+			})
+			.returning();
+		const params = { id, draft: draft.id };
 		const handlers = [['load', page.load] as const, ...Object.entries(page.actions ?? {})];
 		const before = await snapshot();
 		for (const [name, handler] of handlers) {
