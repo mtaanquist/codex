@@ -508,8 +508,9 @@ export function leaveGuard(
 			confirmed = true;
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
+			// A form's redirect reloads the page's data, as it would have.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-			else await goto(to);
+			else await goto(to, { refreshAll: navigation.type !== 'link' });
 		});
 		return true;
 	};

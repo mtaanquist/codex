@@ -84,7 +84,7 @@
 		}
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', flow.holding, autosave);
+	guardConflictLeaving('note', flow.holding, autosave, { local });
 
 	const historyCompartment = new Compartment();
 	// Undo history is cleared with the text (see showNewerText), or undo would bring

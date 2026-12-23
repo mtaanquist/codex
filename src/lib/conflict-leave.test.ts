@@ -30,6 +30,7 @@ function guard(
 ) {
 	guardConflictLeaving('note', typeof holding === 'function' ? holding : () => holding, {
 		settle: async () => opts.sent ?? true,
+		flush: async () => {},
 		notSentReason: () => opts.reason ?? 'offline',
 		hasUnsaved: () => opts.unsaved ?? false
 	});
@@ -109,5 +110,54 @@ describe('guardConflictLeaving', () => {
 		guard(() => holding);
 		holding = null;
 		expect(await hooks.prepare!()).toBeNull();
+	});
+
+	describe('with unsaved text', () => {
+		const queue = (lands: boolean) => {
+			let unsaved = true;
+			return {
+				settle: async () => true,
+				flush: vi.fn(async () => void (unsaved = !lands)),
+				notSentReason: () => 'offline' as const,
+				hasUnsaved: () => unsaved
+			};
+		};
+		const local = (kept: boolean) => ({ writeNow: () => 1, kept: async () => kept });
+
+		it('leaves closing the tab to the editor', () => {
+			guardConflictLeaving('note', () => null, queue(false), { local: local(true) });
+			hooks.navigate!({ type: 'leave' });
+			expect(hooks.holdsLeaving).not.toHaveBeenCalled();
+		});
+
+		it('goes at once when the text is on the device', async () => {
+			const autosave = queue(false);
+			guardConflictLeaving('note', () => null, autosave, { local: local(true) });
+			expect(await hooks.prepare!()).toBeNull();
+			expect(autosave.flush).not.toHaveBeenCalled();
+		});
+
+		it('asks only when the text is neither on the device nor sent', async () => {
+			guardConflictLeaving('note', () => null, queue(true), { local: local(false) });
+			expect(await hooks.prepare!()).toBeNull();
+			guardConflictLeaving('note', () => null, queue(false), { local: local(false) });
+			expect((await hooks.prepare!())?.body).toContain('they are lost');
+		});
+
+		it('asks about a caption that could not be sent, and about unfinished fields', async () => {
+			const unfinished = { title: 'Half', body: '', confirmLabel: 'Leave' };
+			guardConflictLeaving('entry', () => null, queue(false), {
+				local: local(true),
+				other: () => queue(false),
+				unfinished: () => unfinished
+			});
+			expect((await hooks.prepare!())?.body).toContain('they are lost');
+			guardConflictLeaving('entry', () => null, queue(false), {
+				local: local(true),
+				other: () => queue(true),
+				unfinished: () => unfinished
+			});
+			expect(await hooks.prepare!()).toBe(unfinished);
+		});
 	});
 });
