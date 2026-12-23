@@ -991,6 +991,12 @@ test('a rewrite is never offered for part of a selection', async ({ page }) => {
 
 	await rewrite('The gate stood open.');
 	await expect(last).toContainText('The gate held.');
+	// Only over the passage that was rewritten, not whatever is selected now.
+	await editor.press('End');
+	await replace.click();
+	await expect(page.getByText('Select the passage again')).toBeVisible();
+	await expect(editor).toHaveText('The gate stood open.');
+	await editor.press('ControlOrMeta+a');
 	await replace.click();
 	await expect(editor).toHaveText('The gate held.');
 });
