@@ -437,14 +437,16 @@ export const actions: Actions = {
 	saveCategories: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		const data = await request.formData();
-		let rows;
+		let rows, deleted;
 		try {
 			rows = JSON.parse(formText(data, 'categories')) as unknown;
+			deleted = JSON.parse(formText(data, 'deleted') || '[]') as unknown;
 		} catch {
 			return fail(400, { action: 'categories', message: 'Could not read the category list.' });
 		}
 		if (
 			!Array.isArray(rows) ||
+			!Array.isArray(deleted) ||
 			hasNullCharacter(rows) ||
 			rows.some(
 				(row) =>
@@ -462,9 +464,12 @@ export const actions: Actions = {
 				id: typeof row.id === 'string' ? row.id : null,
 				name: row.name,
 				color: typeof row.color === 'string' && row.color !== '' ? row.color : null
-			}))
+			})),
+			deleted.filter((id) => typeof id === 'string')
 		);
-		if (!result.ok) return fail(400, { action: 'categories', message: result.reason });
+		if (!result.ok) {
+			return fail(400, { action: 'categories', message: result.reason, inUse: result.inUse });
+		}
 		return { action: 'categories', saved: true };
 	},
 	saveAssistantModels: async ({ request, params, locals }) => {
