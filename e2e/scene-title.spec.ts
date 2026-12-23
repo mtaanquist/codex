@@ -66,10 +66,13 @@ test('opening a story resumes the last-edited scene', async ({ page }) => {
 	await page.getByLabel('Filter chapters and scenes...').fill('second');
 	await expect(page.locator('.scene-row')).toHaveCount(1);
 	await expect(page.locator('.scene-row .scene-name')).toHaveText('Second thoughts');
+	// A drop would count the filtered rows, not the chapter's.
+	await expect(page.locator('.scene-row')).toHaveAttribute('draggable', 'false');
 	await page.getByLabel('Filter chapters and scenes...').fill('zzz-no-such-scene');
 	await expect(
 		page.locator('.empty-state-text', { hasText: 'No chapters or scenes match.' })
 	).toBeVisible();
 	await page.getByRole('button', { name: 'Clear' }).click();
 	await expect(page.locator('.scene-row')).toHaveCount(2);
+	await expect(page.locator('.scene-row').first()).toHaveAttribute('draggable', 'true');
 });
