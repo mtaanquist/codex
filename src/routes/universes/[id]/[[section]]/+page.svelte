@@ -154,6 +154,14 @@
 	// Posted by id: a category this page never loaded is not one the writer deleted.
 	let deletedCategories = $state<CategoryDraft[]>([]);
 	let savingCategories = $state(false);
+	// Another universe opened on this same page: its own list, not these edits.
+	let draftsOf = untrack(() => data.universe.id);
+	$effect.pre(() => {
+		if (draftsOf === data.universe.id) return;
+		draftsOf = data.universe.id;
+		untrack(() => (drafts = storedDrafts()));
+		deletedCategories = [];
+	});
 
 	function deleteDraft(draft: CategoryDraft) {
 		drafts = drafts.filter((row) => row !== draft);

@@ -601,16 +601,17 @@ test('a details page left open does not replace text written in another window',
 	// The same field in both: nothing is replaced until the writer chooses.
 	await fill(other, '#st-description', 'Longer, in the other window.');
 	const answered = page.waitForResponse(/\?\/update$/);
+	const chosenAt = page.url();
+	const library = page.getByRole('link', { name: 'Library' }).first();
 	await page.locator('#st-description').fill('Mine.');
-	await page.locator('#st-description').blur();
+	await library.click();
 	await answered;
 	const notice = page.getByRole('group', { name: 'Changed in another window' });
 	await expect(notice.getByRole('textbox')).toHaveValue('Longer, in the other window.');
 	await expect(page.locator('#st-description')).toHaveValue('Mine.');
-	// Leaving waits for the choice, then goes on.
-	const chosenAt = page.url();
-	await page.getByRole('link', { name: 'Library' }).first().click();
 	await expect(notice).toBeInViewport();
+	// Leaving waits for the choice, then goes on.
+	await library.click();
 	expect(page.url()).toBe(chosenAt);
 	await notice.getByRole('button', { name: 'Keep what I wrote here' }).click();
 	await expect(page).toHaveURL('/');

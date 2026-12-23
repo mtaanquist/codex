@@ -880,7 +880,7 @@ export async function universeTimeline(
 	);
 }
 
-// The footer's total: every revision recorded across the universe. One join
+// The footer's total: every revision the timeline can list, so no imports. One join
 // per entity type, so each counts from the timeline index instead of an OR
 // over the whole table.
 export async function universeRevisionCount(db: Database, universeId: string): Promise<number> {
@@ -889,7 +889,7 @@ export async function universeRevisionCount(db: Database, universeId: string): P
 			const table = entityTable(type);
 			return sql`+ (select count(*) from ${table}
 				join revisions r on r.entity_type = ${type} and r.entity_id = ${table.id}
-				where ${table.universeId} = ${universeId})`;
+				where ${table.universeId} = ${universeId} and r.reason is distinct from 'import')`;
 		}),
 		sql` `
 	);
@@ -897,7 +897,8 @@ export async function universeRevisionCount(db: Database, universeId: string): P
 		select (
 			(select count(*) from scenes s join stories st on st.id = s.story_id
 				join revisions r on r.entity_type = 'scene' and r.entity_id = s.id
-				where st.universe_id = ${universeId} and st.deleted_at is null)
+				where st.universe_id = ${universeId} and st.deleted_at is null
+					and r.reason is distinct from 'import')
 			${entityCounts}
 		)::int as total
 	`);

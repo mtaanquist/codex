@@ -453,5 +453,8 @@ describe('universe timeline limits', () => {
 		).rows;
 		expect(total).toBe(3);
 		expect(await universeRevisionCount(db, universeId)).toBe(total);
+		// An imported scene's first text is not on the timeline, nor counted.
+		await recordRevision(db, 'scene', sceneId, 'As imported.', 'import');
+		expect(await universeRevisionCount(db, universeId)).toBe(total);
 	});
 });
