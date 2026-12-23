@@ -214,7 +214,8 @@
 							composerFailure = failure;
 							if (!failure) onCloseComposer();
 						}
-						return failure ? undefined : update();
+						// No reset: the form may already hold the next note.
+						return failure ? undefined : update({ reset: false });
 					};
 				}}
 			>
