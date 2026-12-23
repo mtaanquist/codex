@@ -36,6 +36,11 @@ test('universe settings: contents, categories, history, export, and the trash', 
 	await expect(page.locator('.category-name-input').nth(1)).toHaveValue('Faction');
 	await page.locator('.category-name-input').first().fill('Mythos');
 	await page.getByRole('button', { name: 'Add category' }).click();
+	// A refused save keeps the edited list.
+	await page.locator('.category-name-input').nth(2).fill('x'.repeat(61));
+	await page.getByRole('button', { name: 'Save categories' }).click();
+	await expect(page.getByRole('alert')).toContainText('at most 60 characters');
+	await expect(page.locator('.category-name-input').first()).toHaveValue('Mythos');
 	await page.locator('.category-name-input').nth(2).fill('Spells');
 	await page.getByRole('button', { name: 'Save categories' }).click();
 	await expect(page.locator('.category-name-input')).toHaveCount(3);

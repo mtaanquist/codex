@@ -69,9 +69,12 @@ describe('saveCategories', () => {
 	});
 
 	it('refuses to delete an occupied category, an empty list, and junk', async () => {
-		const drop = await saveCategories(db, { universeId, ownerId }, [
-			{ id: emptyCat, name: 'Guilds', color: null }
-		]);
+		const drop = await saveCategories(
+			db,
+			{ universeId, ownerId },
+			[{ id: emptyCat, name: 'Guilds', color: null }],
+			[loreCat]
+		);
 		expect(drop).toMatchObject({ ok: false });
 		expect((drop as { reason: string }).reason).toContain('Lore');
 
@@ -84,6 +87,26 @@ describe('saveCategories', () => {
 				{ id: null, name: 'Bad colour', color: 'red' }
 			])
 		).toMatchObject({ ok: false });
+	});
+
+	it('keeps a category added elsewhere since the list was loaded', async () => {
+		const lore = { id: loreCat, name: 'Lore', color: null };
+		expect(await saveCategories(db, { universeId, ownerId }, [lore])).toEqual({ ok: true });
+		expect((await listCategories(db, universeId)).map((row) => row.name).sort()).toEqual([
+			'Factions',
+			'Lore'
+		]);
+	});
+
+	it('skips a category deleted elsewhere, and names one that is in use', async () => {
+		const lore = { id: loreCat, name: 'Lore', color: null };
+		const gone = { id: '00000000-0000-4000-8000-000000000000', name: 'Gone', color: null };
+		expect(await saveCategories(db, { universeId, ownerId }, [gone, lore])).toEqual({ ok: true });
+		const faction = { id: emptyCat, name: 'Factions', color: null };
+		expect(await saveCategories(db, { universeId, ownerId }, [faction], [loreCat])).toMatchObject({
+			ok: false,
+			inUse: loreCat
+		});
 	});
 
 	it('accepts a palette token but rejects a hex colour and an over-long name', async () => {
@@ -133,7 +156,8 @@ describe('saveCategories', () => {
 		const result = await saveCategories(
 			db,
 			{ universeId, ownerId },
-			keep.map((row) => ({ id: row.id, name: row.name, color: row.color }))
+			keep.map((row) => ({ id: row.id, name: row.name, color: row.color })),
+			[emptyCat]
 		);
 		expect(result).toEqual({ ok: true });
 		expect((await listCategories(db, universeId)).map((row) => row.name)).toEqual(['Lore']);
