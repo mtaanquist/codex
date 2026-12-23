@@ -11,8 +11,7 @@ import {
 	stories,
 	users
 } from './db/schema.ts';
-import { invitationIsOpen } from './review-invitations.ts';
-import { storyIsLive } from './universe-scope.ts';
+import { invitationIsOpen, storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { reviewerDigestEmail, userDigestEmail, type EmailMessage } from './email.ts';
 import { teaser } from '../notifications.ts';

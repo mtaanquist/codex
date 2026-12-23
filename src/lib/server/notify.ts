@@ -11,8 +11,7 @@ import {
 } from './db/schema';
 import { queueNotificationDigest, queueReviewerDigest } from './jobs';
 import { insertNotifications } from './notify-core';
-import { invitationIsOpen } from './review-invitations';
-import { storyIsLive } from './universe-scope';
+import { invitationIsOpen, storyIsLive } from './universe-scope';
 import {
 	teaser,
 	type NotificationItem,
