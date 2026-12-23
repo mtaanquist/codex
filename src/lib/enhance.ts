@@ -22,10 +22,10 @@ export function enhance<
 						const { status, message } = opts.result.error;
 						flashActivity(
 							'failed',
-							'That did not go through',
+							status < 500 ? 'That did not go through' : 'That may not have gone through',
 							status < 500
 								? message
-								: 'Codex could not be reached, or failed. Try again in a moment.'
+								: 'Codex could not be reached, or failed. Check before you try again.'
 						);
 						return;
 					}
