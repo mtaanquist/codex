@@ -1,0 +1,29 @@
+import { expect, test } from '@playwright/test';
+import { gotoReady } from './navigate';
+import { seedStory, seedUniverse } from './library';
+import { addEntity } from './plan';
+
+// An entry's "In this book" notes belong to one story. A link from one story's
+// Plan page to the same entry in another story's must not carry them over.
+test("the same entry opened in another story shows that story's own notes", async ({ page }) => {
+	const universe = await seedUniverse('Two books');
+	const first = await seedStory(universe.id, 'Alpha');
+	const second = await seedStory(universe.id, 'Beta');
+	await gotoReady(page, `/stories/${first.slug}/plan`);
+	await addEntity(page, 'Add character', 'Yuri');
+	await expect(page).toHaveURL(/entity=/);
+	const query = new URL(page.url()).search;
+	const notes = page.getByPlaceholder('Notes that apply only to this story.');
+	await notes.fill('Alpha notes on Yuri.');
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
+
+	// As a notification's link does: a client navigation, not a page load.
+	const href = `/stories/${second.slug}/plan${query}`;
+	await page.evaluate((to) => {
+		const link = Object.assign(document.createElement('a'), { href: to });
+		document.body.append(link);
+		link.click();
+	}, href);
+	await expect(page).toHaveURL(href);
+	await expect(notes).toHaveValue('');
+});
