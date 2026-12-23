@@ -10,9 +10,12 @@ vi.mock('$app/navigation', () => ({
 	beforeNavigate: (handler: (navigation: { type: string }) => void) => (hooks.navigate = handler)
 }));
 vi.mock('./saved-form.svelte', () => ({
-	leaveGuard: (_state: unknown, options: { prepare: () => Promise<LeaveQuestion | null> }) => {
+	leaveGuard: (
+		state: () => { unsaved: boolean },
+		options: { prepare: () => Promise<LeaveQuestion | null> }
+	) => {
 		hooks.prepare = options.prepare;
-		hooks.holdsLeaving = vi.fn(() => true);
+		hooks.holdsLeaving = vi.fn(() => state().unsaved);
 		return hooks.holdsLeaving;
 	}
 }));
@@ -32,7 +35,8 @@ function guard(
 		settle: async () => opts.sent ?? true,
 		flush: async () => {},
 		notSentReason: () => opts.reason ?? 'offline',
-		hasUnsaved: () => opts.unsaved ?? false
+		hasUnsaved: () => opts.unsaved ?? false,
+		isDirty: () => opts.unsaved ?? false
 	});
 }
 
@@ -85,19 +89,19 @@ describe('guardConflictLeaving', () => {
 	it('lets the tab close without the browser asking when only the kept edits remain', () => {
 		guard('kept');
 		hooks.navigate!({ type: 'leave' });
-		expect(hooks.holdsLeaving).not.toHaveBeenCalled();
+		expect(hooks.holdsLeaving).toHaveReturnedWith(false);
 	});
 
 	it('still guards closing the tab when edits are unsaved', () => {
 		guard('kept', { unsaved: true });
 		hooks.navigate!({ type: 'leave' });
-		expect(hooks.holdsLeaving).toHaveBeenCalled();
+		expect(hooks.holdsLeaving).toHaveReturnedWith(true);
 	});
 
 	it('still guards closing the tab while the writer has not chosen', () => {
 		guard('conflict');
 		hooks.navigate!({ type: 'leave' });
-		expect(hooks.holdsLeaving).toHaveBeenCalled();
+		expect(hooks.holdsLeaving).toHaveReturnedWith(true);
 	});
 
 	it('picks the question from why the edits were not sent', async () => {
@@ -119,7 +123,8 @@ describe('guardConflictLeaving', () => {
 				settle: async () => true,
 				flush: vi.fn(async () => void (unsaved = !lands)),
 				notSentReason: () => 'offline' as const,
-				hasUnsaved: () => unsaved
+				hasUnsaved: () => unsaved,
+				isDirty: () => unsaved
 			};
 		};
 		const local = (kept: boolean) => ({ writeNow: () => 1, kept: async () => kept });
@@ -127,7 +132,7 @@ describe('guardConflictLeaving', () => {
 		it('leaves closing the tab to the editor', () => {
 			guardConflictLeaving('note', () => null, queue(false), { local: local(true) });
 			hooks.navigate!({ type: 'leave' });
-			expect(hooks.holdsLeaving).not.toHaveBeenCalled();
+			expect(hooks.holdsLeaving).toHaveReturnedWith(false);
 		});
 
 		it('goes at once when the text is on the device', async () => {
@@ -144,6 +149,18 @@ describe('guardConflictLeaving', () => {
 			expect((await hooks.prepare!())?.body).toContain('they are lost');
 		});
 
+		it('names every loss in the one question', async () => {
+			guardConflictLeaving('entry', () => 'conflict', queue(true), {
+				local: local(true),
+				other: () => queue(false),
+				unfinished: () => ({ title: '', body: 'Half a detail.', confirmLabel: '' })
+			});
+			const body = (await hooks.prepare!())?.body;
+			expect(body).toContain('stay in History');
+			expect(body).toContain('they are lost');
+			expect(body).toContain('Half a detail.');
+		});
+
 		it('asks about a caption that could not be sent, and about unfinished fields', async () => {
 			const unfinished = { title: 'Half', body: '', confirmLabel: 'Leave' };
 			guardConflictLeaving('entry', () => null, queue(false), {
@@ -151,7 +168,8 @@ describe('guardConflictLeaving', () => {
 				other: () => queue(false),
 				unfinished: () => unfinished
 			});
-			expect((await hooks.prepare!())?.body).toContain('they are lost');
+			const both = (await hooks.prepare!())?.body;
+			expect(both).toContain('they are lost');
 			guardConflictLeaving('entry', () => null, queue(false), {
 				local: local(true),
 				other: () => queue(true),

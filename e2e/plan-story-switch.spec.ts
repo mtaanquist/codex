@@ -49,7 +49,11 @@ test('leaving an entry with a detail half filled in asks first', async ({ page }
 	const story = await seedStory(universe.id, 'Gamma');
 	await gotoReady(page, `/stories/${story.slug}/plan`);
 	await addEntity(page, 'Add character', 'Yuri');
+	await addEntity(page, 'Add character', 'Maren');
 	await expect(page).toHaveURL(/entity=/);
+	const other = page.url();
+	await page.locator('.ent-row', { hasText: 'Yuri' }).click();
+	await expect(page).not.toHaveURL(other);
 	const entry = page.url();
 	await page.getByRole('button', { name: 'Add detail' }).click();
 	await page.getByLabel('Detail value').fill('Tall');
@@ -59,7 +63,11 @@ test('leaving an entry with a detail half filled in asks first', async ({ page }
 	await confirmPrompt(page, 'Cancel');
 	expect(page.url()).toBe(entry);
 	await expect(page.locator('.detail-cell', { hasText: 'Tall' })).toBeVisible();
-	await write.click();
+	// A Back press is held and goes on the same way.
+	await page.goBack();
+	await confirmPrompt(page, 'Cancel');
+	await expect(page).toHaveURL(entry);
+	await page.goBack();
 	await confirmPrompt(page, 'Leave without it');
-	await expect(page).not.toHaveURL(/plan/);
+	await expect(page).toHaveURL(other);
 });
