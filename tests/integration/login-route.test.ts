@@ -41,6 +41,9 @@ const {
 	TOTP_LOCKED_NOW_MESSAGE
 } = await import('../../src/lib/server/two-factor');
 const loginPage = await import('../../src/routes/login/+page.server');
+const linkPage = await import('../../src/routes/login/link/+page.server');
+const resetPage = await import('../../src/routes/forgot-password/+page.server');
+const signupPage = await import('../../src/routes/signup/+page.server');
 const totpPage = await import('../../src/routes/login/totp/+page.server');
 
 const PASSWORD = 'correct horse battery';
@@ -163,6 +166,29 @@ describe('password step limits', () => {
 		}
 		const res = await run(loginPage.actions.default, event({ email: EMAIL, password: PASSWORD }));
 		expect(res.status).toBe(429);
+	});
+});
+
+describe('an email too long to be real', () => {
+	it.each([
+		['sign-in', () => loginPage.actions.default],
+		['sign-in link', () => linkPage.actions.send],
+		['password reset', () => resetPage.actions.default],
+		['sign-up', () => signupPage.actions.default]
+	])('is not logged whole by the %s form', async (_, action) => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		const email = `${'x'.repeat(100_000)}@example.com`;
+		// Enough tries to pass each form's limit, which logs the address.
+		for (let i = 0; i < 20; i++) {
+			await run(action(), {
+				...event({ email, password: 'wrong' }, cookieJar(), `198.51.100.${i}`),
+				url: new URL('http://localhost/')
+			});
+		}
+		const lines = log.mock.calls.map(([line]) => String(line));
+		log.mockRestore();
+		expect(lines.some((line) => line.includes('rate_limited'))).toBe(true);
+		expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(1000);
 	});
 });
 

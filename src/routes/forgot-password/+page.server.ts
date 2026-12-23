@@ -5,7 +5,7 @@ import { requestPasswordReset } from '#lib/server/password-reset';
 import { queueEmail } from '#lib/server/jobs';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
-import { formText } from '#lib/server/validation';
+import { formEmail } from '#lib/server/validation';
 
 // Per-address, so reset mail to one inbox cannot be triggered repeatedly. The
 // per-IP tier stops one host mass-mailing distinct addresses, the way login is
@@ -17,7 +17,7 @@ const RESET_WINDOW_MS = 15 * 60 * 1000;
 export const actions: Actions = {
 	default: async ({ request, url, getClientAddress }) => {
 		const data = await request.formData();
-		const email = formText(data, 'email').trim().toLowerCase();
+		const email = formEmail(data);
 
 		// On the limit, return the same response without mailing, keeping the
 		// reply identical whether or not the address has an account.
