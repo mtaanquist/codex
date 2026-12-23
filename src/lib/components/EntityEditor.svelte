@@ -16,7 +16,7 @@
 		type RelationTypeOption,
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
-	import { createAutosave, worstSaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, worstSaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { page } from '$app/state';
 	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
@@ -458,6 +458,15 @@
 					}
 				: null
 	});
+
+	// Same contract as SceneEditor's, for the checkpoint form.
+	export async function flushSave(): Promise<void> {
+		await autosave.flush();
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
+	}
+	export function isDirty(): boolean {
+		return autosave.hasUnsaved();
+	}
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {

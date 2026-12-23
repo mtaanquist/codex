@@ -11,6 +11,7 @@ import {
 import { countAssistantNotes, reviewOneScene } from '#lib/server/llm/scene-review';
 import { parseCategories } from '#lib/review-shape';
 import { storyIsLive } from '#lib/server/universe-scope';
+import { isUuid } from '#lib/slug';
 
 // A single-scene Assistant review, run inline (one scene is bounded). The model
 // reads the scene and the assembled world, then stages review comments and
@@ -24,7 +25,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		categories?: unknown;
 	}>(request, locals);
 	const sceneId = typeof payload.sceneId === 'string' ? payload.sceneId : '';
-	if (!sceneId) error(400, 'sceneId is required.');
+	if (!isUuid(sceneId)) error(400, 'sceneId is required.');
 	const categories = parseCategories(payload.categories);
 
 	// Owner-scoped: resolve the scene and its story, 404ing unless the user owns it.

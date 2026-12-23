@@ -5,6 +5,7 @@ import { db } from '#lib/server/db';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { createRelationship } from '#lib/server/relationships';
 import { readJson } from '#lib/server/validation';
+import { isUuid } from '#lib/slug';
 
 const KINDS = ['character', 'place', 'lore'] as const;
 
@@ -20,8 +21,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (
 		!KINDS.includes(payload.fromKind as (typeof KINDS)[number]) ||
 		typeof payload.fromId !== 'string' ||
+		!isUuid(payload.fromId) ||
 		typeof payload.relationTypeId !== 'string' ||
-		typeof payload.toId !== 'string'
+		!isUuid(payload.relationTypeId) ||
+		typeof payload.toId !== 'string' ||
+		!isUuid(payload.toId)
 	) {
 		error(400, 'fromKind, fromId, relationTypeId and toId are required');
 	}

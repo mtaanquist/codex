@@ -245,7 +245,9 @@ export async function saveNote(
 					: {})
 			})
 			.where(eq(notes.id, noteId));
-		await recordRevision(tx, 'note', noteId, next.bodyMd);
+		await recordRevision(tx, 'note', noteId, next.bodyMd, 'autosave', {
+			before: current.bodyMd
+		});
 		if (next.title !== current.title) {
 			await recordActivityEvent(tx, {
 				...BY_WRITER,

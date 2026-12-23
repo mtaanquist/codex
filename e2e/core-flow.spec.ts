@@ -437,8 +437,18 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 		(r) => r.url().includes('/api/revisions') && r.request().method() === 'POST' && r.ok()
 	);
 	await page.getByLabel('Checkpoint name').fill('Before the rewrite');
+	// Pressed before the autosave's pause is over: the words go in all the same.
+	const order: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'PUT' && r.url().includes('/api/scenes/')) order.push('save');
+		if (r.method() === 'POST' && r.url().includes('/api/revisions')) order.push('checkpoint');
+	});
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Then rain.');
 	await page.getByRole('button', { name: 'Checkpoint now' }).click();
 	await checkpointSave;
+	expect(order).toEqual(['save', 'checkpoint']);
 	await expect(page.locator('.hist-label').first()).toHaveText('Before the rewrite');
 
 	// An edit after the checkpoint, so the preview has changes to show.

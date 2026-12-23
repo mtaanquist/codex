@@ -1246,7 +1246,7 @@ export const revisions = pgTable(
 		// details, and the relationship set. Null for scenes and outline nodes,
 		// and for rows from before the column existed; those restore body-only.
 		snapshot: jsonb('snapshot').$type<EntitySnapshot>(),
-		// 'autosave' | 'checkpoint' | 'restore'; machine category, not prose.
+		// 'autosave' | 'checkpoint' | 'restore' | 'suggestion' | 'import'; machine category, not prose.
 		reason: text('reason'),
 		// Optional checkpoint name given by the user.
 		label: text('label'),

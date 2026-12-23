@@ -6,6 +6,7 @@ import { reviewSuggestions } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
 import {
 	readAssistantPayload,
+	requestSignal,
 	requireAssistantGate,
 	throwAssistantError
 } from '#lib/server/llm/assistant-route';
@@ -34,7 +35,11 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	await requireAssistantGate(userId, story.id);
 
 	try {
-		const result = await rereadPatternEdit(db, { userId, suggestionId, signal: request.signal });
+		const result = await rereadPatternEdit(db, {
+			userId,
+			suggestionId,
+			signal: requestSignal(request)
+		});
 		return Response.json(result);
 	} catch (err) {
 		throwAssistantError(err, 'The Assistant could not re-read this spot.');

@@ -59,6 +59,7 @@
 	} = $props();
 
 	let saveStatus = $state<SaveStatus>('idle');
+	let editor = $state<NoteEditor>();
 	const selectedId = $derived(selected?.id);
 	$effect(() => {
 		void selectedId;
@@ -129,7 +130,11 @@
 							</button>
 						</form>
 					</div>
-					<NoteEditor note={selected} onStatus={(status) => (saveStatus = status)} />
+					<NoteEditor
+						bind:this={editor}
+						note={selected}
+						onStatus={(status) => (saveStatus = status)}
+					/>
 				{/key}
 			{:else}
 				<div class="empty-state">
@@ -149,6 +154,7 @@
 							revisions={revisionRows}
 							refused={refusedRows}
 							previewId={revisionPreview?.id}
+							{editor}
 							previewHref={(revisionId) => withQuery(itemHref, { revision: revisionId })}
 						/>
 					{/snippet}

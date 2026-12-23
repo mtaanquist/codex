@@ -10,7 +10,7 @@ import {
 } from '#lib/server/scene-drafts';
 import { isBaseHashList } from '#lib/save-bases';
 import { parseSaveOrder } from '#lib/save-order';
-import { checkNoNull, checkProseLength, readJson } from '#lib/server/validation';
+import { checkProseLength, readJson } from '#lib/server/validation';
 import { rateLimitWrites } from '#lib/server/write-guard';
 
 // The writer's decision on a scene draft: 'fill' its own scene while that is empty, 'add'
@@ -26,7 +26,7 @@ export const PATCH: RequestHandler = async ({ params, request, locals }) => {
 		request
 	);
 	if (typeof payload.text !== 'string') error(400, 'text must be a string.');
-	checkText(payload.text);
+	checkProseLength(payload.text);
 	const order = parseSaveOrder(payload.order);
 	if (order === 'invalid') error(400, 'order must name the copy saving and number the save.');
 	const result = await saveDraftText(
@@ -51,13 +51,6 @@ function baseHashesOf(value: unknown): string[] {
 	return value;
 }
 
-// Postgres text cannot hold a null character, so it is refused here and not
-// left to fail in the query.
-function checkText(text: string): void {
-	checkProseLength(text);
-	checkNoNull(text, 'text');
-}
-
 export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (!locals.user) error(401, 'Sign in to decide a draft.');
 	const userId = locals.user.id;
@@ -68,7 +61,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (payload.text !== undefined && typeof payload.text !== 'string') {
 		error(400, 'text must be a string.');
 	}
-	if (payload.text) checkText(payload.text);
+	if (payload.text) checkProseLength(payload.text);
 	const draftId = params.id!;
 
 	if (payload.action === 'fill') {

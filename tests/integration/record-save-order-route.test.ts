@@ -159,3 +159,16 @@ describe('entity PUT save order', () => {
 		}
 	});
 });
+
+describe('text and ids the database cannot take', () => {
+	it('are refused as bad input, for notes and every kind of entry', async () => {
+		const bodyMd = 'Ty\u0000ped.';
+		expect((await call(noteRoute.PUT, noteId, { bodyMd })).status).toBe(400);
+		for (const entity of entities) {
+			for (const bad of [{ bodyMd }, { categoryId: 'x' }, { storyId: 'x', storyNotesMd: '' }]) {
+				const body = { ...entity.body, bodyMd: 'Typed.', ...bad };
+				expect((await call(entity.put, entity.id, body)).status, entity.name).toBe(400);
+			}
+		}
+	});
+});

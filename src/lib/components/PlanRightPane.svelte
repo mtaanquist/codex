@@ -23,6 +23,7 @@
 		revisionRows,
 		refusedRows,
 		previewId,
+		editor,
 		relationships,
 		mentionTotal,
 		assistant,
@@ -40,6 +41,7 @@
 		revisionRows: History['revisions'];
 		refusedRows: History['refused'];
 		previewId: string | undefined;
+		editor: History['editor'];
 		relationships: { id: string; label: string; otherId: string; otherName: string }[];
 		mentionTotal: number;
 		assistant: Snippet;
@@ -73,6 +75,7 @@
 							revisions={revisionRows}
 							refused={refusedRows}
 							{previewId}
+							{editor}
 							previewHref={(revisionId) => withQuery(itemHref, { revision: revisionId })}
 						/>
 					{:else}
