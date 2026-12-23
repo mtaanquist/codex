@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isHttpError } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import { users } from '../../src/lib/server/db/schema';
+import { authTokens, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 
@@ -131,6 +132,21 @@ describe('forgot-password limits', () => {
 });
 
 describe('signup limits', () => {
+	it('sends a reset link when an unconfirmed address signs up again, and nothing once confirmed', async () => {
+		expect(await signup(EMAIL)).toMatchObject({ sent: true });
+		expect(queueEmail).toHaveBeenCalledTimes(1);
+		const { tokenId } = vi.mocked(queueEmail).mock.calls[0][0] as { tokenId: string };
+		const [token] = await db.select().from(authTokens).where(eq(authTokens.id, tokenId));
+		expect(token.kind).toBe('password_reset');
+		// The new password is not taken over: whoever signs up may not own the inbox.
+		const [user] = await db.select().from(users);
+		expect(user).toMatchObject({ passwordHash: 'x', emailVerifiedAt: null });
+
+		await db.update(users).set({ emailVerifiedAt: new Date() });
+		expect(await signup(EMAIL)).toMatchObject({ sent: true });
+		expect(queueEmail).toHaveBeenCalledTimes(1);
+	});
+
 	it('stops registering one email after 5 attempts, from any address', async () => {
 		const email = 'fresh@example.com';
 		for (let i = 0; i < 5; i++) await signup(email, `198.51.100.${i}`);
