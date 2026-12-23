@@ -31,6 +31,10 @@ export const ACTION_GROUPS: { id: ActionGroup; label: string }[] = [
 	{ id: 'upkeep', label: 'Upkeep' }
 ];
 
+// The longest passage /rewrite takes. The reply replaces the whole selection, so a
+// longer one is refused, never cut.
+export const MAX_REWRITE_CHARS = 2000;
+
 // Listed in ACTION_GROUPS order, so a filtered list keeps its sections together.
 export const SLASH_COMMANDS: SlashCommand[] = [
 	{
