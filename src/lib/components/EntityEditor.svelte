@@ -134,6 +134,8 @@
 	const kind = openKind;
 	// svelte-ignore state_referenced_locally
 	const storyId = openStoryId;
+	// svelte-ignore state_referenced_locally
+	const entityId = entity.id;
 	const ENDPOINT = kind === 'character' ? 'characters' : kind === 'place' ? 'places' : 'lore';
 	const noun = kind === 'lore' ? 'lore entry' : kind;
 	const BODY_PLACEHOLDER =
@@ -188,7 +190,7 @@
 	// Set once an estimate says the whole book fits, so the choice can be shown.
 	let bookRead = $state<ReadEstimate | null>(null);
 	const enrichScope = () =>
-		storyId ? { storyId, entityId: entity.id } : { universeId: universeRef, entityId: entity.id };
+		storyId ? { storyId, entityId } : { universeId: universeRef, entityId };
 
 	async function postEnrich(body: Record<string, unknown>) {
 		return await fetch('/api/assistant/enrich', {
@@ -236,7 +238,8 @@
 			enriching = false;
 			return;
 		}
-		await runEnrich('scenes');
+		// Left while it was counted: no read starts for an entry no longer open.
+		if (mounted) await runEnrich('scenes');
 	}
 
 	// Queues the read and follows it in the activity card. It runs in the
@@ -248,7 +251,7 @@
 		enrichAsk = null;
 		try {
 			await startDetailsJob({
-				entityId: entity.id,
+				entityId,
 				request: storyId ? { storyId } : { universeId: universeRef ?? '' },
 				scope: storyId ? { storyId } : { universeId: entity.universeId ?? universeRef ?? '' },
 				mode,
@@ -354,7 +357,7 @@
 		if (writingArc || !entity.universeId) return;
 		writingArc = true;
 		try {
-			await startArcJob({ characterId: entity.id, universeId: entity.universeId, name });
+			await startArcJob({ characterId: entityId, universeId: entity.universeId, name });
 			if (mounted) await refreshAll();
 		} finally {
 			writingArc = false;
@@ -386,7 +389,7 @@
 	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<EntityFields>({
-		url: `/api/${ENDPOINT}/${entity.id}`,
+		url: `/api/${ENDPOINT}/${entityId}`,
 		initial: fieldsOf({
 			name: entity.name,
 			tags: entity.aliases ?? entity.keywords ?? [],
@@ -405,10 +408,9 @@
 	let entryStatus: SaveStatus = 'idle';
 	let galleryStatus: SaveStatus = 'idle';
 	// Per story too: the "In this book" notes belong to the story it was opened in.
-	// svelte-ignore state_referenced_locally
 	const local = localCopyKeeper<EntityFields>({
 		account: page.data.user?.id,
-		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}`,
+		target: `${ENDPOINT}:${entityId}:${storyId ?? ''}`,
 		snapshot: () =>
 			view
 				? {
@@ -418,10 +420,9 @@
 					}
 				: null
 	});
-	// svelte-ignore state_referenced_locally
 	const held: LocalKeeper<EntityFields> = localCopyKeeper({
 		account: page.data.user?.id,
-		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}:held`,
+		target: `${ENDPOINT}:${entityId}:${storyId ?? ''}:held`,
 		snapshot: () => flow.heldCopy()
 	});
 	const autosave = createAutosave({
@@ -452,7 +453,7 @@
 		const response = await fetch(`/api/stories/${storyId}/members`, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ kind, entityId: entity.id, member })
+			body: JSON.stringify({ kind, entityId, member })
 		});
 		if (response.ok) await refreshAll();
 	}
@@ -724,7 +725,7 @@
 	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker
-			entityId={entity.id}
+			{entityId}
 			name={entity.name}
 			{assetsConfigured}
 			{categoryColor}
@@ -912,14 +913,7 @@
 	<div class="section-label">Description</div>
 	<div class="editor-cm" bind:this={editorEl}></div>
 
-	<EntityRelationships
-		{kind}
-		entityId={entity.id}
-		{relationTypes}
-		{relationships}
-		{targets}
-		{entityHref}
-	/>
+	<EntityRelationships {kind} {entityId} {relationTypes} {relationships} {targets} {entityHref} />
 
 	<div class="section-label">Details</div>
 	<p class="field-hint">Short facts shown with this entry, like Status or Age.</p>
@@ -987,7 +981,7 @@
 
 	{#if assetsConfigured}
 		<EntityGallery
-			entityId={entity.id}
+			{entityId}
 			initial={gallery}
 			onStatus={(status) => {
 				galleryStatus = status;
