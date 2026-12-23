@@ -613,6 +613,22 @@ describe('replayOutbox', () => {
 		expect(calls[1].body.title).toBeUndefined();
 	});
 
+	it('keeps the copy, and sends nothing, when the server never says what it holds', async () => {
+		const limit = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+		const { kept, store } = memoryOutbox([], [copy(S1, 'mine')]);
+		const { calls, fetcher } = server(applied);
+		const silent = (async (url: string, init: RequestInit) => {
+			if (init.method) return fetcher(url, init);
+			limit.abort();
+			throw init.signal!.reason;
+		}) as typeof fetch;
+		expect(await replayOutbox('a', store, silent)).toBe('offline');
+		timeout.mockRestore();
+		expect(calls.filter((call) => call.url.startsWith('/api/scenes/'))).toEqual([]);
+		expect(kept.copies).toHaveLength(1);
+	});
+
 	it('sends only a title changed offline, over text changed elsewhere', async () => {
 		const renamed = { ...copy(S1, 'before'), data: { bodyMd: 'before', title: 'New' } };
 		const { kept, store } = memoryOutbox([], [renamed]);
