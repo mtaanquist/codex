@@ -1,7 +1,7 @@
 // Review invitations and reviewer access: the invite links an owner shares,
 // and the reviewer cookie that a visitor through one is known by.
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { reviewInvitations, reviewers, stories } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
@@ -36,6 +36,15 @@ export async function createReviewInvitation(
 		})
 		.returning({ id: reviewInvitations.id });
 	return { id: row.id, token };
+}
+
+/** A where-clause condition for a query with reviewInvitations in its FROM: the
+ * link is neither revoked nor expired. */
+export function invitationIsOpen(): SQL | undefined {
+	return and(
+		isNull(reviewInvitations.revokedAt),
+		or(isNull(reviewInvitations.expiresAt), gt(reviewInvitations.expiresAt, sql`now()`))
+	);
 }
 
 // The author's view: every invitation for the story with who has joined
@@ -180,8 +189,7 @@ export async function reviewerAccess(db: Database, reviewerId: string, storyId: 
 				eq(reviewers.id, reviewerId),
 				eq(reviewInvitations.storyId, storyId),
 				storyIsLive(),
-				isNull(reviewInvitations.revokedAt),
-				or(isNull(reviewInvitations.expiresAt), gt(reviewInvitations.expiresAt, sql`now()`))
+				invitationIsOpen()
 			)
 		);
 	if (!row) return null;

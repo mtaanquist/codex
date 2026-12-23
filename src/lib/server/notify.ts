@@ -1,15 +1,17 @@
-import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth';
 import {
 	notifications,
 	reviewComments,
 	reviewers,
+	reviewInvitations,
 	reviewSuggestions,
 	stories,
 	users
 } from './db/schema';
 import { queueNotificationDigest, queueReviewerDigest } from './jobs';
 import { insertNotifications } from './notify-core';
+import { invitationIsOpen } from './review-invitations';
 import { storyIsLive } from './universe-scope';
 import {
 	teaser,
@@ -93,6 +95,31 @@ async function fanOutToReviewers(
 	}
 }
 
+// The reviewers a condition names, leaving out those whose link was revoked or
+// has expired: they can no longer read the review, so they hear nothing from it.
+async function openReviewers(db: Database, which: SQL | undefined): Promise<ReviewerRow[]> {
+	return db
+		.select({
+			reviewerId: reviewers.id,
+			userId: reviewers.userId,
+			email: reviewers.email,
+			optedOut: reviewers.emailOptOutAt
+		})
+		.from(reviewers)
+		.innerJoin(reviewInvitations, eq(reviewers.invitationId, reviewInvitations.id))
+		.where(and(which, invitationIsOpen()));
+}
+
+function commentedIn(db: Database, threadId: string): SQL {
+	return inArray(
+		reviewers.id,
+		db
+			.select({ id: reviewComments.authorReviewerId })
+			.from(reviewComments)
+			.where(eq(reviewComments.threadId, threadId))
+	);
+}
+
 // Review replies fan out to everyone who commented in the thread except the
 // author.
 export async function notifyThreadReviewers(
@@ -100,49 +127,25 @@ export async function notifyThreadReviewers(
 	threadId: string,
 	payload: NotificationPayload
 ): Promise<void> {
-	const rows = await db
-		.selectDistinct({
-			reviewerId: reviewers.id,
-			userId: reviewers.userId,
-			email: reviewers.email,
-			optedOut: reviewers.emailOptOutAt
-		})
-		.from(reviewComments)
-		.innerJoin(reviewers, eq(reviewComments.authorReviewerId, reviewers.id))
-		.where(eq(reviewComments.threadId, threadId));
-	await fanOutToReviewers(db, rows, payload);
+	await fanOutToReviewers(db, await openReviewers(db, commentedIn(db, threadId)), payload);
 }
 
 // A reply in a suggestion's discussion reaches the suggestion's own reviewer
-// (who may not have commented in the fresh thread yet) and everyone who has,
-// deduplicated so nobody hears twice.
+// (who may not have commented in the fresh thread yet) and everyone who has.
 export async function notifySuggestionDiscussion(
 	db: Database,
 	target: { suggestionId: string; threadId: string },
 	payload: NotificationPayload
 ): Promise<void> {
-	const fromSuggestion = await db
-		.selectDistinct({
-			reviewerId: reviewers.id,
-			userId: reviewers.userId,
-			email: reviewers.email,
-			optedOut: reviewers.emailOptOutAt
-		})
-		.from(reviewSuggestions)
-		.innerJoin(reviewers, eq(reviewSuggestions.reviewerId, reviewers.id))
-		.where(eq(reviewSuggestions.id, target.suggestionId));
-	const fromThread = await db
-		.selectDistinct({
-			reviewerId: reviewers.id,
-			userId: reviewers.userId,
-			email: reviewers.email,
-			optedOut: reviewers.emailOptOutAt
-		})
-		.from(reviewComments)
-		.innerJoin(reviewers, eq(reviewComments.authorReviewerId, reviewers.id))
-		.where(eq(reviewComments.threadId, target.threadId));
-	const unique = new Map([...fromSuggestion, ...fromThread].map((row) => [row.reviewerId, row]));
-	await fanOutToReviewers(db, [...unique.values()], payload);
+	const ofSuggestion = inArray(
+		reviewers.id,
+		db
+			.select({ id: reviewSuggestions.reviewerId })
+			.from(reviewSuggestions)
+			.where(eq(reviewSuggestions.id, target.suggestionId))
+	);
+	const rows = await openReviewers(db, or(ofSuggestion, commentedIn(db, target.threadId)));
+	await fanOutToReviewers(db, rows, payload);
 }
 
 const BELL_LIMIT = 20;
