@@ -94,12 +94,15 @@ export const load: PageServerLoad = async ({ params, cookies, locals }) => {
 		status: scene.status,
 		bodyMd: scene.bodyMd
 	}));
+	// Mentions, notes and suggestions are for these scenes only: a note on a scene in
+	// the trash quotes text the author took out.
+	const sceneIds = scenes.map((scene) => scene.id);
 	// A guest sees only the cast that actually appears in the manuscript, and
 	// only the quick card - never the author's full worldbuilding.
 	const mentions = await reviewMentionData(db, {
 		universeId: story.universeId,
 		storyId,
-		sceneIds: scenes.map((scene) => scene.id),
+		sceneIds,
 		restrictToMentioned: true
 	});
 	// Threads and suggestions re-anchor against the same scene revisions, so one
@@ -113,8 +116,10 @@ export const load: PageServerLoad = async ({ params, cookies, locals }) => {
 		// Titles only: a chapter summary is the author's working material.
 		chapters: content.chapters.map(({ id, title, role }) => ({ id, title, role })),
 		scenes,
-		threads: await listThreads(db, storyId, anchors, { reviewerId: reviewer.id }),
-		suggestions: await listSuggestions(db, storyId, { reviewerId: reviewer.id }, anchors),
+		threads: await listThreads(db, storyId, anchors, { reviewerId: reviewer.id }, { sceneIds }),
+		suggestions: await listSuggestions(db, storyId, { reviewerId: reviewer.id }, anchors, {
+			sceneIds
+		}),
 		mentionEntities: mentions.entities,
 		mentionMembers: mentions.storyMembers,
 		mentionPins: mentions.pins
