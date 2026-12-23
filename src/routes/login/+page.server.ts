@@ -18,7 +18,7 @@ import {
 } from '#lib/server/oidc';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
-import { formText } from '#lib/server/validation';
+import { formEmail, formText } from '#lib/server/validation';
 
 // The mode, not a boolean: what the page says about getting an account depends
 // on whether a visitor without an invite code can finish a sign-up.
@@ -37,7 +37,7 @@ export const load: PageServerLoad = async ({ url }) => {
 export const actions: Actions = {
 	default: async ({ request, cookies, getClientAddress }) => {
 		const data = await request.formData();
-		const email = formText(data, 'email').trim().toLowerCase();
+		const email = formEmail(data);
 		const password = formText(data, 'password');
 
 		if (!email || !password) {

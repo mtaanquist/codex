@@ -3,8 +3,8 @@
 	import { page } from '$app/state';
 	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import { EditorView } from '@codemirror/view';
-	import { EditorState } from '@codemirror/state';
-	import { proseExtensions } from '#lib/editor';
+	import { Compartment, EditorState } from '@codemirror/state';
+	import { proseExtensions, showNewerText } from '#lib/editor';
 	import { createAutosave, type SaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
@@ -86,10 +86,13 @@
 	const scheduleSave = autosave.schedule;
 	guardConflictLeaving('note', flow.holding, autosave);
 
+	const historyCompartment = new Compartment();
+	// Undo history is cleared with the text (see showNewerText), or undo would bring
+	// the replaced version back and save it.
 	function show(fields: NoteFields) {
 		title = fields.title ?? '';
 		if (view && view.state.doc.toString() !== fields.bodyMd)
-			view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: fields.bodyMd } });
+			showNewerText(view, fields.bodyMd, historyCompartment);
 	}
 
 	onMount(() => {
@@ -100,7 +103,8 @@
 				extensions: proseExtensions({
 					label: 'Note text',
 					placeholder: 'Jot anything: ideas, threads to pull, things to remember...',
-					onDocChanged: scheduleSave
+					onDocChanged: scheduleSave,
+					compartments: { history: historyCompartment }
 				})
 			})
 		});

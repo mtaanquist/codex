@@ -15,10 +15,19 @@ export function logEvent(
 }
 
 // Log fields for a caught error. An Error serialises to {} in JSON, so its
-// message and stack are copied out by hand.
+// message and stack are copied out by hand. Both are cut: a failed query's
+// message holds every value it was given, at whatever length they were sent.
+const MAX_ERROR_CHARS = 10_000;
 export function errorFields(error: unknown): { message: string; stack?: string } {
-	if (error instanceof Error) return { message: error.message, stack: error.stack };
-	return { message: String(error) };
+	if (error instanceof Error) {
+		const message = error.message.slice(0, MAX_ERROR_CHARS);
+		return {
+			message,
+			// The stack starts with the message: cut there too, so the frames stay.
+			stack: error.stack?.replace(error.message, () => message).slice(0, 2 * MAX_ERROR_CHARS)
+		};
+	}
+	return { message: String(error).slice(0, MAX_ERROR_CHARS) };
 }
 
 // Masks an email for logs: keeps the first character and the domain, so an

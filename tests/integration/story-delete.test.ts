@@ -18,6 +18,7 @@ import {
 	places,
 	publicationAssets,
 	publications,
+	refusedEdits,
 	relationTypes,
 	revisions,
 	sceneMarkers,
@@ -25,7 +26,9 @@ import {
 	stories,
 	universes
 } from '../../src/lib/server/db/schema';
+import { destroyScene, trashScene } from '../../src/lib/server/scene-lifecycle';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
+import { purgeUniverse, trashUniverse } from '../../src/lib/server/universe-lifecycle';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
@@ -201,5 +204,59 @@ describe('destroyStory', () => {
 			.from(entityRelationships)
 			.where(and(eq(entityRelationships.universeId, universeId)));
 		expect(universeWide).toHaveLength(1);
+	});
+});
+
+// Ids are unique per table only, and offline ops choose the ids of new scenes
+// and chapters, so an item of another type (and owner) can carry the same one.
+describe('History of another item under the same id', () => {
+	type Kept = 'scene' | 'character';
+	async function keep(entityType: Kept, entityId: string) {
+		const victim = await seedUser(db);
+		await db.insert(revisions).values({ entityType, entityId, bodyMd: 'Theirs.', wordCount: 1 });
+		await db
+			.insert(refusedEdits)
+			.values({ ownerId: victim.id, entityType, entityId, bodyMd: 'Theirs, waiting.' });
+	}
+	async function kept(entityType: Kept, entityId: string) {
+		const history = await db
+			.select()
+			.from(revisions)
+			.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)));
+		const copies = await db
+			.select()
+			.from(refusedEdits)
+			.where(and(eq(refusedEdits.entityType, entityType), eq(refusedEdits.entityId, entityId)));
+		return [history.length, copies.length];
+	}
+
+	it('stays when a story with a chapter and a scene of those ids is deleted for good', async () => {
+		const story = await seedStory(db, ownerId, { universeId });
+		const [chapter] = await db
+			.insert(chapters)
+			.values({ storyId: story.id, position: 1 })
+			.returning();
+		const scene = await seedScene(db, story.id);
+		await keep('scene', chapter.id);
+		await keep('character', scene.id);
+		await trashStory(db, ownerId, story.id);
+		expect(await destroyStory(db, ownerId, story.id)).toBe(true);
+		expect(await kept('scene', chapter.id)).toEqual([1, 1]);
+		expect(await kept('character', scene.id)).toEqual([1, 1]);
+	});
+
+	it('stays when a scene of that id is deleted for good', async () => {
+		const scene = await seedScene(db, otherStoryId);
+		await keep('character', scene.id);
+		await trashScene(db, ownerId, scene.id);
+		expect(await destroyScene(db, ownerId, scene.id)).toBe(true);
+		expect(await kept('character', scene.id)).toEqual([1, 1]);
+	});
+
+	it('stays when a universe with an entity of that id is purged', async () => {
+		await keep('scene', characterId);
+		await trashUniverse(db, ownerId, universeId);
+		expect(await purgeUniverse(db, universeId)).toBe(true);
+		expect(await kept('scene', characterId)).toEqual([1, 1]);
 	});
 });

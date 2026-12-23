@@ -86,9 +86,11 @@
 				error = 'The Assistant could not draft that. Check your endpoint in account settings.';
 				return;
 			}
-			const data = (await response.json()) as { text?: string };
+			const data = (await response.json()) as { text?: string; cutOff?: boolean };
 			result = (data.text ?? '').trim();
 			if (!result) error = 'The Assistant returned nothing to use.';
+			else if (data.cutOff)
+				error = 'This passage stopped at the length limit, so it may end early.';
 		} catch {
 			if (!controller.signal.aborted) error = 'Something went wrong reaching the Assistant.';
 		} finally {

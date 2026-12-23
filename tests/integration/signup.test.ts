@@ -81,6 +81,14 @@ describe('registerUser', () => {
 		expect(await db.select().from(users)).toHaveLength(0);
 	});
 
+	it('refuses an email longer than an address can be', async () => {
+		const input = { password: 'a-good-password', displayName: 'Nora' };
+		const long = `${'x'.repeat(250)}@example.com`;
+		const result = await registerUser(db, { ...input, email: long });
+		expect(result).toEqual({ ok: false, reason: 'Enter a valid email address.' });
+		expect(await db.$count(users)).toBe(0);
+	});
+
 	it('rejects a bad email, a short password, and an empty name', async () => {
 		expect(
 			(await registerUser(db, { email: 'nope', password: 'a-good-password', displayName: 'X' })).ok

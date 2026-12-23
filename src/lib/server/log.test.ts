@@ -37,4 +37,10 @@ describe('errorFields', () => {
 		expect(errorFields('plain')).toEqual({ message: 'plain' });
 		expect(errorFields(undefined)).toEqual({ message: 'undefined' });
 	});
+
+	it('cuts a message that holds a value of any length', () => {
+		const { message, stack } = errorFields(new Error('x'.repeat(1_000_000)));
+		expect(message.length + stack!.length).toBeLessThan(50_000);
+		expect(stack).toContain('log.test.ts');
+	});
 });

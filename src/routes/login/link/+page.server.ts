@@ -12,7 +12,7 @@ import {
 	requestSignInLink,
 	SIGN_IN_LINK_TTL_MINUTES
 } from '#lib/server/sign-in-link';
-import { formText } from '#lib/server/validation';
+import { formEmail, formText } from '#lib/server/validation';
 
 // Per-address, so link mail to one inbox cannot be triggered repeatedly, and
 // per IP so one host cannot mass-mail distinct addresses (as for a password
@@ -51,7 +51,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 export const actions: Actions = {
 	send: async ({ request, url, getClientAddress }) => {
 		const data = await request.formData();
-		const email = formText(data, 'email').trim().toLowerCase();
+		const email = formEmail(data);
 
 		// On the limit, return the same response without mailing, keeping the
 		// reply identical whether or not the address has an account.

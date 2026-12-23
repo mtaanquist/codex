@@ -65,9 +65,6 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 
 	const sceneIds = sceneRows.map((row) => row.id);
 	const pubIds = pubRows.map((row) => row.id);
-	// Revisions and mentions are polymorphic (no FK); match by the ids of
-	// this story's revisable items and scenes.
-	const revisableIds = [...sceneIds, ...chapterRows.map((r) => r.id)];
 
 	if (pubIds.length > 0) {
 		await tx.delete(publicationAssets).where(inArray(publicationAssets.publicationId, pubIds));
@@ -120,10 +117,16 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 				and(eq(entityMentions.sourceType, 'scene'), inArray(entityMentions.sourceId, sceneIds))
 			);
 	}
-	if (revisableIds.length > 0) {
-		await tx.delete(revisions).where(inArray(revisions.entityId, revisableIds));
-		await deleteRefusedEdits(tx, revisableIds);
+	for (const [type, ids] of [
+		['scene', sceneIds],
+		['chapter', chapterRows.map((row) => row.id)]
+	] as const) {
+		if (ids.length === 0) continue;
+		await tx
+			.delete(revisions)
+			.where(and(eq(revisions.entityType, type), inArray(revisions.entityId, ids)));
 	}
+	await deleteRefusedEdits(tx, 'scene', sceneIds);
 
 	// Freeform story notes and their polymorphic revisions. A note can point at
 	// a scene, so notes go before scenes.
@@ -138,7 +141,7 @@ export async function deleteStoryWithin(tx: Tx, storyId: string): Promise<void> 
 		await tx
 			.delete(revisions)
 			.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, noteIds)));
-		await deleteRefusedEdits(tx, noteIds);
+		await deleteRefusedEdits(tx, 'note', noteIds);
 	}
 
 	// Saved speech audio is queued for the object sweep before its scenes go.
