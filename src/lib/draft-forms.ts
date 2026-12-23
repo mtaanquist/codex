@@ -1,8 +1,9 @@
-// Brief forms for a scene or chapter draft that the writer has open, so one
-// half typed is still there after the panel was closed, another scene was
-// opened, or the page was reloaded. Kept in memory and in sessionStorage (this
-// tab only, gone when it closes), and dropped when the draft is started, the
-// form is cancelled, or the writer signs out.
+// Brief forms for a scene or chapter draft that the writer has open, and a quick
+// note not saved yet, so one half typed is still there after the panel was
+// closed, another scene was opened, or the page was reloaded. Kept in memory and
+// in sessionStorage (this tab only, gone when it closes), and dropped when the
+// draft is started, the form is cancelled, the note is saved, or the writer
+// signs out.
 
 import { page } from '$app/state';
 
@@ -15,7 +16,7 @@ const keyOf = (kind: Kind, id: string) => `${PREFIX}${page.data.user?.id ?? 'non
 // is still read (sign-out drops these with any account's).
 const oldKeyOf = (kind: Kind, id: string) => `${PREFIX}${kind}.${id}`;
 
-type Kind = 'scene' | 'chapter';
+type Kind = 'scene' | 'chapter' | 'quick-note';
 
 // Private browsing and a full or blocked store throw; the memory copy then
 // carries the form for the page's life.

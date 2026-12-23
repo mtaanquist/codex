@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
 // The Notes view: reach it from the editor's right-rail Notes panel, write a
@@ -119,6 +119,21 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await expect(notesTab.locator('.seg-count')).toHaveText('2');
 	await notesTab.click();
 	await expect(page.locator('.panel-body:not([hidden])')).toContainText('Ledger follow-up');
+
+	// A thought typed as one long line outlives a reload, and is saved whole.
+	const thought = `${'The keeper lied about the bridge. '.repeat(6)}Ask him who paid.`;
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await jot.getByRole('textbox').fill(thought);
+	await page.reload();
+	await waitForHydration(page);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(jot.getByRole('textbox')).toHaveValue(thought);
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await page.locator('.qn-saved').getByRole('link', { name: 'Open the note' }).click();
+	await expect(page.locator('.cm-content')).toHaveText(thought);
+	await gotoReady(page, `/stories/attached-${stamp}`);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(jot.getByRole('textbox')).toHaveValue('');
 });
 
 // New note is a plain form post, so the note opens on a full page load and its
@@ -178,6 +193,46 @@ test('keeping my text after a conflict keeps a rename made in another window', a
 	await page.reload();
 	await expect(page.getByPlaceholder('Untitled note')).toHaveValue('Renamed elsewhere');
 	await expect(page.locator('.cm-content')).toContainText('Old text. Mine.');
+});
+
+// A slow save answered after the writer left and came back must not drop the
+// words added since, nor close the card they are typing in.
+test('a quick note saved late keeps words added since', async ({ page }) => {
+	await gotoReady(page, '/');
+	const stamp = Date.now();
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Latejot ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, '/');
+	await startStoryInUniverse(page, `Latejot ${stamp}`);
+	await page.getByLabel('New story').fill(`Late ${stamp}`);
+	await page.getByRole('button', { name: 'Create story' }).click();
+	await expect(page).toHaveURL(`/stories/late-${stamp}`);
+	await waitForHydration(page);
+
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route('**/api/notes', async (route) => {
+		await gate;
+		await route.continue();
+	});
+	const box = page.locator('.quick-note').getByRole('textbox');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await box.fill('Ask the miller.');
+	const saved = page.waitForResponse('**/api/notes');
+	await page.keyboard.press('ControlOrMeta+Enter');
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(page).toHaveURL('/');
+	await page.goBack();
+	await expect(box).toHaveValue('Ask the miller.');
+	await box.fill('Ask the miller. And his son.');
+	release();
+	await saved;
+	await expect(box).toHaveValue('Ask the miller. And his son.');
+	await page.reload();
+	await waitForHydration(page);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(box).toHaveValue('Ask the miller. And his son.');
 });
 
 test('undo after loading a newer version does not bring the replaced text back', async ({

@@ -1641,7 +1641,9 @@
 	/>
 {/if}
 
-<QuickNote storyId={data.story.id} sceneId={data.selectedScene?.id ?? null} />
+{#key data.story.id}
+	<QuickNote storyId={data.story.id} sceneId={data.selectedScene?.id ?? null} />
+{/key}
 
 <style>
 	main.pane.center {
