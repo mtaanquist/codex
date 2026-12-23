@@ -14,6 +14,7 @@ import { effectiveAssetConfig } from '#lib/server/assets';
 import { listUserExports, markExportFailed, requestExport } from '#lib/server/user-exports';
 import { queueUserExport } from '#lib/server/jobs';
 import { exportLimit, importLimit } from '#lib/server/rate-limit';
+import { hasNullCharacter } from '#lib/server/prose-limit';
 import { formText } from '#lib/server/validation';
 import { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
@@ -426,6 +427,7 @@ export const actions: Actions = {
 		}
 		if (
 			!Array.isArray(rows) ||
+			hasNullCharacter(rows) ||
 			rows.some(
 				(row) =>
 					typeof row !== 'object' ||

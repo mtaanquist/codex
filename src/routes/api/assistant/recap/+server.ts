@@ -14,6 +14,7 @@ import { storyAssistantPreferences } from '#lib/server/assistant-preferences';
 import { buildRecapMessage } from '#lib/server/llm/prompts/recap';
 import type { ChatMessage } from '#lib/server/llm/providers/types';
 import { storyLanguage } from '#lib/server/language';
+import { isUuid } from '#lib/slug';
 
 // Recap ("catch me up"): the server assembles the story so far - every scene up
 // to and including the open one - and streams a recap back as Server-Sent
@@ -28,6 +29,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		newChatId?: unknown;
 	}>(request, locals);
 	const sceneId = typeof payload.sceneId === 'string' ? payload.sceneId : undefined;
+	if (sceneId !== undefined && !isUuid(sceneId)) error(400, 'sceneId must name a scene.');
 	const story = await requireAssistantStory(userId, payload.storyId);
 
 	const context = await assembleRecapContext(db, { userId, storyId: story.id, sceneId });

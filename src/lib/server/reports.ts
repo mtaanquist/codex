@@ -21,7 +21,7 @@ export async function createReport(
 	reason: ReportReason,
 	comment: string
 ): Promise<boolean> {
-	const trimmed = comment.replaceAll('\u0000', '').trim().slice(0, MAX_REPORT_COMMENT);
+	const trimmed = comment.trim().slice(0, MAX_REPORT_COMMENT);
 	const edition = await db.transaction(async (tx) => {
 		const [found] = await tx
 			.select({

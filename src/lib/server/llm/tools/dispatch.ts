@@ -1,4 +1,4 @@
-import { hasNullCharacter } from '../../prose-limit';
+import { hasNullCharacter } from '../../prose-limit.ts';
 import { sql } from 'drizzle-orm';
 import { advisoryLock } from '../../row-locks.ts';
 import { STAGING_LOCK_TIMEOUT_MS, STAGING_TRANSACTION_TIMEOUT_MS } from '../../mcp/constants.ts';
