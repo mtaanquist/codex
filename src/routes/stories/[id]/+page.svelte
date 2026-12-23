@@ -1413,9 +1413,12 @@
 										? () => sceneEditor?.getSelectionText() ?? null
 										: undefined}
 									onReplaceSelection={data.selectedScene && !inWholeStory && !data.revisionPreview
-										? (text) => {
+										? (text, passage) => {
 												void showPane('read');
-												sceneEditor?.replaceSelection(text);
+												return (
+													data.selectedScene?.id === passage.sceneId &&
+													!!sceneEditor?.replaceSelection(text, passage.text)
+												);
 											}
 										: undefined}
 								/>

@@ -799,19 +799,23 @@
 		return view.state.sliceDoc(from, to);
 	}
 
-	// Replaces the current selection with text, or inserts at the caret when
-	// nothing is selected. The /rewrite affordance drops its rewrite in over the
-	// passage it rewrote.
-	export function replaceSelection(text: string) {
-		if (!view || !text || leaving) return;
+	// Puts text in place of the selected passage, which must still be `original`
+	// (trimmed; the space around it in the selection stays). False when it is
+	// not. The /rewrite affordance drops its rewrite in with it.
+	export function replaceSelection(text: string, original: string): boolean {
+		if (!view || !text || leaving) return false;
 		const { from, to } = view.state.selection.main;
+		const selected = view.state.sliceDoc(from, to);
+		if (selected.trim() !== original) return false;
+		const start = from + selected.indexOf(original);
 		view.dispatch({
-			changes: { from, to, insert: text },
-			selection: { anchor: from + text.length },
+			changes: { from: start, to: start + original.length, insert: text },
+			selection: { anchor: start + text.length },
 			scrollIntoView: true
 		});
 		scheduleSave();
 		view.focus();
+		return true;
 	}
 
 	// Lets the page place the caret when focus crosses a scene boundary.
