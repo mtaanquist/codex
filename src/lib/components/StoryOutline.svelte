@@ -397,7 +397,7 @@
 								{#if dropTarget?.chapterId === chapter.id && dropTarget.index === si}
 									<div class="drop-line scene"></div>
 								{/if}
-								{@render sceneRow(scene, chapter.id, si, true)}
+								{@render sceneRow(scene, chapter.id, si, query === '')}
 							{/each}
 							{#if dropTarget?.chapterId === chapter.id && dropTarget.index === list.length && open}
 								<div class="drop-line scene"></div>
