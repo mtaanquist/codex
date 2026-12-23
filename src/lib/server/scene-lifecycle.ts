@@ -244,8 +244,10 @@ export async function destroyScene(
 		await tx
 			.delete(entityMentions)
 			.where(and(eq(entityMentions.sourceType, 'scene'), eq(entityMentions.sourceId, scene.id)));
-		await tx.delete(revisions).where(eq(revisions.entityId, scene.id));
-		await deleteRefusedEdits(tx, [scene.id]);
+		await tx
+			.delete(revisions)
+			.where(and(eq(revisions.entityType, 'scene'), eq(revisions.entityId, scene.id)));
+		await deleteRefusedEdits(tx, 'scene', [scene.id]);
 		// Notes on the scene are the writer's own words; keep them as story notes.
 		await tx.update(notes).set({ sceneId: null }).where(eq(notes.sceneId, scene.id));
 		await dropSceneAudio(tx, [scene.id]);
