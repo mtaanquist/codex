@@ -23,6 +23,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import { buildStoryZip, gatherStory, inMemoryAsset } from '../../src/lib/server/export';
 import { parseStoryZip } from '../../src/lib/import-markdown';
+import { universeTimeline } from '../../src/lib/server/revisions';
 import { accountActivity } from '../../src/lib/server/activity-log';
 import { writingActivity } from '../../src/lib/server/insights';
 import { saveSceneBody } from '../../src/lib/server/scene-save';
@@ -233,6 +234,10 @@ describe('runImport', () => {
 			{ bodyMd: 'The gate opened at dawn.', reason: 'autosave' }
 		]);
 		expect(await count()).toEqual([2, [2]]);
+
+		// Four scenes and two notes came in; the settings page lists the edit alone.
+		const listed = await universeTimeline(db, universe.id);
+		expect(listed.map((row) => row.reason)).toEqual(['autosave']);
 
 		const imported = await db.select().from(notes).where(eq(notes.storyId, result.storyId));
 		const noteTexts = await db

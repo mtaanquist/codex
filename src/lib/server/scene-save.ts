@@ -346,7 +346,9 @@ export async function saveSceneBody(
 					: {})
 			})
 			.where(eq(scenes.id, sceneId));
-		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave');
+		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave', {
+			before: current.bodyMd
+		});
 		if (titleChanged) await recordRename(tx, sceneId, current.title);
 		// The Write editor sends anchors only for the markers it highlights. Any
 		// other anchored marker (one the worker's sweep placed after the editor

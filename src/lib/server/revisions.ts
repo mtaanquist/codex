@@ -81,7 +81,9 @@ export async function recordRevision(
 	entityId: string,
 	bodyMd: string,
 	reason: RevisionReason = 'autosave',
-	options: { label?: string; snapshot?: EntitySnapshot | null } = {}
+	// before: the text this replaces, for an item that has no History yet (imported before
+	// imports recorded one).
+	options: { label?: string; snapshot?: EntitySnapshot | null; before?: string } = {}
 ): Promise<{ recorded: boolean; id?: string }> {
 	const snapshot = options.snapshot ?? null;
 	const words = wordCount(bodyMd);
@@ -121,6 +123,9 @@ export async function recordRevision(
 			.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
 			.orderBy(desc(revisions.createdAt))
 			.limit(1);
+		if (!latest && options.before !== undefined && options.before !== bodyMd) {
+			await recordFirstText(tx, entityType, entityId, options.before);
+		}
 		if (latest && latest.sameBody && snapshotsEqual(latest.snapshot, snapshot)) {
 			return { recorded: false };
 		}
@@ -164,7 +169,7 @@ export async function recordRevision(
 // words written (insights.ts, activity-log.ts) start from it instead of adding it.
 export async function recordFirstText(
 	tx: Database,
-	entityType: 'scene' | 'note',
+	entityType: RevisionEntityType,
 	entityId: string,
 	bodyMd: string,
 	label?: string
@@ -767,7 +772,8 @@ type TimelineSource = { type: RevisionEntityType; entities: SQL };
 // limit per entity walks the timeline index, so the cost is bounded by
 // entities times `limit` rather than by the whole history. Rows with the same
 // timestamp keep the order of `sources` (the order the per-type lists were
-// merged in before), then the id, so the listing is stable.
+// merged in before), then the id, so the listing is stable. The entries a story
+// was imported with are left out: one import would fill the whole list.
 async function recentRevisions(
 	db: Database,
 	sources: TimelineSource[],
@@ -782,6 +788,7 @@ async function recentRevisions(
 				select rv.id, rv.reason, rv.label, rv.created_at
 				from revisions rv
 				where rv.entity_type = ${type} and rv.entity_id = e.entity_id
+					and rv.reason is distinct from 'import'
 				order by rv.created_at desc, rv.id desc
 				limit ${limit}
 			) r`
