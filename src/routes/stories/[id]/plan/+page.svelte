@@ -110,7 +110,8 @@
 					/>
 				</div>
 			{:else if data.selected}
-				{#key data.selected.id}
+				<!-- The story too: the notes on an entry are one story's own. -->
+				{#key `${data.story.id}:${data.selected.id}`}
 					<EntityEditor
 						kind={data.selectedKind}
 						entity={data.selected}
