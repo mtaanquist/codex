@@ -135,9 +135,7 @@
 	// svelte-ignore state_referenced_locally
 	const storyId = openStoryId;
 	const ENDPOINT = kind === 'character' ? 'characters' : kind === 'place' ? 'places' : 'lore';
-	// svelte-ignore state_referenced_locally
 	const noun = kind === 'lore' ? 'lore entry' : kind;
-	// svelte-ignore state_referenced_locally
 	const BODY_PLACEHOLDER =
 		kind === 'character'
 			? 'Who are they? History, voice, appearance, secrets...'
