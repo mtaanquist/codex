@@ -23,6 +23,7 @@ import {
 import { gatherStory } from '#lib/server/export';
 import { reviewMentionData } from '#lib/server/mention-entities';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '#lib/review-anchor';
+import { shownNameOf } from '#lib/server/shown-name';
 import { rateLimit } from '#lib/server/rate-limit';
 import { notifyReviewActivity } from '#lib/server/notify';
 import { formText } from '#lib/server/validation';
@@ -63,11 +64,11 @@ export const load: PageServerLoad = async ({ params, cookies, locals }) => {
 	}
 
 	let reviewer = access?.reviewer ?? null;
-	// A signed-in user joins under their own name without a form.
+	// A signed-in user joins under the name others see them by, without a form.
 	if (!reviewer && locals.user) {
 		reviewer = await ensureReviewer(db, resolved.invitation.id, {
 			userId: locals.user.id,
-			displayName: locals.user.displayName
+			displayName: await shownNameOf(db, locals.user.id)
 		});
 		if (reviewer) cookies.set(REVIEWER_COOKIE, issueReviewerToken(reviewer.id), cookieOptions);
 	}
