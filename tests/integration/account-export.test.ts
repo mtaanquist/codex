@@ -203,9 +203,16 @@ describe('buildAccountExport', () => {
 			});
 		}
 
+		// A second universe of the same name, with a character of the same name.
+		const [twin] = await db.insert(universes).values({ ownerId, name: 'Mythos!' }).returning();
+		await db
+			.insert(characters)
+			.values({ universeId: twin.id, ownerId, name: 'Jon', bodyMd: 'The Jon next door.' });
+
 		const bytes = await zipBytes((await buildAccountExport(db, ownerId, stubLoader)).entries);
 		const zip = entries(bytes);
 
+		expect(zip.text('universes/mythos-2/characters/jon.md')).toContain('The Jon next door.');
 		expect(zip.text('universes/mythos/characters/jon.md')).toContain('The first Jon.');
 		expect(zip.text('universes/mythos/characters/jon-2.md')).toContain('The other Jon.');
 		const storyFiles = zip.names.filter((n) => n.endsWith('/story.md'));
