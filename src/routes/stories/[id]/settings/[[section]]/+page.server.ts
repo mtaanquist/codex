@@ -1,3 +1,4 @@
+import { CHANGED_ELSEWHERE, PAGE_SLUG, readFieldBases } from '#lib/details-fields';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
 import { and, eq } from 'drizzle-orm';
@@ -290,18 +291,35 @@ export const actions: Actions = {
 		if (coverColor !== null && !isCoverColor(coverColor)) {
 			return fail(400, { action: 'update', message: 'Pick a cover colour from the list.' });
 		}
-		const slug = await saveStoryDetails(db, locals.user!.id, story, {
-			title,
-			author,
-			brief,
-			descriptionMd,
-			styleNotes,
-			coverColor,
-			language
-		});
-		if (!slug) error(404, 'Not found');
-		// A changed slug moves this page's own URL.
-		if (slug !== story.slug) redirect(303, `/stories/${slug}/settings`);
+		const bases = readFieldBases(data, ['title', 'author', 'brief', 'description', 'styleNotes']);
+		if (!bases) error(400, 'The form was not understood.');
+		const saved = await saveStoryDetails(
+			db,
+			locals.user!.id,
+			story,
+			{
+				title,
+				author,
+				brief,
+				descriptionMd,
+				styleNotes,
+				coverColor,
+				language
+			},
+			bases
+		);
+		if (!saved) error(404, 'Not found');
+		if (typeof saved !== 'string') {
+			// Not 409: that reloads the page data over what the writer has not saved.
+			return fail(422, {
+				action: 'update',
+				message: CHANGED_ELSEWHERE,
+				conflicts: saved.conflicts
+			});
+		}
+		const slug = saved;
+		// A changed slug moves this page's own URL, also when another window changed it.
+		if (slug !== (data.get(PAGE_SLUG) ?? story.slug)) redirect(303, `/stories/${slug}/settings`);
 		return { action: 'update', saved: true };
 	},
 	saveAssistantPreferences: async ({ request, params, locals }) => {

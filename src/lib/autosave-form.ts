@@ -122,6 +122,8 @@ export const autosaveSubmit: SubmitFunction = ({
 			// It answers for every field, whatever errored before it.
 			failedSaves.delete(formElement);
 			unsaved.delete(formElement);
+			// Changed in another window too: leaving waits for the writer's choice.
+			if (result.type === 'failure' && result.data?.conflicts) unsaved.add(formElement);
 			// A validation failure stored nothing, so what it sent is still unsaved.
 			if (result.type !== 'failure') markLanded(formElement, save.at);
 		}
@@ -657,7 +659,10 @@ export function flushBeforeNavigate(navigation: BeforeNavigate) {
 		// navigation retries its form) is waited for; the rest are sent again.
 		queueMicrotask(() =>
 			queueMicrotask(() => {
-				for (const form of unsavedForms()) if (failedSaves.has(form)) form.requestSubmit();
+				for (const form of unsavedForms()) {
+					if (failedSaves.has(form)) form.requestSubmit();
+					else if (!savingForms.has(form)) void showNotSaved(form, null);
+				}
 			})
 		);
 		return;
