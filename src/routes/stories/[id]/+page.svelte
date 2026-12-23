@@ -1427,6 +1427,7 @@
 								revisions={data.sceneRevisions}
 								refused={data.sceneRefused}
 								previewId={data.revisionPreview?.id}
+								editor={sceneEditor}
 								previewHref={(revisionId) => withQuery(sceneHref, { revision: revisionId })}
 								onCompare={compare}
 							/>

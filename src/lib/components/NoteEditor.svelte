@@ -86,6 +86,14 @@
 	const scheduleSave = autosave.schedule;
 	guardConflictLeaving('note', flow.holding, autosave);
 
+	// Same contract as SceneEditor's, for the checkpoint form.
+	export async function flushSave(): Promise<void> {
+		await autosave.flush();
+	}
+	export function isDirty(): boolean {
+		return autosave.hasUnsaved();
+	}
+
 	const historyCompartment = new Compartment();
 	// Undo history is cleared with the text (see showNewerText), or undo would bring
 	// the replaced version back and save it.

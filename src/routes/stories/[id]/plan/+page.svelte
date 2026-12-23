@@ -19,6 +19,7 @@
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	let saveStatus = $state<SaveStatus>('idle');
+	let editor = $state<EntityEditor>();
 	const selectedId = $derived(data.selected?.id);
 	$effect(() => {
 		void selectedId;
@@ -112,6 +113,7 @@
 			{:else if data.selected}
 				{#key data.selected.id}
 					<EntityEditor
+						bind:this={editor}
 						kind={data.selectedKind}
 						entity={data.selected}
 						categories={data.categories}
@@ -175,6 +177,7 @@
 			revisionRows={data.revisionRows}
 			refusedRows={data.refusedRows}
 			previewId={data.revisionPreview?.id}
+			{editor}
 			relationships={data.relationships}
 			mentionTotal={data.mentionTotal}
 		>

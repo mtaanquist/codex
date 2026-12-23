@@ -447,6 +447,14 @@
 	const scheduleSave = autosave.schedule;
 	guardConflictLeaving(noun, flow.holding, autosave);
 
+	// Same contract as SceneEditor's, for the checkpoint form.
+	export async function flushSave(): Promise<void> {
+		await autosave.flush();
+	}
+	export function isDirty(): boolean {
+		return autosave.hasUnsaved();
+	}
+
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
 			method: 'PUT',
