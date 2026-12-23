@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openaiProvider } from './openai';
+import { billedUsage } from './types';
 import type { Connection, HttpRequest, HttpResponse, StreamEvent } from './types';
 
 function encode(parts: string[]): AsyncIterable<Uint8Array> {
@@ -467,11 +468,14 @@ describe('openaiProvider.respond', () => {
 	it('fails a reply the endpoint marks as broken off', async () => {
 		const http: HttpRequest = async () =>
 			jsonResponse(200, {
-				choices: [{ message: { content: 'Half a sent' }, finish_reason: 'error' }]
+				choices: [{ message: { content: 'Half a sent' }, finish_reason: 'error' }],
+				usage: { prompt_tokens: 10, completion_tokens: 2 }
 			});
-		await expect(
-			openaiProvider.respond({ model: 'm', messages: [], maxTokens: 16 }, conn, http)
-		).rejects.toThrow('before the reply finished');
+		const error = await openaiProvider
+			.respond({ model: 'm', messages: [], maxTokens: 16 }, conn, http)
+			.catch((e: unknown) => e);
+		expect(String(error)).toContain('before the reply finished');
+		expect(billedUsage(error)).toEqual({ promptTokens: 10, completionTokens: 2 });
 	});
 
 	it('flags a truncated tool call so the caller can refuse to run it', async () => {

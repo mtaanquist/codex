@@ -309,7 +309,7 @@ export type RevisionRow = {
 // Bodies stay out of the listing; they are fetched one at a time for preview
 // and diff.
 // shortcut: older autosaves are kept but not listed, page the list when a
-// writer reaches the limit (some 80 hours of writing on one item).
+// writer reaches the limit (at most some 80 hours of writing on one item).
 export async function listRevisions(
 	db: Database,
 	entityType: RevisionEntityType,

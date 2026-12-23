@@ -11,7 +11,7 @@ import type {
 	StreamEvent,
 	TokenUsage
 } from './types.ts';
-import { postStream, truncate } from './types.ts';
+import { postStream, truncate, withBilledUsage } from './types.ts';
 
 // The OpenAI-compatible adapter. It speaks /v1/chat/completions, the de-facto
 // shape Ollama, vLLM, and most hosted APIs (OpenAI, DeepSeek, OpenRouter,
@@ -382,8 +382,10 @@ export const openaiProvider: Provider = {
 			usage?: unknown;
 		};
 		const choice = json?.choices?.[0];
-		// OpenRouter's mark for a reply that failed partway, as in the stream.
-		if (choice?.finish_reason === 'error') throw new Error(CLOSED_EARLY);
+		// OpenRouter's mark for a reply that failed partway, billed all the same.
+		if (choice?.finish_reason === 'error') {
+			throw withBilledUsage(new Error(CLOSED_EARLY), parseUsage(json?.usage));
+		}
 		const message = choice?.message ?? {};
 		const finishReason = parseFinishReason(choice?.finish_reason);
 		return {
