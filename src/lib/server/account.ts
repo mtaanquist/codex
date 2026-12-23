@@ -6,6 +6,7 @@ import { consumeToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
 import { EMAIL_RE } from './signup.ts';
 import { MAX_DISPLAY_NAME } from './validation.ts';
+import { endTotpChallenge } from './two-factor';
 import { revokeAllGrants } from './mcp/oauth.ts';
 import type { Role } from '#lib/roles';
 import { MIN_PASSWORD } from '#lib/password';
@@ -235,7 +236,7 @@ export async function setAccountPassword(
 // change (if it was wanted, requesting it again costs one form; after a reset
 // it was possibly started by whoever the owner is recovering from), every
 // outstanding reset link, so one issued before cannot take the account over
-// afterwards, and the access endOtherAccess ends. Call it inside the change's
+// afterwards, any sign-in at the two-factor step, and the access endOtherAccess ends. Call it inside the change's
 // transaction.
 export async function storePassword(
 	tx: Database,
@@ -246,6 +247,8 @@ export async function storePassword(
 	await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
 	await revokeTokens(tx, userId, 'email_change');
 	await revokeTokens(tx, userId, 'password_reset');
+	// A sign-in waiting for its two-factor code passed the old password.
+	await endTotpChallenge(tx, userId);
 	await endOtherAccess(tx, userId, keepSessionId);
 }
 

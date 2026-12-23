@@ -7,6 +7,7 @@ import type pg from 'pg';
 import {
 	sessions,
 	userIdentities,
+	userTotp,
 	users,
 	webauthnCredentials
 } from '../../src/lib/server/db/schema';
@@ -35,6 +36,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const oidc = await import('#lib/server/oidc');
 const { PASSKEY_CHALLENGE_COOKIE, startPasskeySignIn } = await import('#lib/server/passkeys');
+const loginPage = await import('../../src/routes/login/+page.server');
 const startRoute = await import('../../src/routes/login/oidc/+server');
 const callbackRoute = await import('../../src/routes/login/oidc/callback/+server');
 const passkeyRoute = await import('../../src/routes/api/passkeys/signin/+server');
@@ -208,6 +210,41 @@ describe('a provider sign-in racing a disconnect', () => {
 		expect(result.error).toBeUndefined();
 		expect(result.value).toBe('/login?oidc_error=failed');
 		expect(await sessionCount(userId)).toBe(0);
+	});
+});
+
+describe('a password sign-in racing a password change', () => {
+	const signIn = (password: string, jar = cookieJar()) => {
+		const form = new FormData();
+		form.set('email', 'race@example.com');
+		form.set('password', password);
+		return (loginPage.actions.default as (e: unknown) => Promise<unknown>)({
+			request: new Request(`${ORIGIN}/login`, { method: 'POST', body: form }),
+			cookies: jar,
+			getClientAddress: () => '203.0.113.9'
+		});
+	};
+
+	it('signs in when nothing changes', async () => {
+		const userId = await makeUser();
+		expect(await redirectOf(signIn('irrelevant password'))).toBe('/');
+		expect(await sessionCount(userId)).toBe(1);
+	});
+
+	it.each([false, true])('lets no one in once it commits (two-factor: %s)', async (twoFactor) => {
+		const userId = await makeUser();
+		if (twoFactor)
+			await db.insert(userTotp).values({ userId, secret: 'x', confirmedAt: new Date() });
+		const jar = cookieJar();
+		const result = await removeDuring(
+			userId,
+			"update users set password_hash = 'new' where id = $1",
+			[userId],
+			() => signIn('irrelevant password', jar)
+		);
+		expect(result.value).toMatchObject({ status: 400 });
+		expect(await sessionCount(userId)).toBe(0);
+		expect(jar.store.size).toBe(0);
 	});
 });
 
