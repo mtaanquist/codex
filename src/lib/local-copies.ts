@@ -528,6 +528,8 @@ export function editedFields(
 const savesOf = (copy: LocalCopy) =>
 	copy.sent ? [copy.order, { source: copy.sent.source, seq: 1 }] : [copy.order];
 
+const LANDED_WAIT_MS = 5_000;
+
 /** The scene as the server holds it, and whether it holds the copy's text
  * (landed) and title (titleLanded) through the copy's own saves or the
  * outbox's sends of it (a save whose answer never came, the page closed
@@ -541,6 +543,8 @@ export async function storedScene(
 	let found: { bodyMd: string; title: string | null } | null = null;
 	let landed = false;
 	let titleLanded = false;
+	// One limit for both requests: the copy is not shown until this answers.
+	const signal = AbortSignal.timeout(LANDED_WAIT_MS);
 	for (const order of savesOf(copy)) {
 		const query = new URLSearchParams({
 			source: order.source,
@@ -550,7 +554,10 @@ export async function storedScene(
 		if (typeof copy.data.title === 'string')
 			query.set('sentTitle', textHash(copy.data.title.trim()));
 		try {
-			const response = await fetcher(`/api/scenes/${sceneId}?${query}`, { cache: 'no-store' });
+			const response = await fetcher(`/api/scenes/${sceneId}?${query}`, {
+				cache: 'no-store',
+				signal
+			});
 			const scene = response.ok ? await response.json() : null;
 			if (typeof scene?.bodyMd !== 'string' || typeof scene.landed !== 'boolean') break;
 			found = scene;
@@ -562,8 +569,6 @@ export async function storedScene(
 	}
 	return found && { ...found, landed, titleLanded };
 }
-
-const LANDED_WAIT_MS = 5_000;
 
 /** Whether the server holds a note's or entry's copy (its fields' text)
  * through the copy's own saves or the outbox's sends of it (see storedScene):
