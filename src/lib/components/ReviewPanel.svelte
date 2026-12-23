@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '#lib/enhance';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { MAX_COMMENT_LENGTH } from '#lib/review-shape';
 	import FormStatus from './FormStatus.svelte';
 	import Icon from './Icon.svelte';
@@ -213,7 +214,7 @@
 							composerSending = false;
 							composerFailure = failure;
 							if (!failure) onCloseComposer();
-						}
+						} else if (failure) flashActivity('failed', 'A note was not posted', failure);
 						// No reset: the form may already hold the next note.
 						return failure ? undefined : update({ reset: false });
 					};

@@ -70,6 +70,12 @@ describe('autosaveSubmit', () => {
 		});
 	});
 
+	it('says why the server refused the text', async () => {
+		const form = fakeForm();
+		await save(form, { type: 'error', error: { status: 400, message: 'Remove it.' } } as never);
+		expect(failedSaves.get(form)).toBe('Your change was not saved. Remove it.');
+	});
+
 	it('clears the unsaved mark when the form saves again', async () => {
 		const form = fakeForm();
 		await save(form, { type: 'error' });

@@ -234,5 +234,6 @@
 <UpdatePrompt />
 {#if data.user}
 	<CommandPalette />
-	<ActivityCenter />
 {/if}
+<!-- Guests too: a review action of theirs that fails says so here. -->
+<ActivityCenter />

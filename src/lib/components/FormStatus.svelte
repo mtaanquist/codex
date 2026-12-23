@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { failedSaves, NOT_SAVED, SAVING, savingForms } from '#lib/autosave-form';
+	import { failedSaves, SAVING, savingForms } from '#lib/autosave-form';
 
 	// The inline save-feedback line that sits in a settings form's action row:
 	// an error in the danger colour, or a success note in the final-status
@@ -26,9 +26,9 @@
 	let marker = $state<HTMLElement>();
 	const form = $derived(marker?.closest('form'));
 	const first = $derived(!!form && form.querySelector('[data-form-status]') === marker);
-	const failed = $derived(first && failedSaves.has(form!));
+	const failed = $derived(first ? failedSaves.get(form!) : undefined);
 	const saving = $derived(first && !failed && savingForms.has(form!));
-	const error = $derived(failed ? NOT_SAVED : saving ? null : givenError);
+	const error = $derived(failed ?? (saving ? null : givenError));
 	const success = $derived(failed || saving ? null : givenSuccess);
 </script>
 

@@ -516,11 +516,13 @@ export function leaveGuard(
 			options.onLeave?.();
 			await undone;
 			confirmed = true;
+			// A form's redirect reloads the page's data, as it would have. The offline
+			// page has none, and asking the server for it reloads the page itself.
+			const refreshAll = navigation.type !== 'link' && navigation.to?.route.id !== '/offline-app';
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
-			// A form's redirect reloads the page's data, as it would have.
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-			else await goto(to, { refreshAll: navigation.type !== 'link' });
+			else await goto(to, { refreshAll });
 		});
 		return true;
 	};

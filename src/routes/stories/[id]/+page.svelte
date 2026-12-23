@@ -219,7 +219,8 @@
 		const target: Target = {
 			url: nav.to.url,
 			delta: nav.type === 'popstate' ? nav.delta : undefined,
-			refresh: nav.type !== 'link'
+			// The offline page has no data to ask the server for.
+			refresh: nav.type !== 'link' && nav.to.route.id !== '/offline-app'
 		};
 		// A save is already being landed for an earlier navigation: go to the
 		// latest place clicked once it lands.
