@@ -10,7 +10,7 @@ import { authTokens, userIdentities, users } from './db/schema.ts';
 import { identityRemoval, isConfiguredIssuer, lockSignInMethods } from './sign-in-methods.ts';
 import { rateLimit } from './rate-limit.ts';
 import { DUMMY_HASH, verifyPassword } from './password.ts';
-import { EMAIL_RE, MAX_EMAIL_LENGTH } from './signup.ts';
+import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
 import { hashToken, issueToken, revokeTokens } from './tokens.ts';
 import {
 	checkSignInCode,
@@ -19,7 +19,6 @@ import {
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS
 } from './two-factor.ts';
-import { MAX_DISPLAY_NAME } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
 import type { OidcClaims } from './oidc.ts';
 import { oidcSettings, type OidcSettings } from './oidc-settings.ts';

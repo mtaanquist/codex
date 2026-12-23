@@ -7,7 +7,7 @@ import { reviewInvitations, reviewers, stories } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
-import { EMAIL_RE } from './signup.ts';
+import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
 
 const REVIEWER_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -136,7 +136,7 @@ export async function ensureReviewer(
 			.where(and(eq(reviewers.invitationId, invitationId), eq(reviewers.userId, identity.userId)));
 		return existing;
 	}
-	const displayName = identity.displayName.trim();
+	const displayName = identity.displayName.trim().slice(0, MAX_DISPLAY_NAME);
 	if (!displayName) return null;
 	// Optional: a guest who leaves an email hears about author replies.
 	const email = identity.email?.trim().toLowerCase() ?? '';
@@ -145,7 +145,7 @@ export async function ensureReviewer(
 		.values({
 			invitationId,
 			displayName,
-			email: EMAIL_RE.test(email) ? email : null
+			email: email.length <= MAX_EMAIL_LENGTH && EMAIL_RE.test(email) ? email : null
 		})
 		.returning();
 	return row;

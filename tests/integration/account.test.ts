@@ -278,6 +278,8 @@ describe('email change', () => {
 	it('rejects a wrong password and an invalid address', async () => {
 		expect((await requestEmailChange(db, userId, 'wrong', 'fine@example.com')).ok).toBe(false);
 		expect((await requestEmailChange(db, userId, 'current-password', 'nope')).ok).toBe(false);
+		const long = `${'a'.repeat(300)}@example.com`;
+		expect((await requestEmailChange(db, userId, 'current-password', long)).ok).toBe(false);
 		const [row] = await db.select().from(users).where(eq(users.id, userId));
 		expect(row.pendingEmail).toBeNull();
 	});
