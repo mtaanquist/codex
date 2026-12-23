@@ -9,6 +9,7 @@ import { isUniqueViolation } from './db-errors.ts';
 import { rateLimit } from './rate-limit.ts';
 import { MIN_PASSWORD } from '#lib/password';
 import { SIGNUP_NOTE_MAX } from '#lib/signup-note';
+import { MAX_EMAIL_LENGTH } from './validation.ts';
 
 export type RegisterResult =
 	// invited: a valid invite code was spent. approved: the account skipped
@@ -80,7 +81,9 @@ export async function registerUser(
 	if (mode === 'none') return { ok: false, reason: SIGNUPS_CLOSED };
 	const email = input.email.trim().toLowerCase();
 	const displayName = input.displayName.trim();
-	if (!EMAIL_RE.test(email)) return { ok: false, reason: 'Enter a valid email address.' };
+	if (email.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
+		return { ok: false, reason: 'Enter a valid email address.' };
+	}
 	if (input.password.length < MIN_PASSWORD) {
 		return { ok: false, reason: `Use a password of at least ${MIN_PASSWORD} characters.` };
 	}

@@ -34,6 +34,18 @@ export function formText(data: FormData, key: string): string {
 	return String(data.get(key) ?? '');
 }
 
+// The longest email address there can be (RFC 5321).
+export const MAX_EMAIL_LENGTH = 254;
+
+// The email field of a form anyone can post, as accounts store it. Cut one past
+// the limit: still refused as too long, but never logged or echoed whole.
+export function formEmail(data: FormData): string {
+	return formText(data, 'email')
+		.trim()
+		.toLowerCase()
+		.slice(0, MAX_EMAIL_LENGTH + 1);
+}
+
 // The fingerprints an autosave sends for its conflict check (see save-bases).
 // Absent means no check: a tab opened before the check shipped still saves
 // until it reloads.

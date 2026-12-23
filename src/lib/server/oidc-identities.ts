@@ -19,7 +19,7 @@ import {
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS
 } from './two-factor.ts';
-import { MAX_DISPLAY_NAME } from './validation.ts';
+import { MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './validation.ts';
 import type { SignupMode } from '../signup-mode.ts';
 import type { OidcClaims } from './oidc.ts';
 import { oidcSettings, type OidcSettings } from './oidc-settings.ts';
@@ -589,9 +589,6 @@ export async function confirmPendingLink(
 		throw err;
 	}
 }
-
-// The longest email address there can be (RFC 5321).
-const MAX_EMAIL_LENGTH = 254;
 
 // A provider's email claim as it may be shown or stored: an address of at
 // most 254 characters, trimmed and lowercased as sign-up does, or null. The
