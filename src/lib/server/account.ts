@@ -5,6 +5,7 @@ import { hashPassword, isPasswordSet, verifyPassword } from './password';
 import { consumeToken, lockAccount, peekToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
 import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
+import { renameReviewer } from './shown-name';
 import { endTotpChallenge } from './two-factor';
 import { revokeAllGrants } from './mcp/oauth.ts';
 import type { Role } from '#lib/roles';
@@ -58,6 +59,7 @@ export async function saveIdentity(
 			...(nativeLanguage !== undefined ? { nativeLanguage } : {})
 		})
 		.where(eq(users.id, userId));
+	await renameReviewer(db, userId);
 	return { ok: true };
 }
 
@@ -76,6 +78,7 @@ export async function setPenNameIfUnset(
 		.update(users)
 		.set({ penName: pen })
 		.where(and(eq(users.id, userId), isNull(users.penName)));
+	await renameReviewer(db, userId);
 }
 
 export type ProfileLink = { label: string; url: string };
