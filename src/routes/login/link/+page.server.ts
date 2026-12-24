@@ -83,11 +83,16 @@ export const actions: Actions = {
 			});
 		}
 
-		const userId = token ? await redeemSignInLink(db, token) : null;
-		if (!userId) {
+		const next = await db.transaction(async (tx) => {
+			const userId = token ? await redeemSignInLink(tx, token) : null;
+			return (
+				userId && (await continueSignIn(tx, userId, { request, cookies, getClientAddress }, 'link'))
+			);
+		});
+		if (!next) {
 			logEvent('info', 'login.failed', { via: 'link' });
 			return fail(400, { message: INVALID });
 		}
-		redirect(303, await continueSignIn(db, userId, { request, cookies, getClientAddress }, 'link'));
+		redirect(303, next);
 	}
 };

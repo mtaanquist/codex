@@ -66,10 +66,15 @@ export async function peekSignInLink(db: Database, token: string): Promise<strin
 // Spends a sign-in link and returns the account it proves, or null for a link
 // that is unknown, expired, used, or for an account that may no longer sign
 // in. The link replaces the password only: the caller still runs the
-// two-factor step.
-export async function redeemSignInLink(db: Database, token: string): Promise<string | null> {
-	const userId = await consumeToken(db, 'sign_in', token);
+// two-factor step, in the same transaction. That holds the account lock until
+// the session is in, so a password change either revokes the link first or ends
+// the session with the others.
+export async function redeemSignInLink(tx: Database, token: string): Promise<string | null> {
+	const holder = await peekToken(tx, 'sign_in', token);
+	if (!holder) return null;
+	await lockAccount(tx, holder);
+	const userId = await consumeToken(tx, 'sign_in', token);
 	if (!userId) return null;
-	const [user] = await db.select(GATES).from(users).where(eq(users.id, userId));
+	const [user] = await tx.select(GATES).from(users).where(eq(users.id, userId));
 	return user && maySignIn(user) ? user.id : null;
 }
