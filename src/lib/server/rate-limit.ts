@@ -148,6 +148,13 @@ export function lookupLimit(userId: string, now: number = Date.now()): RateLimit
 	return rateLimit(`lookup:${userId}`, LOOKUP_PER_MINUTE, 60 * 1000, now);
 }
 
+// The consent budget: opening or answering an outside app's request for access,
+// per user. Each one can have the server fetch and store the app's document.
+const CONSENT_PER_MINUTE = 30;
+export function consentLimit(userId: string, now: number = Date.now()): RateLimitResult {
+	return rateLimit(`consent:${userId}`, CONSENT_PER_MINUTE, 60 * 1000, now);
+}
+
 // The export budget: requesting an account, story, or universe export per user.
 // Each request enqueues a heavy worker build, but the worker processes them one
 // at a time and prunes to a handful of stored files, so this only needs to stop

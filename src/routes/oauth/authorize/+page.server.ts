@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
 import { publicOrigin } from '#lib/server/origin';
 import { formText } from '#lib/server/validation';
-import { rateLimitLookups } from '#lib/server/write-guard';
+import { rateLimitConsent } from '#lib/server/write-guard';
 import { BASE_PERMISSION, PERMISSION_TEXT, withUsableApply } from '#lib/mcp-access';
 import {
 	AUTHORIZE_FIELDS,
@@ -24,7 +24,7 @@ import { mcpAccountEnabled, mcpInstanceEnabled } from '#lib/server/mcp/settings'
 export const load: PageServerLoad = async ({ url, locals, setHeaders }) => {
 	if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
 	setHeaders({ 'cache-control': 'no-store' });
-	rateLimitLookups(locals.user!.id);
+	rateLimitConsent(locals.user!.id);
 	const check = await checkAuthorizeRequest(
 		db,
 		(name) => url.searchParams.get(name),
@@ -79,7 +79,7 @@ export const load: PageServerLoad = async ({ url, locals, setHeaders }) => {
 
 async function recheck(data: FormData, url: URL, userId: string) {
 	if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
-	rateLimitLookups(userId);
+	rateLimitConsent(userId);
 	return checkAuthorizeRequest(
 		db,
 		(name) => (data.has(name) ? formText(data, name) : null),

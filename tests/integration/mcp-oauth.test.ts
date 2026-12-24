@@ -1562,6 +1562,11 @@ describe('the consent page', () => {
 		).toMatchObject({ connected: false, endsConnectionAt: null });
 	});
 
+	it('limits how often one writer can have an app looked up', async () => {
+		for (let i = 0; i < 30; i++) await load(alice, authorizeQuery({ client_id: 'unknown' }));
+		expect(await statusOf(() => load(alice, authorizeQuery({ client_id: 'unknown' })))).toBe(429);
+	});
+
 	it('shows an error and no form for an unknown client or address', async () => {
 		expect(await load(alice, authorizeQuery({ client_id: 'unknown' }))).toMatchObject({
 			status: 'invalid'
