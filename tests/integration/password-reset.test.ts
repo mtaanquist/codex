@@ -8,11 +8,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { sessions, users } from '../../src/lib/server/db/schema';
 import { requestPasswordReset, resetPassword } from '../../src/lib/server/password-reset';
 import { requestSignInLink } from '../../src/lib/server/sign-in-link';
-import {
-	confirmEmailChange,
-	requestEmailChange,
-	startEmailChange
-} from '../../src/lib/server/account';
+import { confirmEmailChange, requestEmailChange } from '../../src/lib/server/account';
 import { armToken, issueToken, peekToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { hashPassword as hashFor, verifyPassword } from '../../src/lib/server/password';
