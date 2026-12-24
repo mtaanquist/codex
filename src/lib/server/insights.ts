@@ -114,7 +114,11 @@ export async function entityHeat(db: Database, universeId: string): Promise<Enti
 			left join entity_categories cat on cat.id = l.category_id
 			where l.universe_id = ${universeId}
 		) x
-		left join entity_mentions m on m.target_type = x.type and m.target_id = x.id
+		left join (
+			entity_mentions m
+			join scenes s on s.id = m.source_id and s.deleted_at is null
+			join stories st on st.id = s.story_id and st.deleted_at is null
+		) on m.target_type = x.type and m.target_id = x.id
 		group by x.type, x.id, x.name, x.color, x.has_body
 		order by mention_count desc, x.name asc
 	`);
