@@ -23,6 +23,7 @@ import {
 	storyReviewSettingsKey,
 	type ReviewSettings
 } from '../review-runs.ts';
+import { MAX_FAILURES_IN_A_ROW } from './enrich.ts';
 import { needsSummary, summariseStory } from './summaries.ts';
 import {
 	planBookPass,
@@ -54,7 +55,12 @@ import {
 	type ReviewCategory
 } from '../../review-shape.ts';
 import { summaryIsCurrent } from '../summary-currency.ts';
-import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
+import {
+	completeDetailed,
+	endpointAnswered,
+	notesStagedBefore,
+	type GatewayDeps
+} from './gateway.ts';
 import { modelContextWindow, resolveLlmConfig, type ResolvedConfig } from './config.ts';
 import { CAP_NOT_APPLIED_MESSAGE, SpendCapError, spentFields, type SpendMeter } from './spend.ts';
 import { jobSpendMeter } from './job-spend.ts';
@@ -400,6 +406,11 @@ async function refreshSummaries(
 		// spends it stops the review before it starts. Said plainly here, or the
 		// run reports a stop with nothing to explain it.
 		if (result.capped) failures.push({ message: SUMMARIES_CAPPED_MESSAGE });
+		if (result.stoppedFailing) {
+			failures.push({
+				message: `Bringing the summaries up to date stopped after ${MAX_FAILURES_IN_A_ROW} in a row failed.`
+			});
+		}
 		return {
 			refreshed: result.scenes + result.chapters > 0,
 			failures,
@@ -525,6 +536,7 @@ async function openRun(
 	// job picking up a capped run starts with the whole ceiling.
 	current.capped = false;
 	current.aborted = false;
+	delete current.stoppedFailing;
 	current.spentUsd = 0;
 	delete current.spentEstimated;
 	delete current.overCap;
@@ -756,10 +768,12 @@ export type StoryReviewResult = {
 	spentEstimated?: boolean;
 	// Set when the request held back could alone cost more than the whole cap.
 	overCap?: boolean;
+	// Set when the run gave up after MAX_FAILURES_IN_A_ROW failed scenes.
+	stoppedFailing?: boolean;
 };
 
 // A whole-story or single-chapter review of every live scene in scope that has text. A failing scene
-// is counted with its reason and the rest go on; the signal stops the loop as aborted.
+// is counted with its reason and the rest go on, until MAX_FAILURES_IN_A_ROW; the signal stops the loop as aborted.
 // With a jobId progress is recorded, so a retry skips scenes already handled unless its
 // settings key changed.
 export async function reviewStoryScenes(
@@ -799,7 +813,9 @@ export async function reviewStoryScenes(
 	// scenes they belong to. Run-level messages (the summary phase, the cap, the
 	// cross-scene pass) are this attempt's own and are raised again if they still
 	// apply, so an earlier attempt's cap is not reported for one that hit none.
-	const failures: ReviewFailure[] = run.state.failures.filter((failure) => failure.sceneId);
+	const failures: ReviewFailure[] = run.state.failures.filter(
+		(failure) => failure.sceneId && !failure.retried
+	);
 	let reviewed = run.state.reviewed;
 	let failed = run.state.failed;
 	let notes = run.state.notes;
@@ -864,6 +880,7 @@ export async function reviewStoryScenes(
 	// would break on its first check anyway, and this way the outcome is capped
 	// rather than a review that reports nothing.
 	let capped = summaries.capped;
+	let stoppedFailing = false;
 
 	// The pattern pass runs before the scene reviews when the review covers the
 	// prose, so its notes reach each scene review as already said.
@@ -924,6 +941,8 @@ export async function reviewStoryScenes(
 				notes += pass.notes;
 				failures.push(...pass.failures);
 				if (pass.capped) capped = true;
+				// The scenes go to the same model, so they would fail too.
+				if (pass.gaveUp) stoppedFailing = true;
 				scenePrior = pass.prior;
 			} catch (err) {
 				notes += saved.notes;
@@ -945,8 +964,9 @@ export async function reviewStoryScenes(
 	// does not embed the scene again, and whether the lookups are off for the
 	// rest of the run, the cross-scene pass included.
 	const relatedRun = newRelatedRun();
+	let failedInARow = 0;
 	sceneLoop: for (const scene of targets) {
-		if (aborted) break;
+		if (aborted || stoppedFailing) break;
 		if (opts.signal?.aborted) {
 			aborted = true;
 			break;
@@ -1051,6 +1071,7 @@ export async function reviewStoryScenes(
 				}
 				failed += 1;
 				ended = 'failed';
+				failedInARow = endpointAnswered(err) ? 0 : failedInARow + 1;
 				failures.push({
 					sceneId: scene.id,
 					sceneTitle: scene.title,
@@ -1083,6 +1104,15 @@ export async function reviewStoryScenes(
 		run.state.notes = notes;
 		run.state.failures = failures;
 		await run.save();
+		if (ended !== 'failed') failedInARow = 0;
+		const left = targets.filter((target) => !done.has(target.id)).length;
+		if (failedInARow >= MAX_FAILURES_IN_A_ROW && left > 0) {
+			stoppedFailing = true;
+			failures.push({
+				message: `The review stopped after ${MAX_FAILURES_IN_A_ROW} scenes in a row failed, with ${left} not reviewed.`
+			});
+			break;
+		}
 	}
 	run.state.currentSceneTitle = null;
 
@@ -1092,7 +1122,11 @@ export async function reviewStoryScenes(
 	// last scene spent the ceiling, the run is capped so that running it again
 	// does only this pass.
 	const crossScene =
-		!aborted && isFullReview(opts.categories ?? []) && targets.length > 1 && reviewed > 0;
+		!aborted &&
+		!stoppedFailing &&
+		isFullReview(opts.categories ?? []) &&
+		targets.length > 1 &&
+		reviewed > 0;
 	if (crossScene && meter.capReached) capped = true;
 	if (crossScene && !capped) {
 		run.state.phase = 'consistency';
@@ -1134,6 +1168,7 @@ export async function reviewStoryScenes(
 	run.state.notes = notes;
 	run.state.failures = failures;
 	if (aborted) run.state.aborted = true;
+	if (stoppedFailing) run.state.stoppedFailing = true;
 	if (capped) {
 		run.state.capped = true;
 		Object.assign(run.state, spentFields(meter));
@@ -1147,6 +1182,7 @@ export async function reviewStoryScenes(
 		failures,
 		total: targets.length,
 		...(aborted ? { aborted: true } : {}),
+		...(stoppedFailing ? { stoppedFailing: true } : {}),
 		...(capped ? { capped: true, ...spentFields(meter) } : {}),
 		...(summaries.refreshed ? { summariesRefreshed: true } : {})
 	};

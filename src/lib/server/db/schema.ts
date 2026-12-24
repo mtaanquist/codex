@@ -2389,6 +2389,8 @@ export type ReviewFailure = {
 	sceneId?: string;
 	sceneTitle?: string | null;
 	message: string;
+	// A continued run asks again, and reports it anew if it fails again.
+	retried?: boolean;
 };
 
 // How far a background review has got, written as it advances so the modal can
@@ -2455,6 +2457,9 @@ export type ReviewRunState = {
 	spentEstimated?: boolean;
 	// Set when the request held back could alone cost more than the whole cap.
 	overCap?: boolean;
+	// Set when the run gave up after several scenes in a row failed. The next run
+	// over the scope carries on from it, as from a capped one.
+	stoppedFailing?: boolean;
 	// Set when the run started from an earlier capped run's progress, so its
 	// completed list includes that run's scenes (see adoptCappedRun).
 	carriedForward?: boolean;
