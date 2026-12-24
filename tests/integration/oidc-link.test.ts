@@ -24,6 +24,11 @@ const PASSWORD = 'the right password';
 const SESSION_ID = '00000000-0000-4000-8000-000000000001';
 
 vi.mock('#lib/server/db', () => import('./mock-db'));
+const queueEmail = vi.fn(async () => {});
+vi.mock('#lib/server/jobs', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/jobs')>()),
+	queueEmail
+}));
 vi.mock('#lib/server/origin', () => ({ publicOrigin: () => 'https://codex.test' }));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {
@@ -178,6 +183,22 @@ describe('connecting a provider', () => {
 		expect(logs.some((line) => line.includes('oidc.linked'))).toBe(true);
 		for (const secret of provider.issued) {
 			expect(logs.some((line) => line.includes(secret))).toBe(false);
+		}
+	});
+
+	it('tells the owner by email', async () => {
+		vi.stubEnv('SMTP_HOST', 'smtp.test');
+		try {
+			const userId = await makeUser('told@example.com');
+			await connectAs(userId, { sub: 'sub-told', email: 'me@provider.test' });
+			expect(queueEmail).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({
+					to: 'told@example.com',
+					subject: expect.stringContaining('was connected to your account')
+				})
+			);
+		} finally {
+			vi.unstubAllEnvs();
 		}
 	});
 

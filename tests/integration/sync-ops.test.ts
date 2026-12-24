@@ -85,7 +85,7 @@ vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
 const { db, pool } = (await import('#lib/server/db')) as unknown as { db: Database; pool: pg.Pool };
 const { POST } = await import('../../src/routes/api/sync/ops/+server');
 
-let writer: { id: string; displayName: string };
+let writer: { id: string };
 let otherId: string;
 let storyId: string;
 let chapterId: string;
@@ -102,7 +102,7 @@ beforeEach(async () => {
 		'truncate table review_comments, review_threads, review_suggestions, revisions, scenes, chapters, stories, universes, sync_ops, sync_deletions, activity_events, users cascade'
 	);
 	const user = await seedUser(db, { displayName: 'Wren' });
-	writer = { id: user.id, displayName: user.displayName };
+	writer = { id: user.id };
 	otherId = (await seedUser(db)).id;
 	storyId = (await seedStory(db, writer.id, { title: 'Mine' })).id;
 	[{ id: chapterId }] = await db

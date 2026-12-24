@@ -62,7 +62,7 @@ export async function accountCodeRefusal(
 	return {
 		status: 400,
 		message: recovery
-			? 'That code is not right. Enter the six digits from your authenticator app, or a recovery code you have not used.'
+			? 'That code is not right. Enter the six digits from your authenticator app, or a recovery code you have not used. Each code works once, so if you have just used this one, wait for the next.'
 			: 'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
 	};
 }

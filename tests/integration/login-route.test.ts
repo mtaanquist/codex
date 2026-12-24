@@ -6,7 +6,9 @@ import { users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
+import { requestPasswordReset } from '../../src/lib/server/password-reset';
 import { ensureTestDatabase } from './test-db';
+import { sentToken } from './token-helpers';
 
 // The password and two-factor sign-in actions, called as the real handlers
 // against the test database: the limiter wiring and the order of the
@@ -43,6 +45,7 @@ const {
 const loginPage = await import('../../src/routes/login/+page.server');
 const linkPage = await import('../../src/routes/login/link/+page.server');
 const resetPage = await import('../../src/routes/forgot-password/+page.server');
+const newPasswordPage = await import('../../src/routes/reset-password/+page.server');
 const signupPage = await import('../../src/routes/signup/+page.server');
 const totpPage = await import('../../src/routes/login/totp/+page.server');
 
@@ -322,5 +325,23 @@ describe('two-factor step', () => {
 		const res = await submitCode(jar, recoveryCodes[0], 'recovery');
 		expect(res.location).toBe('/');
 		expect(await recoveryCodesRemaining(db, userId)).toBe(before - 1);
+	});
+});
+
+describe('a password reset', () => {
+	it('tells the owner their password was changed', async () => {
+		const token = await sentToken(db, (await requestPasswordReset(db, EMAIL))!);
+		vi.stubEnv('SMTP_HOST', 'smtp.test');
+		queueEmail.mockClear();
+		try {
+			await newPasswordPage.actions.default(
+				event({ token, password: 'a whole new password' }) as never
+			);
+			expect(queueEmail).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ to: EMAIL, subject: 'A new password was set for your account' })
+			);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

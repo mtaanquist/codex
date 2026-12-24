@@ -15,6 +15,7 @@ import {
 	stories,
 	users
 } from './db/schema.ts';
+import { shownName } from './shown-name.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { type AnchorMapper } from '../review-anchor.ts';
 import { wordCount } from '../word-count.ts';
@@ -572,7 +573,7 @@ export async function listThreads(
 		.select({
 			comment: reviewComments,
 			reviewerName: reviewers.displayName,
-			userName: users.displayName
+			userName: shownName
 		})
 		.from(reviewComments)
 		.leftJoin(reviewers, eq(reviewComments.authorReviewerId, reviewers.id))

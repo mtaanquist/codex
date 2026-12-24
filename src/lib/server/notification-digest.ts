@@ -11,6 +11,7 @@ import {
 	stories,
 	users
 } from './db/schema.ts';
+import { shownName } from './shown-name.ts';
 import { invitationIsOpen, storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { reviewerDigestEmail, userDigestEmail, type EmailMessage } from './email.ts';
@@ -149,7 +150,7 @@ export async function buildReviewerDigest(
 		.select({
 			body: reviewComments.bodyMd,
 			createdAt: sql<string>`${reviewComments.createdAt}::text`,
-			authorName: users.displayName
+			authorName: shownName
 		})
 		.from(reviewComments)
 		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))

@@ -32,6 +32,7 @@ import {
 	stories,
 	users
 } from './db/schema.ts';
+import { shownName } from './shown-name.ts';
 import { storyIsLive, storyLive } from './universe-scope.ts';
 import { STORY_IN_TRASH, writeSceneText } from './revisions.ts';
 import { recordActivityEvent, type EventActor } from './activity-events.ts';
@@ -512,7 +513,7 @@ export async function listSuggestions(
 			appliedAt: applied.createdAt,
 			currentBody: scenes.bodyMd,
 			reviewerName: reviewers.displayName,
-			ownerName: users.displayName,
+			ownerName: shownName,
 			followedStatus: followed.status
 		})
 		.from(reviewSuggestions)

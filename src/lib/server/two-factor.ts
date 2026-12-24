@@ -244,10 +244,15 @@ export async function cancelPendingEnrollment(db: Database, userId: string): Pro
 	return cleared.length > 0;
 }
 
-export async function disableTotp(db: Database, userId: string): Promise<void> {
-	await db.transaction(async (tx) => {
+// Whether two-factor was on: an unfinished setup goes too, without counting.
+export async function disableTotp(db: Database, userId: string): Promise<boolean> {
+	return await db.transaction(async (tx) => {
 		await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
-		await tx.delete(userTotp).where(eq(userTotp.userId, userId));
+		const [row] = await tx
+			.delete(userTotp)
+			.where(eq(userTotp.userId, userId))
+			.returning({ confirmedAt: userTotp.confirmedAt });
+		return Boolean(row?.confirmedAt);
 	});
 }
 

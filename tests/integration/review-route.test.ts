@@ -8,7 +8,8 @@ import {
 	reviewSuggestions,
 	scenes,
 	stories,
-	universes
+	universes,
+	users
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
@@ -112,6 +113,19 @@ describe('load', () => {
 		} as unknown as Parameters<typeof page.load>[0])) as { chapters?: unknown[] };
 		expect(data.chapters).toEqual([{ id: chapter.id, title: 'One', role: null }]);
 		expect(JSON.stringify(data)).not.toContain('The secret ending.');
+	});
+});
+
+describe('a signed-in reviewer', () => {
+	it('joins under their pen name', async () => {
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, authorId));
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const data = await page.load({
+			params: { token: invitation.token },
+			locals: { user: { id: authorId, displayName: 'Avery' }, session: null },
+			cookies: { get: vi.fn(), set: vi.fn() }
+		} as unknown as Parameters<typeof page.load>[0]);
+		expect(data).toMatchObject({ state: 'review', reviewerName: 'A. Vane' });
 	});
 });
 
