@@ -318,10 +318,10 @@ export function totpLockedEmail(to: string): EmailMessage {
 		tone: 'danger',
 		blocks: [
 			{
-				p: 'Someone entered your Codex password, then the wrong two-factor code too many times. Code entry on your account is paused for 24 hours.'
+				p: 'Someone signing in to your account, or already signed in to it, entered the wrong two-factor code too many times. Code entry on your account is paused for 24 hours.'
 			},
 			{
-				note: 'If this was not you, someone has your password: reset it from the sign-in page or change it in Account > Security. The pause stays either way.'
+				note: 'If this was not you, someone may have your password: reset it from the sign-in page, which also signs everyone out. The pause stays either way.'
 			},
 			{
 				p: 'Until the pause ends, connecting a sign-in provider to your account will not work either, since it asks for a code too. To get in now, sign in with your password on the sign-in page and choose a recovery code at the code step.',
@@ -338,10 +338,10 @@ export function totpWarningEmail(to: string): EmailMessage {
 		tone: 'danger',
 		blocks: [
 			{
-				p: 'Someone entered your Codex password correctly, then wrong two-factor codes several times.'
+				p: 'Someone signing in to your account, or already signed in to it, entered wrong two-factor codes several times.'
 			},
 			{
-				note: 'If this was you, there is nothing to do. If it was not, someone has your password: change it in Account > Security, or reset it from the sign-in page.'
+				note: 'If this was you, there is nothing to do. If it was not, someone may have your password: reset it from the sign-in page, which also signs everyone out.'
 			}
 		]
 	});

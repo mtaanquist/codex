@@ -19,15 +19,10 @@ import { queueEmail } from '#lib/server/jobs';
 import { secretsAvailable } from '#lib/server/crypto';
 import {
 	beginEnrollment,
-	checkSignInCode,
 	cancelPendingEnrollment,
 	confirmEnrollment,
 	disableTotp,
-	isTotpEnabled,
-	isTotpLocked,
-	regenerateRecoveryCodes,
-	TOTP_CODE_LIMIT,
-	TOTP_CODE_WINDOW_MS
+	regenerateRecoveryCodes
 } from '#lib/server/two-factor';
 import { removePasskey } from '#lib/server/passkeys';
 import {
@@ -38,8 +33,7 @@ import {
 } from '#lib/server/reauth';
 import { MIN_PASSWORD } from '#lib/password';
 import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
-import { emailWrongCodes } from '#lib/server/oidc-email';
-import { rateLimit } from '#lib/server/rate-limit';
+import { accountCodeRefusal } from '#lib/server/account-code';
 import { logEvent } from '#lib/server/log';
 import {
 	accountProvider,
@@ -63,8 +57,6 @@ import {
 	setMcpAccountEnabled
 } from '#lib/server/mcp/settings';
 
-const CODES_LOCKED =
-	'Too many wrong codes. Code entry is paused for this account for up to 24 hours.';
 const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
 
 type ReauthEvent = {
@@ -139,43 +131,8 @@ async function confirmIdentity(
 	const userId = event.locals.user!.id;
 	const refused = await reconfirm(event, data, scope, { acknowledge });
 	if (refused) return refused;
-	if (!(await isTotpEnabled(db, userId))) return null;
-
-	const code = formText(data, 'code').replace(/\s+/g, '');
-	if (!code) {
-		return fail(400, { scope, message: 'Enter the current code from your authenticator app.' });
-	}
-	const useRecovery = recovery && !/^\d{6}$/.test(code);
-	// Recovery codes cannot be guessed, so as at sign-in they pass both limits.
-	if (!useRecovery) {
-		if (await isTotpLocked(db, userId)) return fail(429, { scope, message: CODES_LOCKED });
-		if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
-			return fail(429, {
-				scope,
-				message: 'Too many attempts. Wait a few minutes and try again.'
-			});
-		}
-	}
-	const result = await checkSignInCode(db, userId, code, { recovery: useRecovery });
-	if (result.status === 'right') return null;
-	if (result.status === 'locked') return fail(429, { scope, message: CODES_LOCKED });
-	if (result.status === 'wrong') {
-		logEvent('info', 'totp.failed', { userId, recovery: useRecovery, via: 'account' });
-		if (result.lockedNow || result.warnNow) {
-			logEvent('warn', result.lockedNow ? 'totp.locked' : 'totp.warned', {
-				userId,
-				via: 'account'
-			});
-			await emailWrongCodes(userId, result.lockedNow);
-		}
-		if (result.lockedNow) return fail(429, { scope, message: CODES_LOCKED });
-	}
-	return fail(400, {
-		scope,
-		message: useRecovery
-			? 'That code is not right. Enter the six digits from your authenticator app, or a recovery code you have not used.'
-			: 'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
-	});
+	const wrong = await accountCodeRefusal(userId, formText(data, 'code'), { recovery });
+	return wrong && fail(wrong.status, { scope, message: wrong.message });
 }
 
 // The Security section: two-factor, passkeys, re-confirmation, sign-in
