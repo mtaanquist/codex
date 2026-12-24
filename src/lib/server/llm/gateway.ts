@@ -987,6 +987,7 @@ async function agentLoop(
 			raw: response.raw
 		});
 		for (const call of response.toolCalls) {
+			req.signal?.throwIfAborted();
 			calls += 1;
 			if (calls > p.toolBudget) overBudget = true;
 			const outcome: ToolOutcome =
