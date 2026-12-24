@@ -779,13 +779,20 @@ async function streamToBuffer(stream: Readable): Promise<Buffer> {
 export async function migrateAssetObjects(
 	db: Database,
 	source: AssetObjectStore,
-	target: AssetObjectStore
+	target: CheckableStore
 ): Promise<{ copied: number; failed: number }> {
 	let copied = 0;
 	let failed = 0;
 	for (const object of await listStoredObjects(db)) {
 		try {
-			const body = await streamToBuffer(await source.get(object.storageKey));
+			// After a move back, files that never left the target are not in the source.
+			const stream = await source.get(object.storageKey).catch(async (error) => {
+				if (error instanceof ObjectNotFoundError && (await target.has(object.storageKey)))
+					return null;
+				throw error;
+			});
+			if (!stream) continue;
+			const body = await streamToBuffer(stream);
 			await target.put(object.storageKey, body, object.contentType);
 			copied += 1;
 		} catch (error) {

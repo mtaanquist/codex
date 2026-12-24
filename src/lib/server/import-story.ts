@@ -21,6 +21,8 @@ import { entityNameColumn, entityTable, type EntityType } from './entity-lookups
 import { uniqueSlug } from './slugs';
 import { isUniqueViolation } from './db-errors';
 import { rewriteAssetReferences } from '../markdown';
+import { shortList } from '../import-document-structure';
+import { titleTooLong } from '../record-fields';
 import { wordCount } from '../word-count';
 import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
@@ -168,6 +170,16 @@ export async function previewImport(
 		.where(eq(stories.universeId, universe.id));
 	const { resolutions, problems: noteProblems } = await resolveNotes(db, universe.id, plan.notes);
 	const problems = [...plan.problems, ...noteProblems];
+	const naming = allScenes.filter(namesPeople);
+	if (naming.length > 0) {
+		const people = await scenePeopleFinder(
+			db,
+			universe.id,
+			resolutions.filter((resolution) => resolution.outcome === 'create')
+		);
+		naming.forEach(people.find);
+		problems.push(...people.problems());
+	}
 	const { dropped } = await usableContentLimits(db, plan.story.assistantPreferences ?? {});
 	if (dropped > 0) problems.push(droppedLimitsProblem(dropped));
 	try {
@@ -220,8 +232,10 @@ export async function previewImport(
 }
 
 // Where a marker goes in the imported text: on its words, nearest to where they
-// stood. Links to images can move it a little; words that are gone leave it unplaced.
-function markerAnchor(bodyMd: string, { text, start }: ImportedMarker) {
+// stood. Links to images can move it a little; words that are gone leave it unplaced,
+// and so does no search.
+function markerAnchor(bodyMd: string, { text, start }: ImportedMarker, search: boolean) {
+	if (text === '' || !search) return { anchorStart: null, anchorEnd: null };
 	const from = Math.max(0, start - 5000);
 	const near = bodyMd.slice(from, start + text.length + 5000);
 	const after = near.indexOf(text, start - from);
@@ -230,56 +244,66 @@ function markerAnchor(bodyMd: string, { text, start }: ImportedMarker) {
 		after === -1 || (before !== -1 && start - from - before < after - (start - from))
 			? before
 			: after;
-	if (text === '' || at === -1) return { anchorStart: null, anchorEnd: null };
+	if (at === -1) return { anchorStart: null, anchorEnd: null };
 	return { anchorStart: from + at, anchorEnd: from + at + text.length };
 }
 
-// Sets the point of view, location and characters present of imported scenes, each
-// found by name as resolveNotes does; a name that fits none or several is reported.
-async function nameScenePeople(
+// The most marker text looked for in one import, since this runs on the web server.
+// Markers standing where they stood, or moved as far as the one before, need no search.
+const MAX_MARKER_SEARCH_CHARS = 50_000;
+
+// Finds the characters and places that scenes name, as resolveNotes does. A name that
+// fits none or several is kept for the problem line. coming: ones the import creates.
+async function scenePeopleFinder(
 	tx: Database,
 	universeId: string,
-	named: { id: string; scene: ImportedScene }[],
-	problems: string[]
+	coming: { kind: string; name: string }[] = []
 ) {
-	if (named.length === 0) return;
-	const finder = async (table: typeof characters | typeof places) => {
+	const unknown = new Set<string>();
+	const finder = async (table: typeof characters | typeof places, kind: string) => {
 		const ids = new Map<string, string | null>();
 		const rows = await tx
 			.select({ id: table.id, name: table.name })
 			.from(table)
 			.where(eq(table.universeId, universeId));
+		// Spaces count once: creating a character or place collapses them.
+		const keyOf = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
 		for (const { id, name } of rows) {
-			const key = name.trim().toLowerCase();
+			const key = keyOf(name);
 			ids.set(key, ids.has(key) ? null : id);
+		}
+		for (const note of coming) {
+			const key = keyOf(note.name);
+			if (note.kind === kind && !titleTooLong(key)) ids.set(key, ids.has(key) ? null : 'new');
 		}
 		return (name: string | undefined) => {
 			if (!name) return null;
-			const id = ids.get(name.trim().toLowerCase()) ?? null;
+			const id = ids.get(keyOf(name)) ?? null;
 			if (!id) unknown.add(name);
 			return id;
 		};
 	};
-	const unknown = new Set<string>();
-	const character = await finder(characters);
-	const place = await finder(places);
-	for (const { id, scene } of named) {
-		const present = (scene.present ?? []).flatMap((name) => character(name) ?? []);
-		await tx
-			.update(scenes)
-			.set({
+	const character = await finder(characters, 'character');
+	const place = await finder(places, 'place');
+	return {
+		find(scene: ImportedScene) {
+			const present = (scene.present ?? []).flatMap((name) => character(name) ?? []);
+			return {
 				povCharacterId: character(scene.pov),
 				locationId: place(scene.location),
 				charactersPresent: present.length > 0 ? present : null
-			})
-			.where(eq(scenes.id, id));
-	}
-	if (unknown.size > 0) {
-		problems.push(
-			`Scenes name characters or places this universe does not have exactly one of, so these were left off: ${[...unknown].join(', ')}.`
-		);
-	}
+			};
+		},
+		problems: () =>
+			unknown.size > 0
+				? [
+						`Scenes name characters or places this universe does not have exactly one of, so these are left off: ${shortList([...unknown])}.`
+					]
+				: []
+	};
 }
+
+const namesPeople = (scene: ImportedScene) => scene.pov || scene.location || scene.present;
 
 export type ImportResult = {
 	storyId: string;
@@ -458,6 +482,8 @@ export async function runImport(
 				await setStoryList(tx, story.id, 'warning', warningIds);
 				let globalPosition = 0;
 				const named: { id: string; scene: ImportedScene }[] = [];
+				let markerSearch = 0;
+				let unsearched = 0;
 				const insertScene = async (
 					scene: ImportPlan['unfiled'][number],
 					chapterId: string | null,
@@ -486,10 +512,20 @@ export async function runImport(
 						.returning({ id: scenes.id });
 					await recordFirstText(tx, 'scene', row.id, bodyMd);
 					if (scene.markers) {
+						let shift = 0;
 						await tx.insert(sceneMarkers).values(
 							scene.markers.map((marker) => {
 								const text = rewriteFront(marker.text);
-								const anchor = markerAnchor(bodyMd, { ...marker, text });
+								const { start } = marker;
+								const at = [start, start + shift].find((i) => text && bodyMd.startsWith(text, i));
+								const search = markerSearch + text.length <= MAX_MARKER_SEARCH_CHARS;
+								if (at === undefined && search) markerSearch += text.length;
+								if (at === undefined && !search) unsearched += 1;
+								const anchor =
+									at === undefined
+										? markerAnchor(bodyMd, { ...marker, text }, search)
+										: { anchorStart: at, anchorEnd: at + text.length };
+								if (anchor.anchorStart !== null) shift = anchor.anchorStart - start;
 								return {
 									sceneId: row.id,
 									ownerId: universe.ownerId,
@@ -502,7 +538,7 @@ export async function runImport(
 							})
 						);
 					}
-					if (scene.pov || scene.location || scene.present) named.push({ id: row.id, scene });
+					if (namesPeople(scene)) named.push({ id: row.id, scene });
 					return row.id;
 				};
 				// New scene ids by plan position, for notebook notes attached to a scene.
@@ -587,7 +623,18 @@ export async function runImport(
 				}
 
 				// After the notes, which can create the characters and places named here.
-				await nameScenePeople(tx, universe.id, named, problems);
+				if (unsearched > 0) {
+					problems.push(
+						`Markers on very long passages could not be put back in their place: ${unsearched}. Their notes are kept.`
+					);
+				}
+				if (named.length > 0) {
+					const people = await scenePeopleFinder(tx, universe.id);
+					for (const { id, scene } of named) {
+						await tx.update(scenes).set(people.find(scene)).where(eq(scenes.id, id));
+					}
+					problems.push(...people.problems());
+				}
 
 				const sceneIdAt = (at: { chapter: number | null; index: number }) =>
 					at.chapter === null ? unfiledSceneIds[at.index] : chapterSceneIds[at.chapter][at.index];

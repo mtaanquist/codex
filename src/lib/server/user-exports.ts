@@ -17,7 +17,8 @@ import {
 	buildUniverseExport,
 	gatherDrafts,
 	gatherSceneFronts,
-	gatherStory
+	gatherStory,
+	type AssetLoader
 } from './export.ts';
 import { buildEpub } from './epub.ts';
 import { reviewLoader } from './export-reviews.ts';
@@ -171,7 +172,7 @@ export async function runUserExport(
 	exportId: string,
 	store: AssetObjectStore | null,
 	prefix = ASSET_PREFIX_DEFAULT
-): Promise<{ ok: true; ownerId: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; ownerId: string; missingImages: number } | { ok: false; reason: string }> {
 	const [row] = await db.select().from(userExports).where(eq(userExports.id, exportId));
 	if (!row) return { ok: false, reason: 'That export no longer exists.' };
 	if (row.status !== 'pending') return { ok: false, reason: 'That export has already run.' };
@@ -182,8 +183,15 @@ export async function runUserExport(
 	}
 
 	let uploaded: { storageKey: string; ownerId: string } | null = null;
+	const missing = new Set<string>();
 	try {
-		const loadAssets = bucketAssetLoader(db, row.ownerId);
+		const bucketAssets = bucketAssetLoader(db, row.ownerId);
+		const loadAssets: AssetLoader = async (ids) => {
+			const loaded = await bucketAssets(ids);
+			const found = new Set(loaded.map((asset) => asset.id));
+			for (const id of ids) if (!found.has(id)) missing.add(id);
+			return loaded;
+		};
 		let built: ZipArchive;
 
 		if (row.scope === 'account') {
@@ -257,7 +265,7 @@ export async function runUserExport(
 			await discardArchive(db, store, uploaded);
 			return { ok: false, reason: 'export removed during build' };
 		}
-		return { ok: true, ownerId: row.ownerId };
+		return { ok: true, ownerId: row.ownerId, missingImages: missing.size };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		// The ready update may have committed with only its reply lost: the
@@ -270,7 +278,7 @@ export async function runUserExport(
 				.where(eq(userExports.id, row.id))
 				.then(([current]) => current?.storageKey === archive.storageKey)
 				.catch(() => false);
-			if (ready) return { ok: true, ownerId: row.ownerId };
+			if (ready) return { ok: true, ownerId: row.ownerId, missingImages: missing.size };
 		}
 		// Pending only, so a failed run never overwrites another run's ready row.
 		await db

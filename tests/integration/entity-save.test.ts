@@ -129,7 +129,7 @@ describe('saveEntity across kinds', () => {
 				saveEntity(db, kind, ids[kind], ownerId, { ...BASE, name: 'A', tags: [], ...fields });
 			const refused = { ok: false, code: 'invalid' };
 			const long = 'x'.repeat(MAX_PROSE_CHARS + 1);
-			expect(await save({ name: 'x'.repeat(501) })).toMatchObject(refused);
+			expect(await save({ name: 'x'.repeat(10_001) })).toMatchObject(refused);
 			expect(await save({ summaryMd: long })).toMatchObject(refused);
 			expect(await save({ tags: [long] })).toMatchObject(refused);
 			expect(await save({ storyId, storyNotesMd: long })).toMatchObject(refused);

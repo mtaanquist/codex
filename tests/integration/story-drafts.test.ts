@@ -837,6 +837,10 @@ describe('exports', () => {
 	});
 
 	it('carry each saved draft in its own folder, worldbuilding included', async () => {
+		await db
+			.update(scenes)
+			.set({ summaryMd: 'He leaves.', summaryGeneratedAt: new Date(), storyTime: 'Day 3' })
+			.where(eq(scenes.id, sceneId));
 		await save('First draft');
 		await db.update(scenes).set({ bodyMd: 'Changed since.' }).where(eq(scenes.id, sceneId));
 		const archive = await buildAccountExport(db, ownerId, async () => []);
@@ -860,6 +864,9 @@ describe('exports', () => {
 		expect(text(byPath.get(`${base}/chapters/01-departure/01-dawn.md`))).toContain(
 			'Halden left at dawn.'
 		);
+		for (const line of ['summary: "He leaves."', 'summary-by: "assistant"', 'time: "Day 3"']) {
+			expect(text(byPath.get(`${base}/chapters/01-departure/01-dawn.md`))).toContain(line);
+		}
 		expect(text(byPath.get(`${base}/relationships.md`))).toContain('Halden - lives in - Saltmarsh');
 		// A notebook note keeps the scene it hangs off, by its path in the draft.
 		expect(text(byPath.get(`${base}/notebook/dawn-light.md`))).toContain(

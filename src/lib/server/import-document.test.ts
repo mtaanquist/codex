@@ -462,6 +462,30 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters.map((chapter) => chapter.title)).toContain('Prologue: The Fall');
 	});
 
+	it('names the headings it had to drop when no file has a single title', async () => {
+		const plan = await parseDocument(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>Intro</h1><p>One.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h3>Dawn</h3><p>x</p><h2>Noon</h2><p>Two.</p>' }
+			]),
+			'book.epub'
+		);
+		expect(plan.chapters.map((chapter) => chapter.title)).toEqual(['Intro', 'Dawn']);
+		expect(plan.problems.join()).toContain('Noon');
+	});
+
+	it('does not call a heading left out when it became the title', async () => {
+		const plan = await parseDocument(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>Intro</h1><p>One.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h2>Part Two</h2><p>x</p><h3>Dawn</h3><p>Two.</p>' }
+			]),
+			'book.epub'
+		);
+		expect(plan.chapters.map((chapter) => chapter.title)).toEqual(['Intro', 'Part Two']);
+		expect(plan.problems.join()).not.toContain('Part Two');
+	});
+
 	it('rewrites embedded image references and bundles the bytes', async () => {
 		const epub = buildEpub(
 			[{ name: 'ch1.xhtml', xhtml: '<h1>One</h1><p>See <img src="images/pic.png" alt="x"/></p>' }],

@@ -231,7 +231,12 @@ describe('saveSceneBody', () => {
 	});
 
 	it('refuses a title past the limit, after a conflict has kept the words', async () => {
-		const long = 'x'.repeat(501);
+		// Typed offline before there was a limit: the text beside it is not held back.
+		expect(
+			await saveSceneBody(db, sceneId, save({ title: 'x'.repeat(501), bodyMd: START }))
+		).toMatchObject({ ok: true });
+		await saveSceneBody(db, sceneId, save({ title: 'Gate' }));
+		const long = 'x'.repeat(10_001);
 		expect(await saveSceneBody(db, sceneId, save({ title: long }))).toEqual({
 			ok: false,
 			titleTooLong: true

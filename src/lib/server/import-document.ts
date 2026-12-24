@@ -20,6 +20,7 @@ import {
 	StoryZipError,
 	type ImportedAsset,
 	type ImportedFreeformNote,
+	type ImportedScene,
 	type ImportPlan
 } from '../import-markdown';
 import { stripControlCharacters } from '../control-characters.ts';
@@ -63,13 +64,18 @@ export async function parseUpload(bytes: Uint8Array, filename: string): Promise<
 		throw err;
 	}
 	plan = withoutControlCharacters(plan);
+	const sceneTexts = (scene: ImportedScene) => [
+		scene.bodyMd,
+		scene.summaryMd ?? '',
+		...(scene.markers ?? []).map((marker) => marker.note ?? '')
+	];
 	const texts = [
 		plan.story.descriptionMd,
 		...plan.chapters.flatMap((chapter) => [
 			chapter.summaryMd ?? '',
-			...chapter.scenes.map((scene) => scene.bodyMd)
+			...chapter.scenes.flatMap(sceneTexts)
 		]),
-		...plan.unfiled.map((scene) => scene.bodyMd),
+		...plan.unfiled.flatMap(sceneTexts),
 		...plan.notes.map((note) => note.notesMd),
 		...(plan.freeformNotes ?? []).map((note) => note.bodyMd),
 		...(plan.waitingDrafts ?? []).map((draft) => draft.textMd)
@@ -685,8 +691,16 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 		scenes: parts[index].chapters.flatMap((chapter) => chapter.scenes)
 	}));
 	const problems = removedProblems({
-		numbers: parts.flatMap((part) => part.removed.numbers),
-		headings: parts.flatMap((part) => part.removed.headings)
+		numbers: parts.flatMap((part, index) =>
+			part.removed.numbers.filter((text) => text !== chapters[index].title)
+		),
+		// One title per file; a second chapter's inside it has nowhere to go.
+		headings: parts.flatMap((part, index) => [
+			...part.removed.headings,
+			...part.chapters.flatMap(({ title }) =>
+				title === chapters[index].title ? [] : (title ?? [])
+			)
+		])
 	});
 	return withLeftOut(buildPlan(title, author, chapters, assets, problems));
 }

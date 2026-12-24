@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -169,8 +170,12 @@ describe('runUserExport', () => {
 		const [zipRow] = await db.select().from(userExports).where(eq(userExports.id, zip.id));
 		expect(zipRow.contentType).toBe('application/zip');
 
+		await db
+			.update(scenes)
+			.set({ bodyMd: `The gate opened. ![x](/assets/${randomUUID()})` })
+			.where(eq(scenes.storyId, storyId));
 		const epub = await build('story', 'epub', storyId);
-		expect(epub.ran).toMatchObject({ ok: true });
+		expect(epub.ran).toMatchObject({ ok: true, missingImages: 1 });
 		const [epubRow] = await db.select().from(userExports).where(eq(userExports.id, epub.id));
 		expect(epubRow.contentType).toBe('application/epub+zip');
 		expect(epubRow.filename).toMatch(/\.epub$/);
@@ -280,7 +285,11 @@ describe('runUserExport', () => {
 			}
 		});
 
-		expect(await runUserExport(lostReply, id, store)).toEqual({ ok: true, ownerId });
+		expect(await runUserExport(lostReply, id, store)).toEqual({
+			ok: true,
+			ownerId,
+			missingImages: 0
+		});
 		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
 		expect(row.status).toBe('ready');
 		expect(objects.has(row.storageKey!)).toBe(true);

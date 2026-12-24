@@ -31,7 +31,7 @@ export function removedProblems({ numbers, headings }: Removed): string[] {
 			? [`Lines read as chapter or part numbers were left out of the text: ${shortList(numbers)}.`]
 			: []),
 		...(headings.length > 0
-			? [`Headings above the chapters were left out: ${shortList(headings)}.`]
+			? [`Headings with no place in the chapters were left out: ${shortList(headings)}.`]
 			: [])
 	];
 }
@@ -47,7 +47,11 @@ const CHAPTER_LABEL = new RegExp(
 const STANDALONE_LABEL = /^(prologue|epilogue|interlude)\b/i;
 // A label with nothing descriptive past the number ("Chapter 1", "Part Two")
 // reads better as the app's own "Chapter N" default than as a literal title.
-const GENERIC_LABEL = /^(chapter|part|book)\b[\s:.-]*(\d+|[ivxlcdm]+|[a-z]+)?$/i;
+// Numerals up to LXXXIX, so "Chapter Mix" and "Chapter Civil" keep their titles.
+const GENERIC_LABEL = new RegExp(
+	`^(chapter|part|book)\\b[\\s:.-]*(\\d+|[ivxl]+|(?:${NUMBER_WORD})(?:[\\s-](?:${NUMBER_WORD}))*)?$`,
+	'i'
+);
 const NUMBER_ONLY = /^\d{1,3}$/;
 // Roman numerals only when upper-case: lower-case "did", "mill", "civic" are
 // real words made of roman letters and would trip a loose match.
@@ -171,8 +175,9 @@ export function detectStructure(blocks: DocBlock[]): DetectedStructure {
 		if (boundary?.type === 'chapter') {
 			sawChapterBreak = true;
 			// "Chapter 4" is said again by the chapter's own number.
-			if (block.kind === 'para' && !boundary.title && !/^chapter/i.test(block.md.trim())) {
-				removed.numbers.push(block.md.trim());
+			const text = (block.kind === 'para' ? block.md : block.text).trim();
+			if (text && !boundary.title && !/^chapter/i.test(text)) {
+				removed.numbers.push(text);
 			}
 			startChapter(boundary.title);
 			continue;

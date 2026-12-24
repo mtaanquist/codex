@@ -27,7 +27,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		error(400, 'bodyMd must be a non-empty string');
 	}
 	checkProseLength(payload.bodyMd);
-	if (typeof payload.title === 'string' && titleTooLong(payload.title, null)) {
+	if (typeof payload.title === 'string' && titleTooLong(payload.title)) {
 		error(400, TITLE_TOO_LONG);
 	}
 	// shortcut: the trash checks below are read without a lock, so a trash

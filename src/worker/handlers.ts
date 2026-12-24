@@ -834,7 +834,10 @@ export function createHandlers(deps: WorkerDeps) {
 				}
 				if (store) await pruneOwnerExports(db, store, result.ownerId);
 				const digestUsers = await insertNotifications(db, [result.ownerId], 'export_ready', {
-					title: 'Your export is ready to download.',
+					title:
+						result.missingImages > 0
+							? `Your export is ready to download, but images it could not find were left out: ${result.missingImages}.`
+							: 'Your export is ready to download.',
 					href: `/exports/${job.data.exportId}`
 				});
 				await queueDigests(digestUsers);

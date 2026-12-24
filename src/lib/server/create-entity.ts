@@ -30,7 +30,7 @@ export async function createStoryEntity(
 ): Promise<{ ok: true; id: string } | ActionFailure> {
 	const name = rawName.replace(/\s+/g, ' ').trim();
 	if (!name) return { ok: false, code: 'invalid', reason: 'The selection is empty.' };
-	if (titleTooLong(name, null)) {
+	if (titleTooLong(name)) {
 		return { ok: false, code: 'invalid', reason: 'That selection is too long for a name.' };
 	}
 	if (type === 'character') {
