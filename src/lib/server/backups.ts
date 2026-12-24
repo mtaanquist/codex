@@ -364,6 +364,15 @@ async function hashDump(
 	return hash.digest('hex');
 }
 
+// The password goes in the environment: a command line is readable by every
+// process on the host.
+function connection(databaseUrl: string): { url: string; env: NodeJS.ProcessEnv } {
+	const url = new URL(databaseUrl);
+	const password = decodeURIComponent(url.password);
+	url.password = '';
+	return { url: url.href, env: password ? { ...process.env, PGPASSWORD: password } : process.env };
+}
+
 // One full backup: dump to a scratch file, skip the upload when nothing
 // changed since the last run, otherwise upload and prune. Failures are
 // recorded too; a backup nobody can see failing is worse than none.
@@ -386,6 +395,7 @@ export async function runBackup(
 	const now = options.now ?? new Date();
 	const scratch = join(tmpdir(), `codex-backup-${run.id}.dump`);
 	try {
+		const { url, env } = connection(databaseUrl);
 		const [cmd, ...args] = options.dumpCommand ?? [
 			'pg_dump',
 			'--format=custom',
@@ -399,9 +409,9 @@ export async function runBackup(
 			// has nowhere to record the next backup.
 			'--exclude-table-data=backup_runs',
 			'--dbname',
-			databaseUrl
+			url
 		];
-		const dump = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+		const dump = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
 		// Listen for the exit before any awaiting, or a fast dump's close
 		// event fires while the file write is in flight and is never seen.
 		const exited = exitCode(dump);
@@ -569,7 +579,9 @@ async function restoreWithList(
 	dumpFile: string,
 	listFile: string
 ): Promise<void> {
-	const psql = spawn('psql', ['--no-psqlrc', '--quiet', '-v', 'ON_ERROR_STOP=1', databaseUrl], {
+	const { url, env } = connection(databaseUrl);
+	const psql = spawn('psql', ['--no-psqlrc', '--quiet', '-v', 'ON_ERROR_STOP=1', url], {
+		env,
 		stdio: ['pipe', 'ignore', 'pipe']
 	});
 	const psqlExited = exitCode(psql);

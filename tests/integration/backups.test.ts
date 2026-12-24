@@ -165,6 +165,18 @@ describe('runBackup', () => {
 		expect(objects.size).toBe(sizeBefore + 1);
 	});
 
+	it('hands the dump the password in the environment', async () => {
+		const { store, objects } = memoryStore();
+		await runBackup(db, 'manual', {
+			config,
+			store,
+			databaseUrl: 'postgres://codex:p%40ss@db:5432/codex',
+			dumpCommand: ['sh', '-c', 'printf "%s" "$PGPASSWORD"'],
+			hashCommand: (scratch) => ['cat', scratch]
+		});
+		expect([...objects.values()].map(String)).toEqual(['p@ss']);
+	});
+
 	it('records a failure and uploads nothing', async () => {
 		const { store, objects } = memoryStore();
 		const result = await runBackup(db, 'scheduled', {
