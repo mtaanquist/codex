@@ -90,7 +90,8 @@ export async function createUserInvite(db: Database, userId: string): Promise<In
 		const [user] = await tx
 			.select({ allowance: users.inviteAllowance })
 			.from(users)
-			.where(eq(users.id, userId))
+			// A request still running when the account is suspended waits here, then finds no row.
+			.where(and(eq(users.id, userId), isNull(users.suspendedAt)))
 			.for('update');
 		if (!user) return null;
 		const [existing] = await tx

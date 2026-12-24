@@ -2,7 +2,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
 import { publicOrigin } from '#lib/server/origin';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { scopeFromPermissions } from '#lib/mcp-access';
 import { TOKEN_PER_MINUTE } from '#lib/server/mcp/constants';
 import {
@@ -22,7 +22,11 @@ import { mcpInstanceEnabled } from '#lib/server/mcp/settings';
 // check (see #lib/server/csrf).
 export const POST: RequestHandler = async ({ request, url, getClientAddress }) => {
 	if (!(await mcpInstanceEnabled(db))) return notFound();
-	const limit = rateLimit(`oauth:token:${getClientAddress()}`, TOKEN_PER_MINUTE, 60 * 1000);
+	const limit = rateLimit(
+		`oauth:token:${addressKey(getClientAddress())}`,
+		TOKEN_PER_MINUTE,
+		60 * 1000
+	);
 	if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds);
 
 	const type = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();

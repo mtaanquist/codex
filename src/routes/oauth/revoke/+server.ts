@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { TOKEN_PER_MINUTE } from '#lib/server/mcp/constants';
 import { corsPreflight, notFound, oauthJson, tooManyRequests } from '#lib/server/mcp/http';
 import { revokeToken } from '#lib/server/mcp/oauth';
@@ -11,7 +11,11 @@ import { mcpInstanceEnabled } from '#lib/server/mcp/settings';
 // is the same whether or not the token was known.
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	if (!(await mcpInstanceEnabled(db))) return notFound();
-	const limit = rateLimit(`oauth:revoke:${getClientAddress()}`, TOKEN_PER_MINUTE, 60 * 1000);
+	const limit = rateLimit(
+		`oauth:revoke:${addressKey(getClientAddress())}`,
+		TOKEN_PER_MINUTE,
+		60 * 1000
+	);
 	if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds);
 
 	const token = new URLSearchParams(await request.text()).get('token');
