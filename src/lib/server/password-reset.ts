@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { Database } from './auth';
-import { storePassword } from './account';
+import { lockAccount, storePassword } from './account';
 import { users } from './db/schema';
 import { hashPassword } from './password';
 import { consumeToken, NO_USER, reserveToken, revokeTokens } from './tokens';
@@ -19,6 +19,7 @@ export async function requestPasswordReset(db: Database, email: string): Promise
 	// unknown address the revoke matches nothing and no token is issued. Revoking
 	// any earlier outstanding link first keeps only the most recent one live.
 	return await db.transaction(async (tx) => {
+		await lockAccount(tx, user?.id ?? NO_USER);
 		await revokeTokens(tx, user?.id ?? NO_USER, 'password_reset');
 		return user ? reserveToken(tx, user.id, 'password_reset', RESET_TTL_MINUTES) : null;
 	});

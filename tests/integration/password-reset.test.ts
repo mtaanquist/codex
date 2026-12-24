@@ -7,7 +7,11 @@ import { MIN_PASSWORD } from '../../src/lib/password';
 import * as schema from '../../src/lib/server/db/schema';
 import { sessions, users } from '../../src/lib/server/db/schema';
 import { requestPasswordReset, resetPassword } from '../../src/lib/server/password-reset';
-import { confirmEmailChange, requestEmailChange } from '../../src/lib/server/account';
+import {
+	confirmEmailChange,
+	requestEmailChange,
+	startEmailChange
+} from '../../src/lib/server/account';
 import { armToken, issueToken, peekToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { hashPassword as hashFor, verifyPassword } from '../../src/lib/server/password';
@@ -53,6 +57,22 @@ async function sentReset(): Promise<string> {
 }
 
 describe('requestPasswordReset', () => {
+	it('waits for an email change under way instead of deadlocking with it', async () => {
+		let email = 'reset@example.com';
+		for (let i = 0; i < 30; i++) {
+			const next = `reset-${i}@example.com`;
+			const change = await startEmailChange(db, userId, next);
+			if (!change.ok) throw new Error(change.reason);
+			const token = await sentToken(db, change.tokenId);
+			await requestPasswordReset(db, email);
+			await Promise.all([
+				confirmEmailChange(db, token),
+				...[1, 2, 3, 4].map(() => requestPasswordReset(db, email))
+			]);
+			email = next;
+		}
+	});
+
 	it('reserves a token for a known address, regardless of case or padding', async () => {
 		const tokenId = await requestPasswordReset(db, '  Reset@Example.com ');
 		expect(tokenId).toBeTruthy();

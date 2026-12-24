@@ -247,6 +247,8 @@ export async function storePassword(
 	await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
 	await revokeTokens(tx, userId, 'email_change');
 	await revokeTokens(tx, userId, 'password_reset');
+	// A provider link waiting to be connected was confirmed with the old password.
+	await revokeTokens(tx, userId, 'oidc_link');
 	// A sign-in waiting for its two-factor code passed the old password.
 	await endTotpChallenge(tx, userId);
 	await endOtherAccess(tx, userId, keepSessionId);
@@ -340,9 +342,10 @@ export async function startEmailChange(
 	return { ok: true, tokenId, newEmail: email };
 }
 
-// Held by both ends of an email change, so a link only ever confirms the address
-// it was made for.
-async function lockAccount(tx: Database, userId: string): Promise<void> {
+// Taken before an account's tokens, as every change to it does: in one order, two
+// at once wait instead of deadlocking, and an email change's link only ever
+// confirms the address it was made for.
+export async function lockAccount(tx: Database, userId: string): Promise<void> {
 	await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
 }
 
