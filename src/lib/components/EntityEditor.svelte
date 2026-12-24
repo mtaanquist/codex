@@ -10,6 +10,7 @@
 	import { Compartment, EditorState } from '@codemirror/state';
 	import { proseExtensions, showNewerText } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
+	import FormStatus from './FormStatus.svelte';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
 	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
 	import EntityRelationships, {
@@ -176,6 +177,8 @@
 	);
 	let enriching = $state(false);
 	let enrichNote = $state('');
+	// Why a suggestion could not be decided.
+	let suggestNote = $state('');
 
 	// What a read would send, from the server's count. The scenes read is the
 	// button's own; the whole book is offered only when it fits the model.
@@ -292,10 +295,11 @@
 	let accepting: Promise<void> | null = null;
 
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
+		suggestNote = '';
 		if (decision === 'reject') {
-			const response = await postDecision(s, decision);
-			if (response.ok) suggestions = suggestions.filter((p) => p.id !== s.id);
-			else enrichNote = 'Could not update that suggestion.';
+			const response = await postDecision(s, decision).catch(() => null);
+			if (response?.ok) suggestions = suggestions.filter((p) => p.id !== s.id);
+			else suggestNote = 'Could not update that suggestion.';
 			return;
 		}
 		// The server would apply it to the other window's version while the
@@ -325,7 +329,7 @@
 	async function acceptSuggestion(s: AssistantSuggestion) {
 		const response = await postDecision(s, 'accept').catch(() => null);
 		if (!response?.ok) {
-			enrichNote = response
+			suggestNote = response
 				? await apiErrorMessage(response, 'Could not update that suggestion.')
 				: 'Could not update that suggestion.';
 			return;
@@ -840,6 +844,7 @@
 					Drawn from where this entry appears in your prose. Accept to add it.
 				{/if}
 			</p>
+			<FormStatus live error={suggestNote} />
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
