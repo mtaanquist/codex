@@ -102,13 +102,14 @@ async function runAction(
 async function runRegisterOptions(
 	account: Account,
 	password: string,
-	cookies: ReturnType<typeof jar>
+	cookies: ReturnType<typeof jar>,
+	code?: string
 ): Promise<Outcome> {
 	try {
 		const response = (await registerOptions.POST({
 			request: new Request(`${ORIGIN}/api/passkeys/register-options`, {
 				method: 'POST',
-				body: JSON.stringify({ password })
+				body: JSON.stringify({ password, code })
 			}),
 			locals: {
 				user: { id: account.userId, email: account.email, displayName: 'W', role: 'user' },
@@ -662,6 +663,16 @@ describe.each(['disableTotp', 'regenerateRecovery'] as const)('%s with two-facto
 		expect((await runAction(name, who, { password: PASSWORD, code: recovery[0] }, jar())).ok).toBe(
 			true
 		);
+	});
+});
+
+describe('adding a passkey with two-factor on', () => {
+	it('needs the authenticator code besides the password', async () => {
+		const who = await account(true);
+		const { code } = await enrol(who);
+		expect(await runRegisterOptions(who, PASSWORD, jar())).toMatchObject({ status: 400 });
+		expect(await runRegisterOptions(who, PASSWORD, jar(), '000000')).toMatchObject({ status: 400 });
+		expect(await runRegisterOptions(who, PASSWORD, jar(), code)).toMatchObject({ ok: true });
 	});
 });
 

@@ -14,7 +14,7 @@ first. Type your password into the form. If you sign in with an outside
 provider, you can confirm with it instead; see
 [Signing in with a provider](/docs/sign-in-provider). Connecting a provider
 always asks for your password. If you use two-factor authentication, that,
-turning two-factor off, new recovery codes, letting apps connect and making a
+turning two-factor off, new recovery codes, adding a passkey, letting apps connect and making a
 personal access token also ask for your authenticator code. Wrong codes count
 toward the same daily limit as at sign-in.
 

@@ -54,6 +54,7 @@
 	// creation options, hand them to the authenticator, post the result back.
 	let passkeyName = $state('');
 	let passkeyPassword = $state('');
+	let passkeyCode = $state('');
 	let passkeyError = $state<string | null>(null);
 	let passkeyAdded = $state(false);
 	let passkeyBusy = $state(false);
@@ -68,7 +69,7 @@
 			const optionsResponse = await fetch('/api/passkeys/register-options', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ password: passkeyPassword })
+				body: JSON.stringify({ password: passkeyPassword, code: passkeyCode })
 			});
 			if (!optionsResponse.ok) {
 				throw new Error((await optionsResponse.json()).message ?? 'Could not start.');
@@ -85,6 +86,7 @@
 			}
 			passkeyName = '';
 			passkeyPassword = '';
+			passkeyCode = '';
 			passkeyAdded = true;
 			await refreshAll();
 		} catch (err) {
@@ -578,10 +580,24 @@
 						bind:value={passkeyPassword}
 					/>
 				{/if}
+				{#if data.twoFactor.status === 'on'}
+					<input
+						class="input short"
+						type="text"
+						inputmode="numeric"
+						autocomplete="one-time-code"
+						placeholder="Authenticator code"
+						aria-label="Authenticator code"
+						bind:value={passkeyCode}
+					/>
+				{/if}
 				<button
 					type="button"
 					class="btn btn-primary"
-					disabled={passkeyBusy || reauth.locked || (reauth.needsPassword && !passkeyPassword)}
+					disabled={passkeyBusy ||
+						reauth.locked ||
+						(reauth.needsPassword && !passkeyPassword) ||
+						(data.twoFactor.status === 'on' && !passkeyCode)}
 					onclick={addPasskey}
 				>
 					{passkeyBusy ? 'Waiting for your device...' : 'Add passkey'}
