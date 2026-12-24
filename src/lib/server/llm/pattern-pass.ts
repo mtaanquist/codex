@@ -331,9 +331,8 @@ async function openPatternNames(db: Database, sceneIds: string[]): Promise<strin
 
 // A reply that was no use still came from an endpoint that is up.
 class UnreadableSurveyError extends Error {}
-// Chapters were left unsearched, each reported already.
-class UnfinishedSurveyError extends Error {}
 
+const nameKey = (name: string) => name.trim().toLowerCase();
 const answered = (err: unknown) => endpointAnswered(err) || err instanceof UnreadableSurveyError;
 
 // Failed requests in a row across the pass, and whether they ended it.
@@ -444,7 +443,8 @@ async function surveyPart(
 // Stage A for one unit. A chapter, or a book that fits, is one part; the book
 // otherwise goes chapter by chapter, carrying the patterns found so far and
 // saving after each chapter. A book that fits but whose single request fails
-// falls back to the chapters. Returns null when the spend cap stopped it.
+// falls back to the chapters. Returns null when the spend cap stopped it, and
+// leaves entry.partial behind when the endpoint kept a chapter from being searched.
 async function surveyUnit(
 	db: Database,
 	req: Request & { budgetTokens: number; failing: Failing },
@@ -458,7 +458,7 @@ async function surveyUnit(
 	const cap = unit.scope === 'book' ? BOOK_PATTERN_CAP : CHAPTER_PATTERN_CAP;
 	let found: FoundPattern[];
 	try {
-		if (unit.whole && !entry.partial) {
+		if (unit.whole && !entry.partial?.parts) {
 			try {
 				found = await surveyPart(db, req, unit, unit.scenes, open, [], deps);
 			} catch (err) {
@@ -498,10 +498,10 @@ async function surveyUnit(
 						message: `The search for repeated habits skipped "${part[0]?.chapterTitle ?? 'a chapter'}": ${err instanceof Error ? err.message : String(err)}`
 					});
 					countFailure(req.failing, err);
-					if (req.failing.gaveUp) break;
 					// Not marked, so a continued run searches it.
 					if (!answered(err)) {
 						unsearched = true;
+						if (req.failing.gaveUp) break;
 						continue;
 					}
 				}
@@ -510,11 +510,8 @@ async function surveyUnit(
 				partial.sceneIds = [...surveyed];
 				await save();
 			}
-			if (req.failing.gaveUp || (unsearched && !partial.found.length)) {
-				if (!partial.sceneIds?.length) delete entry.partial;
-				throw new UnfinishedSurveyError();
-			}
 			found = partial.found;
+			if (!unsearched) delete entry.partial;
 		} else {
 			found = await surveyPart(db, req, unit, unit.scenes, open, [], deps);
 		}
@@ -523,11 +520,11 @@ async function surveyUnit(
 		throw err;
 	}
 	const known = new Set(unit.scenes.map((s) => s.id));
-	const openKeys = new Set(open.map((name) => name.trim().toLowerCase()));
+	const openKeys = new Set(open.map(nameKey));
 	return widestFirst(
 		found
 			.map((p) => ({ ...p, sceneIds: p.sceneIds.filter((id) => known.has(id)) }))
-			.filter((p) => p.sceneIds.length > 0 && !openKeys.has(p.name.trim().toLowerCase()))
+			.filter((p) => p.sceneIds.length > 0 && !openKeys.has(nameKey(p.name)))
 	).slice(0, cap);
 }
 
@@ -706,31 +703,36 @@ export async function runPatternPass(
 		}
 		if (!entry.surveyed) {
 			try {
-				const open = await openPatternNames(
-					db,
-					unit.scenes.map((s) => s.id)
-				);
+				// A continued search may find more of the habits it already noted.
+				const noted = new Map(entry.patterns.map((p) => [nameKey(p.name), p]));
+				const open = (
+					await openPatternNames(
+						db,
+						unit.scenes.map((s) => s.id)
+					)
+				).filter((name) => !noted.has(nameKey(name)));
 				const found = await surveyUnit(db, req, unit, entry, open, failures, save, deps);
 				if (!found) {
 					capped = true;
 					break;
 				}
 				if (!unit.chapters) failing.inARow = 0;
-				entry.patterns = found.map((p) => ({ ...p, applied: [] }));
-				delete entry.partial;
-				entry.surveyed = true;
+				for (const p of found) {
+					const had = noted.get(nameKey(p.name));
+					if (had) had.sceneIds = [...new Set([...had.sceneIds, ...p.sceneIds])];
+					else entry.patterns.push({ ...p, applied: [] });
+				}
+				entry.surveyed = !entry.partial;
 			} catch (err) {
 				if (opts.signal?.aborted) throw err;
 				// Left unsurveyed, so a continued run tries this unit again.
-				entry.patterns = [];
-				if (!(err instanceof UnfinishedSurveyError)) {
-					failures.push({
-						message: `The search for repeated habits failed: ${err instanceof Error ? err.message : String(err)}`
-					});
-					countFailure(failing, err);
-				}
+				failures.push({
+					message: `The search for repeated habits failed: ${err instanceof Error ? err.message : String(err)}`
+				});
+				countFailure(failing, err);
 			}
 			await save();
+			if (failing.gaveUp) break;
 		}
 
 		await dropClosedNotes(db, entry);
@@ -850,7 +852,8 @@ export async function runPatternPass(
 					}
 					failures.push({
 						sceneId,
-						message: `The fixes for "${pattern.name}" could not be suggested here: ${err instanceof Error ? err.message : String(err)}`
+						message: `The fixes for "${pattern.name}" could not be suggested here: ${err instanceof Error ? err.message : String(err)}`,
+						...(answered(err) ? {} : { retried: true })
 					});
 					countFailure(failing, err);
 					if (failing.gaveUp) {

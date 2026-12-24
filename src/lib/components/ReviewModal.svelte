@@ -98,7 +98,7 @@
 		failures?: { sceneTitle?: string | null; message: string }[];
 		// The run stopped because it reached the account's spend cap.
 		capped?: boolean;
-		// The run gave up because scene after scene failed.
+		// The run gave up because request after request failed.
 		stoppedFailing?: boolean;
 		spentUsd?: number | null;
 		spentEstimated?: boolean;
@@ -492,8 +492,8 @@
 							</p>
 						{:else if progress.stoppedFailing}
 							<p class="rm-phase">
-								Stopped after {progress.reviewed ?? 0} of {progress.total ?? 0} scenes, because scene
-								after scene failed.
+								Stopped after {progress.reviewed ?? 0} of {progress.total ?? 0} scenes, because request
+								after request failed.
 							</p>
 							<p class="rm-note">
 								Check the endpoint in your settings, then run the review again to continue.

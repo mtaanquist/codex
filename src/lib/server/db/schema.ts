@@ -2389,6 +2389,8 @@ export type ReviewFailure = {
 	sceneId?: string;
 	sceneTitle?: string | null;
 	message: string;
+	// A continued run asks again, and reports it anew if it fails again.
+	retried?: boolean;
 };
 
 // How far a background review has got, written as it advances so the modal can

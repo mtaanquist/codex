@@ -335,7 +335,9 @@ async function carryForward(
 		// Scene failures only, for the scenes that stay done: the earlier run's
 		// own messages (a cap it hit, a price it lacked) say nothing about this
 		// one.
-		failures: state.failures.filter((failure) => failure.sceneId && !redo.has(failure.sceneId)),
+		failures: state.failures.filter(
+			(failure) => failure.sceneId && !failure.retried && !redo.has(failure.sceneId)
+		),
 		...(Object.keys(reviewedAt).length ? { reviewedAt } : {}),
 		// The passes a scene that stopped on the tool budget has had, so its
 		// bound holds across the continuation.

@@ -1078,6 +1078,31 @@ describe('the whole-book pattern pass', () => {
 		}
 	});
 
+	it('searches the chapters an outage kept back, and drops the failures it made good', async () => {
+		await addSecondChapter();
+		await windowOf(20_000);
+		await pool.query(`update scenes set body_md = body_md || repeat(' And so on.', 1300)`);
+		const run = (jobId: string, provider: Provider) =>
+			reviewStoryScenes(db, { userId, storyId, patterns: 'book', jobId }, { provider });
+		// The first chapter is searched, then the endpoint goes down.
+		const first = bookProvider();
+		let calls = 0;
+		const goingDown: Provider = {
+			...first.provider,
+			async respond(request) {
+				if (isBookSurvey(request.messages) && calls++ === 0) return first.provider.respond(request);
+				throw new Error('Endpoint returned 401: no');
+			}
+		};
+		expect(await run('goes-down', goingDown)).toMatchObject({ stoppedFailing: true, reviewed: 0 });
+		const up = bookProvider();
+		expect(await run('carried', up.provider)).toMatchObject({ reviewed: 5, failures: [] });
+		// Only the three parts not searched yet are.
+		expect(first.seen.filter(isBookSurvey)).toHaveLength(1);
+		expect(up.seen.filter(isBookSurvey)).toHaveLength(3);
+		expect(await patternNotes()).toHaveLength(1);
+	});
+
 	it('records a chapter whose survey fails and carries on with the next', async () => {
 		await addSecondChapter();
 		await pool.query(`update scenes set body_md = body_md || repeat(' And so on.', 1300)`);

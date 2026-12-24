@@ -813,7 +813,9 @@ export async function reviewStoryScenes(
 	// scenes they belong to. Run-level messages (the summary phase, the cap, the
 	// cross-scene pass) are this attempt's own and are raised again if they still
 	// apply, so an earlier attempt's cap is not reported for one that hit none.
-	const failures: ReviewFailure[] = run.state.failures.filter((failure) => failure.sceneId);
+	const failures: ReviewFailure[] = run.state.failures.filter(
+		(failure) => failure.sceneId && !failure.retried
+	);
 	let reviewed = run.state.reviewed;
 	let failed = run.state.failed;
 	let notes = run.state.notes;
