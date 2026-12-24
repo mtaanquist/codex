@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { savedWith } from './saves';
 
 // A scene rename must survive a browser reload, even one inside the
 // autosave debounce window: the pending edit is flushed on the way out.
@@ -52,9 +53,7 @@ test('opening a story resumes the last-edited scene', async ({ page }) => {
 	await expect(page).toHaveURL(/scene=/);
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page.locator('.scene-row')).toHaveCount(2);
-	const saved = page.waitForResponse(
-		(response) => response.url().includes('/api/scenes/') && response.request().method() === 'PUT'
-	);
+	const saved = savedWith(page, '/api/scenes/', 'Second thoughts');
 	await page.locator('.editor-title-input').fill('Second thoughts');
 	await saved;
 

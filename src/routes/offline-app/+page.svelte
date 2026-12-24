@@ -194,7 +194,7 @@
 	// on any page. Stays while a reply or a chapter name is half written, so it is not lost.
 	let leaving = false;
 	async function back({ say = false } = {}) {
-		if (!account || leaving) return;
+		if (leaving) return;
 		if (!(await reachable())) {
 			if (say) news = 'Codex still cannot reach its server. Your changes stay on this device.';
 			return;
@@ -241,9 +241,14 @@
 		const online = () => void back();
 		window.addEventListener('online', online);
 		// No online event when the network stayed up and the server came back.
-		const timer = setInterval(() => navigator.onLine && void back(), 30_000);
+		const retry = () => navigator.onLine && void back();
+		const timer = setInterval(retry, 30_000);
+		// Nor when it came back while this page was still loading: with nothing
+		// open here to read or type in, try again soon.
+		const soon = setTimeout(() => (!account || at.from) && retry(), 2000);
 		return () => {
 			window.removeEventListener('online', online);
+			clearTimeout(soon);
 			clearInterval(timer);
 		};
 	});

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { clickTool } from './toolbar';
+import { savedWith } from './saves';
 
 // The whole-story view is the editor (it carries the formatting toolbar);
 // Preview beside it is the read-only, export-faithful render: alignment is
@@ -29,12 +30,7 @@ test('whole-story view has the toolbar; preview hides the markers', async ({ pag
 	await page.keyboard.type('Centered line.');
 	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 	await page.keyboard.press('ControlOrMeta+a');
-	const alignSave = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const alignSave = savedWith(page, '/api/scenes/', 'center Centered line.');
 	await clickTool(page, 'Align center');
 	await expect(page.locator('.cm-content')).toContainText('\\center Centered line.');
 	await alignSave;

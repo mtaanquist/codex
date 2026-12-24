@@ -5,6 +5,7 @@
 // draft is started, the form is cancelled, the note is saved, or the writer
 // signs out.
 
+import { untrack } from 'svelte';
 import { page } from '$app/state';
 
 const PREFIX = 'codex.draft-form.';
@@ -69,7 +70,9 @@ export function storedWords(value: unknown): number | null {
 }
 
 export function keepDraftForm(kind: Kind, id: string, value: unknown): void {
-	const key = keyOf(kind, id);
+	// The cards call this from an effect: a page data refresh must not run it
+	// again and bring back a form dropped a moment before.
+	const key = untrack(() => keyOf(kind, id));
 	memory.set(key, value);
 	try {
 		store()?.setItem(key, JSON.stringify(value));
