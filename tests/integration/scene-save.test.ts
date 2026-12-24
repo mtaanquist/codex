@@ -230,6 +230,18 @@ describe('saveSceneBody', () => {
 		expect((await stored()).title).toBe('Wooden Gate');
 	});
 
+	it('refuses a title past the limit, after a conflict has kept the words', async () => {
+		const long = 'x'.repeat(501);
+		expect(await saveSceneBody(db, sceneId, save({ title: long }))).toEqual({
+			ok: false,
+			titleTooLong: true
+		});
+		expect(
+			await saveSceneBody(db, sceneId, save({ title: long, bodyMd: 'X', baseHashes: ['stale'] }))
+		).toMatchObject({ ok: false, keptId: expect.any(String) });
+		expect(await kept()).toEqual([{ bodyMd: 'X', title: long }]);
+	});
+
 	it('keeps the refused title only when the save changed it', async () => {
 		await saveSceneBody(db, sceneId, save({ title: 'Iron Gate', titleHashes: [textHash('Gate')] }));
 		await saveSceneBody(db, sceneId, save({ title: 'Old Gate', titleHashes: [textHash('Gate')] }));

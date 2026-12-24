@@ -3205,7 +3205,7 @@ describe('suggest_entity', () => {
 		}
 		// A name only another universe has is free here.
 		expect((await suggest(alice, { name: 'Alices outsider' })).text).toContain('Suggested');
-		for (const bad of [{ kind: 'weapon' }, { name: '   ' }, { name: 'x'.repeat(121) }]) {
+		for (const bad of [{ kind: 'weapon' }, { name: '   ' }, { name: 'x'.repeat(501) }]) {
 			expect((await suggest(alice, bad)).text).not.toContain('Suggested');
 		}
 		expect((await listProposals(db, alice.userId, alice.universeId)).entities).toHaveLength(1);

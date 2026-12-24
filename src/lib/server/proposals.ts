@@ -22,6 +22,7 @@ import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { locateSplitBefore } from '../scene-split-locate.ts';
 import { toLf } from '../line-endings.ts';
+import { MAX_TITLE } from '../record-fields.ts';
 
 // Things the Assistant or a connected app proposed that are not a note on a
 // scene: an entry the universe may be missing, and (from an app) a scene
@@ -37,7 +38,6 @@ export const PROPOSAL_KIND_LABEL: Record<ProposedKind, string> = {
 	lore: 'lore entry'
 };
 
-const ENTITY_PROPOSAL_NAME_MAX = 120;
 const DESCRIPTION_MAX = 2000;
 const SEEN_IN_MAX = 500;
 const RATIONALE_MAX = 1000;
@@ -116,7 +116,7 @@ export async function stageEntityProposal(
 	const kind = input.kind as ProposedKind;
 	const name = input.name.replace(/\s+/g, ' ').trim();
 	if (!name) return { ok: false, reason: 'Give the name of the entry.' };
-	if (name.length > ENTITY_PROPOSAL_NAME_MAX) {
+	if (name.length > MAX_TITLE) {
 		return { ok: false, reason: 'That name is too long.' };
 	}
 	if (await nameTaken(db, input.universeId, name)) {

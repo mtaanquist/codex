@@ -1,5 +1,4 @@
 import { error } from '@sveltejs/kit';
-import { TITLE_TOO_LONG, titleTooLong } from '#lib/record-fields';
 import { isBaseHashList } from '#lib/save-bases';
 import { hasNullCharacter, MAX_PROSE_CHARS } from './prose-limit.ts';
 import { MAX_EMAIL_LENGTH } from './signup.ts';
@@ -23,11 +22,6 @@ export async function readJson<T = Record<string, unknown>>(request: Request): P
 // a string. Refuses an over-long body rather than storing it.
 export function checkProseLength(value: string): void {
 	if (value.length > MAX_PROSE_CHARS) error(413, 'that is too long to save');
-}
-
-// Refuses a changed title or name past the limit (see titleTooLong).
-export function checkTitleLength(title: unknown, stored: string | null): void {
-	if (typeof title === 'string' && titleTooLong(title, stored)) error(400, TITLE_TOO_LONG);
 }
 
 // A form field as a string: '' when it is missing.

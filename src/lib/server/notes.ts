@@ -192,9 +192,6 @@ export async function saveNote(
 	const note = await getNote(db, noteId, userId);
 	if (!note) return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
 	const next = noteFields(save.title, save.bodyMd);
-	if (titleTooLong(next.title, note.title)) {
-		return { ok: false, code: 'invalid', reason: TITLE_TOO_LONG };
-	}
 	return await db.transaction(async (tx) => {
 		// Read under the row lock, so two tabs cannot both pass the check.
 		const [current] = await tx
@@ -233,6 +230,10 @@ export async function saveNote(
 				title: next.title
 			});
 			return { ok: false as const, conflict: stored };
+		}
+		// After the conflict check, which keeps the words; a chosen older version is taken as it is.
+		if (!save.overwrite && titleTooLong(next.title, current.title)) {
+			return { ok: false as const, code: 'invalid' as const, reason: TITLE_TOO_LONG };
 		}
 		if (save.overwrite) {
 			await recordRevision(tx, 'note', noteId, current.bodyMd, 'checkpoint', {

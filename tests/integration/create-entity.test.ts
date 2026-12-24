@@ -13,7 +13,8 @@ import {
 	stories,
 	universes
 } from '../../src/lib/server/db/schema';
-import { createStoryEntity, ENTITY_NAME_MAX } from '../../src/lib/server/create-entity';
+import { createStoryEntity } from '../../src/lib/server/create-entity';
+import { MAX_TITLE } from '../../src/lib/record-fields';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedStory, seedUser } from './seed';
@@ -126,7 +127,7 @@ describe('createStoryEntity', () => {
 	it('rejects an empty or overlong selection', async () => {
 		expect(await createStoryEntity(db, scope(), 'character', '   ')).toMatchObject({ ok: false });
 		expect(
-			await createStoryEntity(db, scope(), 'character', 'x'.repeat(ENTITY_NAME_MAX + 1))
+			await createStoryEntity(db, scope(), 'character', 'x'.repeat(MAX_TITLE + 1))
 		).toMatchObject({ ok: false });
 	});
 
