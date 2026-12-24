@@ -5,6 +5,7 @@ import { db } from '#lib/server/db';
 import { chapters } from '#lib/server/db/schema';
 import { ownedStory } from '#lib/server/story-access';
 import { readJson } from '#lib/server/validation';
+import { rateLimitLookups, rateLimitWrites } from '#lib/server/write-guard';
 import { requestTimeZone } from '#lib/server/timezone';
 import { queueNarration, runningJobTitle } from '#lib/server/jobs';
 import {
@@ -44,6 +45,7 @@ async function scopeOf(userId: string, storyRef: unknown, chapterRef: unknown) {
 
 export const GET: RequestHandler = async ({ url, locals, cookies }) => {
 	const userId = locals.user!.id;
+	rateLimitLookups(userId);
 	const scope = await scopeOf(
 		userId,
 		url.searchParams.get('storyId'),
@@ -56,6 +58,7 @@ export const GET: RequestHandler = async ({ url, locals, cookies }) => {
 
 export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	const userId = locals.user!.id;
+	rateLimitWrites(userId);
 	const payload = await readJson<{ storyId?: unknown; chapterId?: unknown; expect?: unknown }>(
 		request
 	);
