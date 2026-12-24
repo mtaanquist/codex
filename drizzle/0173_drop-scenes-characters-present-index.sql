@@ -1,0 +1,1 @@
+DROP INDEX "scenes_characters_present_gin";

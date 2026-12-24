@@ -723,7 +723,6 @@ export const scenes = pgTable(
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([])
 	},
 	(table) => [
-		index('scenes_characters_present_gin').using('gin', table.charactersPresent),
 		// Trigram index for substring matches on prose; migration 0037
 		// creates the pg_trgm extension it needs.
 		index('scenes_body_trgm_idx').using('gin', table.bodyMd.op('gin_trgm_ops')),
