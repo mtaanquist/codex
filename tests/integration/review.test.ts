@@ -130,6 +130,16 @@ describe('reviewers', () => {
 		expect(first!.id).toBe(second!.id);
 	});
 
+	it('cuts a long guest name and drops an email longer than an address can be', async () => {
+		const { id } = await invite();
+		const guest = await ensureReviewer(db, id, {
+			displayName: 'n'.repeat(300_000),
+			email: `${'a'.repeat(300)}@example.com`
+		});
+		expect(guest!.displayName).toHaveLength(120);
+		expect(guest!.email).toBeNull();
+	});
+
 	it('concurrent first requests settle on one reviewer row per user', async () => {
 		const { id } = await invite();
 		// Without the unique index and upsert, both of these could insert,

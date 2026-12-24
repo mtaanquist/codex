@@ -129,6 +129,40 @@ describe('a signed-in reviewer', () => {
 	});
 });
 
+describe('a guest on two stories', () => {
+	it('keeps who they are on the first when they join the second', async () => {
+		const jar = new Map<string, string>();
+		const cookies = {
+			get: (name: string) => jar.get(name),
+			set: (name: string, value: string) => void jar.set(name, value)
+		};
+		const [first] = await db.select().from(stories);
+		const [other] = await db
+			.insert(stories)
+			.values({ universeId: first.universeId, ownerId: authorId, title: 'S2' })
+			.returning();
+		const links = [];
+		for (const id of [storyId, other.id]) {
+			links.push(await createReviewInvitation(db, { storyId: id, createdBy: authorId }));
+		}
+		const join = (token: string, displayName: string) => {
+			const form = new FormData();
+			form.set('displayName', displayName);
+			return page.actions.join({ ...event(token, undefined, form), cookies } as never);
+		};
+		const load = (token: string) =>
+			page.load({ params: { token }, locals: { user: null, session: null }, cookies } as never);
+		await join(links[0].token, 'Robin');
+		await join(links[1].token, 'Rob');
+		expect(await load(links[0].token)).toMatchObject({ state: 'review', reviewerName: 'Robin' });
+		expect(await load(links[1].token)).toMatchObject({ state: 'review', reviewerName: 'Rob' });
+		// Another link to the first story finds the same reviewer.
+		const again = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		expect(await load(again.token)).toMatchObject({ state: 'review', reviewerName: 'Robin' });
+		expect([...jar.keys()].join()).not.toContain(storyId);
+	});
+});
+
 describe('load after a scene is trashed', () => {
 	it('sends no comment or suggestion on it', async () => {
 		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
