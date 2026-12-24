@@ -398,9 +398,11 @@ describe('decideEntitySuggestion', () => {
 			entityId: id,
 			proposals: [{ field: 'alias', value: 'The Grey' }]
 		});
-		const result = await decideEntitySuggestion(db, strangerId, s.id, 'accept');
-		expect(result.ok).toBe(false);
+		for (const decision of ['accept', 'reject'] as const) {
+			expect((await decideEntitySuggestion(db, strangerId, s.id, decision)).ok).toBe(false);
+		}
 		expect((await readChar(id)).aliases).not.toContain('The Grey');
+		expect(await listPendingForEntity(db, ownerId, 'character', id)).toHaveLength(1);
 	});
 });
 

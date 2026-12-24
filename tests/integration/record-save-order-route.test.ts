@@ -11,7 +11,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
-import { seedUser } from './seed';
+import { seedScene, seedStory, seedUser } from './seed';
 
 // The note and entry autosave endpoints read the save order (see save-order):
 // a malformed one is refused, and a late save is answered superseded.
@@ -27,7 +27,9 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
+const { MAX_PROSE_CHARS } = await import('#lib/server/prose-limit');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
+const sceneRoute = await import('../../src/routes/api/scenes/[id=uuid]/+server');
 const noteRoute = await import('../../src/routes/api/notes/[id=uuid]/+server');
 const characterRoute = await import('../../src/routes/api/characters/[id=uuid]/+server');
 const placeRoute = await import('../../src/routes/api/places/[id=uuid]/+server');
@@ -67,7 +69,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query(
-		'truncate table notes, characters, places, lore_entries, entity_categories, revisions, refused_edits, universes, users cascade'
+		'truncate table scenes, stories, notes, characters, places, lore_entries, entity_categories, revisions, refused_edits, universes, users cascade'
 	);
 	resetRateLimits();
 	const user = await seedUser(db, { email: 'order@example.com', displayName: 'O' });
@@ -104,6 +106,15 @@ beforeEach(async () => {
 		{ name: 'place', put: placeRoute.PUT, id: place.id, body: { name: 'Halden' } },
 		{ name: 'lore', put: loreRoute.PUT, id: lore.id, body: { name: 'Toll' } }
 	);
+});
+
+describe('over-long text', () => {
+	it('is refused by the scene and note autosaves', async () => {
+		const scene = await seedScene(db, (await seedStory(db, userId)).id, { bodyMd: 'Kept.' });
+		const bodyMd = 'x'.repeat(MAX_PROSE_CHARS + 1);
+		expect((await call(sceneRoute.PUT, scene.id, { bodyMd, baseHashes: [] })).status).toBe(413);
+		expect((await call(noteRoute.PUT, noteId, { bodyMd, baseHashes: [] })).status).toBe(413);
+	});
 });
 
 describe('note PUT save order', () => {

@@ -175,14 +175,16 @@ describe('the bell', () => {
 
 		await markNotificationsRead(db, me.id, [bell.items[0].id]);
 		expect((await listNotifications(db, me.id)).unread).toBe(0);
-		// The other user's row was untouched.
-		expect((await listNotifications(db, other.id)).unread).toBe(1);
 
 		await db
 			.insert(notifications)
 			.values([{ userId: me.id, kind: 'review_reply', payload: { title: 'Second' } }]);
 		await markNotificationsRead(db, me.id, null);
 		expect((await listNotifications(db, me.id)).unread).toBe(0);
+		// Neither call touched the other user's row, named or not.
+		const [theirs] = (await listNotifications(db, other.id)).items;
+		await markNotificationsRead(db, me.id, [theirs.id]);
+		expect((await listNotifications(db, other.id)).unread).toBe(1);
 	});
 });
 
