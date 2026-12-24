@@ -70,7 +70,8 @@ function summaryBy(row: { summaryMd?: string | null; summaryGeneratedAt?: Date |
 // Front matter as written: an object goes in as JSON, which is valid YAML.
 type Front = Record<string, string | object | null | undefined>;
 
-// The most marker text written into one story's archive.
+// The most marker text written for one story.
+// shortcut: counted per story and markers past it shrink unsaid, count per archive and list them if anyone reaches it.
 const MAX_MARKER_TEXT_CHARS = 5_000_000;
 
 /** What the writer keeps on each scene beside its text, as front matter by scene
@@ -117,7 +118,9 @@ export async function gatherSceneFronts(
 	const markers = new Map<string, object[]>();
 	let written = 0;
 	for (const { sceneId, kind, note, resolvedAt, ...anchor } of markerRows) {
-		const { body, lead } = bodies.get(sceneId)!;
+		const scene = bodies.get(sceneId);
+		if (!scene) continue; // restored from the trash between the two reads
+		const { body, lead } = scene;
 		const start = Math.max(0, (anchor.anchorStart ?? 0) - lead);
 		// Many markers over a whole long scene would fill the memory with its text:
 		// past the limit a marker keeps its place and only the first of its words.
