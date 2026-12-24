@@ -22,6 +22,7 @@ import { uniqueSlug } from './slugs';
 import { isUniqueViolation } from './db-errors';
 import { rewriteAssetReferences } from '../markdown';
 import { shortList } from '../import-document-structure';
+import { titleTooLong } from '../record-fields';
 import { wordCount } from '../word-count';
 import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
@@ -234,9 +235,6 @@ export async function previewImport(
 // stood. Links to images can move it a little; words that are gone leave it unplaced,
 // and so does no search.
 function markerAnchor(bodyMd: string, { text, start }: ImportedMarker, search: boolean) {
-	if (text !== '' && bodyMd.startsWith(text, start)) {
-		return { anchorStart: start, anchorEnd: start + text.length };
-	}
 	if (text === '' || !search) return { anchorStart: null, anchorEnd: null };
 	const from = Math.max(0, start - 5000);
 	const near = bodyMd.slice(from, start + text.length + 5000);
@@ -251,7 +249,7 @@ function markerAnchor(bodyMd: string, { text, start }: ImportedMarker, search: b
 }
 
 // The most marker text looked for in one import, since this runs on the web server.
-// Markers standing where they stood need no search.
+// Markers standing where they stood, or moved as far as the one before, need no search.
 const MAX_MARKER_SEARCH_CHARS = 50_000;
 
 // Finds the characters and places that scenes name, as resolveNotes does. A name that
@@ -268,17 +266,19 @@ async function scenePeopleFinder(
 			.select({ id: table.id, name: table.name })
 			.from(table)
 			.where(eq(table.universeId, universeId));
+		// Spaces count once: creating a character or place collapses them.
+		const keyOf = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
 		for (const { id, name } of rows) {
-			const key = name.trim().toLowerCase();
+			const key = keyOf(name);
 			ids.set(key, ids.has(key) ? null : id);
 		}
 		for (const note of coming) {
-			const key = note.name.trim().toLowerCase();
-			if (note.kind === kind) ids.set(key, ids.has(key) ? null : 'new');
+			const key = keyOf(note.name);
+			if (note.kind === kind && !titleTooLong(key)) ids.set(key, ids.has(key) ? null : 'new');
 		}
 		return (name: string | undefined) => {
 			if (!name) return null;
-			const id = ids.get(name.trim().toLowerCase()) ?? null;
+			const id = ids.get(keyOf(name)) ?? null;
 			if (!id) unknown.add(name);
 			return id;
 		};
@@ -483,6 +483,7 @@ export async function runImport(
 				let globalPosition = 0;
 				const named: { id: string; scene: ImportedScene }[] = [];
 				let markerSearch = 0;
+				let unsearched = 0;
 				const insertScene = async (
 					scene: ImportPlan['unfiled'][number],
 					chapterId: string | null,
@@ -511,13 +512,20 @@ export async function runImport(
 						.returning({ id: scenes.id });
 					await recordFirstText(tx, 'scene', row.id, bodyMd);
 					if (scene.markers) {
+						let shift = 0;
 						await tx.insert(sceneMarkers).values(
 							scene.markers.map((marker) => {
 								const text = rewriteFront(marker.text);
-								const moved = !bodyMd.startsWith(text, marker.start);
-								const search = moved && markerSearch + text.length <= MAX_MARKER_SEARCH_CHARS;
-								if (search) markerSearch += text.length;
-								const anchor = markerAnchor(bodyMd, { ...marker, text }, search);
+								const { start } = marker;
+								const at = [start, start + shift].find((i) => text && bodyMd.startsWith(text, i));
+								const search = markerSearch + text.length <= MAX_MARKER_SEARCH_CHARS;
+								if (at === undefined && search) markerSearch += text.length;
+								if (at === undefined && !search) unsearched += 1;
+								const anchor =
+									at === undefined
+										? markerAnchor(bodyMd, { ...marker, text }, search)
+										: { anchorStart: at, anchorEnd: at + text.length };
+								if (anchor.anchorStart !== null) shift = anchor.anchorStart - start;
 								return {
 									sceneId: row.id,
 									ownerId: universe.ownerId,
@@ -615,6 +623,11 @@ export async function runImport(
 				}
 
 				// After the notes, which can create the characters and places named here.
+				if (unsearched > 0) {
+					problems.push(
+						`Markers on very long passages could not be put back in their place: ${unsearched}. Their notes are kept.`
+					);
+				}
 				if (named.length > 0) {
 					const people = await scenePeopleFinder(tx, universe.id);
 					for (const { id, scene } of named) {

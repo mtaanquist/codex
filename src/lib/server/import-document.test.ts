@@ -465,14 +465,25 @@ describe('parseDocument (epub)', () => {
 	it('names the headings it had to drop when no file has a single title', async () => {
 		const plan = await parseDocument(
 			buildEpub([
-				{ name: 'a.xhtml', xhtml: '<h1>Dawn</h1><p>One.</p><h1>Noon</h1><p>Two.</p>' },
-				{ name: 'b.xhtml', xhtml: '<p>Another file.</p>' }
+				{ name: 'a.xhtml', xhtml: '<h1>Intro</h1><p>One.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h3>Dawn</h3><p>x</p><h2>Noon</h2><p>Two.</p>' }
 			]),
 			'book.epub'
 		);
-		const kept = JSON.stringify([plan.chapters, plan.problems]);
-		expect(kept).toContain('Dawn');
-		expect(kept).toContain('Noon');
+		expect(plan.chapters.map((chapter) => chapter.title)).toEqual(['Intro', 'Dawn']);
+		expect(plan.problems.join()).toContain('Noon');
+	});
+
+	it('does not call a heading left out when it became the title', async () => {
+		const plan = await parseDocument(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>Intro</h1><p>One.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h2>Part Two</h2><p>x</p><h3>Dawn</h3><p>Two.</p>' }
+			]),
+			'book.epub'
+		);
+		expect(plan.chapters.map((chapter) => chapter.title)).toEqual(['Intro', 'Part Two']);
+		expect(plan.problems.join()).not.toContain('Part Two');
 	});
 
 	it('rewrites embedded image references and bundles the bytes', async () => {

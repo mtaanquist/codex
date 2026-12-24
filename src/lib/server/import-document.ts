@@ -691,7 +691,9 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 		scenes: parts[index].chapters.flatMap((chapter) => chapter.scenes)
 	}));
 	const problems = removedProblems({
-		numbers: parts.flatMap((part) => part.removed.numbers),
+		numbers: parts.flatMap((part, index) =>
+			part.removed.numbers.filter((text) => text !== chapters[index].title)
+		),
 		// One title per file; a second chapter's inside it has nowhere to go.
 		headings: parts.flatMap((part, index) => [
 			...part.removed.headings,

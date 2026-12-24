@@ -535,6 +535,32 @@ describe('runImport', () => {
 			.where(eq(scenes.storyId, result.storyId));
 		expect(kept).toHaveLength(110);
 		expect(kept.every((marker) => marker.start === null)).toBe(true);
+		expect(result.problems.join()).toContain('could not be put back in their place: 109.');
+	});
+
+	it('places long markers that all moved as far as the first', async () => {
+		const original = await seedStory();
+		const zip = await buildStoryZip(original, await gatherStory(db, original), noAssets);
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		const scene = plan.chapters[0].scenes[0];
+		scene.bodyMd = `Start. ${'long words '.repeat(6000)}End.`;
+		const at = (start: number, end: number) => ({
+			note: 'Here',
+			kind: 'todo' as const,
+			resolved: false,
+			text: scene.bodyMd.slice(start, end),
+			start: start + 3
+		});
+		scene.markers = [at(0, 6), at(7, 60_000)];
+		const result = await runImport(db, universe, plan);
+		expect(result.problems).toEqual([]);
+		const placed = await db
+			.select({ start: sceneMarkers.anchorStart })
+			.from(sceneMarkers)
+			.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
+			.where(eq(scenes.storyId, result.storyId))
+			.orderBy(asc(sceneMarkers.anchorStart));
+		expect(placed.map((marker) => marker.start)).toEqual([0, 7]);
 	});
 
 	it("exports a marker's words from an old body with \\r\\n and bundles a summary's image", async () => {

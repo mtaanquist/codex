@@ -47,8 +47,9 @@ const CHAPTER_LABEL = new RegExp(
 const STANDALONE_LABEL = /^(prologue|epilogue|interlude)\b/i;
 // A label with nothing descriptive past the number ("Chapter 1", "Part Two")
 // reads better as the app's own "Chapter N" default than as a literal title.
+// Numerals up to LXXXIX, so "Chapter Mix" and "Chapter Civil" keep their titles.
 const GENERIC_LABEL = new RegExp(
-	`^(chapter|part|book)\\b[\\s:.-]*(\\d+|[ivxlcdm]+|(?:${NUMBER_WORD})(?:[\\s-](?:${NUMBER_WORD}))*)?$`,
+	`^(chapter|part|book)\\b[\\s:.-]*(\\d+|[ivxl]+|(?:${NUMBER_WORD})(?:[\\s-](?:${NUMBER_WORD}))*)?$`,
 	'i'
 );
 const NUMBER_ONLY = /^\d{1,3}$/;
