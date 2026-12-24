@@ -11,7 +11,7 @@ import type {
 	StreamEvent,
 	TokenUsage
 } from './types.ts';
-import { postStream, truncate, withBilledUsage } from './types.ts';
+import { EndpointReplyError, postStream, truncate, withBilledUsage } from './types.ts';
 
 // The OpenAI-compatible adapter. It speaks /v1/chat/completions, the de-facto
 // shape Ollama, vLLM, and most hosted APIs (OpenAI, DeepSeek, OpenRouter,
@@ -331,7 +331,10 @@ async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator<Stream
 	let over = false;
 	let failed = false;
 	for await (const chunk of body) {
-		buffer += decoder.decode(chunk, { stream: true });
+		const piece = decoder.decode(chunk, { stream: true });
+		buffer += piece;
+		// Searching all of a long unfinished line again for every piece adds up.
+		if (!piece.includes('\n')) continue;
 		let newline: number;
 		while (!over && (newline = buffer.indexOf('\n')) !== -1) {
 			const raw = buffer.slice(0, newline);
@@ -380,8 +383,24 @@ export const openaiProvider: Provider = {
 				finish_reason?: unknown;
 			}[];
 			usage?: unknown;
+			error?: { message?: unknown; code?: unknown };
 		};
 		const choice = json?.choices?.[0];
+		// Some gateways answer 200 when their upstream fails, with the failure in the
+		// body. Reported as its own status where it names one, so a retry can tell.
+		if (json?.error) {
+			const { message, code } = json.error;
+			const text = typeof message === 'string' && message ? truncate(message) : CLOSED_EARLY;
+			const status = Number(code);
+			const failure =
+				status >= 400 && status < 600
+					? new Error(`Endpoint returned ${status}: ${text}`)
+					: // A named reason ("context_length_exceeded") comes back the same on a retry.
+						typeof code === 'string'
+						? new EndpointReplyError(text)
+						: new Error(text);
+			throw withBilledUsage(failure, parseUsage(json.usage));
+		}
 		// OpenRouter's mark for a reply that failed partway, billed all the same.
 		if (choice?.finish_reason === 'error') {
 			throw withBilledUsage(new Error(CLOSED_EARLY), parseUsage(json?.usage));

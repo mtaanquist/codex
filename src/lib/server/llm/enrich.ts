@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { errorFields, logEvent } from '../log.ts';
@@ -37,7 +37,7 @@ import {
 	resolveOwnedEntity,
 	type EntityType
 } from '../entity-lookups.ts';
-import { inLiveUniverse, storyAssistantOn } from '../universe-scope.ts';
+import { assistantReadable, inLiveUniverse, storyAssistantOn } from '../universe-scope.ts';
 import {
 	stageEntitySuggestions,
 	summarySuggestionClosed,
@@ -248,11 +248,7 @@ async function stillReadable(
 ): Promise<ExcerptScene[][]> {
 	if (!('universeId' in scope)) return parts;
 	const ids = [...new Set(parts.flat().map((scene) => scene.storyId))];
-	const open = await db
-		.select({ id: stories.id })
-		.from(stories)
-		.where(and(inArray(stories.id, ids), isNull(stories.deletedAt), storyAssistantOn()));
-	const readable = new Set(open.map((row) => row.id));
+	const readable = await assistantReadable(db, ids);
 	return parts.map((part) => part.filter((scene) => readable.has(scene.storyId)));
 }
 

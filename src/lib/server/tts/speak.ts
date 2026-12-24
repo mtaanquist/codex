@@ -131,8 +131,11 @@ export async function speakChunk(
 	let sent = false;
 	try {
 		policy = await egressPolicy(db);
+		// Audio is passed on as it arrives, however long; what is kept of it has
+		// its own limit (MAX_SAVED_CHUNK_BYTES).
 		const http =
-			deps.http ?? egressHttpRequest(policy, await speechIdleTimeoutMs(input.connection.endpoint));
+			deps.http ??
+			egressHttpRequest(policy, await speechIdleTimeoutMs(input.connection.endpoint), Infinity);
 		if (input.signal?.aborted) return await cancelled(db, reservation.id);
 		sent = true;
 		const synthesis = await speechProviderFor(input.provider).synthesize(

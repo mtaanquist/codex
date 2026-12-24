@@ -6,7 +6,12 @@ import type { Database } from '../auth.ts';
 import { appSettings } from '../db/schema.ts';
 import { sql } from 'drizzle-orm';
 import { readSetting } from '../settings.ts';
-import type { HttpRequest, HttpRequestInit, HttpResponse } from './providers/types.ts';
+import {
+	EndpointReplyError,
+	type HttpRequest,
+	type HttpRequestInit,
+	type HttpResponse
+} from './providers/types.ts';
 
 // The SSRF guard. Because the writer's key is held server-side, the app server
 // (not the browser) makes the outbound completion call to whatever endpoint the
@@ -143,13 +148,19 @@ function classifyV4(ip: string): AddressClass {
 	if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
 		return 'invalid';
 	}
-	const [a, b] = octets;
+	const [a, b, c] = octets;
 	if (a === 0) return 'loopback'; // 0.0.0.0/8 "this host"
 	if (a === 127) return 'loopback'; // 127.0.0.0/8
 	if (a === 10) return 'private'; // 10.0.0.0/8
 	if (a === 172 && b >= 16 && b <= 31) return 'private'; // 172.16.0.0/12
 	if (a === 192 && b === 168) return 'private'; // 192.168.0.0/16
 	if (a === 100 && b >= 64 && b <= 127) return 'private'; // 100.64.0.0/10 (CGNAT)
+	if (a === 192 && b === 0 && c === 0) return 'private'; // 192.0.0.0/24 protocol assignments
+	if (a === 198 && (b === 18 || b === 19)) return 'private'; // 198.18.0.0/15 benchmarking
+	// 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 documentation
+	if (a === 192 && b === 0 && c === 2) return 'invalid';
+	if (a === 198 && b === 51 && c === 100) return 'invalid';
+	if (a === 203 && b === 0 && c === 113) return 'invalid';
 	if (a === 169 && b === 254) return 'link-local'; // 169.254.0.0/16
 	if (a >= 224) return 'invalid'; // multicast/reserved/broadcast - not a unicast target
 	return 'public';
@@ -342,6 +353,19 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<string> {
 	return Buffer.concat(chunks).toString('utf8');
 }
 
+// The most a reply may hold, as for saved audio: everything that reads one keeps
+// it in memory, and only silence ends a reply that never stops.
+export const MAX_REPLY_BYTES = 32 * 1024 * 1024;
+
+async function* limited(body: AsyncIterable<Uint8Array>, maxBytes: number) {
+	let size = 0;
+	for await (const chunk of body) {
+		size += chunk.length;
+		if (size > maxBytes) throw new EndpointReplyError('The endpoint sent too long a reply.');
+		yield chunk;
+	}
+}
+
 // How long an endpoint may go silent, while connecting, before the first byte,
 // or between chunks, before the request is dropped. Generous, because a local
 // model can think for minutes before it answers a long prompt.
@@ -358,7 +382,8 @@ function doRequest(
 	url: string,
 	init: HttpRequestInit,
 	policy: EgressPolicy,
-	idleTimeoutMs: number
+	idleTimeoutMs: number,
+	maxBytes: number
 ): Promise<HttpResponse> {
 	let parsed: URL;
 	try {
@@ -406,12 +431,12 @@ function doRequest(
 					if (typeof v === 'string') headers[k] = v;
 					else if (Array.isArray(v)) headers[k] = v.join(', ');
 				}
-				const body = res as unknown as AsyncIterable<Uint8Array>;
+				const raw = res as unknown as AsyncIterable<Uint8Array>;
 				resolve({
 					status: res.statusCode ?? 0,
 					headers,
-					body,
-					text: () => collect(body)
+					body: limited(raw, maxBytes),
+					text: () => collect(limited(raw, MAX_REPLY_BYTES))
 				});
 			}
 		);
@@ -428,7 +453,10 @@ function doRequest(
 // resolved policy; every call it makes is validated.
 export function egressHttpRequest(
 	policy: EgressPolicy,
-	idleTimeoutMs: number = EGRESS_IDLE_TIMEOUT_MS
+	idleTimeoutMs: number = EGRESS_IDLE_TIMEOUT_MS,
+	// The most a body read piece by piece may hold; one read as text always
+	// stops at MAX_REPLY_BYTES.
+	maxBytes: number = MAX_REPLY_BYTES
 ): HttpRequest {
-	return (url, init) => doRequest(url, init, policy, idleTimeoutMs);
+	return (url, init) => doRequest(url, init, policy, idleTimeoutMs, maxBytes);
 }

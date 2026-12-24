@@ -3,7 +3,7 @@
 // any query that reaches a story, scene, or entity by id must also check that
 // its universe (and, for story content, its story) is live. Worker-safe:
 // nothing here touches $env.
-import { and, eq, gt, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Database } from './auth.ts';
 import { notes, reviewInvitations, stories, universes } from './db/schema.ts';
@@ -41,6 +41,20 @@ export async function ownedUniverseRow(
  * continuity, enrichment, arcs) as well as its own surfaces. */
 export function storyAssistantOn(): SQL {
 	return sql`not (${stories.llmConfig} @> '{"enabled": false}'::jsonb)`;
+}
+
+/** Which of these stories the Assistant may still read. A long universe-wide
+ * run asks again before each part, since a story may be muted or trashed
+ * after it began. */
+export async function assistantReadable(
+	db: Pick<Database, 'select'>,
+	storyIds: string[]
+): Promise<Set<string>> {
+	const rows = await db
+		.select({ id: stories.id })
+		.from(stories)
+		.where(and(inArray(stories.id, storyIds), storyIsLive(), storyAssistantOn()));
+	return new Set(rows.map((row) => row.id));
 }
 
 /** Whether the story and its universe are live, read in a statement of its

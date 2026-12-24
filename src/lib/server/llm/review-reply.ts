@@ -26,7 +26,13 @@ import {
 	reviewReplyToolNames,
 	stagedEditLines
 } from './prompts/review-reply.ts';
-import { complete, type GatewayDeps, type GatewayRequest } from './gateway.ts';
+import {
+	complete,
+	ReplyCutOffError,
+	ReplyRefusedError,
+	type GatewayDeps,
+	type GatewayRequest
+} from './gateway.ts';
 import { assistantLayout } from './config.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import { SpendCapError } from './spend.ts';
@@ -337,6 +343,12 @@ export async function answerReviewThread(
 			// An answer posted before the cap held the next request back stands.
 			if (await answered()) return { outcome: 'replied' };
 			return (await announceStaged()) ?? capped(await revised());
+		}
+		// Neither is sent again, so what the turn did before it is kept here too.
+		if (err instanceof ReplyCutOffError || err instanceof ReplyRefusedError) {
+			if (await answered()) return { outcome: 'replied' };
+			const announced = await announceStaged();
+			if (announced) return announced;
 		}
 		throw err;
 	} finally {

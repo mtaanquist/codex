@@ -758,7 +758,7 @@ export type StoryReviewResult = {
 	overCap?: boolean;
 };
 
-// A whole-story or single-chapter review of every live scene in scope. A failing scene
+// A whole-story or single-chapter review of every live scene in scope that has text. A failing scene
 // is counted with its reason and the rest go on; the signal stops the loop as aborted.
 // With a jobId progress is recorded, so a retry skips scenes already handled unless its
 // settings key changed.
@@ -827,7 +827,7 @@ export async function reviewStoryScenes(
 		isNull(scenes.deletedAt)
 	];
 	if (opts.chapterId) where.push(eq(scenes.chapterId, opts.chapterId));
-	const targets = await db
+	const live = await db
 		.select({
 			id: scenes.id,
 			title: scenes.title,
@@ -838,6 +838,8 @@ export async function reviewStoryScenes(
 		.innerJoin(stories, eq(scenes.storyId, stories.id))
 		.where(and(...where))
 		.orderBy(asc(scenes.globalPosition));
+	// A scene with no text yet has nothing to review.
+	const targets = live.filter((scene) => scene.bodyMd.trim());
 
 	// The scene-independent context, assembled once for the whole run: every
 	// scene then shares one system message, byte for byte, so an endpoint's
