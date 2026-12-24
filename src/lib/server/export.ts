@@ -1,6 +1,6 @@
 import { chapterRoleOf, type ChapterRole } from '../chapter-role.ts';
 import { slugify } from '../slug.ts';
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { logEvent } from './log.ts';
 import { tagsForStories, universeFandom } from './tags.ts';
@@ -9,6 +9,7 @@ import {
 	assistantDrafts,
 	assets,
 	chapters,
+	characterBookArcs,
 	characters,
 	characterStoryNotes,
 	entityCategories,
@@ -19,6 +20,7 @@ import {
 	places,
 	placeStoryNotes,
 	relationTypes,
+	sceneMarkers,
 	scenes,
 	stories,
 	storyDrafts,
@@ -48,15 +50,94 @@ import {
 // chapter.md's fields. A summary the Assistant wrote is marked so an import
 // keeps refreshing it instead of taking it as the writer's own.
 function chapterFront(chapter: StoryContent['chapters'][number]) {
-	const byAssistant = !!chapter.summaryGeneratedAt && !!chapter.summaryMd?.trim();
 	return {
 		title: chapter.title,
 		role: chapter.role ?? null,
-		'summary-by': byAssistant ? 'assistant' : null
+		'summary-by': summaryBy(chapter)
 	};
 }
 
-function frontMatter(fields: Record<string, string | string[] | null | undefined>): string {
+function summaryBy(row: { summaryMd?: string | null; summaryGeneratedAt?: Date | null }) {
+	return row.summaryGeneratedAt && row.summaryMd?.trim() ? 'assistant' : null;
+}
+
+// Front matter as written: an object goes in as JSON, which is valid YAML.
+type Front = Record<string, string | object | null | undefined>;
+
+/** What the writer keeps on each scene beside its text, as front matter by scene
+ * id. Apart from gatherStory, whose content reviewers and readers are shown too. */
+export async function gatherSceneFronts(
+	db: Database,
+	storyId: string
+): Promise<Map<string, Front>> {
+	const live = and(eq(scenes.storyId, storyId), isNull(scenes.deletedAt));
+	const rows = await db
+		.select({
+			id: scenes.id,
+			summaryMd: scenes.summaryMd,
+			summaryGeneratedAt: scenes.summaryGeneratedAt,
+			storyTime: scenes.storyTime,
+			povCharacterId: scenes.povCharacterId,
+			locationId: scenes.locationId,
+			charactersPresent: scenes.charactersPresent
+		})
+		.from(scenes)
+		.where(live);
+	const markerRows = await db
+		.select({
+			sceneId: sceneMarkers.sceneId,
+			kind: sceneMarkers.kind,
+			note: sceneMarkers.bodyMd,
+			start: sceneMarkers.anchorStart,
+			end: sceneMarkers.anchorEnd,
+			resolvedAt: sceneMarkers.resolvedAt,
+			sceneBody: scenes.bodyMd
+		})
+		.from(sceneMarkers)
+		.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
+		.where(live)
+		.orderBy(asc(sceneMarkers.anchorStart), asc(sceneMarkers.createdAt));
+	const markers = new Map<string, object[]>();
+	for (const { sceneId, sceneBody, kind, note, start, end, resolvedAt } of markerRows) {
+		const placed = start !== null && end !== null;
+		// Nothing left to say: no note, and no words it points at.
+		if (!placed && !note) continue;
+		const list = markers.get(sceneId) ?? [];
+		list.push({
+			...(note && { note }),
+			...(placed && { text: sceneBody.slice(start, end), start }),
+			...(kind !== 'todo' && { kind }),
+			...(resolvedAt && { resolved: true })
+		});
+		markers.set(sceneId, list);
+	}
+	const characterNames = await namesByType(
+		db,
+		'character',
+		rows.flatMap((row) => [row.povCharacterId ?? [], row.charactersPresent ?? []].flat())
+	);
+	const placeNames = await namesByType(
+		db,
+		'place',
+		rows.flatMap((row) => row.locationId ?? [])
+	);
+	return new Map(
+		rows.map((row) => [
+			row.id,
+			{
+				summary: row.summaryMd,
+				'summary-by': summaryBy(row),
+				pov: characterNames.get(row.povCharacterId ?? ''),
+				location: placeNames.get(row.locationId ?? ''),
+				time: row.storyTime,
+				characters: (row.charactersPresent ?? []).flatMap((id) => characterNames.get(id) ?? []),
+				markers: markers.get(row.id)
+			}
+		])
+	);
+}
+
+function frontMatter(fields: Front): string {
 	const lines = ['---'];
 	for (const [key, value] of Object.entries(fields)) {
 		if (value === null || value === undefined || value === '') continue;
@@ -208,6 +289,9 @@ export type ExportStory = {
 	assistantPreferences?: unknown;
 	assistantNotes?: string | null;
 	styleSheet?: string | null;
+	targetWords?: number | null;
+	deadline?: string | null;
+	pageSetup?: unknown;
 };
 
 // The content the builders consume: a live story gathered from the database,
@@ -258,6 +342,8 @@ export type StoryContent = {
 	// The series a live story is in and its reading number there; set by the
 	// single-story export only.
 	series?: StorySeries | null;
+	// From gatherSceneFronts, for the writer's own archives only.
+	sceneFronts?: Map<string, Front>;
 };
 
 // A story's series in story.md, for people reading the archive: the title,
@@ -288,6 +374,10 @@ function storyFront(
 		series: series?.title,
 		'series-position': series ? String(series.number) : null,
 		'series-file': series?.file,
+		'target-words': story.targetWords ? String(story.targetWords) : null,
+		deadline: story.deadline,
+		'page-setup':
+			Object.keys(story.pageSetup ?? {}).length > 0 ? (story.pageSetup as object) : null,
 		...assistantFront(story)
 	};
 }
@@ -502,7 +592,11 @@ export async function buildStoryZip(
 		entries.push(
 			textEntry(
 				`${root}/${dir}/${name}`,
-				frontMatter({ title: scene.title, status: scene.status }) + body
+				frontMatter({
+					title: scene.title,
+					status: scene.status,
+					...content.sceneFronts?.get(scene.id ?? '')
+				}) + body
 			)
 		);
 	};
@@ -584,9 +678,11 @@ export async function buildStoryZip(
 type Doc = {
 	dir: string;
 	name: string;
-	front?: Record<string, string | string[] | null | undefined>;
+	front?: Front;
 	body: string;
+	// An image of the doc's own, linked in the front matter under coverKey.
 	coverId?: string | null;
+	coverKey?: string;
 };
 
 // Review threads for the account export, gathered by an injected loader so
@@ -727,6 +823,8 @@ async function gatherUniverseDocs(
 					name,
 					tags: entityAliasColumn(table),
 					categoryId: table.categoryId,
+					badgeColor: table.badgeColor,
+					badgeAssetId: table.badgeAssetId,
 					details: table.details,
 					summaryMd: table.summaryMd,
 					bodyMd: table.bodyMd
@@ -740,6 +838,7 @@ async function gatherUniverseDocs(
 				db,
 				rows.map((row) => row.id)
 			);
+			const arcs = type === 'character' ? await characterArcs(db, universe.id) : null;
 			for (const row of rows) {
 				docs.push({
 					dir: `${uDir}/${dir}`,
@@ -748,8 +847,12 @@ async function gatherUniverseDocs(
 						[nameKey]: row.name,
 						[tagsKey]: row.tags.length ? row.tags.join(', ') : null,
 						category: categoryName(row.categoryId),
-						details: detailLines(row.details)
+						'badge-color': row.badgeColor,
+						details: detailLines(row.details),
+						...arcs?.get(row.id)
 					},
+					coverId: row.badgeAssetId,
+					coverKey: 'badge-image',
 					body: [joinBody(row.summaryMd, row.bodyMd), galleryMarkdown(galleries.get(row.id))]
 						.filter(Boolean)
 						.join('\n\n')
@@ -802,6 +905,7 @@ async function gatherUniverseDocs(
 				scenes: sceneList,
 				notes: noteList = []
 			} = await gatherStory(db, story);
+			const sceneFronts = await gatherSceneFronts(db, story.id);
 			// Scene paths relative to the story folder, as the importer reads a
 			// notebook note's scene.
 			const scenePaths = new Map<string, string>();
@@ -811,7 +915,11 @@ async function gatherUniverseDocs(
 				docs.push({
 					dir,
 					name,
-					front: { title: scene.title, status: scene.status },
+					front: {
+						title: scene.title,
+						status: scene.status,
+						...sceneFronts.get(scene.id ?? '')
+					},
 					body: scene.bodyMd
 				});
 			};
@@ -857,6 +965,10 @@ async function gatherUniverseDocs(
 				.orderBy(asc(notes.createdAt));
 			docs.push(...notebookDocs(storyNoteRows, `${sDir}/notebook`, (id) => scenePaths.get(id)));
 			docs.push(...draftFolders(await gatherDrafts(db, story.id), `${sDir}/drafts`));
+			const storyRelationships = await gatherRelationships(db, universe.id, story.id);
+			if (storyRelationships) {
+				docs.push({ dir: sDir, name: 'relationships.md', body: storyRelationships });
+			}
 			if (waitingDraftsOf) {
 				docs.push(...(await waitingDraftDocs(db, story.id, waitingDraftsOf, scenePaths, sDir)));
 			}
@@ -874,6 +986,30 @@ async function gatherUniverseDocs(
 		}
 	}
 	return docs;
+}
+
+// The Assistant's arc summaries, by character: across the universe, and up to one book.
+async function characterArcs(db: Database, universeId: string): Promise<Map<string, Front>> {
+	const arcs = await db
+		.select({ id: characters.id, arc: characters.arcSummaryMd })
+		.from(characters)
+		.where(and(eq(characters.universeId, universeId), isNotNull(characters.arcSummaryMd)));
+	const books = await db
+		.select({
+			id: characterBookArcs.characterId,
+			story: stories.title,
+			arc: characterBookArcs.arcMd
+		})
+		.from(characterBookArcs)
+		.innerJoin(stories, eq(characterBookArcs.storyId, stories.id))
+		.where(and(eq(stories.universeId, universeId), isNull(stories.deletedAt)))
+		.orderBy(storyReadingOrder());
+	const fronts = new Map<string, Front>(arcs.map(({ id, arc }) => [id, { arc }]));
+	for (const { id, ...book } of books) {
+		const front = fronts.get(id) ?? {};
+		fronts.set(id, { ...front, 'book-arcs': [...((front['book-arcs'] as object[]) ?? []), book] });
+	}
+	return fronts;
 }
 
 // A writer's undecided drafts on a story's scenes, one file each under
@@ -934,9 +1070,13 @@ async function waitingDraftDocs(
 	});
 }
 
-// Every relationship in the universe, once each in its forward direction,
-// as one readable markdown list.
-async function gatherRelationships(db: Database, universeId: string): Promise<string | null> {
+// Every relationship in the universe, or those that hold in one story only, once
+// each in its forward direction, as one readable markdown list.
+async function gatherRelationships(
+	db: Database,
+	universeId: string,
+	storyId?: string
+): Promise<string | null> {
 	const rows = await db
 		.select({
 			fromType: entityRelationships.fromType,
@@ -948,7 +1088,12 @@ async function gatherRelationships(db: Database, universeId: string): Promise<st
 		})
 		.from(entityRelationships)
 		.innerJoin(relationTypes, eq(entityRelationships.relationTypeId, relationTypes.id))
-		.where(and(eq(entityRelationships.universeId, universeId), isNull(entityRelationships.storyId)))
+		.where(
+			and(
+				eq(entityRelationships.universeId, universeId),
+				storyId ? eq(entityRelationships.storyId, storyId) : isNull(entityRelationships.storyId)
+			)
+		)
 		.orderBy(asc(relationTypes.sortOrder), asc(entityRelationships.createdAt));
 	if (rows.length === 0) return null;
 
@@ -1095,7 +1240,8 @@ function docEntries(docs: Doc[], assetFile: (id: string) => string | null): ZipE
 		let head = '';
 		if (doc.front) {
 			const front = { ...doc.front };
-			if (doc.coverId && assetFile(doc.coverId)) front.cover = linkFor(doc.coverId);
+			if (doc.coverId && assetFile(doc.coverId))
+				front[doc.coverKey ?? 'cover'] = linkFor(doc.coverId);
 			head = frontMatter(front);
 		}
 		return textEntry(

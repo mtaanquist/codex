@@ -7,7 +7,7 @@ import { saveUniverseDetails } from '#lib/server/universe-details';
 import { universeTimeline, universeRevisionCount } from '#lib/server/revisions';
 import { listCategories, saveCategories, universeContents } from '#lib/server/categories';
 import { trashUniverse, UNIVERSE_TRASH_DAYS } from '#lib/server/universe-lifecycle';
-import { parseStoryZip, StoryZipError, type ImportPlan } from '#lib/import-markdown';
+import type { ImportPlan } from '#lib/import-markdown';
 import { parseDocumentInWorker, DocumentImportError } from '#lib/server/import-document';
 import { previewImport, runImport } from '#lib/server/import-story';
 import { quotaFailure } from '#lib/server/quotas';
@@ -136,14 +136,10 @@ async function planFromUpload(userId: string, data: FormData) {
 		return { fail: fail(400, { action: 'import' as const, message: 'Choose a file first.' }) };
 	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
-	const isManuscript = /\.(docx|odt|epub)$/i.test(file.name);
 	try {
-		const plan = isManuscript
-			? await parseDocumentInWorker(bytes, file.name)
-			: parseStoryZip(bytes);
-		return { plan };
+		return { plan: await parseDocumentInWorker(bytes, file.name) };
 	} catch (err) {
-		if (err instanceof StoryZipError || err instanceof DocumentImportError) {
+		if (err instanceof DocumentImportError) {
 			return { fail: fail(400, { action: 'import' as const, message: err.message }) };
 		}
 		throw err;

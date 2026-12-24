@@ -13,7 +13,14 @@ import {
 	splitScenes,
 	type DocBlock
 } from '../import-document-structure';
-import type { ImportedAsset, ImportedFreeformNote, ImportPlan } from '../import-markdown';
+import {
+	parseStoryZip,
+	StoryZipError,
+	type ImportedAsset,
+	type ImportedFreeformNote,
+	type ImportPlan
+} from '../import-markdown';
+import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import { extensionFor, sniffImageType } from './media-types';
 import { parseAo3Bodies, type Ao3Work } from './import-ao3';
 import { decodeXml, odtMetadata, odtToHtml, OdtNotText, XmlError, XmlTooDeep } from './import-odt';
@@ -39,6 +46,52 @@ const MAX_SPINE_FILE_BYTES = 10 * 1024 * 1024;
 // few megabytes.
 const MAX_DOCX_XML_BYTES = 10 * 1024 * 1024;
 
+// Any file the import takes: a manuscript by its extension, or else a Codex
+// export. Refuses text that could be imported but never saved again, and more of
+// it than one manuscript may hold, which the server would then have to count.
+export async function parseUpload(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
+	let plan: ImportPlan;
+	try {
+		plan = /\.(docx|odt|epub)$/i.test(filename)
+			? await parseDocument(bytes, filename)
+			: parseStoryZip(bytes);
+	} catch (err) {
+		if (err instanceof StoryZipError) throw new DocumentImportError(err.message);
+		throw err;
+	}
+	const texts = [
+		plan.story.descriptionMd,
+		...plan.chapters.flatMap((chapter) => [
+			chapter.summaryMd ?? '',
+			...chapter.scenes.map((scene) => scene.bodyMd)
+		]),
+		...plan.unfiled.map((scene) => scene.bodyMd),
+		...plan.notes.map((note) => note.notesMd),
+		...(plan.freeformNotes ?? []).map((note) => note.bodyMd),
+		...(plan.waitingDrafts ?? []).map((draft) => draft.textMd)
+	];
+	if (texts.some((text) => text.length > MAX_PROSE_CHARS)) {
+		throw new DocumentImportError(
+			'This file has a scene or note longer than Codex can save (2 million characters). Split it into smaller ones, then import it again.'
+		);
+	}
+	if (
+		textSize({ ...plan, assets: [] }) > MAX_MARKDOWN_CHARS ||
+		textSize({ ...plan.story, descriptionMd: '' }) > MAX_STORY_FIELD_CHARS
+	) {
+		throw new DocumentImportError(TOO_LARGE);
+	}
+	return plan;
+}
+
+// The text in a plan or a part of it, each piece counted as a little more than its
+// length, so a long list of short ones adds up too.
+function textSize(value: unknown): number {
+	if (typeof value === 'string') return value.length + 50;
+	if (!value || typeof value !== 'object') return 0;
+	return Object.values(value).reduce<number>((sum, part) => sum + textSize(part), 0);
+}
+
 export async function parseDocument(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
 	if (bytes.length === 0) throw new DocumentImportError('This file is empty.');
 	if (bytes.length > MAX_INPUT_BYTES) {
@@ -54,8 +107,8 @@ export async function parseDocument(bytes: Uint8Array, filename: string): Promis
 }
 
 // Converting a document can take tens of seconds (Turndown slows with the
-// square of the siblings under one element), so the request path converts in a
-// worker thread, which keeps the server answering other requests and is
+// square of the siblings under one element) and unpacking a zip takes seconds
+// too, so the request path reads every import in a worker thread, which keeps the server answering other requests and is
 // stopped after the time limit. The worker runs the TypeScript source, which
 // the production image ships for the background worker; the path is resolved
 // from the working directory because the bundled server code lives elsewhere.
@@ -158,6 +211,8 @@ const MAX_NESTING_DEPTH = 64;
 // Markdown one document may produce, in characters: as much as the largest
 // file Codex accepts, far beyond any real manuscript.
 const MAX_MARKDOWN_CHARS = MAX_INPUT_BYTES;
+// Title, author, labels and settings of a story together, all short fields.
+const MAX_STORY_FIELD_CHARS = 500_000;
 
 const NESTED_TOO_DEEPLY =
 	'This file has formatting nested too deeply to import. Try saving it again from another program.';
