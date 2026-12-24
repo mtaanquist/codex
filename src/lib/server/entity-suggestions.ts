@@ -289,6 +289,13 @@ export async function decideEntitySuggestion(
 				reason: 'This entry already has a summary, so the suggestion was not added.'
 			};
 		}
+		if (error instanceof DetailsFull) {
+			return {
+				ok: false,
+				code: 'conflict',
+				reason: `This entry already has ${MAX_DETAILS} details, the most it can hold. Remove one, then accept the suggestion again.`
+			};
+		}
 		return { ok: false, code: 'conflict', reason: 'That suggestion could not be applied.' };
 	}
 
@@ -302,6 +309,7 @@ export async function decideEntitySuggestion(
 // their own since, and accepting must never replace it.
 class SummaryTaken extends Error {}
 class AlreadyDecided extends Error {}
+class DetailsFull extends Error {}
 
 // Apply one field to the entity inside a transaction, returning its universe.
 // Throws if the entity is not the user's (rolls the transaction back).
@@ -328,10 +336,8 @@ async function applyToEntity(
 		set.summaryMd = s.value;
 	} else if (s.field === 'detail') {
 		// A detail with no label would be dropped by the editor's next save.
-		set.details = [...entity.details, { label: s.label?.trim() || 'Detail', value: s.value }].slice(
-			0,
-			MAX_DETAILS
-		);
+		if (entity.details.length >= MAX_DETAILS) throw new DetailsFull();
+		set.details = [...entity.details, { label: s.label?.trim() || 'Detail', value: s.value }];
 	} else {
 		const aliases = entity.aliases.includes(s.value)
 			? entity.aliases
