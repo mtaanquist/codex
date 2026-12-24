@@ -13,7 +13,7 @@ import {
 	users
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, waitForLock } from './test-db';
 import { sentToken } from './token-helpers';
 import { hashToken } from '../../src/lib/server/tokens';
 
@@ -645,7 +645,7 @@ describe('disconnecting', () => {
 			await holder.query('begin');
 			await holder.query('select id from users where id = $1 for share', [alice]);
 			const revoking = revokeToken(db, tokens.accessToken).then(() => (returned = true));
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(returned).toBe(false);
 			await holder.query('commit');
 			await revoking;

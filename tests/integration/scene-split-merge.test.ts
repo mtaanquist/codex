@@ -22,7 +22,7 @@ import {
 import { recordRevision } from '../../src/lib/server/revisions';
 import { MAX_PROSE_CHARS } from '../../src/lib/server/validation';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
@@ -54,19 +54,6 @@ beforeEach(async () => {
 afterAll(async () => {
 	await pool.end();
 });
-
-// Waits until at least `count` statements in this database are blocked on a lock.
-async function waitForLockWait(count = 1) {
-	for (let i = 0; i < 100; i++) {
-		const { rows } = await pool.query(
-			`select count(*)::int as n from pg_stat_activity
-			 where datname = current_database() and wait_event_type = 'Lock'`
-		);
-		if (rows[0].n >= count) return;
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-	throw new Error('nothing blocked');
-}
 
 async function history(sceneId: string) {
 	return await db
@@ -240,7 +227,7 @@ describe('splitScene', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [scene.id]);
 			const splitting = splitScene(db, ownerId, scene.id, 'First half stays. '.length);
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query('update scenes set body_md = $1 where id = $2', [
 				'A new opening. First half stays. Second half moves.',
 				scene.id
@@ -341,9 +328,9 @@ describe('splitScene', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [second.id]);
 			const splitSecond = splitScene(db, ownerId, second.id, 'Two a. '.length);
-			await waitForLockWait(1);
+			await waitForLock(pool, 1);
 			const splitFirst = splitScene(db, ownerId, first.id, 'One a. '.length);
-			await waitForLockWait(2);
+			await waitForLock(pool, 2);
 			await holder.query('commit');
 			results = await Promise.all([splitSecond, splitFirst]);
 		} finally {
@@ -373,7 +360,7 @@ describe('splitScene', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [scene.id]);
 			const splitting = splitScene(db, ownerId, scene.id, 'First half. '.length);
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query('update stories set deleted_at = now() where id = $1', [storyId]);
 			await holder.query('commit');
 			result = await splitting;
@@ -511,7 +498,7 @@ describe('duplicateScene', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [scene.id]);
 			const duplicating = duplicateScene(db, ownerId, scene.id);
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query('update scenes set body_md = $1 where id = $2', ['New text.', scene.id]);
 			await holder.query('commit');
 			result = await duplicating;
@@ -531,7 +518,7 @@ describe('duplicateScene', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [scene.id]);
 			const duplicating = duplicateScene(db, ownerId, scene.id);
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query('update stories set deleted_at = now() where id = $1', [storyId]);
 			await holder.query('commit');
 			result = await duplicating;
@@ -606,7 +593,7 @@ describe('mergeScenes', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [b.id]);
 			const merging = mergeScenes(db, ownerId, storyId, [a.id, b.id]);
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query('update scenes set body_md = $1 where id = $2', ['Two, revised.', b.id]);
 			await holder.query('commit');
 			expect((await merging).ok).toBe(true);

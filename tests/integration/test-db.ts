@@ -45,8 +45,9 @@ export async function ensureBuiltInRelationTypes(pool: pg.Pool) {
 // Waits until this many sessions of the test database are held up by a lock, so
 // a race test knows the other call has reached it. Ask from a connection that
 // is outside any transaction: inside one, pg_stat_activity stays as first read.
+// Gives up inside the default test limit, so the message shows.
 export async function waitForLock(pool: pg.Pool, sessions = 1): Promise<void> {
-	const deadline = Date.now() + 10_000;
+	const deadline = Date.now() + 4000;
 	for (;;) {
 		const { rows } = await pool.query(
 			`select count(*)::int as n from pg_stat_activity

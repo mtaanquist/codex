@@ -6,7 +6,7 @@ import { authTokens, sessions, userIdentities, users } from '../../src/lib/serve
 import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { giveAccess, liveAccess } from './outside-access';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 import { configureOidc, redirectFrom, cookieJar, type Jar } from './oidc-helpers';
@@ -432,7 +432,7 @@ describe('what a link ends', () => {
 				[holderId, provider.issuer, 'sub-1']
 			);
 			const pending = signIn(verified());
-			await waitForLockWait();
+			await waitForLock(pool);
 			await other.query('commit');
 			expect((await pending).location).toBe('/');
 		} finally {
@@ -453,22 +453,6 @@ describe('what a link ends', () => {
 		).toBe(true);
 	}, 30_000);
 });
-
-// Waits until some backend of this database is waiting on a lock.
-async function waitForLockWait() {
-	// At most ten seconds, well inside the test's own timeout, so a wait that
-	// never comes fails here with this message. Generous, since this file runs
-	// alongside others.
-	for (let i = 0; i < 500; i++) {
-		const { rows } = await pool.query(
-			`select 1 from pg_stat_activity
-			 where datname = current_database() and wait_event_type = 'Lock'`
-		);
-		if (rows.length > 0) return;
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-	throw new Error('no backend waited on a lock');
-}
 
 describe('the email to the account owner', () => {
 	it('is queued when mail is set up', async () => {

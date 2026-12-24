@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -13,7 +13,7 @@ import { armToken, issueToken, peekToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { hashPassword as hashFor, verifyPassword } from '../../src/lib/server/password';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 
 let pool: pg.Pool;
 let db: Database;
@@ -66,13 +66,7 @@ describe('requestPasswordReset', () => {
 			await other.query('begin');
 			await other.query('select 1 from users where id = $1 for update', [userId]);
 			const waiting = request(db, 'reset@example.com');
-			await vi.waitFor(async () => {
-				const { rowCount } = await pool.query(
-					'select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
-					[(other as unknown as { processID: number }).processID]
-				);
-				expect(rowCount).toBe(1);
-			}, 5000);
+			await waitForLock(pool);
 			// Refused at once when the waiting request already holds the link's row.
 			await other.query('select 1 from auth_tokens where kind = $1 for update nowait', [kind]);
 			await other.query('commit');

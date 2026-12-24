@@ -19,7 +19,7 @@ import { purgeStory } from '../../src/lib/server/story-delete';
 import { deleteNote } from '../../src/lib/server/notes';
 import { createCheckpoint, restoreRevision } from '../../src/lib/server/revisions';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedUser } from './seed';
 
 // Notes and entries are not locked before a delete for good reaches them. A
@@ -71,18 +71,7 @@ async function deleteDuringSave(items: Item[], remove: () => Promise<unknown>) {
 			await saver.query(`select id from ${item.table} where id = $1 for update`, [item.id]);
 		}
 		const removed = remove();
-		await expect
-			.poll(
-				async () =>
-					(
-						await pool.query(
-							`select count(*)::int as n from pg_stat_activity
-							where datname = current_database() and wait_event_type = 'Lock'`
-						)
-					).rows[0].n,
-				{ timeout: 3000 }
-			)
-			.toBeGreaterThan(0);
+		await waitForLock(pool);
 		await saver.query(`update revisions set body_md = 'ab' where id = $1`, [latest.id]);
 		for (const item of items) {
 			await saver.query(
@@ -180,19 +169,6 @@ describe('deleting for good while a save holds the item', () => {
 	});
 });
 
-async function lockWaits(): Promise<number> {
-	const result = await pool.query(
-		`select count(*)::int as n from pg_stat_activity
-		where datname = current_database() and wait_event_type = 'Lock'`
-	);
-	return result.rows[0].n;
-}
-
-// Polls until this many statements in this database wait on a lock.
-async function waiting(n: number) {
-	await expect.poll(lockWaits, { timeout: 3000 }).toBeGreaterThanOrEqual(n);
-}
-
 async function historyOf(id: string) {
 	return db
 		.select()
@@ -239,7 +215,7 @@ describe('History written while the item is deleted for good', () => {
 			await deleter.query('begin');
 			await deleter.query(`select id from ${table} where id = $1 for update`, [id]);
 			const restored = restoreRevision(db, ownerId, old.id, type, id);
-			await waiting(1);
+			await waitForLock(pool);
 			await deleter.query(`delete from ${table} where id = $1`, [id]);
 			await deleter.query('delete from revisions where entity_id = $1', [id]);
 			await deleter.query('commit');
@@ -280,17 +256,15 @@ describe('History written while the item is deleted for good', () => {
 			await holder.query('begin');
 			await holder.query('select pg_advisory_xact_lock(424242)');
 			const checkpoint = createCheckpoint(db, ownerId, 'note', id, 'race-hold');
-			await waiting(1);
+			await waitForLock(pool);
 			await del.query('begin');
-			let done = false;
 			const deleted = (async () => {
 				await del.query('delete from notes where id = $1', [id]);
 				await del.query('delete from revisions where entity_id = $1', [id]);
 				await del.query('commit');
-				done = true;
 			})();
 			// The delete either finished or waits on the note the checkpoint holds.
-			await expect.poll(async () => done || (await lockWaits()) >= 2).toBe(true);
+			await Promise.race([deleted, waitForLock(pool, 2)]);
 			await holder.query('commit');
 			await Promise.all([checkpoint, deleted]);
 		} finally {

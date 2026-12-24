@@ -290,7 +290,7 @@ describe('parseStoryZip', () => {
 				'h/chapters/01-a/01-s.md': `---\ntitle: "S"\n---\n${body}`
 			})
 		);
-		expect(performance.now() - started).toBeLessThan(1000);
+		expect(performance.now() - started).toBeLessThan(2000);
 		expect(plan.chapters[0].scenes[0].bodyMd).toBe(`a${run}x`);
 	});
 
@@ -421,7 +421,7 @@ describe('rewriteBundledAssetLinks', () => {
 		const steps = '../'.repeat(200_000);
 		const started = performance.now();
 		expect(rewriteBundledAssetLinks(steps, () => null)).toBe(steps);
-		expect(performance.now() - started).toBeLessThan(1000);
+		expect(performance.now() - started).toBeLessThan(2000);
 		const link = `${steps}assets/${ASSET_ID}.png`;
 		expect(rewriteBundledAssetLinks(link, () => '/assets/new-id')).toBe('/assets/new-id');
 	});

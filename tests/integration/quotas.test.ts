@@ -61,7 +61,7 @@ import { previewImport, runImport } from '../../src/lib/server/import-story';
 import type { ImportPlan } from '../../src/lib/import-markdown';
 import { MAX_IMAGE_BYTES, MEGABYTE, NO_LIMITS, type Limits } from '../../src/lib/quota';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedUser } from './seed';
 
 let pool: pg.Pool;
@@ -346,7 +346,7 @@ describe('universe and story limits', () => {
 				settled = true;
 			});
 			restoring.catch(() => {});
-			await new Promise((resolve) => setTimeout(resolve, 150));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 		} finally {
 			await holder.query('commit');
@@ -379,7 +379,7 @@ describe('universe and story limits', () => {
 				settled = true;
 			});
 			second.catch(() => {});
-			await new Promise((resolve) => setTimeout(resolve, 150));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 		});
 		await expect(second).rejects.toBeInstanceOf(QuotaExceededError);
@@ -420,14 +420,7 @@ describe('universe and story limits', () => {
 				notes: [{ kind: 'character', name: 'Aldric', notesMd: 'Limps.' }]
 			});
 			importing.catch(() => {});
-			for (let i = 0; i < 100; i++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					 where datname = current_database() and wait_event_type = 'Lock'`
-				);
-				if (rows[0].n > 0) break;
-				await new Promise((resolve) => setTimeout(resolve, 20));
-			}
+			await waitForLock(pool);
 			const created = await Promise.race([
 				createStoryInUniverse(db, ownerId, world.id, 'Typed'),
 				new Promise((resolve) => setTimeout(() => resolve('waited'), 2000))

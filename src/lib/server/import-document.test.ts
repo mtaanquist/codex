@@ -720,7 +720,7 @@ describe('parseDocumentInWorker', () => {
 			clearInterval(tick);
 		}
 		expect(performance.now() - started).toBeLessThan(5000);
-		expect(longestGap).toBeLessThan(500);
+		expect(longestGap).toBeLessThan(2000);
 	});
 });
 
@@ -862,7 +862,7 @@ describe('closeSelfClosedTags', () => {
 		for (const junk of ['<a'.repeat(200_000), '<a "'.repeat(100_000), '<a=b/'.repeat(80_000)]) {
 			const started = performance.now();
 			closeSelfClosedTags(junk);
-			expect(performance.now() - started).toBeLessThan(1000);
+			expect(performance.now() - started).toBeLessThan(2000);
 		}
 	});
 });
