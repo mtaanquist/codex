@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { browseEnabled } from '#lib/server/settings';
 import { similarStories } from '#lib/server/browse';
 import { publicEdition } from '#lib/server/publish';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 
 const REQUESTS_PER_MINUTE = 120;
 
@@ -13,7 +13,7 @@ const REQUESTS_PER_MINUTE = 120;
 // the page asks here with adult=show once it has loaded.
 export const GET: RequestHandler = async ({ params, url, getClientAddress, setHeaders }) => {
 	if (!(await browseEnabled(db))) error(404, 'Not found');
-	const limit = rateLimit(`similar:${getClientAddress()}`, REQUESTS_PER_MINUTE, 60_000);
+	const limit = rateLimit(`similar:${addressKey(getClientAddress())}`, REQUESTS_PER_MINUTE, 60_000);
 	if (!limit.allowed) {
 		setHeaders({ 'retry-after': String(limit.retryAfterSeconds) });
 		error(429, 'Too many requests just now. Wait a minute and try again.');

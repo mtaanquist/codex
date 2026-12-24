@@ -13,6 +13,11 @@ import {
 	setUserArchive,
 	setUserSuspended
 } from '../../src/lib/server/admin';
+import {
+	createUserInvite,
+	redeemInviteCode,
+	setInviteAllowance
+} from '../../src/lib/server/invites';
 import { issueToken } from '../../src/lib/server/tokens';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -214,6 +219,15 @@ describe('setUserArchive', () => {
 });
 
 describe('setUserSuspended', () => {
+	it('stops the invite codes of the account from admitting anyone until it is lifted', async () => {
+		const id = await makeUser('inviter@example.com', { approved: true });
+		await setInviteAllowance(db, id, 1);
+		const { code } = (await createUserInvite(db, id))!;
+		await setUserSuspended(db, id, true);
+		expect(await redeemInviteCode(db, code)).toBe(false);
+		await setUserSuspended(db, id, false);
+		expect(await redeemInviteCode(db, code)).toBe(true);
+	});
 	it('suspends and unsuspends a user, but never an admin', async () => {
 		const id = await makeUser('naughty@example.com', { approved: true });
 		expect(await setUserSuspended(db, id, true)).toBe(true);

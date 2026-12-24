@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { registerClient } from '#lib/server/mcp/clients';
 import { REGISTER_PER_HOUR } from '#lib/server/mcp/constants';
 import {
@@ -20,7 +20,11 @@ const MAX_BODY_CHARS = 16 * 1024;
 // and what it creates can do nothing until a writer allows it.
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	if (!(await mcpInstanceEnabled(db))) return notFound();
-	const limit = rateLimit(`oauth:register:${getClientAddress()}`, REGISTER_PER_HOUR, 3600 * 1000);
+	const limit = rateLimit(
+		`oauth:register:${addressKey(getClientAddress())}`,
+		REGISTER_PER_HOUR,
+		3600 * 1000
+	);
 	if (!limit.allowed) return tooManyRequests(limit.retryAfterSeconds);
 
 	let body: unknown;
