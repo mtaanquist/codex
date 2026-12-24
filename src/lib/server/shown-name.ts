@@ -15,6 +15,7 @@ export async function shownNameOf(db: Database, userId: string): Promise<string>
 export async function renameReviewer(db: Database, userId: string): Promise<void> {
 	await db
 		.update(reviewers)
-		.set({ displayName: await shownNameOf(db, userId) })
+		// In one statement, so two saves at once hardly ever leave the older name.
+		.set({ displayName: sql`(select ${shownName} from ${users} where ${users.id} = ${userId})` })
 		.where(eq(reviewers.userId, userId));
 }

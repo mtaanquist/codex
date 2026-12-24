@@ -64,7 +64,8 @@ export async function scheduleAccountDeletion(db: Database, userId: string): Pro
 				hiddenByAccountDeletion: true
 			})
 			.where(eq(publications.ownerId, userId));
-		// In the same transaction, so no account is scheduled without its way back.
+		// In the same transaction, so no account is scheduled without its cancel
+		// link; the caller queues the email with it after the commit.
 		return reserveToken(tx, userId, 'deletion_cancel', GRACE_DAYS * 24 * 60);
 	});
 }
