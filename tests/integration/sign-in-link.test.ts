@@ -5,6 +5,7 @@ import { eq, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import { authTokens, sessions, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { lockAccount, revokeTokens } from '../../src/lib/server/tokens';
 import { hashPassword } from '../../src/lib/server/password';
 import { setUserSuspended } from '../../src/lib/server/admin';
 import {
@@ -316,6 +317,29 @@ describe('using a link', () => {
 		const again = event('/login/link', { token: link });
 		expect((await run(linkPage.actions.use, again)).status).toBe(400);
 		expect(again.cookies.get('session')).toBeUndefined();
+	});
+
+	it('makes no session behind a password change under way', async () => {
+		const link = await sentLink();
+		const ev = event('/login/link', { token: link });
+		let using: ReturnType<typeof run>;
+		await db.transaction(async (tx) => {
+			await lockAccount(tx, userId);
+			using = run(linkPage.actions.use, ev);
+			// Until the sign-in waits on the account lock.
+			await expect
+				.poll(async () => {
+					const { rows } = await pool.query(
+						`select 1 from pg_stat_activity
+						where datname = current_database() and wait_event_type = 'Lock'`
+					);
+					return rows.length;
+				})
+				.toBe(1);
+			await revokeTokens(tx, userId, 'sign_in');
+		});
+		expect((await using!).status).toBe(400);
+		expect(await db.select().from(sessions)).toHaveLength(0);
 	});
 
 	it('refuses a missing or made-up link', async () => {
