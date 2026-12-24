@@ -1,4 +1,4 @@
-import { cleanDetails, type EntityDetail } from './entity-snapshot';
+import { cleanDetails, type EntityDetail } from './entity-snapshot.ts';
 
 // The fields a note or entity autosave writes, normalized the way the server
 // stores them, and a canonical text of them for the conflict check. The
