@@ -9,6 +9,7 @@ import {
 	characterStoryMemberships,
 	entityCategories,
 	loreEntries,
+	places,
 	placeStoryMemberships,
 	stories,
 	universes
@@ -102,13 +103,9 @@ describe('createStoryEntity', () => {
 	});
 
 	it('files a lore entry under the named category, refusing a foreign one', async () => {
-		const result = await createStoryEntity(
-			db,
-			scope(),
-			'lore_entry',
-			'Featherfall',
-			spellsCategoryId
-		);
+		const result = await createStoryEntity(db, scope(), 'lore_entry', 'Featherfall', {
+			categoryId: spellsCategoryId
+		});
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		const [row] = await db.select().from(loreEntries).where(eq(loreEntries.id, result.id));
@@ -120,8 +117,19 @@ describe('createStoryEntity', () => {
 			.insert(entityCategories)
 			.values({ universeId: other.id, ownerId, name: 'Foreign', sortOrder: 0 })
 			.returning();
-		const refused = await createStoryEntity(db, scope(), 'lore_entry', 'Trespass', foreign.id);
+		const refused = await createStoryEntity(db, scope(), 'lore_entry', 'Trespass', {
+			categoryId: foreign.id
+		});
 		expect(refused).toMatchObject({ ok: false });
+	});
+
+	it('leaves no entity behind when its story cannot be joined (#2827)', async () => {
+		const gone = { ...scope(), storyId: '00000000-0000-4000-8000-000000000001' };
+		for (const type of ['character', 'place'] as const) {
+			await expect(createStoryEntity(db, gone, type, 'Halfway')).rejects.toThrow();
+		}
+		expect(await db.select().from(characters).where(eq(characters.name, 'Halfway'))).toEqual([]);
+		expect(await db.select().from(places).where(eq(places.name, 'Halfway'))).toEqual([]);
 	});
 
 	it('rejects an empty or overlong selection', async () => {

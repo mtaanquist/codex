@@ -98,6 +98,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
+	// Another file on this database may have left sign-ups closed.
+	await pool.query("delete from app_settings where key = 'signup'");
 	resetRateLimits();
 	vi.mocked(queueEmail).mockClear();
 	vi.mocked(registerUser).mockClear();

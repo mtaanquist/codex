@@ -77,19 +77,17 @@ export async function standaloneUniverse(db: Database, ownerId: string) {
 		.where(and(eq(universes.ownerId, ownerId), eq(universes.standalone, true)));
 	if (existing) return reviveIfTrashed(db, existing);
 	try {
-		const [created] = await db
-			.insert(universes)
-			.values({
-				ownerId,
-				name: STANDALONE_UNIVERSE_NAME,
-				slug: await uniqueSlug(db, 'universes', ownerId, STANDALONE_UNIVERSE_NAME, 'universe'),
-				standalone: true
-			})
-			.returning();
-		// The same starter categories every universe gets, so lore entries
-		// (which need a category) work here too.
-		await addStarterCategories(db, created.id, ownerId);
-		return created;
+		const slug = await uniqueSlug(db, 'universes', ownerId, STANDALONE_UNIVERSE_NAME, 'universe');
+		return await db.transaction(async (tx) => {
+			const [created] = await tx
+				.insert(universes)
+				.values({ ownerId, name: STANDALONE_UNIVERSE_NAME, slug, standalone: true })
+				.returning();
+			// The same starter categories every universe gets, so lore entries
+			// (which need a category) work here too.
+			await addStarterCategories(tx, created.id, ownerId);
+			return created;
+		});
 	} catch (err) {
 		// A concurrent request created it between the select and the insert.
 		if (!isUniqueViolation(err)) throw err;
