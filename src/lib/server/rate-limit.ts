@@ -5,6 +5,7 @@
 // meaningful even when every request arrives from the same reverse proxy.
 
 import { createHash } from 'node:crypto';
+import { isIPv6 } from 'node:net';
 
 type Window = { count: number; resetAt: number };
 
@@ -41,6 +42,22 @@ export function rateLimit(
 	}
 	existing.count++;
 	return { allowed: true, remaining: limit - existing.count, retryAfterSeconds: 0 };
+}
+
+// The part of a client address that names one visitor, for keys by address. An
+// IPv6 connection usually owns a whole /64, so a full address would give it a
+// fresh budget per request; IPv4, also written as ::ffff:1.2.3.4, stays whole.
+export function addressKey(ip: string): string {
+	const [address] = ip.split('%');
+	if (!isIPv6(address)) return ip;
+	// The URL parser writes every spelling of an address the same way.
+	const host = new URL(`http://[${address}]`).hostname.slice(1, -1);
+	if (host.startsWith('::ffff:')) return host;
+	const [head, tail] = host.split('::');
+	const groups = head ? head.split(':') : [];
+	const after = tail ? tail.split(':').length : 0;
+	while (tail !== undefined && groups.length + after < 8) groups.push('0');
+	return `${groups.slice(0, 4).join(':')}::/64`;
 }
 
 // A sliding-window limiter: never more than `limit` calls in any `windowMs` (the fixed

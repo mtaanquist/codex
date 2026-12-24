@@ -10,6 +10,7 @@ import { authTokens, inviteCodes, users } from '../../src/lib/server/db/schema';
 import {
 	INVITE_REQUIRED,
 	registerUser,
+	MAX_DISPLAY_NAME,
 	SIGNUPS_CLOSED,
 	verifyEmail
 } from '../../src/lib/server/signup';
@@ -87,6 +88,17 @@ describe('registerUser', () => {
 		const result = await registerUser(db, { ...input, email: long });
 		expect(result).toEqual({ ok: false, reason: 'Enter a valid email address.' });
 		expect(await db.$count(users)).toBe(0);
+	});
+
+	it('cuts a name to its longest length', async () => {
+		const result = await registerUser(db, {
+			email: 'long-name@example.com',
+			password: 'long-enough-pass',
+			displayName: 'n'.repeat(300_000)
+		});
+		if (!result.ok) throw new Error(result.reason);
+		const [user] = await db.select().from(users).where(eq(users.id, result.userId));
+		expect(user.displayName).toHaveLength(MAX_DISPLAY_NAME);
 	});
 
 	it('rejects a bad email, a short password, and an empty name', async () => {

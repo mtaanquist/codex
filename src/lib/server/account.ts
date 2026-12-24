@@ -2,10 +2,9 @@ import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
 import { hashPassword, isPasswordSet, verifyPassword } from './password';
-import { consumeToken, peekToken, reserveToken, revokeTokens } from './tokens';
+import { consumeToken, lockAccount, peekToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
-import { EMAIL_RE } from './signup.ts';
-import { MAX_DISPLAY_NAME } from './validation.ts';
+import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
 import { endTotpChallenge } from './two-factor';
 import { revokeAllGrants } from './mcp/oauth.ts';
 import type { Role } from '#lib/roles';
@@ -247,7 +246,7 @@ export async function storePassword(
 	await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
 	await revokeTokens(tx, userId, 'email_change');
 	await revokeTokens(tx, userId, 'password_reset');
-	// A provider link waiting to be connected was confirmed with the old password.
+	// A provider link waiting to be connected may be confirmed with the old password.
 	await revokeTokens(tx, userId, 'oidc_link');
 	// A sign-in waiting for its two-factor code passed the old password.
 	await endTotpChallenge(tx, userId);
@@ -318,7 +317,9 @@ export async function startEmailChange(
 	newEmail: string
 ): Promise<EmailChangeResult> {
 	const email = newEmail.trim().toLowerCase();
-	if (!EMAIL_RE.test(email)) return { ok: false, reason: 'Enter a valid email address.' };
+	if (email.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
+		return { ok: false, reason: 'Enter a valid email address.' };
+	}
 
 	const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
 	if (!user) return { ok: false, reason: 'That account no longer exists.' };
@@ -340,13 +341,6 @@ export async function startEmailChange(
 		return reserveToken(tx, userId, 'email_change', EMAIL_CHANGE_TTL_MINUTES);
 	});
 	return { ok: true, tokenId, newEmail: email };
-}
-
-// Taken before an account's tokens, as every change to it does: in one order, two
-// at once wait instead of deadlocking, and an email change's link only ever
-// confirms the address it was made for.
-export async function lockAccount(tx: Database, userId: string): Promise<void> {
-	await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
 }
 
 // Confirms an email change: swaps the pending address in as the live, verified
