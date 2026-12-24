@@ -20,6 +20,7 @@ import {
 import { storyIsLive } from './universe-scope.ts';
 import { queueSceneMentions } from './jobs.ts';
 import { notifySuggestionDiscussion, notifyThreadReviewers } from './notify.ts';
+import { shownNameOf } from './shown-name.ts';
 import { errorFields, logEvent } from './log.ts';
 import { isTransientDbError } from './db-errors.ts';
 import { teaser } from '../notifications.ts';
@@ -138,7 +139,6 @@ export function parseOp(raw: unknown): SyncOp | null {
 	return op as SyncOp;
 }
 
-type Writer = { id: string; displayName: string };
 type Outcome = { result: Omit<OpResult, 'id'>; after?: () => Promise<void> };
 const applied: Outcome = { result: { status: 'applied' } };
 const outcome = (status: OpResult['status'], message: string, extra = {}): Outcome => ({
@@ -151,7 +151,7 @@ const outcome = (status: OpResult['status'], message: string, extra = {}): Outco
  * failed, not recorded, and the rest go on. */
 export async function applyOps(
 	db: Database,
-	writer: Writer,
+	writer: { id: string },
 	ops: SyncOp[]
 ): Promise<{ results: OpResult[] }> {
 	const results: OpResult[] = [];
@@ -315,7 +315,12 @@ function changedMeanwhile(): never {
 }
 
 // db: for what runs after the commit, when tx is done.
-async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): Promise<Outcome> {
+async function applyOp(
+	tx: Database,
+	db: Database,
+	writer: { id: string },
+	op: SyncOp
+): Promise<Outcome> {
 	const [story] = await tx
 		.select({ title: stories.title, live: storyIsLive().mapWith(Boolean) })
 		.from(stories)
@@ -486,9 +491,9 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			if (!reply.ok) return replyNotKept(reply.reason, op.body);
 			return {
 				...applied,
-				after: () =>
+				after: async () =>
 					notifyThreadReviewers(db, op.threadId, {
-						title: `${writer.displayName} replied to your comment on "${story.title}"`,
+						title: `${await shownNameOf(db, uid)} replied to your comment on "${story.title}"`,
 						detail: teaser(op.body),
 						threadId: op.threadId,
 						commentId: reply.commentId
@@ -510,12 +515,12 @@ async function applyOp(tx: Database, db: Database, writer: Writer, op: SyncOp): 
 			if (!reply.ok) return replyNotKept(reply.reason, op.body);
 			return {
 				result: { status: 'applied', threadId: thread.threadId },
-				after: () =>
+				after: async () =>
 					notifySuggestionDiscussion(
 						db,
 						{ suggestionId: op.suggestionId, threadId: thread.threadId },
 						{
-							title: `${writer.displayName} replied on your suggested edit on "${story.title}"`,
+							title: `${await shownNameOf(db, uid)} replied on your suggested edit on "${story.title}"`,
 							detail: teaser(op.body),
 							threadId: thread.threadId,
 							commentId: reply.commentId

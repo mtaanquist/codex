@@ -8,7 +8,8 @@ import {
 	reviewers as reviewersTable,
 	scenes,
 	stories,
-	universes
+	universes,
+	users
 } from '../../src/lib/server/db/schema';
 import { reanchorRange } from '../../src/lib/review-anchor';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
@@ -271,9 +272,14 @@ describe('threads and comments', () => {
 		// Only the owner resolves.
 		expect(await setThreadResolved(db, strangerId, storyId, created.threadId, true)).toBe(false);
 		expect(await setThreadResolved(db, authorId, storyId, created.threadId, true)).toBe(true);
-		const [thread] = await listThreads(db, storyId, reanchorRange);
+		let [thread] = await listThreads(db, storyId, reanchorRange);
 		expect(thread.resolvedAt).not.toBeNull();
 		expect(thread.comments.map((comment) => comment.authorName)).toEqual(['Robin', 'Avery']);
+
+		// Guests see a pen name, never the account's own.
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, authorId));
+		[thread] = await listThreads(db, storyId, reanchorRange);
+		expect(thread.comments[1].authorName).toBe('A. Vane');
 	});
 
 	it('rejects empty bodies, bad anchors, and foreign scenes', async () => {
