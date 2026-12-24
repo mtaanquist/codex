@@ -35,7 +35,7 @@ import { listPendingForEntity, type EntitySuggestion } from '#lib/server/entity-
 import { planArc } from '#lib/server/llm/arc-summary';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listUniverseNotes } from '#lib/server/notes';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import type { EntityKind } from '#lib/entity-snapshot';
 import { formText } from '#lib/server/validation';
 import { storyReadingOrder } from '#lib/server/series';
 

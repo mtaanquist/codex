@@ -47,7 +47,7 @@ import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listPendingForEntity, type EntitySuggestion } from '#lib/server/entity-suggestions';
 import { planArc } from '#lib/server/llm/arc-summary';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import type { EntityKind } from '#lib/entity-snapshot';
 import { formText } from '#lib/server/validation';
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {

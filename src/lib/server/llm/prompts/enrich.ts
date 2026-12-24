@@ -1,5 +1,5 @@
 import { PLAIN_TEXT_FORMAT } from './format.ts';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import type { EntityKind } from '#lib/entity-snapshot';
 
 // The enrichment instruction: from where an entity appears in the prose, suggest
 // new aliases, quick details, and (only when it has none) a summary. The reply

@@ -14,9 +14,9 @@ import {
 	MAX_DETAIL_LABEL,
 	MAX_DETAIL_VALUE,
 	MAX_DETAILS,
-	type EntityDetail
+	type EntityDetail,
+	type EntityKind
 } from '#lib/entity-snapshot';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 
 // The Assistant's staged enrichments for an entity: a new alias, a quick detail,
 // or a drafted summary. Nothing here touches an entity until the writer accepts;
