@@ -181,6 +181,22 @@ describe('runBackup', () => {
 		expect(objects.size).toBe(0);
 	});
 
+	it.each([
+		['postgres://codex:p%40ss@db:5432/codex', 'p@ss'],
+		// A socket address has no host, which URL cannot read; it is passed on as it is.
+		['postgres://codex:pw@/codex?host=/run', '']
+	])('hands the dump the password of %s in the environment', async (databaseUrl, password) => {
+		const { store, objects } = memoryStore();
+		await runBackup(db, 'manual', {
+			config,
+			store,
+			databaseUrl,
+			dumpCommand: ['sh', '-c', 'printf "%s" "$PGPASSWORD"'],
+			hashCommand: (scratch) => ['cat', scratch]
+		});
+		expect([...objects.values()].map(String)).toEqual([password]);
+	});
+
 	it('refuses politely when unconfigured', async () => {
 		const result = await runBackup(db, 'manual', { config: null });
 		expect(result).toMatchObject({ ok: false, reason: 'Backups are not set up.' });
