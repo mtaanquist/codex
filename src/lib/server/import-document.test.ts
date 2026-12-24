@@ -453,6 +453,15 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters[1].scenes[0].bodyMd).toBe('Another file.');
 	});
 
+	it('keeps a chapter title that is a plain paragraph', async () => {
+		const epub = buildEpub([
+			{ name: 'a.xhtml', xhtml: '<p>Prologue: The Fall</p><p>Text.</p>' },
+			{ name: 'b.xhtml', xhtml: '<p>Another file.</p>' }
+		]);
+		const plan = await parseDocument(epub, 'book.epub');
+		expect(plan.chapters.map((chapter) => chapter.title)).toContain('Prologue: The Fall');
+	});
+
 	it('rewrites embedded image references and bundles the bytes', async () => {
 		const epub = buildEpub(
 			[{ name: 'ch1.xhtml', xhtml: '<h1>One</h1><p>See <img src="images/pic.png" alt="x"/></p>' }],

@@ -681,7 +681,7 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 
 	const parts = files.map((file) => detectStructure(file.blocks));
 	const chapters = files.map((file, index) => ({
-		title: file.title,
+		title: file.title ?? parts[index].chapters.find((chapter) => chapter.title)?.title ?? null,
 		scenes: parts[index].chapters.flatMap((chapter) => chapter.scenes)
 	}));
 	const problems = removedProblems({

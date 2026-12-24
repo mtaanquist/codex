@@ -28,7 +28,7 @@ export function shortList(names: string[]): string {
 export function removedProblems({ numbers, headings }: Removed): string[] {
 	return [
 		...(numbers.length > 0
-			? [`Lines read as chapter numbers were left out of the text: ${shortList(numbers)}.`]
+			? [`Lines read as chapter or part numbers were left out of the text: ${shortList(numbers)}.`]
 			: []),
 		...(headings.length > 0
 			? [`Headings above the chapters were left out: ${shortList(headings)}.`]
@@ -56,11 +56,11 @@ const ROMAN_ONLY = /^[IVXLCDM]+$/;
 function isChapterMarker(text: string): boolean {
 	const s = text.trim();
 	if (s.length === 0 || s.length > 60) return false;
-	const label = CHAPTER_LABEL.exec(s);
+	const label = CHAPTER_LABEL.exec(s) ?? STANDALONE_LABEL.exec(s);
 	// "Part one of the plan was done." is a sentence, not a title.
-	if (label && /^\s+\p{Ll}.*[.!?,;:]["'\u201d\u2019]?$/u.test(s.slice(label[0].length)))
+	if (label && /^[\s,]+(\p{Ll}|I\b).*[.!?,;:]["'\u201d\u2019]?$/u.test(s.slice(label[0].length)))
 		return false;
-	return label !== null || STANDALONE_LABEL.test(s) || NUMBER_ONLY.test(s) || ROMAN_ONLY.test(s);
+	return label !== null || NUMBER_ONLY.test(s) || ROMAN_ONLY.test(s);
 }
 
 // The visible chapter title, or null to let the schema show "Chapter N".
@@ -170,7 +170,8 @@ export function detectStructure(blocks: DocBlock[]): DetectedStructure {
 		}
 		if (boundary?.type === 'chapter') {
 			sawChapterBreak = true;
-			if (block.kind === 'para' && /^(\d+|[IVXLCDM]+)$/.test(block.md.trim())) {
+			// "Chapter 4" is said again by the chapter's own number.
+			if (block.kind === 'para' && !boundary.title && !/^chapter/i.test(block.md.trim())) {
 				removed.numbers.push(block.md.trim());
 			}
 			startChapter(boundary.title);

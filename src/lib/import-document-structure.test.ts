@@ -83,8 +83,12 @@ describe('detectStructure', () => {
 		expect(chapters[0].scenes).toHaveLength(1);
 	});
 
-	it('keeps a sentence that starts like a chapter label as prose', () => {
-		const text = 'Part one of the plan was done.';
+	it.each([
+		'Part one of the plan was done.',
+		'Part one, the plan, was done.',
+		'Book two I never finished.',
+		'Prologue was over.'
+	])('keeps a sentence that starts like a chapter label as prose: %s', (text) => {
 		const { chapters } = detectStructure([para('Before.'), para(text)]);
 		expect(chapters).toHaveLength(1);
 		expect(chapters[0].scenes[0].bodyMd).toContain(text);
@@ -94,8 +98,17 @@ describe('detectStructure', () => {
 	});
 
 	it('says which lines and headings it left out of the text', () => {
+		expect(
+			detectStructure([
+				para('Part One'),
+				para('Chapter 1'),
+				para('a'),
+				para('Chapter 2'),
+				para('b')
+			]).problems
+		).toEqual(['Lines read as chapter or part numbers were left out of the text: Part One.']);
 		expect(detectStructure([para('42'), para('The answer.'), para('MIX')]).problems).toEqual([
-			'Lines read as chapter numbers were left out of the text: 42, MIX.'
+			'Lines read as chapter or part numbers were left out of the text: 42, MIX.'
 		]);
 		expect(
 			detectStructure([
