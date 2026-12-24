@@ -1,90 +1,83 @@
 {
-  "version": "7",
-  "dialect": "postgresql",
-  "entries": [
-    {
-      "idx": 160,
-      "version": "7",
-      "when": 1797342394728,
-      "tag": "0160_baseline",
-      "breakpoints": true
-    },
-    {
-      "idx": 161,
-      "version": "7",
-      "when": 1797688344997,
-      "tag": "0161_conflict-copies-waiting",
-      "breakpoints": true
-    },
-    {
-      "idx": 162,
-      "version": "7",
-      "when": 1797691869760,
-      "tag": "0162_offline-sync",
-      "breakpoints": true
-    },
-    {
-      "idx": 163,
-      "version": "7",
-      "when": 1797709724580,
-      "tag": "0163_notes-sync",
-      "breakpoints": true
-    },
-    {
-      "idx": 164,
-      "version": "7",
-      "when": 1797712747018,
-      "tag": "0164_sync-stamp-changed",
-      "breakpoints": true
-    },
-    {
-      "idx": 165,
-      "version": "7",
-      "when": 1797869226769,
-      "tag": "0165_sync-xid-indexes",
-      "breakpoints": true
-    },
-    {
-      "idx": 166,
-      "version": "7",
-      "when": 1797870337457,
-      "tag": "0166_landed-saves",
-      "breakpoints": true
-    },
-    {
-      "idx": 167,
-      "version": "7",
-      "when": 1797886996784,
-      "tag": "0167_sync-epoch",
-      "breakpoints": true
-    },
-    {
-      "idx": 168,
-      "version": "7",
-      "when": 1797909633842,
-      "tag": "0168_session-agreed-end",
-      "breakpoints": true
-    },
-    {
-      "idx": 169,
-      "version": "7",
-      "when": 1797940786677,
-      "tag": "0169_notes-entries-landed-saves",
-      "breakpoints": true
-    },
-    {
-      "idx": 170,
-      "version": "7",
-      "when": 1798053173361,
-      "tag": "0170_revision-started-at",
-      "breakpoints": true
-    },
-    {
-      "idx": 171,
-      "version": "7",
-      "when": 1798075382968,
-      "tag": "0171_reviewers-shown-name",
-      "breakpoints": true
-    }
-  ]
+	"version": "7",
+	"dialect": "postgresql",
+	"entries": [
+		{
+			"idx": 160,
+			"version": "7",
+			"when": 1797342394728,
+			"tag": "0160_baseline",
+			"breakpoints": true
+		},
+		{
+			"idx": 161,
+			"version": "7",
+			"when": 1797688344997,
+			"tag": "0161_conflict-copies-waiting",
+			"breakpoints": true
+		},
+		{
+			"idx": 162,
+			"version": "7",
+			"when": 1797691869760,
+			"tag": "0162_offline-sync",
+			"breakpoints": true
+		},
+		{
+			"idx": 163,
+			"version": "7",
+			"when": 1797709724580,
+			"tag": "0163_notes-sync",
+			"breakpoints": true
+		},
+		{
+			"idx": 164,
+			"version": "7",
+			"when": 1797712747018,
+			"tag": "0164_sync-stamp-changed",
+			"breakpoints": true
+		},
+		{
+			"idx": 165,
+			"version": "7",
+			"when": 1797869226769,
+			"tag": "0165_sync-xid-indexes",
+			"breakpoints": true
+		},
+		{
+			"idx": 166,
+			"version": "7",
+			"when": 1797870337457,
+			"tag": "0166_landed-saves",
+			"breakpoints": true
+		},
+		{
+			"idx": 167,
+			"version": "7",
+			"when": 1797886996784,
+			"tag": "0167_sync-epoch",
+			"breakpoints": true
+		},
+		{
+			"idx": 168,
+			"version": "7",
+			"when": 1797909633842,
+			"tag": "0168_session-agreed-end",
+			"breakpoints": true
+		},
+		{
+			"idx": 169,
+			"version": "7",
+			"when": 1797940786677,
+			"tag": "0169_notes-entries-landed-saves",
+			"breakpoints": true
+		},
+		{
+			"idx": 170,
+			"version": "7",
+			"when": 1798053173361,
+			"tag": "0170_revision-started-at",
+			"breakpoints": true
+		}
+	]
 }
