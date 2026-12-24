@@ -6,7 +6,7 @@ import { clearedSuggestions } from '../review-clear.ts';
 import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 import { type ReviewViewer, ownsComment } from './review-threads.ts';
 export {
-	REVIEWER_COOKIE,
+	reviewerCookie,
 	createReviewInvitation,
 	listReviewInvitations,
 	revokeReviewInvitation,
