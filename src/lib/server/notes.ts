@@ -7,7 +7,13 @@ import { BY_WRITER, recordActivityEvent } from './activity-events';
 import { deleteRefusedEdits, recordRefusedEdit } from './refused-edits';
 import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
-import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+import {
+	noteFields,
+	noteFieldsText,
+	TITLE_TOO_LONG,
+	titleTooLong,
+	type NoteFields
+} from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
 import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 
@@ -186,6 +192,9 @@ export async function saveNote(
 	const note = await getNote(db, noteId, userId);
 	if (!note) return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
 	const next = noteFields(save.title, save.bodyMd);
+	if (titleTooLong(next.title, note.title)) {
+		return { ok: false, code: 'invalid', reason: TITLE_TOO_LONG };
+	}
 	return await db.transaction(async (tx) => {
 		// Read under the row lock, so two tabs cannot both pass the check.
 		const [current] = await tx

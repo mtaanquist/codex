@@ -57,6 +57,21 @@ afterAll(async () => {
 	await pool.end();
 });
 
+describe('note title length', () => {
+	it('refuses a longer title past the limit, but keeps saving under a stored long one', async () => {
+		const id = await createStoryNote(db, ownerId, universeId, storyId, {
+			title: 'x'.repeat(600),
+			bodyMd: 'One.'
+		});
+		const save = (length: number, bodyMd: string) =>
+			saveNote(db, id, ownerId, { title: 'x'.repeat(length), bodyMd });
+		expect(await save(601, 'Two.')).toMatchObject({ ok: false, code: 'invalid' });
+		expect(await save(600, 'Two.')).toEqual({ ok: true });
+		expect(await save(599, 'Three.')).toEqual({ ok: true });
+		expect(await getNote(db, id, ownerId)).toMatchObject({ bodyMd: 'Three.' });
+	});
+});
+
 describe('note scoping', () => {
 	it('separates universe notes from story notes', async () => {
 		const uniId = await createUniverseNote(db, ownerId, universeId);

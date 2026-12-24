@@ -83,6 +83,11 @@ describe('scene save text', () => {
 		expect(await statusFor(hashes(1), { bodyMd: 'Wor\u0000ds.' })).toBe(400);
 		expect(await statusFor(hashes(1), { title: 'Ti\u0000tle' })).toBe(400);
 	});
+
+	it('refuses a title past the limit', async () => {
+		expect(await statusFor(hashes(1), { title: 'x'.repeat(500) })).toBe(200);
+		expect(await statusFor(hashes(1), { title: 'x'.repeat(501) })).toBe(400);
+	});
 });
 
 describe('scene text check', () => {

@@ -25,6 +25,7 @@ import { errorFields, logEvent } from './log.ts';
 import { isTransientDbError } from './db-errors.ts';
 import { teaser } from '../notifications.ts';
 import { isUuid } from '../slug.ts';
+import { MAX_TITLE } from '../record-fields.ts';
 import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 
 // The structure and review changes a device queued while offline (#2054),
@@ -39,8 +40,6 @@ import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 // and the answer says what happened in plain words for "Changed elsewhere".
 
 export const MAX_OPS = 100;
-// As long as a title the outline lets a writer type.
-const MAX_TITLE = 500;
 
 type OpBase = { id: string; storyId: string };
 export type SyncOp = OpBase &
@@ -133,7 +132,6 @@ export function parseOp(raw: unknown): SyncOp | null {
 	}
 	const title = op.title as string | undefined;
 	if (title !== undefined && title.length > MAX_TITLE) return null;
-	if (typeof op.seen === 'string' && op.seen.length > MAX_TITLE) return null;
 	if (typeof op.body === 'string' && op.body.length > MAX_COMMENT_LENGTH) return null;
 	if (op.stamp === '') return null;
 	return op as SyncOp;

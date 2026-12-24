@@ -21,6 +21,7 @@
 	import { page } from '$app/state';
 	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import {
+		MAX_TITLE,
 		entityFields,
 		entityFieldsText,
 		halfFilledDetails,
@@ -758,6 +759,7 @@
 			type="text"
 			placeholder="Name"
 			autocomplete="off"
+			maxlength={MAX_TITLE}
 			bind:value={name}
 			oninput={scheduleSave}
 		/>

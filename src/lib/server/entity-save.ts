@@ -20,7 +20,13 @@ import {
 import { entityCategories, stories } from './db/schema';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes';
 import type { EntityDetail } from '#lib/entity-snapshot';
-import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
+import {
+	entityFields,
+	entityFieldsText,
+	TITLE_TOO_LONG,
+	titleTooLong,
+	type EntityFields
+} from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
 import { supersededSave, withLanded, type LandedSave, type SaveOrder } from '#lib/save-order';
 import type { ActionFailure } from './action-result.ts';
@@ -168,6 +174,9 @@ export async function saveEntity(
 	});
 	const { name, tags } = next;
 	if (!name) return { ok: false, code: 'invalid', reason: `Give the ${label} a ${nameNoun}.` };
+
+	if (titleTooLong(name, entity.name))
+		return { ok: false, code: 'invalid', reason: TITLE_TOO_LONG };
 
 	// Only a changed name or tag set can add or remove mentions; body and
 	// summary edits should not trigger a universe-wide reindex.

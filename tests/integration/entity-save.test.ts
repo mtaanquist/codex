@@ -121,6 +121,16 @@ describe('saveEntity across kinds', () => {
 		}
 	});
 
+	it('refuses a name past the limit', async () => {
+		for (const kind of KINDS) {
+			const long = { ...BASE, name: 'x'.repeat(501), tags: [] };
+			expect(await saveEntity(db, kind, ids[kind], ownerId, long)).toMatchObject({
+				ok: false,
+				code: 'invalid'
+			});
+		}
+	});
+
 	it('refuses a foreign story before writing anything', async () => {
 		for (const kind of KINDS) {
 			const result = await saveEntity(db, kind, ids[kind], ownerId, {

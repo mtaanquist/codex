@@ -57,7 +57,6 @@ export async function handleEntityPut(
 	if (typeof payload.name !== 'string' || typeof payload.bodyMd !== 'string') {
 		error(400, 'name and bodyMd must be strings');
 	}
-	checkProseLength(payload.bodyMd);
 	const order = parseSaveOrder(payload.order);
 	if (order === 'invalid') error(400, 'order must name the copy saving and number the save');
 	for (const id of [payload.categoryId, payload.storyId]) {
@@ -67,6 +66,10 @@ export async function handleEntityPut(
 	const tags = Array.isArray(rawTags)
 		? rawTags.filter((tag): tag is string => typeof tag === 'string')
 		: [];
+
+	for (const text of [payload.bodyMd, payload.summaryMd, payload.storyNotesMd, tags.join('')]) {
+		if (typeof text === 'string') checkProseLength(text);
+	}
 
 	const result = await saveEntity(db, kind, entityId, userId, {
 		name: payload.name,

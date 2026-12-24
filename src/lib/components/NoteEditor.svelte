@@ -7,7 +7,7 @@
 	import { proseExtensions, showNewerText } from '#lib/editor';
 	import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
-	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+	import { MAX_TITLE, noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
@@ -168,6 +168,7 @@
 			type="text"
 			placeholder="Untitled note"
 			autocomplete="off"
+			maxlength={MAX_TITLE}
 			bind:value={title}
 			oninput={scheduleSave}
 		/>

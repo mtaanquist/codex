@@ -15,6 +15,7 @@
 	import { chapterLabel, chapterNumbers, type ChapterRole } from '#lib/chapter-role';
 	import { compactCount, pluralSuffix } from '#lib/format';
 	import type { RowMenuTarget } from './StoryRowMenu.svelte';
+	import { MAX_TITLE } from '#lib/record-fields';
 
 	// The chapter and scene tree shared by the Write and Review sidebars: the book
 	// header, the tree with drag-to-reorder and right-click menus, and the trash.
@@ -353,6 +354,7 @@
 								class="chapter-rename-input"
 								name="title"
 								value={chapter.title ?? ''}
+								maxlength={MAX_TITLE}
 								placeholder={fallback}
 								autofocus
 								onkeydown={(e) => {

@@ -5,7 +5,7 @@ import { db } from '#lib/server/db';
 import { scenes, stories } from '#lib/server/db/schema';
 import { createSceneNote, createStoryNote } from '#lib/server/notes';
 import { rateLimitWrites } from '#lib/server/write-guard';
-import { checkProseLength, readJson } from '#lib/server/validation';
+import { checkProseLength, checkTitleLength, readJson } from '#lib/server/validation';
 import { isUuid } from '#lib/slug';
 import { storyIsLive } from '#lib/server/universe-scope';
 
@@ -26,6 +26,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		error(400, 'bodyMd must be a non-empty string');
 	}
 	checkProseLength(payload.bodyMd);
+	checkTitleLength(payload.title, null);
 	// shortcut: the trash checks below are read without a lock, so a trash
 	// landing between them and the insert leaves the new note in the trash with
 	// its text (restorable, nothing lost); lock the parents only if that matters.

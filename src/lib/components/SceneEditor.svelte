@@ -63,6 +63,7 @@
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
+	import { MAX_TITLE } from '#lib/record-fields';
 
 	let {
 		sceneId,
@@ -1239,6 +1240,7 @@
 					type="text"
 					placeholder="Untitled scene"
 					autocomplete="off"
+					maxlength={MAX_TITLE}
 					bind:value={titleValue}
 					readonly={leaving}
 					oninput={scheduleSave}

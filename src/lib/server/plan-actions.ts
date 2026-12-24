@@ -11,6 +11,7 @@ import {
 import { categoryInUniverse } from './entity-lookups';
 import { formText } from './validation';
 import { isUuid } from '../slug';
+import { TITLE_TOO_LONG, titleTooLong } from '../record-fields';
 
 type PlanScope = {
 	universeId: string;
@@ -42,6 +43,8 @@ export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScop
 			if (!name) {
 				return fail(400, { kind: 'character', message: 'Give the character a name.' });
 			}
+			if (titleTooLong(name, null))
+				return fail(400, { kind: 'character', message: TITLE_TOO_LONG });
 			const [character] = await db
 				.insert(characters)
 				.values({ universeId: scope.universeId, ownerId: scope.ownerId, name })
@@ -62,6 +65,7 @@ export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScop
 			if (!name) {
 				return fail(400, { kind: 'place', message: 'Give the place a name.' });
 			}
+			if (titleTooLong(name, null)) return fail(400, { kind: 'place', message: TITLE_TOO_LONG });
 			const [place] = await db
 				.insert(places)
 				.values({ universeId: scope.universeId, ownerId: scope.ownerId, name })
@@ -82,6 +86,9 @@ export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScop
 			const categoryId = formText(data, 'categoryId');
 			if (!title) {
 				return fail(400, { kind: 'lore', categoryId, message: 'Give the entry a title.' });
+			}
+			if (titleTooLong(title, null)) {
+				return fail(400, { kind: 'lore', categoryId, message: TITLE_TOO_LONG });
 			}
 			if (!isUuid(categoryId) || !(await categoryInUniverse(db, categoryId, scope.universeId))) {
 				return fail(400, { kind: 'lore', categoryId, message: 'That category does not exist.' });
