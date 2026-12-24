@@ -224,12 +224,12 @@ export async function summariseStory(
 				content: buildSceneSummaryMessage(scene.title, scene.bodyMd, language, length)
 			}
 		];
-		const mark = unusableReplyMark(requestHash(messages), await replySettings());
-		if (scene.summaryUnusable === mark) {
-			unusable += 1;
-			continue;
-		}
 		try {
+			const mark = unusableReplyMark(requestHash(messages), await replySettings());
+			if (scene.summaryUnusable === mark) {
+				unusable += 1;
+				continue;
+			}
 			const text = await generate(db, { userId, storyId, messages, length, meter, signal }, deps);
 			if (!text) {
 				unusable += 1;
@@ -339,16 +339,16 @@ export async function summariseStory(
 		) {
 			continue;
 		}
-		// The fingerprint leaves out the length, so the mark names it.
-		const mark = unusableReplyMark(
-			request.input,
-			length === 'short' ? await replySettings() : `${await replySettings()}|${length}`
-		);
-		if (chapter.summaryInput === mark) {
-			unusable += 1;
-			continue;
-		}
 		try {
+			// The fingerprint leaves out the length, so the mark names it.
+			const mark = unusableReplyMark(
+				request.input,
+				length === 'short' ? await replySettings() : `${await replySettings()}|${length}`
+			);
+			if (chapter.summaryInput === mark) {
+				unusable += 1;
+				continue;
+			}
 			const text = await generate(
 				db,
 				{ userId, storyId, messages: request.messages, length, meter, signal },
