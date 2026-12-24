@@ -314,7 +314,7 @@ scenes (
   pov_character_id      uuid references characters(id),
   location_id           uuid references places(id),
   story_time            text,                            -- freeform: "Day 3 afternoon"
-  characters_present    uuid[],                          -- references characters.id, GIN indexed
+  characters_present    uuid[],                          -- references characters.id
   status                text not null,                   -- 'outline' | 'draft' | 'revised' | 'final'
   summary_md            text,                            -- one-line what happens; shown in sidebar
   word_count            int not null default 0,          -- updated on save
@@ -333,7 +333,7 @@ Key points:
 - `role` marks a chapter as front or back matter (#849). Only chapters with no role and at least one live scene are numbered ("Chapter 3" is the third such chapter), so the outline, live exports and editions (which leave empty chapters out) number alike without gaps (#1898); an untitled empty chapter shows "Untitled chapter", and an untitled role chapter its role name (`chapter-role.ts`, `chapterOrdinal` in SQL). A role never moves a chapter: the writer's order stands. It rides `chapter.md` (`role:`), saved drafts and published editions, where an edition from before roles simply has none.
 - `chapter_id` is nullable to support drafting scenes before they have a chapter home.
 - `global_position` enables chronological views, continuous-scroll (Scrivenings-style) rendering, and reordering across chapter boundaries.
-- `characters_present` is a UUID array rather than a join table. Cheap, GIN-indexed, easy to query.
+- `characters_present` is a UUID array rather than a join table. Cheap, and not indexed: nothing searches by it.
 
 ---
 

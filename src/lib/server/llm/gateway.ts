@@ -124,6 +124,18 @@ export class ReplyPausedError extends Error {
 	}
 }
 
+// Whether the failure is about this one request: the endpoint is up and
+// answered, so a run may go on to its next item. A 400, 413 or 422 is one it
+// read and turned down (too long, filtered).
+export function endpointAnswered(err: unknown): boolean {
+	return (
+		err instanceof ReplyCutOffError ||
+		err instanceof ReplyRefusedError ||
+		err instanceof ReplyPausedError ||
+		(err instanceof Error && /^Endpoint returned (400|413|422)\b/.test(err.message))
+	);
+}
+
 // The absolute ceiling on tool calls in one run, whatever the request asks
 // for; a cross-scene pass over a long story is the case that needs the room.
 export const REQUEST_TOOL_BUDGET_CEILING = 200;

@@ -5,6 +5,7 @@ import { chapters, scenes, stories } from '../db/schema.ts';
 import {
 	AssistantDisabledError,
 	completeDetailed,
+	endpointAnswered,
 	NoModelError,
 	type GatewayDeps
 } from './gateway.ts';
@@ -16,6 +17,7 @@ import { jobSpendMeter } from './job-spend.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { resolveLlmConfig, roleReplySettings } from './config.ts';
 import { requestHash, unusableReplyMark } from './request-hash.ts';
+import { MAX_FAILURES_IN_A_ROW } from './enrich.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { summaryIsCurrent, type SceneSummarySource } from '../summary-currency.ts';
 import {
@@ -61,6 +63,8 @@ export type SummaryResult = {
 	// is turned off: every later call would be refused the same way.
 	noModel?: boolean;
 	disabled?: boolean;
+	// Set when the pass gave up after MAX_FAILURES_IN_A_ROW failed summaries.
+	stoppedFailing?: boolean;
 };
 
 function blank(value: string | null): boolean {
@@ -139,6 +143,8 @@ export async function summariseStory(
 	let unusable = 0;
 	let noModel = false;
 	let disabled = false;
+	let failedInARow = 0;
+	let stoppedFailing = false;
 	// The gate refusal and the spend cap end the pass; anything else is one
 	// item's failure.
 	const stopsPass = (err: unknown): boolean => {
@@ -147,6 +153,12 @@ export async function summariseStory(
 		else if (err instanceof AssistantDisabledError) disabled = true;
 		else return false;
 		return true;
+	};
+	// An endpoint that is down fails every item, so a few in a row end the pass.
+	const givesUp = (err: unknown): boolean => {
+		failed += 1;
+		failedInARow = endpointAnswered(err) ? 0 : failedInARow + 1;
+		return failedInARow >= MAX_FAILURES_IN_A_ROW;
 	};
 	const language = await storyLanguage(db, storyId, userId);
 	const length = (await storyAssistantPreferences(db, storyId, userId)).summaryLength ?? 'short';
@@ -231,6 +243,7 @@ export async function summariseStory(
 				continue;
 			}
 			const text = await generate(db, { userId, storyId, messages, length, meter, signal }, deps);
+			failedInARow = 0;
 			if (!text) {
 				unusable += 1;
 				// Raw SQL so updated_at's $onUpdate does not fire. The mark names the
@@ -260,7 +273,10 @@ export async function summariseStory(
 		} catch (err) {
 			if (stopsPass(err)) break;
 			logEvent('error', 'summaries.scene_failed', { sceneId: scene.id, ...errorFields(err) });
-			failed += 1;
+			if (givesUp(err)) {
+				stoppedFailing = true;
+				break;
+			}
 		}
 	}
 
@@ -309,7 +325,7 @@ export async function summariseStory(
 		}
 	}
 
-	for (const chapter of noModel || disabled ? [] : chapterRows) {
+	for (const chapter of noModel || disabled || stoppedFailing ? [] : chapterRows) {
 		if (signal?.aborted) break;
 		if (meter.capReached) {
 			capped = true;
@@ -354,6 +370,7 @@ export async function summariseStory(
 				{ userId, storyId, messages: request.messages, length, meter, signal },
 				deps
 			);
+			failedInARow = 0;
 			if (!text) {
 				unusable += 1;
 				// Kept from being sent again as it is (see unusableReplyMark). The
@@ -383,7 +400,11 @@ export async function summariseStory(
 		} catch (err) {
 			if (stopsPass(err)) break;
 			logEvent('error', 'summaries.chapter_failed', { chapterId: chapter.id, ...errorFields(err) });
-			failed += 1;
+			// Only a stop with chapters still to go.
+			if (givesUp(err) && chapter !== chapterRows.at(-1)) {
+				stoppedFailing = true;
+				break;
+			}
 		}
 	}
 
@@ -398,6 +419,7 @@ export async function summariseStory(
 		...(unusable ? { unusable } : {}),
 		...(noModel ? { noModel: true } : {}),
 		...(disabled ? { disabled: true } : {}),
+		...(stoppedFailing ? { stoppedFailing: true } : {}),
 		...(ownMeter && meter.notApplied ? { capNotApplied: meter.notAppliedMessage } : {})
 	};
 }

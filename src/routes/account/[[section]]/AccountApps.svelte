@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { enhance } from '#lib/enhance';
 	import { autosaveSubmit, ownAction, reloadKeepingTyped } from '#lib/autosave-form';
+	import { copyText } from '#lib/copy-text';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import { formatDate, formatDateTime } from '#lib/format';
 	import { clientDisplayName, PERMISSION_TEXT } from '#lib/mcp-access';
@@ -44,12 +45,10 @@
 	// The token just made: in the action's answer once, never in the page data.
 	const newToken = $derived(form?.scope === 'tokens' && 'token' in form ? form.token : null);
 	let tokenCopied = $state(false);
-	function copyToken() {
-		if (!newToken) return;
-		navigator.clipboard.writeText(newToken).then(() => {
-			tokenCopied = true;
-			setTimeout(() => (tokenCopied = false), 1500);
-		});
+	async function copyToken() {
+		if (!newToken || !(await copyText(newToken))) return;
+		tokenCopied = true;
+		setTimeout(() => (tokenCopied = false), 1500);
 	}
 	// A new token is shown once, above the form that made it, so it is brought
 	// into view and focused. A refusal keeps what was typed.
@@ -78,11 +77,10 @@
 	const now = Date.now();
 
 	let copied = $state(false);
-	function copyAddress() {
-		navigator.clipboard.writeText(address).then(() => {
-			copied = true;
-			setTimeout(() => (copied = false), 1500);
-		});
+	async function copyAddress() {
+		if (!(await copyText(address))) return;
+		copied = true;
+		setTimeout(() => (copied = false), 1500);
 	}
 </script>
 

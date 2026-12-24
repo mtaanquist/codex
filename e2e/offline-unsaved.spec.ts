@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { newStory } from './library';
+import { savedWith } from './saves';
 
 // Words typed while the connection is down are kept on the device (#2050): a
 // tab closed or lost without a connection does not lose them, and once the
@@ -12,9 +13,7 @@ test('text typed offline survives the tab and lands on reconnect', async ({ page
 	const sceneId = new URL(sceneUrl).searchParams.get('scene');
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
 
-	const firstSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const firstSave = savedWith(page, '/api/scenes/', 'Written online.');
 	await editor.click();
 	await page.keyboard.type('Written online.');
 	await firstSave;
