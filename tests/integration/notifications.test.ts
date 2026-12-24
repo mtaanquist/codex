@@ -21,6 +21,7 @@ import {
 	markNotificationsRead,
 	notifyAdmins,
 	notifyReviewActivity,
+	notifySuggestionDiscussion,
 	notifyThreadReviewers,
 	notifyUsers
 } from '../../src/lib/server/notify';
@@ -424,10 +425,11 @@ describe('reviewer digests', () => {
 			.insert(reviewComments)
 			.values({ threadId: thread.id, authorUserId: owner.id, bodyMd: 'Will tighten.' });
 
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, owner.id));
 		const digest = await buildReviewerDigest(db, guest.id, 'https://codex.test');
 		expect(digest).not.toBeNull();
 		expect(digest!.email.to).toBe('maren@example.com');
-		expect(digest!.email.subject).toBe('owner replied on "Halden"');
+		expect(digest!.email.subject).toBe('A. Vane replied on "Halden"');
 		expect(digest!.email.text).toContain('Will tighten.');
 		expect(digest!.email.text).toContain('/review-email-opt-out?token=');
 
@@ -516,5 +518,68 @@ describe('reviewer digests', () => {
 			.where(eq(notifications.userId, accountReviewer.id));
 		expect(rows).toHaveLength(1);
 		expect(rows[0].kind).toBe('review_reply');
+	});
+
+	it('tells no one whose link was revoked or expired, nor of a story in the trash', async () => {
+		const { owner, story, thread, guest } = await seedReview();
+		const account = await makeUser('reader@example.com');
+		const [invitation] = await db.select().from(reviewInvitations);
+		const [linked] = await db
+			.insert(reviewers)
+			.values({ invitationId: invitation.id, displayName: 'Reader', userId: account.id })
+			.returning();
+		const [revision] = await db
+			.insert(revisions)
+			.values({ entityType: 'scene', entityId: thread.sceneId, bodyMd: 'Text.' })
+			.returning();
+		const [suggestion] = await db
+			.insert(reviewSuggestions)
+			.values({
+				storyId: story.id,
+				sceneId: thread.sceneId,
+				reviewerId: linked.id,
+				baseRevisionId: revision.id,
+				rangeStart: 0,
+				rangeEnd: 4,
+				replacement: 'Words'
+			})
+			.returning();
+		await db.insert(reviewComments).values([
+			{ threadId: thread.id, authorReviewerId: linked.id, bodyMd: 'Me too.' },
+			{ threadId: thread.id, authorUserId: owner.id, bodyMd: 'Private now.' }
+		]);
+		const heard = async () => {
+			await db.delete(notifications);
+			await notifyThreadReviewers(db, thread.id, { title: 'Replied' });
+			await notifySuggestionDiscussion(
+				db,
+				{ suggestionId: suggestion.id, threadId: thread.id },
+				{ title: 'Replied' }
+			);
+			return {
+				bell: (await db.select().from(notifications)).length,
+				email: (await buildReviewerDigest(db, guest.id, 'https://codex.test')) !== null
+			};
+		};
+		expect(await heard()).toEqual({ bell: 2, email: true });
+
+		const past = new Date(Date.now() - 1000);
+		await db.update(reviewInvitations).set({ revokedAt: past });
+		expect(await heard()).toEqual({ bell: 0, email: false });
+		// Their account joined again through a new link to the same story.
+		const [renewed] = await db
+			.insert(reviewInvitations)
+			.values({ storyId: story.id, createdBy: owner.id, tokenHash: 'renewed' })
+			.returning();
+		await db
+			.insert(reviewers)
+			.values({ invitationId: renewed.id, displayName: 'Reader', userId: account.id });
+		expect(await heard()).toEqual({ bell: 2, email: false });
+		await db.update(reviewInvitations).set({ revokedAt: null, expiresAt: past });
+		expect(await heard()).toEqual({ bell: 0, email: false });
+
+		await db.update(reviewInvitations).set({ expiresAt: null });
+		await db.update(universes).set({ deletedAt: past });
+		expect((await heard()).email).toBe(false);
 	});
 });

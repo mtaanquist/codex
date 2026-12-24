@@ -2,7 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
-import { createSession, SESSION_COOKIE } from '#lib/server/auth';
+import { createSession } from '#lib/server/auth';
 import {
 	checkSignInCode,
 	consumeTotpChallenge,
@@ -15,13 +15,12 @@ import {
 	TOTP_LOCKED_MESSAGE,
 	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
+import { emailWrongCodes } from '#lib/server/oidc-email';
 import { users } from '#lib/server/db/schema';
-import { totpLockedEmail, totpWarningEmail } from '#lib/server/email';
-import { emailAccountOwner } from '#lib/server/oidc-email';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
-import { takeReturnTo } from '#lib/server/return-to';
+import { startSession } from '#lib/server/sign-in';
 
 // The second sign-in step. Reachable only with a valid challenge cookie, which
 // the login form sets after the password checks out.
@@ -59,7 +58,8 @@ export const actions: Actions = {
 				message: 'Too many attempts. Wait a few minutes and try again.'
 			});
 		};
-		if (!rateLimit(`totp:ip:${ip}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed) return tooMany();
+		if (!rateLimit(`totp:ip:${addressKey(ip)}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed)
+			return tooMany();
 		// Recovery codes cannot be guessed and are the owner's way through a lock,
 		// so only six-digit codes spend the account's budget, and only when the
 		// lock lets them be tried; otherwise someone with the password could keep
@@ -87,12 +87,7 @@ export const actions: Actions = {
 			logEvent('info', 'totp.failed', { userId, ip, recovery: useRecovery });
 			if (result.lockedNow || result.warnNow) {
 				logEvent('warn', result.lockedNow ? 'totp.locked' : 'totp.warned', { userId, ip });
-				const [owner] = await db
-					.select({ email: users.email })
-					.from(users)
-					.where(eq(users.id, userId));
-				const email = result.lockedNow ? totpLockedEmail : totpWarningEmail;
-				if (owner) await emailAccountOwner(userId, email(owner.email));
+				await emailWrongCodes(userId, result.lockedNow);
 			}
 			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {
@@ -109,22 +104,18 @@ export const actions: Actions = {
 
 		// Spend the challenge now the code is accepted: a stale or replayed cookie
 		// whose nonce no longer matches is refused even with a valid code.
-		if (!(await consumeTotpChallenge(db, cookies.get(TOTP_CHALLENGE_COOKIE)))) {
-			cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
-			redirect(303, '/login');
-		}
-
-		const session = await createSession(db, userId, {
-			userAgent: request.headers.get('user-agent'),
-			ip: getClientAddress()
+		// The account lock comes first, as a password change takes it: the change then
+		// either ended the challenge or signs this session out.
+		const session = await db.transaction(async (tx) => {
+			await tx.select().from(users).where(eq(users.id, userId)).for('no key update');
+			if (!(await consumeTotpChallenge(tx, cookies.get(TOTP_CHALLENGE_COOKIE)))) return null;
+			return await createSession(tx, userId, {
+				userAgent: request.headers.get('user-agent'),
+				ip: getClientAddress()
+			});
 		});
 		cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
-		cookies.set(SESSION_COOKIE, session.token, {
-			path: '/',
-			httpOnly: true,
-			sameSite: 'lax',
-			expires: session.expiresAt
-		});
-		redirect(303, takeReturnTo(cookies) ?? '/');
+		if (!session) redirect(303, '/login');
+		redirect(303, startSession(cookies, userId, session, useRecovery ? 'recovery_code' : 'totp'));
 	}
 };

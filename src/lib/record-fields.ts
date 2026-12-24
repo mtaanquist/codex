@@ -1,4 +1,4 @@
-import { cleanDetails, type EntityDetail } from './entity-snapshot';
+import { cleanDetails, type EntityDetail } from './entity-snapshot.ts';
 
 // The fields a note or entity autosave writes, normalized the way the server
 // stores them, and a canonical text of them for the conflict check. The
@@ -6,6 +6,22 @@ import { cleanDetails, type EntityDetail } from './entity-snapshot';
 // fingerprint (see save-bases) tells the server whether the stored record is
 // one the editor saved or may have saved. A save from a copy that fell behind
 // another tab or device is refused instead of replacing the newer words.
+
+// The longest title or name a save, a rename or the Plan sidebar takes.
+export const MAX_TITLE = 500;
+
+export const TITLE_TOO_LONG = `A title or name can be at most ${MAX_TITLE} characters.`;
+
+// What a save still takes. The fields stop typing at MAX_TITLE, so a longer one is an
+// import's, an undo of one, or typed offline before the limit: refusing it would hold
+// back the text saved with it.
+const MAX_SAVED_TITLE = 10_000;
+
+// Whether a new title or name is over the limit; with the stored one, whether a save's is.
+export function titleTooLong(title: string | null | undefined, stored?: string | null): boolean {
+	const limit = stored === undefined ? MAX_TITLE : Math.max(MAX_SAVED_TITLE, stored?.length ?? 0);
+	return (title ?? '').trim().length > limit;
+}
 
 export type NoteFields = { title: string | null; bodyMd: string };
 

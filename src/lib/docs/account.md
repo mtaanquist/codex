@@ -58,7 +58,10 @@ to hide or show the list; Codex remembers your choice in this browser.
 ## Profile
 
 Set your display name and, if you like, a separate pen name to show on your
-public pages. If you write in a language that is not the one you grew up
+public pages and to the people who review your stories. With a pen name set,
+they see it on your comments and in the emails about your replies, and your
+display name stays inside your account. Authors whose stories you review see
+your pen name too, and a new one also shows on reviews you already joined. If you write in a language that is not the one you grew up
 speaking, set "Native language" to the language you grew up speaking. For a story whose language is set to
 another language, the Assistant then also looks for habits carried over from
 your native language, such as idioms translated word for word, false friends,
@@ -822,11 +825,11 @@ list never holds any of your text, and only you can see it.
 **Your writing** lists what you changed in the last 30 days, newest day first.
 Each row is a scene, note, character, place, or lore entry whose word count
 changed that day, with the story or universe it belongs to and how many words it
-gained or lost over the day. The first time an item is saved, such as an
-imported scene you edit for the first time, the row shows its word count
-instead. Select a name to open it; its History tab has every saved version.
-Scenes you moved to the trash, items you deleted, and items in a story or
-universe you moved to the trash are left out. Days follow your device's time
+gained or lost over the day. The first time an item is saved, the row shows its
+word count instead. Text you import does not count until you change it. Select a
+name to open it; its History tab has every saved version. Scenes you moved to
+the trash, items you deleted, and items in a story or universe you moved to the
+trash are left out. Days follow your device's time
 zone. Saves a minute or two apart are kept as one version, so a save just before
 midnight can count toward the next day. Splitting a scene shows as words removed
 from it and a first save of the new scene, and merging shows as words added to

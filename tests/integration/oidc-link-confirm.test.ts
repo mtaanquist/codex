@@ -5,6 +5,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { sessions, userIdentities, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
+import { setAccountPassword } from '../../src/lib/server/account';
 import { hashPassword } from '../../src/lib/server/password';
 import { totpCode } from '../../src/lib/server/totp';
 import { ensureTestDatabase } from './test-db';
@@ -41,8 +42,8 @@ const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const {
 	beginEnrollment,
+	checkSignInCode,
 	confirmEnrollment,
-	verifyUserTotp,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
 	TOTP_LOCK_THRESHOLD,
@@ -248,7 +249,7 @@ describe('a two-factor account', () => {
 		const secret = await withTwoFactor(userId);
 		const { jar } = await signIn();
 		const code = totpCode(secret);
-		expect(await verifyUserTotp(db, userId, code)).toBe(true);
+		expect(await checkSignInCode(db, userId, code)).toEqual({ status: 'right' });
 		expect(await submit(jar, { password: PASSWORD, code })).toMatchObject({ status: 400 });
 		expect(await identities()).toHaveLength(0);
 	});
@@ -265,6 +266,17 @@ describe('an admin account without two-factor', () => {
 		expect(await submit(jar, { password: PASSWORD })).toEqual({ location: '/' });
 		expect((await identities())[0].userId).toBe(userId);
 		expect(await sessionCount(userId)).toBe(1);
+	});
+
+	it('does not link once the password was changed after the provider sign-in', async () => {
+		const userId = await makeUser({ role: 'admin' });
+		const { jar } = await signIn();
+		const newPassword = 'a whole new password';
+		await setAccountPassword(db, userId, '00000000-0000-4000-8000-000000000001', newPassword);
+		expect(await submit(jar, { password: newPassword })).toEqual({
+			location: '/login?oidc_error=expired'
+		});
+		expect(await identities()).toHaveLength(0);
 	});
 
 	it('asks for the code too once two-factor is turned on after the provider sign-in', async () => {

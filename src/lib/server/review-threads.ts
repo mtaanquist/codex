@@ -15,12 +15,14 @@ import {
 	stories,
 	users
 } from './db/schema.ts';
+import { shownName } from './shown-name.ts';
 import { storyIsLive } from './universe-scope.ts';
 import { type AnchorMapper } from '../review-anchor.ts';
 import { wordCount } from '../word-count.ts';
 import { MAX_COMMENT_LENGTH } from '../review-shape.ts';
 import { normaliseAssistantName } from './llm/prompts/persona.ts';
 import { isForeignKeyViolation } from './db-errors.ts';
+import { toLf } from '../line-endings.ts';
 
 // The base revision a new thread pins its anchor to: the latest scene
 // revision when it matches the current text, else a fresh snapshot, so the
@@ -226,6 +228,9 @@ export async function createThread(
 		storyId: string;
 		sceneId: string;
 		anchor: { start: number; end: number } | null;
+		// The passage the anchor was placed on, as the page showed it: refused
+		// when the scene no longer has it there.
+		original?: string;
 		author: ThreadAuthor;
 		body: string;
 		// Characters the caller added to the body on top of what it was given
@@ -238,38 +243,52 @@ export async function createThread(
 	if (body.length > MAX_COMMENT_LENGTH + (input.added ?? 0)) {
 		return { ok: false, reason: 'That comment is too long.' };
 	}
-	const [scene] = await db
-		.select({ id: scenes.id, bodyMd: scenes.bodyMd })
-		.from(scenes)
-		.where(
-			and(eq(scenes.id, input.sceneId), eq(scenes.storyId, input.storyId), isNull(scenes.deletedAt))
-		);
-	if (!scene) return { ok: false, reason: 'That scene does not exist.' };
-	if (
-		input.anchor &&
-		(input.anchor.start < 0 ||
-			input.anchor.end > scene.bodyMd.length ||
-			input.anchor.start >= input.anchor.end)
-	) {
-		return { ok: false, reason: 'That selection no longer matches the text.' };
-	}
-
-	if (isMachine(input.author)) {
-		const duplicate = await ownThreadExists(db, input.author, input.sceneId, input.anchor, body);
-		if (duplicate) {
+	const opened = await db.transaction(async (tx) => {
+		// Before the read, so the anchor is checked on the text it is pinned to.
+		if (input.anchor) await sceneRevisionLock(tx, input.sceneId);
+		const [scene] = await tx
+			.select({ id: scenes.id, bodyMd: scenes.bodyMd })
+			.from(scenes)
+			.where(
+				and(
+					eq(scenes.id, input.sceneId),
+					eq(scenes.storyId, input.storyId),
+					isNull(scenes.deletedAt)
+				)
+			);
+		if (!scene) return { reason: 'That scene does not exist.' };
+		if (
+			input.anchor &&
+			(input.anchor.start < 0 ||
+				input.anchor.end > scene.bodyMd.length ||
+				input.anchor.start >= input.anchor.end)
+		) {
+			return { reason: 'That selection no longer matches the text.' };
+		}
+		// The editor reads \r\n as one line break, so line ends may differ.
+		if (
+			input.anchor &&
+			input.original !== undefined &&
+			toLf(scene.bodyMd.slice(input.anchor.start, input.anchor.end)) !== toLf(input.original)
+		) {
 			return {
-				ok: false,
-				reason: 'You have already left this comment on this scene; do not repeat it.'
+				reason:
+					'The scene has changed since. Copy your comment, reload the page and select the passage again.'
 			};
 		}
-	}
 
-	const threadId = await db.transaction(async (tx) => {
-		let baseRevisionId: string | null = null;
-		if (input.anchor) {
-			await sceneRevisionLock(tx, scene.id);
-			baseRevisionId = await ensureBaseRevision(tx, scene.id, scene.bodyMd);
+		if (isMachine(input.author)) {
+			const duplicate = await ownThreadExists(tx, input.author, input.sceneId, input.anchor, body);
+			if (duplicate) {
+				return {
+					reason: 'You have already left this comment on this scene; do not repeat it.'
+				};
+			}
 		}
+
+		const baseRevisionId = input.anchor
+			? await ensureBaseRevision(tx, scene.id, scene.bodyMd)
+			: null;
 		const [thread] = await tx
 			.insert(reviewThreads)
 			.values({
@@ -285,9 +304,11 @@ export async function createThread(
 			...commentAuthorColumns(input.author),
 			bodyMd: body
 		});
-		return thread.id;
+		return { threadId: thread.id };
 	});
-	return { ok: true, threadId };
+	return opened.reason === undefined
+		? { ok: true, threadId: opened.threadId }
+		: { ok: false, reason: opened.reason };
 }
 
 // A suggestion's discussion thread, created lazily on the first reply. The
@@ -552,7 +573,7 @@ export async function listThreads(
 		.select({
 			comment: reviewComments,
 			reviewerName: reviewers.displayName,
-			userName: users.displayName
+			userName: shownName
 		})
 		.from(reviewComments)
 		.leftJoin(reviewers, eq(reviewComments.authorReviewerId, reviewers.id))

@@ -201,12 +201,18 @@ export async function destroyScene(
 ): Promise<boolean> {
 	const scene = await ownedScene(db, userId, sceneId, { deleted: true });
 	if (!scene) return false;
-	await db.transaction(async (tx) => {
+	return await db.transaction(async (tx) => {
 		// The event's share on the owner's row first, as the account purge
 		// takes the owner before the story's rows.
 		await holdEventOwner(tx, userId);
 		// The scene row before its mentions, the order a mention rebuild takes.
-		await tx.select({ id: scenes.id }).from(scenes).where(eq(scenes.id, scene.id)).for('update');
+		const [held] = await tx
+			.select({ deletedAt: scenes.deletedAt })
+			.from(scenes)
+			.where(eq(scenes.id, scene.id))
+			.for('update');
+		// Restored, or already gone, while this waited for the row.
+		if (!held?.deletedAt) return false;
 		// Before the delete, which takes the row and its title.
 		await recordActivityEvent(tx, {
 			...BY_WRITER,
@@ -252,8 +258,8 @@ export async function destroyScene(
 		await tx.update(notes).set({ sceneId: null }).where(eq(notes.sceneId, scene.id));
 		await dropSceneAudio(tx, [scene.id]);
 		await tx.delete(scenes).where(eq(scenes.id, scene.id));
+		return true;
 	});
-	return true;
 }
 
 export type TrashedScene = {

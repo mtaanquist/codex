@@ -188,8 +188,8 @@ export function createSceneSaver(
 					// waits on it.
 					signal: sentKeepalive ? undefined : controller.signal
 				});
-				bases.answered(hash);
-				if (titleSave) titleBases?.answered(titleSave.hash);
+				bases.answered(hash, response.status);
+				if (titleSave) titleBases?.answered(titleSave.hash, response.status);
 				if (response.status === 409) {
 					const answer = (await response.json().catch(() => null)) as
 						(SceneConflict & { conflict?: boolean; keptId?: unknown; partial?: unknown }) | null;

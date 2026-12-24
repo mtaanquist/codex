@@ -460,6 +460,8 @@ export function leaveGuard(
 	} = {}
 ) {
 	let confirmed = false;
+	// Of several held navigations only the newest goes on.
+	let newest = 0;
 	return function holdsLeaving(navigation: BeforeNavigate): boolean {
 		if (confirmed) {
 			confirmed = false;
@@ -487,9 +489,16 @@ export function leaveGuard(
 		// Closing the tab: the browser asks.
 		if (navigation.type === 'leave' || !to) return true;
 		const delta = navigation.type === 'popstate' ? navigation.delta : undefined;
+		// Kit undoes a held Back or Forward press with a history step of its own,
+		// which has to land before the press is replayed.
+		const undone =
+			delta &&
+			new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+		const mine = ++newest;
 		// After the navigation's other handlers, which answer any open question.
 		setTimeout(async () => {
 			const prepared = await options.prepare?.();
+			if (mine !== newest) return;
 			const go =
 				prepared === null ||
 				(await askConfirm(
@@ -505,11 +514,15 @@ export function leaveGuard(
 			if (!go) return;
 			// shortcut: a navigation another handler then holds keeps the writer here with the edits gone; run it after the navigation lands if that bites.
 			options.onLeave?.();
+			await undone;
 			confirmed = true;
+			// A form's redirect reloads the page's data, as it would have. The offline
+			// page has none, and asking the server for it reloads the page itself.
+			const refreshAll = navigation.type !== 'link' && navigation.to?.route.id !== '/offline-app';
 			if (delta) history.go(delta);
 			else if (navigation.willUnload || to.origin !== location.origin) location.href = to.href;
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-			else await goto(to);
+			else await goto(to, { refreshAll });
 		});
 		return true;
 	};

@@ -4,7 +4,7 @@ import { browser } from '$app/env';
 import { goto, refreshAll } from '$app/navigation';
 import { page } from '$app/state';
 import { tick } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { SAVE_ORDER_FIELD } from '#lib/autosave-order';
 import { focusIsBeingRestored } from '#lib/enhance';
 import { limitTime } from '#lib/submit-time-limit';
@@ -117,11 +117,15 @@ export const autosaveSubmit: SubmitFunction = ({
 		const queued = queues.get(formElement) ?? [];
 		const more = queued.length > 0;
 		const stale = result.type === 'failure' && result.status === 409;
-		if (result.type === 'error') markFailed(formElement);
+		if (result.type === 'error')
+			// A 400 says what is wrong with the text; any other error may be the connection.
+			markFailed(formElement, result.error?.status === 400 ? result.error.message : undefined);
 		else if (plain) {
 			// It answers for every field, whatever errored before it.
 			failedSaves.delete(formElement);
 			unsaved.delete(formElement);
+			// Changed in another window too: leaving waits for the writer's choice.
+			if (result.type === 'failure' && result.data?.conflicts) unsaved.add(formElement);
 			// A validation failure stored nothing, so what it sent is still unsaved.
 			if (result.type !== 'failure') markLanded(formElement, save.at);
 		}
@@ -179,8 +183,11 @@ export const autosaveSubmit: SubmitFunction = ({
 				update({ reset: false, refreshAll: moving() ? false : undefined })
 			);
 		}
-		if (result.type !== 'success') leavingTo = null;
-		else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
+		if (result.type !== 'success') {
+			const held = leavingTo !== null;
+			leavingTo = null;
+			if (held) await showNotSaved(formElement, startedAt);
+		} else if (leavingTo && savesInFlight === 0 && unsavedForms().length === 0) continueLeaving();
 	};
 	return answer;
 };
@@ -340,8 +347,8 @@ function sendNext(form: HTMLFormElement) {
 		continueLeaving();
 }
 
-function markFailed(form: HTMLFormElement) {
-	failedSaves.add(form);
+function markFailed(form: HTMLFormElement, reason?: string) {
+	failedSaves.set(form, reason ? `Your change was not saved. ${reason}` : NOT_SAVED);
 	unsaved.add(form);
 	form.addEventListener('focusout', retryOnBlur, { once: true });
 }
@@ -449,12 +456,12 @@ function endSaving(form: HTMLFormElement, seq: number) {
 	savingForms.delete(form);
 }
 
-// Forms whose last save errored; FormStatus shows the failure.
-export const failedSaves = new SvelteSet<HTMLFormElement>();
+// Forms whose last save errored, with the failure FormStatus shows.
+export const failedSaves = new SvelteMap<HTMLFormElement, string>();
 // Forms whose change has not landed since a save errored, including while it
 // is being tried again.
 const unsaved = new Set<HTMLFormElement>();
-export const NOT_SAVED = 'Your change was not saved. Check your connection and try again.';
+const NOT_SAVED = 'Your change was not saved. Check your connection and try again.';
 export const SAVING = 'Saving...';
 
 // The writer tried to leave and was held, so show them why: back on the
@@ -466,7 +473,7 @@ async function showNotSaved(form: HTMLFormElement, startedAt: string | null) {
 		await gotoOwn(startedAt, { reset: false });
 	}
 	await tick();
-	form.querySelector('.fs-error')?.scrollIntoView({ block: 'nearest' });
+	form.querySelector('.details-conflict, .fs-error')?.scrollIntoView({ block: 'nearest' });
 }
 
 function retryOnBlur(event: FocusEvent) {
@@ -657,7 +664,10 @@ export function flushBeforeNavigate(navigation: BeforeNavigate) {
 		// navigation retries its form) is waited for; the rest are sent again.
 		queueMicrotask(() =>
 			queueMicrotask(() => {
-				for (const form of unsavedForms()) if (failedSaves.has(form)) form.requestSubmit();
+				for (const form of unsavedForms()) {
+					if (failedSaves.has(form)) form.requestSubmit();
+					else if (!savingForms.has(form)) void showNotSaved(form, null);
+				}
 			})
 		);
 		return;

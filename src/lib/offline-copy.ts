@@ -528,8 +528,8 @@ export function keepCopyCurrent(
 		// Runs first in the same lock: the outbox (outbox.ts) goes out before
 		// the copy is refreshed.
 		before?: () => Promise<void>;
-		// false on a shared computer: only before runs.
-		copy?: boolean;
+		// Asked on every run: false on a shared computer, where only before runs.
+		copy?: () => boolean;
 		// After the copy is refreshed: it may have turned unsaved copies into notices.
 		after?: () => void;
 		onSignedOut?: () => void;
@@ -542,7 +542,7 @@ export function keepCopyCurrent(
 		const work = async () => {
 			try {
 				await opts.before?.();
-				if (opts.copy === false) return;
+				if (opts.copy?.() === false) return;
 				await syncDown(account, idbCopyStore);
 				opts.after?.();
 				void navigator.storage?.persist?.().catch(() => {});

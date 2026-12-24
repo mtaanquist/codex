@@ -2,7 +2,11 @@ import { chapterRoleOf, type ChapterRole } from './chapter-role';
 import { unzipSync, strFromU8 } from 'fflate';
 import { isSceneStatus, type SceneStatus } from './scene-status';
 import { UUID_BODY } from './slug';
-import { toLf } from './line-endings';
+import { isCalendarDay } from './calendar-day';
+import { normalisePageSetup, type PageSetup } from './page-setup';
+import { stripControlCharacters } from './control-characters';
+import { shortList } from './import-document-structure';
+import { bodyText, toLf } from './line-endings';
 import { normaliseLanguage, type WritingLanguage } from './writing-languages';
 import {
 	MAX_ASSISTANT_NOTES,
@@ -17,7 +21,28 @@ import {
 // bundled assets. Pure over the zip bytes; tolerant of the gaps older zips
 // have (no chapter.md, say) but strict about being a story export at all.
 
-export type ImportedScene = { title: string | null; status: SceneStatus | null; bodyMd: string };
+export type ImportedScene = {
+	title: string | null;
+	status: SceneStatus | null;
+	bodyMd: string;
+	// What a Codex export carries on the scene beside its text, each absent when
+	// not set. Characters and places are named, as the writer named them.
+	summaryMd?: string;
+	summaryByAssistant?: boolean;
+	pov?: string;
+	location?: string;
+	storyTime?: string;
+	present?: string[];
+	markers?: ImportedMarker[];
+};
+// A marker, with the words it pointed at and where they started in the scene.
+export type ImportedMarker = {
+	note: string | null;
+	kind: 'todo' | 'note' | 'flag';
+	resolved: boolean;
+	text: string;
+	start: number;
+};
 export type ImportedChapter = {
 	title: string | null;
 	// From chapter.md's role field; absent for a regular chapter.
@@ -80,6 +105,9 @@ export type ImportPlan = {
 		assistantPreferences?: StoredPreferences;
 		assistantNotes?: string;
 		styleSheet?: string;
+		targetWords?: number;
+		deadline?: string;
+		pageSetup?: Partial<PageSetup>;
 	};
 	chapters: ImportedChapter[];
 	unfiled: ImportedScene[];
@@ -145,17 +173,6 @@ function parseScalar(value: string): string {
 	} catch {
 		return value;
 	}
-}
-
-// A file's body without the blank lines around it. The first line keeps its
-// indent: four leading spaces make a code block. The end is trimmed with a
-// loop, since an unanchored-start regex like /[ \t\n]+$/ is quadratic on a
-// long whitespace run inside the body.
-function bodyText(body: string): string {
-	const text = body.replace(/^(?:[ \t]*\n)+/, '');
-	let end = text.length;
-	while (end > 0 && ' \t\n'.includes(text[end - 1])) end--;
-	return text.slice(0, end);
 }
 
 function scalar(fields: FrontMatter, key: string): string | null {
@@ -226,6 +243,69 @@ function assistantSettings(fields: FrontMatter, problems: string[]) {
 		out.styleSheet = styleSheet;
 	}
 	return out;
+}
+
+// A field the exporter writes as a JSON object; null when it is not one.
+function jsonObject(text: string | null): Record<string, unknown> | null {
+	try {
+		const value = JSON.parse(text ?? '');
+		return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+// The writing goals and page setup story.md carries.
+function storyGoals(fields: FrontMatter) {
+	const target = Number(scalar(fields, 'target-words'));
+	const deadline = scalar(fields, 'deadline');
+	const setup = jsonObject(scalar(fields, 'page-setup'));
+	return {
+		// The column is a 32-bit integer.
+		...(Number.isInteger(target) && target > 0 && target <= 2_147_483_647
+			? { targetWords: target }
+			: {}),
+		...(deadline && isCalendarDay(deadline) && { deadline }),
+		...(setup && {
+			pageSetup: Object.fromEntries(
+				Object.entries(normalisePageSetup(setup)).filter(([key]) => Object.hasOwn(setup, key))
+			) as Partial<PageSetup>
+		})
+	};
+}
+
+// Far more than a writer leaves on one scene; each is searched for in its text.
+const MAX_SCENE_MARKERS = 500;
+
+// What a scene file carries beside its title, status and text.
+function sceneDetails(fields: FrontMatter): Omit<ImportedScene, 'title' | 'status' | 'bodyMd'> {
+	const summaryMd = scalar(fields, 'summary');
+	const pov = scalar(fields, 'pov');
+	const location = scalar(fields, 'location');
+	const storyTime = scalar(fields, 'time');
+	const present = list(fields, 'characters');
+	const markers = list(fields, 'markers').flatMap((line): ImportedMarker[] => {
+		const { note, text, start, kind, resolved } = jsonObject(line) ?? {};
+		if (typeof note !== 'string' && typeof text !== 'string') return [];
+		return [
+			{
+				note: typeof note === 'string' ? note : null,
+				kind: kind === 'note' || kind === 'flag' ? kind : 'todo',
+				resolved: resolved === true,
+				text: typeof text === 'string' ? text : '',
+				start: typeof start === 'number' && start > 0 ? Math.trunc(start) : 0
+			}
+		];
+	});
+	return {
+		...(summaryMd && { summaryMd }),
+		...(summaryMd && scalar(fields, 'summary-by') === 'assistant' && { summaryByAssistant: true }),
+		...(pov && { pov }),
+		...(location && { location }),
+		...(storyTime && { storyTime }),
+		...(present.length > 0 && { present }),
+		...(markers.length > 0 && { markers })
+	};
 }
 
 // "01-the-toll-road" -> "The toll road"; the readable fallback when a title
@@ -313,13 +393,24 @@ export function parseStoryZip(bytes: Uint8Array): ImportPlan {
 	if (skippedDrafts || rootDrafts) {
 		problems.push('The saved drafts in this archive were not imported, only the working draft.');
 	}
+	const others = Object.keys(entries).filter(
+		(path) => path !== storyPath && /(^|\/)stories\/[^/]+\/story\.md$/.test(path)
+	);
+	if (others.length > 0) {
+		problems.push(
+			`This archive holds ${others.length + 1} stories and only one is imported. The others stay out: ${shortList(others.map((path) => path.split('/').at(-2)!))}.`
+		);
+	}
 	// The account export's review threads anchor to text; they are not recreated.
 	if (`${root}reviews.md` in entries) {
 		problems.push('The review comments in this archive were not imported.');
 	}
+	if (`${root}relationships.md` in entries) {
+		problems.push('The relationships in this archive were not imported.');
+	}
 	// An archive edited on Windows may carry \r\n line breaks; the editor and
 	// the front matter parser count a line break as one \n.
-	const read = (path: string) => toLf(strFromU8(entries[path]));
+	const read = (path: string) => stripControlCharacters(toLf(strFromU8(entries[path])));
 
 	const storyDoc = parseFrontMatter(read(storyPath));
 	const story: ImportPlan['story'] = {
@@ -329,7 +420,8 @@ export function parseStoryZip(bytes: Uint8Array): ImportPlan {
 		descriptionMd: bodyText(storyDoc.body),
 		...(scalar(storyDoc.fields, 'adult') === 'true' && { isAdult: true }),
 		...labelLists(storyDoc.fields),
-		...assistantSettings(storyDoc.fields, problems)
+		...assistantSettings(storyDoc.fields, problems),
+		...storyGoals(storyDoc.fields)
 	};
 	if (!scalar(storyDoc.fields, 'title')) {
 		problems.push(`story.md has no title; the story will be named "${story.title}".`);
@@ -346,7 +438,17 @@ export function parseStoryZip(bytes: Uint8Array): ImportPlan {
 				problems.push(`${rel}: unknown status "${rawStatus}"; the scene starts as a draft.`);
 			}
 		}
-		return { title: scalar(doc.fields, 'title'), status, bodyMd: bodyText(doc.body) };
+		const details = sceneDetails(doc.fields);
+		if (details.markers && details.markers.length > MAX_SCENE_MARKERS) {
+			details.markers = details.markers.slice(0, MAX_SCENE_MARKERS);
+			problems.push(`${rel}: only the first ${MAX_SCENE_MARKERS} markers were kept.`);
+		}
+		return {
+			title: scalar(doc.fields, 'title'),
+			status,
+			bodyMd: bodyText(doc.body),
+			...details
+		};
 	};
 
 	// Group chapter files by folder, ordered by the NN- prefix.

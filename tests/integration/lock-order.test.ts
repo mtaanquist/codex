@@ -1784,6 +1784,18 @@ describe('lock order around scenes being added', () => {
 		expect(await db.select().from(scenes).where(eq(scenes.storyId, S.story))).toHaveLength(5);
 	});
 
+	it('a scene restored while its delete waits is kept', async () => {
+		await seed();
+		let destroyed: unknown = null;
+		const failure = await overlap(
+			(tx) => restoreScene(tx, S.user, S.T),
+			async () => (destroyed = await destroyScene(opDb, S.user, S.T))
+		);
+		expect(failure).toBeNull();
+		expect(destroyed).toBe(false);
+		expect(await db.select().from(scenes).where(eq(scenes.id, S.T))).toHaveLength(1);
+	});
+
 	it('a universe restored while its purge waits is kept', async () => {
 		await seed();
 		await trashUniverse(db, S.user, S.universe);

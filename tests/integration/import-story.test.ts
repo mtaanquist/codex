@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { asc, eq, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -15,13 +15,25 @@ import {
 	loreEntries,
 	notes,
 	places,
+	revisions,
+	sceneMarkers,
 	scenes,
 	stories,
 	tags,
 	universes
 } from '../../src/lib/server/db/schema';
-import { buildStoryZip, gatherStory, inMemoryAsset } from '../../src/lib/server/export';
+import {
+	buildStoryZip,
+	gatherSceneFronts,
+	gatherStory,
+	inMemoryAsset
+} from '../../src/lib/server/export';
 import { parseStoryZip } from '../../src/lib/import-markdown';
+import { universeTimeline } from '../../src/lib/server/revisions';
+import { accountActivity } from '../../src/lib/server/activity-log';
+import { writingActivity } from '../../src/lib/server/insights';
+import { saveSceneBody } from '../../src/lib/server/scene-save';
+import { textHash } from '../../src/lib/text-hash';
 import { previewImport, runImport } from '../../src/lib/server/import-story';
 import { checkTagNames, setStoryList, setStoryTags, storyTagView } from '../../src/lib/server/tags';
 import type { Database } from '../../src/lib/server/auth';
@@ -195,6 +207,62 @@ describe('previewImport', () => {
 });
 
 describe('runImport', () => {
+	it('starts History on the imported text, and counts only the words written after it', async () => {
+		const result = await runImport(db, universe, await exportPlan(await seedStory()));
+		const [scene] = await db
+			.select()
+			.from(scenes)
+			.where(and(eq(scenes.storyId, result.storyId), eq(scenes.title, 'Departure')));
+		const count = async () => {
+			const daily = (await writingActivity(db, universe.id, 'UTC', 1, result.storyId)).daily;
+			const log = await accountActivity(db, universe.ownerId, 'UTC');
+			return [
+				daily.at(-1)!.words,
+				log.rows.filter((row) => row.kind === 'scene').map((row) => row.change)
+			];
+		};
+		expect(await count()).toEqual([0, []]);
+
+		await saveSceneBody(db, scene.id, {
+			title: scene.title,
+			bodyMd: 'The gate opened at dawn.',
+			anchors: null,
+			baseHashes: [textHash(scene.bodyMd)],
+			overwrite: false
+		});
+		const history = await db
+			.select({ bodyMd: revisions.bodyMd, reason: revisions.reason })
+			.from(revisions)
+			.where(eq(revisions.entityId, scene.id))
+			.orderBy(asc(revisions.createdAt));
+		expect(history).toEqual([
+			{ bodyMd: 'The gate opened.', reason: 'import' },
+			{ bodyMd: 'The gate opened at dawn.', reason: 'autosave' }
+		]);
+		expect(await count()).toEqual([2, [2]]);
+
+		// Four scenes and two notes came in; the settings page lists the edit alone.
+		const listed = await universeTimeline(db, universe.id);
+		expect(listed.map((row) => row.reason)).toEqual(['autosave']);
+
+		const imported = await db.select().from(notes).where(eq(notes.storyId, result.storyId));
+		const noteTexts = await db
+			.select({ bodyMd: revisions.bodyMd })
+			.from(revisions)
+			.where(
+				and(
+					eq(revisions.entityType, 'note'),
+					inArray(
+						revisions.entityId,
+						imported.map((note) => note.id)
+					)
+				)
+			);
+		expect(noteTexts.map((row) => row.bodyMd).sort()).toEqual(
+			imported.map((note) => note.bodyMd).sort()
+		);
+	});
+
 	it('round-trips a story export: chapters, scenes, statuses, and notes', async () => {
 		const original = await seedStory();
 		const plan = await exportPlan(original);
@@ -357,6 +425,203 @@ describe('runImport', () => {
 		);
 		const replan = parseStoryZip(zipSync(edited));
 		expect(replan.chapters.map((chapter) => chapter.role ?? null)).toEqual([null, null]);
+	});
+
+	it('round-trips what the writer keeps on scenes beside their text, and the story goals', async () => {
+		const seeded = await seedStory();
+		const [original] = await db
+			.update(stories)
+			.set({ targetWords: 80_000, deadline: '2027-03-01', pageSetup: { pageSize: '6x9' } })
+			.where(eq(stories.id, seeded.id))
+			.returning();
+		const [alice] = await db
+			.select()
+			.from(characters)
+			.where(and(eq(characters.universeId, universe.id), eq(characters.name, 'Alice Vane')));
+		const [gate] = await db
+			.insert(places)
+			.values({ universeId: universe.id, ownerId, name: 'The Gate' })
+			.returning();
+		const [departure] = await db
+			.update(scenes)
+			.set({
+				summaryMd: 'They leave.',
+				storyTime: 'Day 3',
+				povCharacterId: alice.id,
+				locationId: gate.id,
+				charactersPresent: [alice.id]
+			})
+			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Departure')))
+			.returning();
+		await db
+			.update(scenes)
+			.set({ summaryMd: 'By the Assistant.', summaryGeneratedAt: new Date() })
+			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Night')));
+		await db.insert(sceneMarkers).values([
+			{ sceneId: departure.id, ownerId, bodyMd: 'Which gate?', anchorStart: 4, anchorEnd: 8 },
+			{ sceneId: departure.id, ownerId, bodyMd: 'Words gone.', resolvedAt: new Date() }
+		]);
+		const zip = await buildStoryZip(
+			original,
+			{
+				...(await gatherStory(db, original)),
+				sceneFronts: await gatherSceneFronts(db, original.id)
+			},
+			noAssets
+		);
+		// The place is another one of that name by the time of the import.
+		await db.update(places).set({ name: 'Old gate' }).where(eq(places.id, gate.id));
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		expect(plan.problems).toEqual([]);
+		plan.chapters[0].scenes[0].markers!.push({
+			note: null,
+			kind: 'todo',
+			resolved: false,
+			text: 'Edited out of the zip',
+			start: 0
+		});
+
+		const preview = await previewImport(db, universe, plan);
+		expect(preview.problems).toEqual([expect.stringMatching(/left off: The Gate\.$/)]);
+		const result = await runImport(db, universe, plan);
+		expect(result.problems).toEqual([expect.stringMatching(/left off: The Gate\.$/)]);
+		const [story] = await db.select().from(stories).where(eq(stories.id, result.storyId));
+		expect(story).toMatchObject({
+			targetWords: 80_000,
+			deadline: '2027-03-01',
+			pageSetup: { pageSize: '6x9' }
+		});
+		const imported = await db
+			.select()
+			.from(scenes)
+			.where(eq(scenes.storyId, result.storyId))
+			.orderBy(asc(scenes.globalPosition));
+		expect(imported[0]).toMatchObject({
+			summaryMd: 'They leave.',
+			summaryGeneratedAt: null,
+			storyTime: 'Day 3',
+			povCharacterId: alice.id,
+			locationId: null,
+			charactersPresent: [alice.id]
+		});
+		expect(imported[1]).toMatchObject({
+			summaryMd: 'By the Assistant.',
+			summaryGeneratedAt: new Date(0)
+		});
+		const markers = await db
+			.select()
+			.from(sceneMarkers)
+			.where(eq(sceneMarkers.sceneId, imported[0].id))
+			.orderBy(asc(sceneMarkers.anchorStart));
+		expect(markers).toMatchObject([
+			{ bodyMd: 'Which gate?', anchorStart: 4, anchorEnd: 8, resolvedAt: null },
+			{ bodyMd: 'Words gone.', anchorStart: null, anchorEnd: null, resolvedAt: expect.any(Date) },
+			{ bodyMd: 'Edited out of the zip', anchorStart: null, anchorEnd: null }
+		]);
+	});
+
+	it('imports many long markers that match nowhere without holding up the server', async () => {
+		const original = await seedStory();
+		const zip = await buildStoryZip(original, await gatherStory(db, original), noAssets);
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		plan.chapters[0].scenes[0].bodyMd = 'a'.repeat(400_000);
+		const text = 'b' + 'a'.repeat(40_000);
+		plan.chapters[0].scenes[0].markers = Array.from({ length: 110 }, (_, index) => ({
+			note: `Note ${index}`,
+			kind: 'todo' as const,
+			resolved: false,
+			text,
+			start: 5000
+		}));
+		const started = Date.now();
+		const result = await runImport(db, universe, plan);
+		expect(Date.now() - started).toBeLessThan(5000);
+		const kept = await db
+			.select({ start: sceneMarkers.anchorStart })
+			.from(sceneMarkers)
+			.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
+			.where(eq(scenes.storyId, result.storyId));
+		expect(kept).toHaveLength(110);
+		expect(kept.every((marker) => marker.start === null)).toBe(true);
+		expect(result.problems.join()).toContain('could not be put back in their place: 109.');
+	});
+
+	it('places long markers that all moved as far as the first', async () => {
+		const original = await seedStory();
+		const zip = await buildStoryZip(original, await gatherStory(db, original), noAssets);
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		const scene = plan.chapters[0].scenes[0];
+		scene.bodyMd = `Start. ${'long words '.repeat(6000)}End.`;
+		const at = (start: number, end: number) => ({
+			note: 'Here',
+			kind: 'todo' as const,
+			resolved: false,
+			text: scene.bodyMd.slice(start, end),
+			start: start + 3
+		});
+		scene.markers = [at(0, 6), at(7, 60_000)];
+		const result = await runImport(db, universe, plan);
+		expect(result.problems).toEqual([]);
+		const placed = await db
+			.select({ start: sceneMarkers.anchorStart })
+			.from(sceneMarkers)
+			.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
+			.where(eq(scenes.storyId, result.storyId))
+			.orderBy(asc(sceneMarkers.anchorStart));
+		expect(placed.map((marker) => marker.start)).toEqual([0, 7]);
+	});
+
+	it("exports a marker's words from an old body with \\r\\n and bundles a summary's image", async () => {
+		const original = await seedStory();
+		const assetId = '11111111-1111-1111-1111-111111111111';
+		const [scene] = await db
+			.update(scenes)
+			.set({ bodyMd: '\r\nOne\r\n\r\nTwo\r\n', summaryMd: `![map](/assets/${assetId})` })
+			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Departure')))
+			.returning();
+		await db.insert(sceneMarkers).values([
+			{ sceneId: scene.id, ownerId, bodyMd: 'Blank.', anchorStart: 0, anchorEnd: 0 },
+			{ sceneId: scene.id, ownerId, bodyMd: 'Gone.' },
+			{ sceneId: scene.id, ownerId, anchorStart: 6, anchorEnd: 10 }
+		]);
+		const zip = await buildStoryZip(
+			original,
+			{
+				...(await gatherStory(db, original)),
+				sceneFronts: await gatherSceneFronts(db, original.id)
+			},
+			async (ids) => ids.map((id) => inMemoryAsset(id, 'image/png', new Uint8Array([1])))
+		);
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		expect(plan.chapters[0].scenes[0].markers).toEqual([
+			expect.objectContaining({ note: 'Blank.', text: '' }),
+			expect.objectContaining({ text: 'Two', start: 5 }),
+			expect.objectContaining({ note: 'Gone.', text: '' })
+		]);
+		expect(plan.assets.map((asset) => asset.id)).toEqual([assetId]);
+	});
+
+	it('writes many markers over a long scene without holding its text once per marker', async () => {
+		const original = await seedStory();
+		const [scene] = await db
+			.update(scenes)
+			.set({ bodyMd: 'é'.repeat(1_000_000) })
+			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Departure')))
+			.returning();
+		await db.insert(sceneMarkers).values(
+			Array.from({ length: 300 }, () => ({
+				sceneId: scene.id,
+				ownerId,
+				anchorStart: 0,
+				anchorEnd: 1_000_000
+			}))
+		);
+		const fronts = await gatherSceneFronts(db, original.id);
+		const written = (fronts.get(scene.id)!.markers as { text: string; start: number }[]).map(
+			(marker) => marker.text.length
+		);
+		expect(written).toHaveLength(300);
+		expect(written.reduce((sum, length) => sum + length, 0)).toBeLessThan(7_000_000);
 	});
 
 	it('round-trips chapter summaries', async () => {

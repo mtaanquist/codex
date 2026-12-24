@@ -2104,7 +2104,8 @@ hashes:
   `summary-by: assistant` in chapter.md, and an import stamps such a summary
   with `summary_generated_at` and a null `summary_input`, so it reads as out
   of date: it is left out of the context until a summaries pass rewrites it,
-  rather than being taken as the writer's own (#1655).
+  rather than being taken as the writer's own (#1655). A scene's summary
+  travels the same way in its scene file.
 - Enrich reads: the pass (`enrichUniverse`) builds every mentioned entity's
   request and sends only those whose hash differs from the stored one. The
   hash covers the entry's name and its passages, not what is recorded on it
@@ -2850,7 +2851,7 @@ calls the gateway, which proxies through the egress guard.
   last (`save_source`, `save_seq`, on drafts, scenes, notes and entries), and an older save
   from that copy is answered `superseded` and changes nothing. The hashes
   are checked for the shape `textHash` writes. Text, a brief, a point of view or a scene line with a null
-  character is refused with 400 (`checkNoNull`). A blank PATCH is refused;
+  character is refused with 400 (`readJson`). A blank PATCH is refused;
   Discard is
   how a draft is dropped. Asking and
   counting are gated on the Assistant being on for the account and story;

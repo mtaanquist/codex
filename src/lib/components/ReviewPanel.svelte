@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { enhance } from '#lib/enhance';
+	import { flashActivity } from '#lib/activity.svelte';
+	import { MAX_COMMENT_LENGTH } from '#lib/review-shape';
+	import FormStatus from './FormStatus.svelte';
 	import Icon from './Icon.svelte';
 	import ReviewCommentCard from './ReviewCommentCard.svelte';
 	import ReviewSuggestionCard from './ReviewSuggestionCard.svelte';
 	import {
 		anchorPos,
+		replyFailure,
 		stagedInDiscussions,
 		suggestionInFilter,
 		threadInFilter,
@@ -166,9 +170,13 @@
 	});
 
 	let composerBody = $state('');
+	let composerSending = $state(false);
+	let composerFailure = $state<string | null>(null);
 	// Reset the draft whenever a fresh composer opens.
 	$effect(() => {
 		if (composer) composerBody = composer.mode === 'suggest' ? composer.text : '';
+		composerSending = false;
+		composerFailure = null;
 	});
 	const canSave = $derived(
 		composer?.mode === 'suggest'
@@ -195,11 +203,22 @@
 				action={composer.mode === 'suggest' ? '?/suggest' : '?/comment'}
 				class="rv-card is-draft"
 				style="--auth: var(--accent);"
-				use:enhance={() =>
-					({ update }) => {
-						onCloseComposer();
-						return update();
-					}}
+				use:enhance={() => {
+					const sent = composer;
+					composerSending = true;
+					composerFailure = null;
+					return ({ result, update }) => {
+						const failure = replyFailure(result);
+						// Cancelled, or another passage picked, while it was sent.
+						if (composer === sent) {
+							composerSending = false;
+							composerFailure = failure;
+							if (!failure) onCloseComposer();
+						} else if (failure) flashActivity('failed', 'A note was not posted', failure);
+						// No reset: the form may already hold the next note.
+						return failure ? undefined : update({ reset: false });
+					};
+				}}
 			>
 				<div class="rv-card-top">
 					<div class="rv-who">
@@ -222,12 +241,10 @@
 				{#if composer.anchored}
 					<input type="hidden" name="start" value={composer.start} />
 					<input type="hidden" name="end" value={composer.end} />
+					<input type="hidden" name="original" value={composer.text} />
 				{/if}
 
 				{#if composer.mode === 'suggest'}
-					{#if composer.anchored}
-						<input type="hidden" name="original" value={composer.text} />
-					{/if}
 					<div class="rv-draft-from">
 						<span class="rv-draft-k">Original</span>
 						<span class="rv-draft-orig">"{composer.text}"</span>
@@ -237,6 +254,7 @@
 						name="replacement"
 						class="rv-draft-input"
 						aria-label="Suggested text"
+						readonly={composerSending}
 						bind:value={composerBody}></textarea>
 					<div class="rv-draft-help">
 						The original stays struck through; your replacement is offered for the author to accept
@@ -251,17 +269,24 @@
 						class="rv-draft-input"
 						placeholder="Add your comment..."
 						aria-label="Your comment"
+						maxlength={MAX_COMMENT_LENGTH}
+						readonly={composerSending}
 						bind:value={composerBody}></textarea>
 				{/if}
 
 				<div class="rv-actions">
-					<button class="btn btn-sm btn-primary" type="submit" disabled={!canSave}>
+					<button
+						class="btn btn-sm btn-primary"
+						type="submit"
+						disabled={!canSave || composerSending}
+					>
 						{composer.mode === 'suggest' ? 'Save suggestion' : 'Comment'}
 					</button>
 					<button class="btn btn-sm btn-ghost" type="button" onclick={onCloseComposer}>
 						Cancel
 					</button>
 				</div>
+				{#if composerFailure}<FormStatus error={composerFailure} block />{/if}
 			</form>
 		</div>
 	{:else}

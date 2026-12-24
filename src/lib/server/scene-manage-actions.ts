@@ -15,6 +15,7 @@ import {
 	trashScene
 } from './scene-lifecycle';
 import { formText } from './validation';
+import { TITLE_TOO_LONG, titleTooLong } from '#lib/record-fields';
 import { isChapterRole } from '#lib/chapter-role';
 
 // The sidebar outline's chapter and scene management, as form actions shared by
@@ -53,7 +54,9 @@ export function sceneManageActions(base: (slug: string) => string): Actions {
 			const data = await request.formData();
 			const chapterId = formText(data, 'chapterId');
 			if (!isUuid(chapterId)) return fail(404, { message: 'That chapter does not exist.' });
-			const ok = await renameChapter(db, locals.user!.id, chapterId, formText(data, 'title'));
+			const title = formText(data, 'title');
+			if (titleTooLong(title)) return fail(400, { message: TITLE_TOO_LONG });
+			const ok = await renameChapter(db, locals.user!.id, chapterId, title);
 			if (!ok) return fail(404, { message: 'That chapter does not exist.' });
 			redirect(303, sceneReturn(story.slug, data));
 		},

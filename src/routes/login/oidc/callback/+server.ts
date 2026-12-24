@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
 import { notifyAdmins } from '#lib/server/notify';
 import { publicOrigin } from '#lib/server/origin';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import {
 	REAUTH_GRANT_COOKIE,
 	REAUTH_GRANT_COOKIE_OPTIONS,
@@ -14,7 +14,7 @@ import {
 	type ReauthErrorCode
 } from '#lib/server/reauth';
 import { providerConnectedEmail } from '#lib/server/email';
-import { emailAccountOwner } from '#lib/server/oidc-email';
+import { emailAccountOwner, emailSecurityChange } from '#lib/server/oidc-email';
 import { signupMode } from '#lib/server/settings';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
 import { signupAllowed, signupNotification } from '#lib/server/signup';
@@ -124,6 +124,10 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 		issuer: claims.issuer,
 		ip
 	});
+	await emailSecurityChange(
+		userId,
+		`${oidcSettings()?.name ?? 'A sign-in provider'} was connected to your account`
+	);
 	backToSecurity(cookies, 'linked');
 }
 
@@ -140,7 +144,7 @@ export const GET: RequestHandler = async (event) => {
 
 	// The same per-address budget as the password form. A connect or a
 	// re-confirmation goes back to the account page it came from.
-	if (!rateLimit(`login:ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
+	if (!rateLimit(`login:ip:${addressKey(ip)}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
 		logEvent('warn', 'login.rate_limited', { via: 'oidc', ip, purpose: challenge?.purpose });
 		if (challenge?.purpose === 'link' && locals.user) backToSecurity(cookies, 'rate_limited');
 		if (challenge?.purpose === 'reauth' && locals.user) {

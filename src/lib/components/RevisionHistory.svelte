@@ -2,8 +2,10 @@
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import { refreshAll } from '$app/navigation';
-	import { relativeShort } from '#lib/format';
+	import { apiErrorMessage, relativeShort } from '#lib/format';
 	import { now } from '#lib/now.svelte';
+	import { flushEditors, type FlushableEditor } from '#lib/scene-actions';
+	import FormStatus from './FormStatus.svelte';
 	import { revisionNote, revisionTitle } from '#lib/revision-title';
 
 	type Row = { id: string; reason: string | null; label: string | null; createdAt: Date };
@@ -28,6 +30,7 @@
 		revisions = [],
 		refused = [],
 		previewId,
+		editor = null,
 		previewHref,
 		onCompare
 	}: {
@@ -39,10 +42,17 @@
 		// Builds the link that opens a revision in the centre column.
 		previewHref: (revisionId: string) => ResolvedPathname;
 		onCompare?: (refusedId: string) => void;
+		// The open item's editor, whose latest words a checkpoint must hold.
+		editor?: FlushableEditor | null;
 	} = $props();
 
 	let label = $state('');
 	let saving = $state(false);
+	// About the open item: another one starts without it.
+	let failure = $derived.by<string | null>(() => {
+		void entityId;
+		return null;
+	});
 
 	// Autosaves coalesce in storage, but older ones still accrue over a long
 	// session. Show checkpoints plus the most recent autosave by default; the
@@ -61,19 +71,31 @@
 
 	const DOT: Record<string, string> = { checkpoint: 'checkpoint', restore: 'import' };
 
+	const NOT_MADE = 'The checkpoint was not made. Try again in a moment.';
+
 	async function checkpoint(event: SubmitEvent) {
 		event.preventDefault();
 		saving = true;
+		failure = null;
+		// Read now: the page can move to another item while the save runs.
+		const body = JSON.stringify({ entityType, entityId, label });
 		try {
+			// The checkpoint copies the stored text.
+			if (editor && !(await flushEditors([editor]))) {
+				failure = 'Your latest words could not be saved, so no checkpoint was made.';
+				return;
+			}
 			const response = await fetch('/api/revisions', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entityType, entityId, label })
+				body
 			});
 			if (response.ok) {
 				label = '';
 				await refreshAll();
-			}
+			} else failure = await apiErrorMessage(response, NOT_MADE);
+		} catch {
+			failure = NOT_MADE;
 		} finally {
 			// A network-level rejection must not leave the button stuck disabled.
 			saving = false;
@@ -91,6 +113,7 @@
 		/>
 		<button class="btn btn-sm btn-secondary" type="submit" disabled={saving}>Checkpoint now</button>
 	</form>
+	{#if failure}<FormStatus error={failure} block />{/if}
 	{#if refused.length > 0}
 		<div class="r-sub hist-sub">
 			{refused.some((row) => row.inTrash)

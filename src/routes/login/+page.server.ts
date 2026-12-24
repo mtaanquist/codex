@@ -16,7 +16,7 @@ import {
 	oidcNoticeMessage,
 	oidcSettings
 } from '#lib/server/oidc';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formEmail, formText } from '#lib/server/validation';
 
@@ -51,7 +51,10 @@ export const actions: Actions = {
 				message: 'Too many sign-in attempts. Wait a few minutes and try again.'
 			});
 		};
-		if (!rateLimit(`login:ip:${getClientAddress()}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
+		if (
+			!rateLimit(`login:ip:${addressKey(getClientAddress())}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS)
+				.allowed
+		) {
 			return tooMany();
 		}
 		if (!rateLimit(`login:${email}`, LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS).allowed) {
@@ -59,17 +62,24 @@ export const actions: Actions = {
 		}
 
 		const result = await verifyCredentials(db, email, password);
-		if (result.status === 'invalid') {
+		const wrong = () => {
 			logEvent('info', 'login.failed', { email });
 			return fail(400, { email, message: 'Wrong email or password.' });
-		}
+		};
+		if (result.status === 'invalid') return wrong();
 		if (result.status !== 'ok') {
 			return fail(403, { email, message: ACCOUNT_GATE_MESSAGES[result.status] });
 		}
 
-		redirect(
-			303,
-			await continueSignIn(db, result.user.id, { request, cookies, getClientAddress }, 'password')
+		const next = await continueSignIn(
+			db,
+			result.user.id,
+			{ request, cookies, getClientAddress },
+			'password',
+			{ passwordHash: result.passwordHash! }
 		);
+		// The password was changed while this request ran.
+		if (!next) return wrong();
+		redirect(303, next);
 	}
 };

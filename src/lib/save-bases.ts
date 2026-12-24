@@ -2,8 +2,8 @@ import { textHash } from './text-hash';
 
 // Which texts the server may hold for something this page saves, as
 // fingerprints: the last text a save was answered for, and the texts of saves
-// whose outcome is unknown (still on their way, or lost to a network error
-// after the server may have applied them). A save sends the whole list, and
+// whose outcome is unknown (still on their way, or lost to a network or
+// gateway error after the server may have applied them). A save sends the whole list, and
 // the server takes it when the stored text is any of them. The scene editors
 // and the scene draft card both save this way.
 
@@ -33,8 +33,9 @@ export type SaveBases = {
 	// A save of this text is going out. Returns its fingerprint and the list
 	// to send with it; the text counts as one the server may hold from here on.
 	begin: (text: string) => { hash: string; baseHashes: string[] };
-	// The server answered that save, whatever the answer: its outcome is known.
-	answered: (hash: string) => void;
+	// That save was answered. Its outcome is known then, except after a 5xx: a
+	// gateway can send one when the app had already saved.
+	answered: (hash: string, status: number) => void;
 	// The server holds that save's text now.
 	landed: (hash: string) => void;
 	// The page shows this server text (loaded after a conflict, or changed
@@ -61,7 +62,8 @@ export function createSaveBases(initialText: string): SaveBases {
 			pending = [...pending.filter((h) => h !== hash), hash].slice(-MAX_PENDING);
 			return { hash, baseHashes };
 		},
-		answered(hash) {
+		answered(hash, status) {
+			if (status >= 500) return;
 			pending = pending.filter((h) => h !== hash);
 		},
 		landed(hash) {

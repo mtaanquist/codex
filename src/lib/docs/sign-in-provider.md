@@ -142,7 +142,8 @@ To confirm with the provider:
    with" followed by the provider's name.
 2. Sign in again at the provider.
 3. Back in Codex, a note says you are confirmed. For the next five minutes, the
-   changes on the page do not ask for your password. Turning off two-factor
+   changes on the page do not ask for your password, though those that ask for
+   your authenticator code still do. Turning off two-factor
    authentication and deleting the account ask you to tick "I understand"
    instead.
 

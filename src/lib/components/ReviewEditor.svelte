@@ -341,7 +341,8 @@
 	guardConflictLeaving(
 		'scene',
 		() => (conflict ? 'conflict' : kept !== null ? 'kept' : null),
-		autosave
+		autosave,
+		{ local }
 	);
 
 	// Same contract as SceneEditor's, so the page can land pending saves before

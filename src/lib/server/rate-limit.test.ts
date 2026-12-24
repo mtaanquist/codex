@@ -2,6 +2,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+	addressKey,
 	importLimit,
 	rateLimit,
 	refundSlidingRateLimit,
@@ -14,6 +15,22 @@ import {
 } from './rate-limit';
 
 beforeEach(() => resetRateLimits());
+
+describe('addressKey', () => {
+	it('is one key for a whole IPv6 /64, however the address is written', () => {
+		const key = addressKey('2001:db8:1:2::1');
+		expect(addressKey('2001:0DB8:1:2:ffff:abcd:12:34')).toBe(key);
+		expect(addressKey('2001:db8:1:3::1')).not.toBe(key);
+		expect(addressKey('2001:db8::1')).toBe(addressKey('2001:db8:0:0:5::'));
+		expect(addressKey('fe80::1%eth0')).toBe(addressKey('fe80::2'));
+	});
+
+	it('keeps IPv4 addresses apart, also in their IPv6 form', () => {
+		expect(addressKey('203.0.113.1')).toBe('203.0.113.1');
+		expect(addressKey('::ffff:203.0.113.1')).not.toBe(addressKey('::ffff:203.0.113.2'));
+		expect(addressKey('64:ff9b::203.0.113.1')).not.toBe(addressKey('64:ff9b::203.0.113.2'));
+	});
+});
 
 describe('rateLimit', () => {
 	it('allows up to the limit, then blocks within the window', () => {

@@ -23,7 +23,7 @@ import {
 	reorderGallery,
 	updateGalleryImage
 } from '../../src/lib/server/entity-gallery';
-import type { AssetConfig, AssetObjectStore } from '../../src/lib/server/assets';
+import type { AssetConfig, CheckableStore } from '../../src/lib/server/assets';
 import type { Database } from '../../src/lib/server/auth';
 import {
 	dispatchToolCall,
@@ -78,7 +78,7 @@ const config: AssetConfig = {
 
 function memoryStore() {
 	const objects = new Map<string, Buffer>();
-	const store: AssetObjectStore = {
+	const store: CheckableStore = {
 		async put(key, body) {
 			objects.set(key, body as Buffer);
 		},
@@ -91,6 +91,9 @@ function memoryStore() {
 			const body = objects.get(key);
 			if (!body) throw new Error(`missing: ${key}`);
 			return Readable.from(body);
+		},
+		async has(key) {
+			return objects.has(key);
 		},
 		async remove(key) {
 			objects.delete(key);
@@ -113,7 +116,7 @@ function png(width: number, height: number) {
 const PNG = png(640, 480);
 const AVIF = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypavif'), Buffer.alloc(8)]);
 
-let store: AssetObjectStore;
+let store: CheckableStore;
 
 async function add(
 	entityId = characterId,

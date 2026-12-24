@@ -18,6 +18,7 @@
 	import { idbOutbox, newId, queueOp } from '#lib/outbox';
 	import { refreshSyncStatus } from '#lib/sync-status.svelte';
 	import type { SyncOp } from '#lib/server/sync-ops';
+	import { MAX_TITLE } from '#lib/record-fields';
 	import { MAX_COMMENT_LENGTH } from '#lib/review-shape';
 
 	// The library and the story page with no connection (#2053), read from the
@@ -55,8 +56,6 @@
 	let editor = $state<SceneEditor>();
 	// What the last try to reach the server found, for the live region.
 	let news = $state('');
-	// The server's limit on a chapter's name (MAX_TITLE in sync-ops.ts).
-	const MAX_CHAPTER_NAME = 500;
 
 	async function storyRows(key: string): Promise<CopyRow[]> {
 		let rows = await idbCopyStore.story(account!, key);
@@ -349,7 +348,7 @@
 													name="title"
 													value={chapter.title ?? ''}
 													placeholder={name}
-													maxlength={MAX_CHAPTER_NAME}
+													maxlength={MAX_TITLE}
 													autofocus
 													onkeydown={(e) => {
 														if (e.key === 'Escape') void renameChapter(chapter.id, '');

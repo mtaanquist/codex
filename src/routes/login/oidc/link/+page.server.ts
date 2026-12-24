@@ -1,17 +1,10 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 import { db } from '#lib/server/db';
-import { users } from '#lib/server/db/schema';
-import {
-	providerConnectedEmail,
-	providerLinkFailedEmail,
-	totpLockedEmail,
-	totpWarningEmail
-} from '#lib/server/email';
+import { providerConnectedEmail, providerLinkFailedEmail } from '#lib/server/email';
 import { logEvent } from '#lib/server/log';
-import { emailAccountOwner } from '#lib/server/oidc-email';
-import { rateLimit } from '#lib/server/rate-limit';
+import { emailAccountOwner, emailWrongCodes } from '#lib/server/oidc-email';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import {
 	continueSignIn,
 	LOGIN_ACCOUNT_LIMIT,
@@ -95,7 +88,7 @@ export const actions: Actions = {
 		// The sign-in form's budgets, shared with it, on top of the pending
 		// link's own cap on wrong answers.
 		const allowed =
-			rateLimit(`login:ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed &&
+			rateLimit(`login:ip:${addressKey(ip)}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed &&
 			rateLimit(`login:${pending.email}`, LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS).allowed;
 		if (!allowed) {
 			logEvent('warn', 'oidc.link_confirm_rate_limited', { userId, ip });
@@ -135,13 +128,7 @@ export const actions: Actions = {
 		if (answer === 'code_locked' || answer === 'code_warned') {
 			const locked = answer === 'code_locked';
 			logEvent('warn', locked ? 'totp.locked' : 'totp.warned', { userId, ip, via: 'oidc_link' });
-			// The account's address now, which may have changed since the link began.
-			const [owner] = await db
-				.select({ email: users.email })
-				.from(users)
-				.where(eq(users.id, userId));
-			const email = locked ? totpLockedEmail : totpWarningEmail;
-			if (owner) await emailAccountOwner(userId, email(owner.email));
+			await emailWrongCodes(userId, locked);
 		}
 		if (answer === 'wrong' || answer === 'code_locked' || answer === 'code_warned') {
 			logEvent('info', 'oidc.link_confirm_failed', {

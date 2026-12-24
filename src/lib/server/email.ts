@@ -311,6 +311,21 @@ export function providerLinkFailedEmail(to: string, providerName: string): Email
 	});
 }
 
+// Sent when someone signed in changed how the account is protected or reached.
+// A reset ends every session, app, token and email change someone else began.
+export function securityChangeEmail(to: string, change: string, detail?: string): EmailMessage {
+	return compose(to, change, {
+		eyebrow: 'Security',
+		heading: change,
+		blocks: [
+			...(detail ? [{ p: detail }] : []),
+			{
+				note: 'If this was you, there is nothing to do. If it was not, choose "Forgot your password?" on the sign-in page now to set a new password, which also signs everyone else out. Then check the passkeys, sign-in providers and two-factor authentication in Account > Security, and tell whoever runs this site.'
+			}
+		]
+	});
+}
+
 export function totpLockedEmail(to: string): EmailMessage {
 	return compose(to, 'Too many wrong two-factor codes on your account', {
 		eyebrow: 'Security alert',
@@ -318,10 +333,10 @@ export function totpLockedEmail(to: string): EmailMessage {
 		tone: 'danger',
 		blocks: [
 			{
-				p: 'Someone entered your Codex password, then the wrong two-factor code too many times. Code entry on your account is paused for 24 hours.'
+				p: 'Someone signing in to your account, or already signed in to it, entered the wrong two-factor code too many times. Code entry on your account is paused for 24 hours.'
 			},
 			{
-				note: 'If this was not you, someone has your password: reset it from the sign-in page or change it in Account > Security. The pause stays either way.'
+				note: 'If this was not you, someone may have your password: reset it from the sign-in page, which also signs everyone out. The pause stays either way.'
 			},
 			{
 				p: 'Until the pause ends, connecting a sign-in provider to your account will not work either, since it asks for a code too. To get in now, sign in with your password on the sign-in page and choose a recovery code at the code step.',
@@ -338,10 +353,10 @@ export function totpWarningEmail(to: string): EmailMessage {
 		tone: 'danger',
 		blocks: [
 			{
-				p: 'Someone entered your Codex password correctly, then wrong two-factor codes several times.'
+				p: 'Someone signing in to your account, or already signed in to it, entered wrong two-factor codes several times.'
 			},
 			{
-				note: 'If this was you, there is nothing to do. If it was not, someone has your password: change it in Account > Security, or reset it from the sign-in page.'
+				note: 'If this was you, there is nothing to do. If it was not, someone may have your password: reset it from the sign-in page, which also signs everyone out.'
 			}
 		]
 	});
@@ -366,7 +381,9 @@ export function passwordResetEmail(to: string, link: string): EmailMessage {
 		eyebrow: 'Password',
 		heading: 'Reset your password',
 		blocks: [
-			{ p: 'We received a request to reset your Codex password.' },
+			{
+				p: 'We received a request to reset your Codex password. Choosing a new one also confirms your email address.'
+			},
 			{ button: 'Choose a new password', href: link },
 			{
 				p: 'The link is good for 1 hour. If you did not ask for this, you can ignore this message and your password stays the same.',

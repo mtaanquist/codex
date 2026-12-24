@@ -63,6 +63,7 @@
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
+	import { MAX_TITLE } from '#lib/record-fields';
 
 	let {
 		sceneId,
@@ -354,7 +355,7 @@
 		// A save of this text or title its page never heard back about may have
 		// landed, and newer ones been saved on top of it: then it is not put back.
 		const stored =
-			copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim()
+			!offline && (copy.data.bodyMd !== before || copy.data.title.trim() !== titleValue.trim())
 				? await storedScene(sceneId, copy)
 				: null;
 		if (leaving) restoreSkipped = true;
@@ -518,7 +519,9 @@
 	// The writer's own version waits for their choice, or is held to put back.
 	const holding = (): ConflictHolding => (conflict ? 'conflict' : kept ? 'kept' : null);
 	const holdsOwnVersion = () => holding() !== null;
-	guardConflictLeaving('scene', holding, autosave);
+	// The story page asks about unsaved text itself; the offline page does not.
+	// svelte-ignore state_referenced_locally
+	guardConflictLeaving('scene', holding, autosave, offline ? { local } : undefined);
 
 	// Why the last Ctrl/Cmd+Alt+M made no marker; cleared by the next edit.
 	let markError = $state<string | null>(null);
@@ -799,19 +802,23 @@
 		return view.state.sliceDoc(from, to);
 	}
 
-	// Replaces the current selection with text, or inserts at the caret when
-	// nothing is selected. The /rewrite affordance drops its rewrite in over the
-	// passage it rewrote.
-	export function replaceSelection(text: string) {
-		if (!view || !text || leaving) return;
+	// Puts text in place of the selected passage, which must still be `original`
+	// (trimmed; the space around it in the selection stays). False when it is
+	// not. The /rewrite affordance drops its rewrite in with it.
+	export function replaceSelection(text: string, original: string): boolean {
+		if (!view || !text || leaving) return false;
 		const { from, to } = view.state.selection.main;
+		const selected = view.state.sliceDoc(from, to);
+		if (selected.trim() !== original) return false;
+		const start = from + selected.indexOf(original);
 		view.dispatch({
-			changes: { from, to, insert: text },
-			selection: { anchor: from + text.length },
+			changes: { from: start, to: start + original.length, insert: text },
+			selection: { anchor: start + text.length },
 			scrollIntoView: true
 		});
 		scheduleSave();
 		view.focus();
+		return true;
 	}
 
 	// Lets the page place the caret when focus crosses a scene boundary.
@@ -1233,6 +1240,7 @@
 					type="text"
 					placeholder="Untitled scene"
 					autocomplete="off"
+					maxlength={MAX_TITLE}
 					bind:value={titleValue}
 					readonly={leaving}
 					oninput={scheduleSave}

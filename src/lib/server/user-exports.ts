@@ -4,6 +4,7 @@ import type { Database } from './auth.ts';
 import { errorFields, logEvent } from './log.ts';
 import { stories, universes, userExports } from './db/schema.ts';
 import {
+	ASSET_PREFIX_DEFAULT,
 	queueObjectRemovals,
 	removeQueuedObjects,
 	scheduleObjectDeletions,
@@ -15,10 +16,13 @@ import {
 	buildStoryZip,
 	buildUniverseExport,
 	gatherDrafts,
-	gatherStory
+	gatherSceneFronts,
+	gatherStory,
+	type AssetLoader
 } from './export.ts';
 import { buildEpub } from './epub.ts';
 import { reviewLoader } from './export-reviews.ts';
+import { effectiveLanguage } from '../writing-languages.ts';
 import { storyPageSetup } from './page-setup.ts';
 import { storySeriesPlace } from './series.ts';
 import { uploadZip, type ZipArchive } from './zip-stream.ts';
@@ -37,9 +41,9 @@ const EXPORT_TTL_HOURS = 24;
 // oldest. Expired ones go in the daily object sweep (dropExpiredExports).
 const MAX_EXPORTS_PER_OWNER = 10;
 // A build still pending after this long is taken as dead: a worker killed
-// mid-build (out of memory, say) never reaches the code that marks it failed,
-// and pg-boss has long since used up its retries by then.
-const STALE_EXPORT_HOURS = 2;
+// mid-build (out of memory, say) never reaches the code that marks it failed.
+// Longer than one run may take (LONG_JOB_OPTIONS) after waiting for another.
+const STALE_EXPORT_HOURS = 13;
 
 export type ExportRow = typeof userExports.$inferSelect;
 
@@ -166,8 +170,9 @@ async function discardArchive(
 export async function runUserExport(
 	db: Database,
 	exportId: string,
-	store: AssetObjectStore | null
-): Promise<{ ok: true; ownerId: string } | { ok: false; reason: string }> {
+	store: AssetObjectStore | null,
+	prefix = ASSET_PREFIX_DEFAULT
+): Promise<{ ok: true; ownerId: string; missingImages: number } | { ok: false; reason: string }> {
 	const [row] = await db.select().from(userExports).where(eq(userExports.id, exportId));
 	if (!row) return { ok: false, reason: 'That export no longer exists.' };
 	if (row.status !== 'pending') return { ok: false, reason: 'That export has already run.' };
@@ -178,8 +183,15 @@ export async function runUserExport(
 	}
 
 	let uploaded: { storageKey: string; ownerId: string } | null = null;
+	const missing = new Set<string>();
 	try {
-		const loadAssets = bucketAssetLoader(db, row.ownerId);
+		const bucketAssets = bucketAssetLoader(db, row.ownerId);
+		const loadAssets: AssetLoader = async (ids) => {
+			const loaded = await bucketAssets(ids);
+			const found = new Set(loaded.map((asset) => asset.id));
+			for (const id of ids) if (!found.has(id)) missing.add(id);
+			return loaded;
+		};
 		let built: ZipArchive;
 
 		if (row.scope === 'account') {
@@ -192,11 +204,13 @@ export async function runUserExport(
 			if (!universe) throw new Error('universe not found');
 			built = await buildUniverseExport(db, universe, loadAssets);
 		} else {
-			const [story] = await db
-				.select()
+			const [found] = await db
+				.select({ story: stories, universeLanguage: universes.language })
 				.from(stories)
+				.innerJoin(universes, eq(stories.universeId, universes.id))
 				.where(and(eq(stories.id, row.targetId!), eq(stories.ownerId, row.ownerId)));
-			if (!story) throw new Error('story not found');
+			if (!found) throw new Error('story not found');
+			const { story, universeLanguage } = found;
 			const content = await gatherStory(db, story);
 			built =
 				row.format === 'epub'
@@ -205,14 +219,16 @@ export async function runUserExport(
 							content,
 							loadAssets,
 							story.coverAssetId,
-							await storyPageSetup(db, story.id)
+							await storyPageSetup(db, story.id),
+							effectiveLanguage(story.language, universeLanguage) ?? undefined
 						)
 					: await buildStoryZip(
 							story,
 							{
 								...content,
 								drafts: await gatherDrafts(db, story.id),
-								series: await storySeriesPlace(db, story.id)
+								series: await storySeriesPlace(db, story.id),
+								sceneFronts: await gatherSceneFronts(db, story.id)
 							},
 							loadAssets
 						);
@@ -223,7 +239,7 @@ export async function runUserExport(
 		// outlasts any build. The sweep keeps (and unqueues) it if a row points at
 		// it by then, and removes it otherwise: the archive of a run that was
 		// killed, failed or overwritten by an overlapping run is never leaked.
-		const storageKey = `exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
+		const storageKey = `${prefix}/exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
 		// shortcut: a build running longer than the wait could have its archive
 		// swept before its row is marked ready; builds take minutes, the wait at
 		// least a day, so this needs a requeue at ready time only if that changes.
@@ -249,7 +265,7 @@ export async function runUserExport(
 			await discardArchive(db, store, uploaded);
 			return { ok: false, reason: 'export removed during build' };
 		}
-		return { ok: true, ownerId: row.ownerId };
+		return { ok: true, ownerId: row.ownerId, missingImages: missing.size };
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
 		// The ready update may have committed with only its reply lost: the
@@ -262,7 +278,7 @@ export async function runUserExport(
 				.where(eq(userExports.id, row.id))
 				.then(([current]) => current?.storageKey === archive.storageKey)
 				.catch(() => false);
-			if (ready) return { ok: true, ownerId: row.ownerId };
+			if (ready) return { ok: true, ownerId: row.ownerId, missingImages: missing.size };
 		}
 		// Pending only, so a failed run never overwrites another run's ready row.
 		await db

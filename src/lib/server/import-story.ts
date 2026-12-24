@@ -4,12 +4,15 @@ import type { Database } from './auth';
 import {
 	assistantDrafts,
 	chapters,
+	characters,
 	characterStoryMemberships,
 	characterStoryNotes,
 	loreStoryNotes,
 	notes,
+	places,
 	placeStoryMemberships,
 	placeStoryNotes,
+	sceneMarkers,
 	scenes,
 	stories,
 	users
@@ -17,12 +20,22 @@ import {
 import { entityNameColumn, entityTable, type EntityType } from './entity-lookups';
 import { uniqueSlug } from './slugs';
 import { isUniqueViolation } from './db-errors';
+import { rewriteAssetReferences } from '../markdown';
+import { shortList } from '../import-document-structure';
+import { titleTooLong } from '../record-fields';
 import { wordCount } from '../word-count';
 import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
-import { rewriteBundledAssetLinks, type ImportedNote, type ImportPlan } from '../import-markdown';
+import {
+	rewriteBundledAssetLinks,
+	type ImportedMarker,
+	type ImportedNote,
+	type ImportedScene,
+	type ImportPlan
+} from '../import-markdown';
 import { effectiveAssetConfig, createAsset, deleteAsset, s3AssetStore } from './assets';
 import { createStoryEntity } from './create-entity';
+import { recordFirstText } from './revisions';
 import { queueAutoIndex, queueUniverseMentions } from './jobs';
 import { IMAGE_EXTENSIONS } from './media-types';
 import { accountLimits, holdCountQuota, holdStoryQuota, quotaFailure } from './quotas';
@@ -157,6 +170,16 @@ export async function previewImport(
 		.where(eq(stories.universeId, universe.id));
 	const { resolutions, problems: noteProblems } = await resolveNotes(db, universe.id, plan.notes);
 	const problems = [...plan.problems, ...noteProblems];
+	const naming = allScenes.filter(namesPeople);
+	if (naming.length > 0) {
+		const people = await scenePeopleFinder(
+			db,
+			universe.id,
+			resolutions.filter((resolution) => resolution.outcome === 'create')
+		);
+		naming.forEach(people.find);
+		problems.push(...people.problems());
+	}
 	const { dropped } = await usableContentLimits(db, plan.story.assistantPreferences ?? {});
 	if (dropped > 0) problems.push(droppedLimitsProblem(dropped));
 	try {
@@ -207,6 +230,80 @@ export async function previewImport(
 		problems
 	};
 }
+
+// Where a marker goes in the imported text: on its words, nearest to where they
+// stood. Links to images can move it a little; words that are gone leave it unplaced,
+// and so does no search.
+function markerAnchor(bodyMd: string, { text, start }: ImportedMarker, search: boolean) {
+	if (text === '' || !search) return { anchorStart: null, anchorEnd: null };
+	const from = Math.max(0, start - 5000);
+	const near = bodyMd.slice(from, start + text.length + 5000);
+	const after = near.indexOf(text, start - from);
+	const before = near.lastIndexOf(text, start - from);
+	const at =
+		after === -1 || (before !== -1 && start - from - before < after - (start - from))
+			? before
+			: after;
+	if (at === -1) return { anchorStart: null, anchorEnd: null };
+	return { anchorStart: from + at, anchorEnd: from + at + text.length };
+}
+
+// The most marker text looked for in one import, since this runs on the web server.
+// Markers standing where they stood, or moved as far as the one before, need no search.
+const MAX_MARKER_SEARCH_CHARS = 50_000;
+
+// Finds the characters and places that scenes name, as resolveNotes does. A name that
+// fits none or several is kept for the problem line. coming: ones the import creates.
+async function scenePeopleFinder(
+	tx: Database,
+	universeId: string,
+	coming: { kind: string; name: string }[] = []
+) {
+	const unknown = new Set<string>();
+	const finder = async (table: typeof characters | typeof places, kind: string) => {
+		const ids = new Map<string, string | null>();
+		const rows = await tx
+			.select({ id: table.id, name: table.name })
+			.from(table)
+			.where(eq(table.universeId, universeId));
+		// Spaces count once: creating a character or place collapses them.
+		const keyOf = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
+		for (const { id, name } of rows) {
+			const key = keyOf(name);
+			ids.set(key, ids.has(key) ? null : id);
+		}
+		for (const note of coming) {
+			const key = keyOf(note.name);
+			if (note.kind === kind && !titleTooLong(key)) ids.set(key, ids.has(key) ? null : 'new');
+		}
+		return (name: string | undefined) => {
+			if (!name) return null;
+			const id = ids.get(keyOf(name)) ?? null;
+			if (!id) unknown.add(name);
+			return id;
+		};
+	};
+	const character = await finder(characters, 'character');
+	const place = await finder(places, 'place');
+	return {
+		find(scene: ImportedScene) {
+			const present = (scene.present ?? []).flatMap((name) => character(name) ?? []);
+			return {
+				povCharacterId: character(scene.pov),
+				locationId: place(scene.location),
+				charactersPresent: present.length > 0 ? present : null
+			};
+		},
+		problems: () =>
+			unknown.size > 0
+				? [
+						`Scenes name characters or places this universe does not have exactly one of, so these are left off: ${shortList([...unknown])}.`
+					]
+				: []
+	};
+}
+
+const namesPeople = (scene: ImportedScene) => scene.pov || scene.location || scene.present;
 
 export type ImportResult = {
 	storyId: string;
@@ -274,6 +371,9 @@ export async function runImport(
 		}
 		const rewrite = (body: string) =>
 			rewriteBundledAssetLinks(body, (id) => assetLinks.get(id) ?? null);
+		// Front matter keeps the app's own links rather than bundled ones.
+		const rewriteFront = (text: string) =>
+			rewriteAssetReferences(text, (id) => assetLinks.get(id) ?? `/assets/${id}`);
 
 		const { resolutions, problems: noteProblems } = await resolveNotes(db, universe.id, plan.notes);
 		problems.push(...noteProblems);
@@ -363,7 +463,10 @@ export async function runImport(
 						language: plan.story.language ?? null,
 						assistantPreferences: limits.preferences,
 						assistantNotes: plan.story.assistantNotes ?? null,
-						styleSheet: plan.story.styleSheet ?? null
+						styleSheet: plan.story.styleSheet ?? null,
+						targetWords: plan.story.targetWords ?? null,
+						deadline: plan.story.deadline ?? null,
+						pageSetup: plan.story.pageSetup ?? {}
 					})
 					.returning({ id: stories.id });
 				if (checkedTags.ok) {
@@ -378,6 +481,9 @@ export async function runImport(
 				await setStoryList(tx, story.id, 'genre', genreIds);
 				await setStoryList(tx, story.id, 'warning', warningIds);
 				let globalPosition = 0;
+				const named: { id: string; scene: ImportedScene }[] = [];
+				let markerSearch = 0;
+				let unsearched = 0;
 				const insertScene = async (
 					scene: ImportPlan['unfiled'][number],
 					chapterId: string | null,
@@ -396,9 +502,45 @@ export async function runImport(
 							title: scene.title,
 							bodyMd,
 							status: scene.status ?? 'draft',
+							summaryMd: scene.summaryMd ? rewriteFront(scene.summaryMd) : null,
+							// Before any text, so the Assistant's summary counts as out of date and
+							// the next summary pass rewrites it.
+							summaryGeneratedAt: scene.summaryByAssistant ? new Date(0) : null,
+							storyTime: scene.storyTime ?? null,
 							wordCount: wordCount(bodyMd)
 						})
 						.returning({ id: scenes.id });
+					await recordFirstText(tx, 'scene', row.id, bodyMd);
+					if (scene.markers) {
+						let shift = 0;
+						await tx.insert(sceneMarkers).values(
+							scene.markers.map((marker) => {
+								const text = rewriteFront(marker.text);
+								const { start } = marker;
+								const at = [start, start + shift].find(
+									(i) => text && i >= 0 && bodyMd.startsWith(text, i)
+								);
+								const search = markerSearch + text.length <= MAX_MARKER_SEARCH_CHARS;
+								if (at === undefined && search) markerSearch += text.length;
+								if (at === undefined && !search) unsearched += 1;
+								const anchor =
+									at === undefined
+										? markerAnchor(bodyMd, { ...marker, text }, search)
+										: { anchorStart: at, anchorEnd: at + text.length };
+								if (anchor.anchorStart !== null) shift = anchor.anchorStart - start;
+								return {
+									sceneId: row.id,
+									ownerId: universe.ownerId,
+									kind: marker.kind,
+									// A marker with neither a note nor a place would say nothing.
+									bodyMd: marker.note ?? (anchor.anchorStart === null ? text : null),
+									resolvedAt: marker.resolved ? sql`now()` : null,
+									...anchor
+								};
+							})
+						);
+					}
+					if (namesPeople(scene)) named.push({ id: row.id, scene });
 					return row.id;
 				};
 				// New scene ids by plan position, for notebook notes attached to a scene.
@@ -482,21 +624,40 @@ export async function runImport(
 					notesAttached += 1;
 				}
 
+				// After the notes, which can create the characters and places named here.
+				if (unsearched > 0) {
+					problems.push(
+						`Markers on very long passages could not be put back in their place: ${unsearched}. Their notes are kept.`
+					);
+				}
+				if (named.length > 0) {
+					const people = await scenePeopleFinder(tx, universe.id);
+					for (const { id, scene } of named) {
+						await tx.update(scenes).set(people.find(scene)).where(eq(scenes.id, id));
+					}
+					problems.push(...people.problems());
+				}
+
 				const sceneIdAt = (at: { chapter: number | null; index: number }) =>
 					at.chapter === null ? unfiledSceneIds[at.index] : chapterSceneIds[at.chapter][at.index];
 
 				for (const note of plan.freeformNotes ?? []) {
-					await tx.insert(notes).values({
-						ownerId: universe.ownerId,
-						universeId: universe.id,
-						storyId: story.id,
-						sceneId: note.scene ? sceneIdAt(note.scene) : null,
-						title: note.title,
-						bodyMd: rewrite(note.bodyMd),
-						pinned: note.pinned,
-						// Undefined falls back to the column default for older zips.
-						createdAt: note.createdAt ?? undefined
-					});
+					const bodyMd = rewrite(note.bodyMd);
+					const [row] = await tx
+						.insert(notes)
+						.values({
+							ownerId: universe.ownerId,
+							universeId: universe.id,
+							storyId: story.id,
+							sceneId: note.scene ? sceneIdAt(note.scene) : null,
+							title: note.title,
+							bodyMd,
+							pinned: note.pinned,
+							// Undefined falls back to the column default for older zips.
+							createdAt: note.createdAt ?? undefined
+						})
+						.returning({ id: notes.id });
+					await recordFirstText(tx, 'note', row.id, bodyMd);
 					freeformNotesCreated += 1;
 				}
 

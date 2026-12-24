@@ -54,6 +54,7 @@
 	// creation options, hand them to the authenticator, post the result back.
 	let passkeyName = $state('');
 	let passkeyPassword = $state('');
+	let passkeyCode = $state('');
 	let passkeyError = $state<string | null>(null);
 	let passkeyAdded = $state(false);
 	let passkeyBusy = $state(false);
@@ -68,11 +69,13 @@
 			const optionsResponse = await fetch('/api/passkeys/register-options', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ password: passkeyPassword })
+				body: JSON.stringify({ password: passkeyPassword, code: passkeyCode })
 			});
 			if (!optionsResponse.ok) {
 				throw new Error((await optionsResponse.json()).message ?? 'Could not start.');
 			}
+			// Spent by now: a retry after a closed prompt needs a new one.
+			passkeyCode = '';
 			const { startRegistration } = await import('@simplewebauthn/browser');
 			const response = await startRegistration({ optionsJSON: await optionsResponse.json() });
 			const verifyResponse = await fetch('/api/passkeys/register', {
@@ -238,6 +241,18 @@
 	</div>
 </div>
 
+{#snippet codeField()}
+	<input
+		type="text"
+		name="code"
+		placeholder="Code"
+		autocomplete="one-time-code"
+		aria-label="Authenticator or recovery code"
+		title="The code from your authenticator app, or a recovery code"
+		required
+	/>
+{/snippet}
+
 <div class="admin-block" id="security-two-factor">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Two-factor authentication</h2>
@@ -318,6 +333,7 @@
 					<div class="tfa-on-actions">
 						<form method="POST" action="?/regenerateRecovery" class="tfa-guard">
 							<ReauthField {reauth} inline />
+							{@render codeField()}
 							<button type="submit" class="btn btn-secondary btn-sm" disabled={reauth.locked}>
 								Recovery codes
 							</button>
@@ -334,6 +350,7 @@
 							})}
 						>
 							<ReauthField {reauth} inline acknowledge />
+							{@render codeField()}
 							<button type="submit" class="btn btn-ghost btn-sm danger" disabled={reauth.locked}>
 								Turn off
 							</button>
@@ -478,17 +495,6 @@
 					<button type="button" class="btn btn-ghost btn-sm" onclick={() => downloadCodes(codes)}>
 						Download .txt
 					</button>
-					<form
-						method="POST"
-						action="?/regenerateRecovery"
-						class="tfa-guard"
-						style="margin-left:auto;"
-					>
-						<ReauthField {reauth} inline />
-						<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
-							Regenerate
-						</button>
-					</form>
 				</div>
 			</div>
 		{/if}
@@ -575,10 +581,24 @@
 						bind:value={passkeyPassword}
 					/>
 				{/if}
+				{#if data.twoFactor.status === 'on'}
+					<input
+						class="input short"
+						type="text"
+						inputmode="numeric"
+						autocomplete="one-time-code"
+						placeholder="Authenticator code"
+						aria-label="Authenticator code"
+						bind:value={passkeyCode}
+					/>
+				{/if}
 				<button
 					type="button"
 					class="btn btn-primary"
-					disabled={passkeyBusy || reauth.locked || (reauth.needsPassword && !passkeyPassword)}
+					disabled={passkeyBusy ||
+						reauth.locked ||
+						(reauth.needsPassword && !passkeyPassword) ||
+						(data.twoFactor.status === 'on' && !passkeyCode)}
 					onclick={addPasskey}
 				>
 					{passkeyBusy ? 'Waiting for your device...' : 'Add passkey'}

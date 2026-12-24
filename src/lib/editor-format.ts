@@ -67,11 +67,13 @@ export function toggleInlineMark(state: EditorState, mark: string): TransactionS
 	};
 }
 
-// Rewrites every line the main selection touches. Returns null when no
-// line changes.
+// Swaps the prefix of every line the main selection touches: `transform` gives
+// how much comes off the start and what goes there. Only the prefix changes,
+// so a to-do marker in the line keeps its place. Returns null when no line
+// changes.
 function mapSelectedLines(
 	state: EditorState,
-	transform: (text: string) => string
+	transform: (text: string) => { cut: number; insert: string }
 ): TransactionSpec | null {
 	const { from, to } = state.selection.main;
 	const changes: { from: number; to: number; insert: string }[] = [];
@@ -79,10 +81,14 @@ function mapSelectedLines(
 	const last = state.doc.lineAt(to).number;
 	for (let number = first; number <= last; number++) {
 		const line = state.doc.line(number);
-		const next = transform(line.text);
-		if (next !== line.text) changes.push({ from: line.from, to: line.to, insert: next });
+		const { cut, insert } = transform(line.text);
+		if (line.text.slice(0, cut) !== insert) {
+			changes.push({ from: line.from, to: line.from + cut, insert });
+		}
 	}
-	return changes.length > 0 ? { changes } : null;
+	if (changes.length === 0) return null;
+	// A caret at the start of a line goes after the new prefix.
+	return { changes, selection: state.selection.map(state.changes(changes), 1) };
 }
 
 const HEADING = /^#{1,6}\s+/;
@@ -99,7 +105,9 @@ export function setHeadingChanges(state: EditorState, level: 1 | 2 | 3): Transac
 		if (!state.doc.line(number).text.startsWith(prefix)) allAtLevel = false;
 	}
 	return mapSelectedLines(state, (text) =>
-		allAtLevel ? text.slice(prefix.length) : prefix + text.replace(HEADING, '')
+		allAtLevel
+			? { cut: prefix.length, insert: '' }
+			: { cut: HEADING.exec(text)?.[0].length ?? 0, insert: prefix }
 	);
 }
 
@@ -119,8 +127,8 @@ function toggleLinePrefix(
 		if (!matcher.test(state.doc.line(number).text)) allPrefixed = false;
 	}
 	return mapSelectedLines(state, (text) => {
-		if (allPrefixed) return text.replace(matcher, '');
-		return matcher.test(text) ? text : prefix + text;
+		if (allPrefixed) return { cut: matcher.exec(text)![0].length, insert: '' };
+		return { cut: 0, insert: matcher.test(text) ? '' : prefix };
 	});
 }
 

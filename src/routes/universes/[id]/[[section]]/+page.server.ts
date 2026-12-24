@@ -1,3 +1,4 @@
+import { CHANGED_ELSEWHERE, PAGE_SLUG, readFieldBases } from '#lib/details-fields';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
@@ -6,7 +7,7 @@ import { saveUniverseDetails } from '#lib/server/universe-details';
 import { universeTimeline, universeRevisionCount } from '#lib/server/revisions';
 import { listCategories, saveCategories, universeContents } from '#lib/server/categories';
 import { trashUniverse, UNIVERSE_TRASH_DAYS } from '#lib/server/universe-lifecycle';
-import { parseStoryZip, StoryZipError, type ImportPlan } from '#lib/import-markdown';
+import type { ImportPlan } from '#lib/import-markdown';
 import { parseDocumentInWorker, DocumentImportError } from '#lib/server/import-document';
 import { previewImport, runImport } from '#lib/server/import-story';
 import { quotaFailure } from '#lib/server/quotas';
@@ -14,6 +15,7 @@ import { effectiveAssetConfig } from '#lib/server/assets';
 import { listUserExports, markExportFailed, requestExport } from '#lib/server/user-exports';
 import { queueUserExport } from '#lib/server/jobs';
 import { exportLimit, importLimit } from '#lib/server/rate-limit';
+import { hasNullCharacter } from '#lib/server/prose-limit';
 import { formText } from '#lib/server/validation';
 import { saveScopeVoice, SCOPE_VOICE_STALE, scopeVoiceFromForm } from '#lib/server/tts/scope-voice';
 import { scopeVoiceSettings } from '#lib/server/tts/scope-voice-page';
@@ -134,14 +136,10 @@ async function planFromUpload(userId: string, data: FormData) {
 		return { fail: fail(400, { action: 'import' as const, message: 'Choose a file first.' }) };
 	}
 	const bytes = new Uint8Array(await file.arrayBuffer());
-	const isManuscript = /\.(docx|odt|epub)$/i.test(file.name);
 	try {
-		const plan = isManuscript
-			? await parseDocumentInWorker(bytes, file.name)
-			: parseStoryZip(bytes);
-		return { plan };
+		return { plan: await parseDocumentInWorker(bytes, file.name) };
 	} catch (err) {
-		if (err instanceof StoryZipError || err instanceof DocumentImportError) {
+		if (err instanceof DocumentImportError) {
 			return { fail: fail(400, { action: 'import' as const, message: err.message }) };
 		}
 		throw err;
@@ -403,29 +401,49 @@ export const actions: Actions = {
 				message: 'That setting is no longer on the list. Pick another.'
 			});
 		}
-		const slug = await saveUniverseDetails(db, locals.user!.id, universe, {
-			name,
-			descriptionMd,
-			establishedSetting,
-			language
-		});
-		if (!slug) error(404, 'Not found');
+		const bases = readFieldBases(data, ['name', 'description']);
+		if (!bases) error(400, 'The form was not understood.');
+		const saved = await saveUniverseDetails(
+			db,
+			locals.user!.id,
+			universe,
+			{
+				name,
+				descriptionMd,
+				establishedSetting,
+				language
+			},
+			bases
+		);
+		if (!saved) error(404, 'Not found');
+		if (typeof saved !== 'string') {
+			// Not 409: that reloads the page data over what the writer has not saved.
+			return fail(422, {
+				action: 'update',
+				message: CHANGED_ELSEWHERE,
+				conflicts: saved.conflicts
+			});
+		}
+		const slug = saved;
 		if (fandomChanged) await setUniverseFandom(db, universe.id, fandomId);
-		// A changed slug moves this page's own URL.
-		if (slug !== universe.slug) redirect(303, `/universes/${slug}`);
+		// A changed slug moves this page's own URL, also when another window changed it.
+		if (slug !== (data.get(PAGE_SLUG) ?? universe.slug)) redirect(303, `/universes/${slug}`);
 		return { action: 'update', saved: true };
 	},
 	saveCategories: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		const data = await request.formData();
-		let rows;
+		let rows, deleted;
 		try {
 			rows = JSON.parse(formText(data, 'categories')) as unknown;
+			deleted = JSON.parse(formText(data, 'deleted') || '[]') as unknown;
 		} catch {
 			return fail(400, { action: 'categories', message: 'Could not read the category list.' });
 		}
 		if (
 			!Array.isArray(rows) ||
+			!Array.isArray(deleted) ||
+			hasNullCharacter(rows) ||
 			rows.some(
 				(row) =>
 					typeof row !== 'object' ||
@@ -442,9 +460,12 @@ export const actions: Actions = {
 				id: typeof row.id === 'string' ? row.id : null,
 				name: row.name,
 				color: typeof row.color === 'string' && row.color !== '' ? row.color : null
-			}))
+			})),
+			deleted.filter((id) => typeof id === 'string')
 		);
-		if (!result.ok) return fail(400, { action: 'categories', message: result.reason });
+		if (!result.ok) {
+			return fail(400, { action: 'categories', message: result.reason, inUse: result.inUse });
+		}
 		return { action: 'categories', saved: true };
 	},
 	saveAssistantModels: async ({ request, params, locals }) => {

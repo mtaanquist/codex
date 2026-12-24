@@ -7,7 +7,13 @@ import { BY_WRITER, recordActivityEvent } from './activity-events';
 import { deleteRefusedEdits, recordRefusedEdit } from './refused-edits';
 import { noteIsLive } from './universe-scope';
 import type { ActionFailure } from './action-result';
-import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+import {
+	noteFields,
+	noteFieldsText,
+	TITLE_TOO_LONG,
+	titleTooLong,
+	type NoteFields
+} from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
 import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 
@@ -225,6 +231,10 @@ export async function saveNote(
 			});
 			return { ok: false as const, conflict: stored };
 		}
+		// After the conflict check, which keeps the words; a chosen older version is taken as it is.
+		if (!save.overwrite && titleTooLong(next.title, current.title)) {
+			return { ok: false as const, code: 'invalid' as const, reason: TITLE_TOO_LONG };
+		}
 		if (save.overwrite) {
 			await recordRevision(tx, 'note', noteId, current.bodyMd, 'checkpoint', {
 				label: labelWithTitle(REPLACED_LABEL, stored.title)
@@ -245,7 +255,9 @@ export async function saveNote(
 					: {})
 			})
 			.where(eq(notes.id, noteId));
-		await recordRevision(tx, 'note', noteId, next.bodyMd);
+		await recordRevision(tx, 'note', noteId, next.bodyMd, 'autosave', {
+			before: current.bodyMd
+		});
 		if (next.title !== current.title) {
 			await recordActivityEvent(tx, {
 				...BY_WRITER,

@@ -1,13 +1,16 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { eq } from 'drizzle-orm';
 import type pg from 'pg';
+import { readFileSync } from 'node:fs';
 import {
 	chapters,
 	reviewers,
 	reviewSuggestions,
 	scenes,
 	stories,
-	universes
+	universes,
+	users
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
@@ -28,6 +31,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createReviewInvitation, ensureReviewer, issueReviewerToken } =
 	await import('../../src/lib/server/review');
+const { saveIdentity, setPenNameIfUnset } = await import('../../src/lib/server/account');
 const page = await import('../../src/routes/review/[token]/+page.server');
 
 const BODY = 'The quick brown fox jumps over the lazy dog.';
@@ -111,6 +115,98 @@ describe('load', () => {
 		} as unknown as Parameters<typeof page.load>[0])) as { chapters?: unknown[] };
 		expect(data.chapters).toEqual([{ id: chapter.id, title: 'One', role: null }]);
 		expect(JSON.stringify(data)).not.toContain('The secret ending.');
+	});
+});
+
+describe('a signed-in reviewer', () => {
+	it('joins under their pen name', async () => {
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, authorId));
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const data = await page.load({
+			params: { token: invitation.token },
+			locals: { user: { id: authorId, displayName: 'Avery' }, session: null },
+			cookies: { get: vi.fn(), set: vi.fn() }
+		} as unknown as Parameters<typeof page.load>[0]);
+		expect(data).toMatchObject({ state: 'review', reviewerName: 'A. Vane' });
+	});
+
+	it('goes by a pen name set after joining, and guests keep their own', async () => {
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		await ensureReviewer(db, invitation.id, { userId: authorId, displayName: 'Avery' });
+		await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		await saveIdentity(db, authorId, { displayName: 'Avery', penName: 'A. Vane' });
+		const names = async () =>
+			(await db.select({ name: reviewers.displayName }).from(reviewers))
+				.map((row) => row.name)
+				.sort();
+		expect(await names()).toEqual(['A. Vane', 'Robin']);
+
+		// What the migration does for accounts that joined before.
+		await db.update(reviewers).set({ displayName: 'Avery' }).where(eq(reviewers.userId, authorId));
+		const migration = readFileSync('drizzle/0171_reviewers-shown-name.sql', 'utf8');
+		await pool.query(migration);
+		expect(await names()).toEqual(['A. Vane', 'Robin']);
+
+		// The pen name picked when first publishing.
+		await db.update(users).set({ penName: null }).where(eq(users.id, authorId));
+		await setPenNameIfUnset(db, authorId, 'Vane');
+		expect(await names()).toEqual(['Robin', 'Vane']);
+	});
+});
+
+describe('a guest on two stories', () => {
+	it('keeps who they are on the first when they join the second', async () => {
+		const jar = new Map<string, string>();
+		const cookies = {
+			get: (name: string) => jar.get(name),
+			set: (name: string, value: string) => void jar.set(name, value)
+		};
+		const [first] = await db.select().from(stories);
+		const [other] = await db
+			.insert(stories)
+			.values({ universeId: first.universeId, ownerId: authorId, title: 'S2' })
+			.returning();
+		const links = [];
+		for (const id of [storyId, other.id]) {
+			links.push(await createReviewInvitation(db, { storyId: id, createdBy: authorId }));
+		}
+		const join = (token: string, displayName: string) => {
+			const form = new FormData();
+			form.set('displayName', displayName);
+			return page.actions.join({ ...event(token, undefined, form), cookies } as never);
+		};
+		const load = (token: string) =>
+			page.load({ params: { token }, locals: { user: null, session: null }, cookies } as never);
+		await join(links[0].token, 'Robin');
+		await join(links[1].token, 'Rob');
+		expect(await load(links[0].token)).toMatchObject({ state: 'review', reviewerName: 'Robin' });
+		expect(await load(links[1].token)).toMatchObject({ state: 'review', reviewerName: 'Rob' });
+		// Another link to the first story finds the same reviewer.
+		const again = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		expect(await load(again.token)).toMatchObject({ state: 'review', reviewerName: 'Robin' });
+		expect([...jar.keys()].join()).not.toContain(storyId);
+	});
+});
+
+describe('load after a scene is trashed', () => {
+	it('sends no comment or suggestion on it', async () => {
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const reviewer = await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		const cookie = issueReviewerToken(reviewer!.id);
+		const comment = suggestForm();
+		comment.set('body', 'Too fast.');
+		await page.actions.comment(event(invitation.token, cookie, comment));
+		await page.actions.suggest(event(invitation.token, cookie, suggestForm()));
+		const load = () =>
+			page.load({
+				params: { token: invitation.token },
+				locals: { user: null, session: null },
+				cookies: { get: vi.fn(() => cookie), set: vi.fn() }
+			} as unknown as Parameters<typeof page.load>[0]);
+		expect(await load()).toMatchObject({ threads: [{}], suggestions: [{}] });
+
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		expect(await load()).toMatchObject({ threads: [], suggestions: [] });
 	});
 });
 

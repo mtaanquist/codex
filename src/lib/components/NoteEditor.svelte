@@ -5,9 +5,9 @@
 	import { EditorView } from '@codemirror/view';
 	import { Compartment, EditorState } from '@codemirror/state';
 	import { proseExtensions, showNewerText } from '#lib/editor';
-	import { createAutosave, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
-	import { noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
+	import { MAX_TITLE, noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
@@ -84,7 +84,16 @@
 		}
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', flow.holding, autosave);
+	guardConflictLeaving('note', flow.holding, autosave, { local });
+
+	// Same contract as SceneEditor's, for the checkpoint form.
+	export async function flushSave(): Promise<void> {
+		await autosave.flush();
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
+	}
+	export function isDirty(): boolean {
+		return autosave.hasUnsaved();
+	}
 
 	const historyCompartment = new Compartment();
 	// Undo history is cleared with the text (see showNewerText), or undo would bring
@@ -159,6 +168,7 @@
 			type="text"
 			placeholder="Untitled note"
 			autocomplete="off"
+			maxlength={MAX_TITLE}
 			bind:value={title}
 			oninput={scheduleSave}
 		/>

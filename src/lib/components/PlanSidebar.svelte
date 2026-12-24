@@ -9,6 +9,7 @@
 	import SidebarSearch from './SidebarSearch.svelte';
 	import EntityBadge from './EntityBadge.svelte';
 	import ModeSwitcher from './ModeSwitcher.svelte';
+	import { MAX_TITLE } from '#lib/record-fields';
 
 	// A character or place row: its category colour plus any per-entity badge
 	// override (colour or uploaded image).
@@ -196,6 +197,7 @@
 				class="input"
 				type="text"
 				name="name"
+				maxlength={MAX_TITLE}
 				{placeholder}
 				required
 				autofocus

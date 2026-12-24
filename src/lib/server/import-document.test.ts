@@ -182,6 +182,19 @@ describe('parseDocument (docx)', () => {
 		}
 	);
 
+	it('passes on what the converter left out, but not style warnings', async () => {
+		const plan = await parseDocument(
+			buildDocx(
+				'<w:p><w:pPr><w:pStyle w:val="Odd"/></w:pPr><w:r><w:t>Kept.</w:t></w:r><w:r><w:pict><v:imagedata/></w:pict></w:r></w:p>'
+			),
+			'warn.docx'
+		);
+		expect(plan.problems).toEqual([
+			expect.stringContaining('single scene'),
+			expect.stringMatching(/^Some of the Word document may be missing: .*imagedata\.$/)
+		]);
+	});
+
 	it('ignores a style map stored inside the document', async () => {
 		const files = unzipSync(buildDocx(paragraph('Kept.')));
 		files['mammoth/style-map'] = strToU8('p => !');
@@ -370,6 +383,28 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters[0].scenes[0].bodyMd).toBe('Once upon a time.');
 	});
 
+	it('reads chapters by their declared type and says which parts it left out', async () => {
+		const files = unzipSync(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>One</h1><p>First.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h1>Two</h1><p>Second.</p>' },
+				{ name: 'gone.xhtml', xhtml: '<h1>Three</h1><p>Third.</p>' }
+			])
+		);
+		const opf = Object.keys(files).find((name) => name.endsWith('.opf'))!;
+		files[opf] = strToU8(
+			strFromU8(files[opf])
+				.replace('b.xhtml', 'b.xml')
+				.replace(/<(\/?)(item|itemref)\b/g, '<$1opf:$2')
+		);
+		files['OEBPS/b.xml'] = files['OEBPS/b.xhtml'];
+		delete files['OEBPS/b.xhtml'];
+		delete files['OEBPS/gone.xhtml'];
+		const plan = await parseDocument(zip(files), 'book.epub');
+		expect(plan.chapters.map((c) => c.title)).toEqual(['One', 'Two']);
+		expect(plan.problems).toEqual([expect.stringContaining('gone.xhtml')]);
+	});
+
 	it('leaves out the contents page of an EPUB that Codex wrote', async () => {
 		const { entries } = await buildCodexEpub(
 			{
@@ -416,6 +451,39 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters[0].title).toBeNull();
 		expect(plan.chapters[0].scenes[0].bodyMd).toBe('Chapter without a heading.');
 		expect(plan.chapters[1].scenes[0].bodyMd).toBe('Another file.');
+	});
+
+	it('keeps a chapter title that is a plain paragraph', async () => {
+		const epub = buildEpub([
+			{ name: 'a.xhtml', xhtml: '<p>Prologue: The Fall</p><p>Text.</p>' },
+			{ name: 'b.xhtml', xhtml: '<p>Another file.</p>' }
+		]);
+		const plan = await parseDocument(epub, 'book.epub');
+		expect(plan.chapters.map((chapter) => chapter.title)).toContain('Prologue: The Fall');
+	});
+
+	it('names the headings it had to drop when no file has a single title', async () => {
+		const plan = await parseDocument(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>Intro</h1><p>One.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h3>Dawn</h3><p>x</p><h2>Noon</h2><p>Two.</p>' }
+			]),
+			'book.epub'
+		);
+		expect(plan.chapters.map((chapter) => chapter.title)).toEqual(['Intro', 'Dawn']);
+		expect(plan.problems.join()).toContain('Noon');
+	});
+
+	it('does not call a heading left out when it became the title', async () => {
+		const plan = await parseDocument(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>Intro</h1><p>One.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h2>Part Two</h2><p>x</p><h3>Dawn</h3><p>Two.</p>' }
+			]),
+			'book.epub'
+		);
+		expect(plan.chapters.map((chapter) => chapter.title)).toEqual(['Intro', 'Part Two']);
+		expect(plan.problems.join()).not.toContain('Part Two');
 	});
 
 	it('rewrites embedded image references and bundles the bytes', async () => {
@@ -594,7 +662,41 @@ describe('parseDocumentInWorker', () => {
 	it('passes a refusal back as a plain import error', async () => {
 		const outcome = parseDocumentInWorker(new Uint8Array([1, 2, 3]), 'notes.txt');
 		await expect(outcome).rejects.toBeInstanceOf(DocumentImportError);
-		await expect(outcome).rejects.toThrow(/can import Word/);
+		await expect(outcome).rejects.toThrow(/not a zip archive/);
+	});
+
+	it('reads a Codex export, and refuses a scene too long to save', async () => {
+		const story = (body: string) =>
+			zip({ 'halden/story.md': 'About it.', 'halden/unfiled/01-loose.md': body });
+		const plan = await parseDocumentInWorker(story('A thought.'), 'halden.zip');
+		expect(plan.unfiled[0].bodyMd).toBe('A thought.');
+		await expect(parseDocumentInWorker(story('a'.repeat(2_000_001)), 'halden.zip')).rejects.toThrow(
+			/longer than Codex can save/
+		);
+	});
+
+	it('takes characters the database or an EPUB cannot hold out of the text', async () => {
+		const plan = await parseDocumentInWorker(
+			zip({
+				'story.md': '---\ntitle: "A\u0000sh"\n---\n',
+				'unfiled/01-s.md': 'One\u0000 two\u000b\tthree \u{1f600}.\n'
+			}),
+			'story.zip'
+		);
+		expect(plan.story.title).toBe('Ash');
+		expect(plan.unfiled[0].bodyMd).toBe('One two\tthree \u{1f600}.');
+	});
+
+	it('counts what is not scene text too', async () => {
+		const story = (fields: string) =>
+			zip({ 'halden/story.md': `---\n${fields}---\n`, 'halden/unfiled/01-loose.md': 'A thought.' });
+		for (const fields of [
+			`title: "${'a'.repeat(500_000)}"\n`,
+			`tags:\n${'  - "a"\n'.repeat(10_000)}`
+		])
+			await expect(parseDocumentInWorker(story(fields), 'halden.zip')).rejects.toThrow(
+				/too large to read/
+			);
 	});
 
 	it('stops a slow conversion at the time limit without holding up the server', async () => {

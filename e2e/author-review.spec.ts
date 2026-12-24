@@ -51,11 +51,16 @@ test('the author can comment and suggest in their own review mode', async ({ pag
 	await selectProse();
 	await page.locator('.rv-seltool').getByRole('button', { name: 'Comment' }).click();
 	await page.getByLabel('Your comment').fill('Tighten this line.');
-	await page
+	const post = page
 		.locator('.rv-card.is-draft')
-		.getByRole('button', { name: 'Comment', exact: true })
-		.click();
-	const card = page.locator('.rv-card').filter({ hasText: 'Tighten this line.' });
+		.getByRole('button', { name: 'Comment', exact: true });
+	// A post that fails keeps the words in the box and says so.
+	await page.route(/\?\/comment/, (route) => route.abort(), { times: 1 });
+	await post.click();
+	await expect(page.locator('.rv-card.is-draft').getByRole('alert')).toBeVisible();
+	await expect(page.getByLabel('Your comment')).toHaveValue('Tighten this line.');
+	await post.click();
+	const card = page.locator('.rv-card:not(.is-draft)', { hasText: 'Tighten this line.' });
 	await expect(card).toBeVisible();
 	// Attributed to the author.
 	await expect(card.locator('.rv-role')).toHaveText('Author');

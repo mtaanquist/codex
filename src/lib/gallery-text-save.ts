@@ -1,4 +1,4 @@
-import { keepaliveFits, saveFailure, UnretryableSaveError } from '#lib/autosave';
+import { keepaliveFits, saveFailure, saveTimeoutMs, UnretryableSaveError } from '#lib/autosave';
 import { newSaveSource } from '#lib/save-order';
 
 // The save behind a gallery's captions and descriptions, for the autosave queue: one
@@ -68,7 +68,9 @@ export function createGalleryTextSave(options: {
 					method: 'PATCH',
 					headers: { 'content-type': 'application/json' },
 					keepalive: fits,
-					body
+					body,
+					// A stalled save must end, or the saves behind it never go.
+					signal: fits ? undefined : AbortSignal.timeout(saveTimeoutMs(body))
 				});
 				newest.set(id, seq);
 				requests.push({ id, seq, answer });

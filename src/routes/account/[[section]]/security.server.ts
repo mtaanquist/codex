@@ -22,9 +22,7 @@ import {
 	cancelPendingEnrollment,
 	confirmEnrollment,
 	disableTotp,
-	regenerateRecoveryCodes,
-	totpStatus,
-	verifyUserTotp
+	regenerateRecoveryCodes
 } from '#lib/server/two-factor';
 import { removePasskey } from '#lib/server/passkeys';
 import {
@@ -35,6 +33,8 @@ import {
 } from '#lib/server/reauth';
 import { MIN_PASSWORD } from '#lib/password';
 import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
+import { accountCodeRefusal } from '#lib/server/account-code';
+import { emailSecurityChange } from '#lib/server/oidc-email';
 import { logEvent } from '#lib/server/log';
 import {
 	accountProvider,
@@ -117,25 +117,23 @@ async function reconfirm(
 }
 
 // Opening the account to outside programs (turning access on, making a
-// personal access token) hands out a credential that outlives the session, so
-// it asks who is there: the password or a fresh provider sign-in, and the
-// authenticator code when two-factor is on. Returns the failure to answer
-// with, or null to go on.
-async function confirmIdentity(event: ReauthEvent, data: FormData, scope: string) {
+// personal access token) hands out a credential that outlives the session, and
+// two-factor must not come off for someone who only has the password. So these
+// ask who is there: the password or a fresh provider sign-in, and the
+// authenticator code when two-factor is on, under the same limits as at sign-in.
+// With `recovery` a recovery code does too, for an owner who lost the app.
+// Returns the failure to answer with, or null to go on.
+async function confirmIdentity(
+	event: ReauthEvent,
+	data: FormData,
+	scope: string,
+	{ acknowledge, recovery = false }: { acknowledge?: boolean; recovery?: boolean } = {}
+) {
 	const userId = event.locals.user!.id;
-	const refused = await reconfirm(event, data, scope);
+	const refused = await reconfirm(event, data, scope, { acknowledge });
 	if (refused) return refused;
-	if ((await totpStatus(db, userId)).status === 'on') {
-		const code = formText(data, 'code').replace(/\s+/g, '');
-		if (!(await verifyUserTotp(db, userId, code))) {
-			return fail(400, {
-				scope,
-				message:
-					'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
-			});
-		}
-	}
-	return null;
+	const wrong = await accountCodeRefusal(userId, formText(data, 'code'), { recovery });
+	return wrong && fail(wrong.status, { scope, message: wrong.message });
 }
 
 // The Security section: two-factor, passkeys, re-confirmation, sign-in
@@ -172,14 +170,23 @@ export const securityActions = {
 	},
 	disableTotp: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp', { acknowledge: true });
+		const refused = await confirmIdentity({ locals, cookies }, data, 'totp', {
+			acknowledge: true,
+			recovery: true
+		});
 		if (refused) return refused;
-		await disableTotp(db, locals.user!.id);
+		if (await disableTotp(db, locals.user!.id)) {
+			await emailSecurityChange(
+				locals.user!.id,
+				'Two-factor authentication was turned off for your account'
+			);
+		}
 		return { scope: 'totp', disabled: true };
 	},
 	regenerateRecovery: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp');
+		// Fresh recovery codes would turn two-factor off, so they need the same.
+		const refused = await confirmIdentity({ locals, cookies }, data, 'totp', { recovery: true });
 		if (refused) return refused;
 		const codes = await regenerateRecoveryCodes(db, locals.user!.id);
 		if (!codes) return fail(400, { scope: 'totp', message: 'Two-factor authentication is off.' });
@@ -313,6 +320,12 @@ export const securityActions = {
 		if (refused) return refused;
 		const result = await startEmailChange(db, locals.user!.id, formText(data, 'newEmail'));
 		if (!result.ok) return fail(400, { scope: 'email', message: result.reason });
+		// The old address first: once the change goes through, a reset no longer reaches it.
+		await emailSecurityChange(
+			locals.user!.id,
+			'Someone asked to change the email address of your account',
+			'If the change is confirmed from the new address, this address no longer signs in to your account or resets its password.'
+		);
 		await queueEmail({ tokenId: result.tokenId, to: result.newEmail, origin: publicOrigin(url) });
 		return { scope: 'email', sent: true };
 	},
@@ -333,6 +346,7 @@ export const securityActions = {
 		if (refused) return refused;
 		const result = await setAccountPassword(db, locals.user!.id, locals.session!.id, newPassword);
 		if (!result.ok) return fail(400, { scope: 'password', message: result.reason });
+		await emailSecurityChange(locals.user!.id, 'A new password was set for your account');
 		return { scope: 'password', saved: true };
 	},
 	// Revoking one session stays ungated on purpose, so a lost device can be

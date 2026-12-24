@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { confirmPrompt } from './confirm';
 import { gotoReady } from './navigate';
 import { seedStory, seedUniverse } from './library';
 import { withDb } from './database';
@@ -85,6 +86,13 @@ test('a story never opened opens offline, takes edits and a new scene, and lands
 	await page.keyboard.type(' Written offline.');
 	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
 
+	// Neither the new scene nor the hand-over, both leaving unsent text that is
+	// on the device, gives a "Leave site?" prompt.
+	const dialogs: string[] = [];
+	page.on('dialog', (dialog) => {
+		dialogs.push(dialog.type());
+		void dialog.dismiss();
+	});
 	await page.getByRole('button', { name: /^New scene in / }).click();
 	await expect(page).toHaveURL(/scene=/);
 	const newScene = new URL(page.url()).searchParams.get('scene')!;
@@ -93,12 +101,6 @@ test('a story never opened opens offline, takes edits and a new scene, and lands
 	await page.keyboard.type('A scene made offline.');
 	await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
 
-	// The hand-over leaves an editor with unsent text: no "Leave site?" prompt.
-	const dialogs: string[] = [];
-	page.on('dialog', (dialog) => {
-		dialogs.push(dialog.type());
-		void dialog.dismiss();
-	});
 	await context.setOffline(false);
 	// The story page itself opens, and sends what waits; the new scene shows.
 	// shortcut: it opens on another scene, as the new one is made only once the
@@ -108,6 +110,35 @@ test('a story never opened opens offline, takes edits and a new scene, and lands
 	await expect.poll(() => sceneText(newScene)).toBe('A scene made offline.');
 	await expect(page.locator('.scene-name', { hasText: 'Untitled scene' })).toBeVisible();
 	expect(dialogs).toEqual([]);
+});
+
+test('leaving a scene the device could not keep asks first', async ({ page, context }) => {
+	test.slow();
+	const title = `Full ${crypto.randomUUID().slice(0, 8)}`;
+	await seed(title, 'Base.');
+	await keptOnDevice(page, title);
+
+	await context.setOffline(true);
+	await page.goto('/');
+	await page.getByRole('link', { name: title }).click();
+	const editor = page.getByRole('textbox', { name: 'Scene text' });
+	await expect(editor).toContainText('Base.');
+	// Storage full: reads work, writes do not.
+	await page.evaluate(() => {
+		IDBObjectStore.prototype.put = () => {
+			throw new DOMException('full', 'QuotaExceededError');
+		};
+	});
+	await editor.click();
+	await page.keyboard.press('End');
+	await page.keyboard.type(' Mine.');
+	const library = page.getByRole('link', { name: 'Library', exact: true });
+	await library.click();
+	await confirmPrompt(page, 'Cancel');
+	await expect(editor).toContainText('Base. Mine.');
+	await library.click();
+	await confirmPrompt(page, 'Leave without them');
+	await expect(editor).toHaveCount(0);
 });
 
 test('a scene changed elsewhere while offline keeps both versions', async ({ page, context }) => {

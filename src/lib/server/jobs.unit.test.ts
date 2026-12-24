@@ -4,10 +4,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // the calls are read back off it.
 const sends: { queue: string; data: unknown; options: Record<string, unknown> }[] = [];
 
+const start = vi.fn(async () => {});
+const stop = vi.fn(async () => {});
+
 vi.mock('pg-boss', () => ({
 	PgBoss: class {
 		on() {}
-		async start() {}
+		start = start;
+		stop = stop;
 		async createQueue() {}
 		async send(queue: string, data: unknown, options: Record<string, unknown> = {}) {
 			sends.push({ queue, data, options });
@@ -16,8 +20,16 @@ vi.mock('pg-boss', () => ({
 	}
 }));
 
-const { queueAssistantReview, queueAssistantSummaries, reviewJobState, ASSISTANT_REVIEW_QUEUE } =
-	await import('./jobs');
+const {
+	queueAssetMigration,
+	queueAssistantReview,
+	queueAssistantSummaries,
+	queueBackup,
+	queueExportArtifacts,
+	queueUserExport,
+	reviewJobState,
+	ASSISTANT_REVIEW_QUEUE
+} = await import('./jobs');
 const { ASSISTANT_JOB_EXPIRY_SECONDS } = await import('./queues');
 const { reviewScopeKey, reviewSettingsKey, storyReviewSettingsKey } = await import('./review-runs');
 const { NO_PREFERENCES, effectivePreferences } = await import('../assistant-preferences');
@@ -27,6 +39,18 @@ beforeEach(() => {
 	sends.length = 0;
 });
 
+// First, while no queue handle exists yet: a started one is kept.
+it('starts the queue again after a start that failed', async () => {
+	start.mockRejectedValueOnce(new Error('database away'));
+	vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+	await queueAssistantReview({ userId: 'u', storyId: 's', categories: [] }).catch(() => {});
+	expect(sends).toHaveLength(0);
+	expect(stop).toHaveBeenCalledOnce();
+
+	await queueAssistantReview({ userId: 'u', storyId: 's', categories: [] });
+	expect(sends).toHaveLength(1);
+});
+
 describe('Assistant job send options (long runs)', () => {
 	it('gives a queued review hours to run rather than the 15-minute default', async () => {
 		await queueAssistantReview({ userId: 'u', storyId: 's', categories: [] });
@@ -34,6 +58,19 @@ describe('Assistant job send options (long runs)', () => {
 		expect(sends[0].queue).toBe(ASSISTANT_REVIEW_QUEUE);
 		expect(sends[0].options.expireInSeconds).toBe(ASSISTANT_JOB_EXPIRY_SECONDS);
 		expect(ASSISTANT_JOB_EXPIRY_SECONDS).toBeGreaterThanOrEqual(3600);
+	});
+
+	it('gives backups, copies and exports hours too', async () => {
+		await queueBackup();
+		await queueAssetMigration();
+		await queueUserExport('e');
+		await queueExportArtifacts('p');
+
+		expect(sends).toHaveLength(4);
+		for (const send of sends) {
+			expect(send.options.expireInSeconds).toBeGreaterThanOrEqual(3600);
+			expect(send.options.heartbeatSeconds).toBeGreaterThan(0);
+		}
 	});
 
 	it('leaves a retry limit in place so a crashed run is picked up again', async () => {

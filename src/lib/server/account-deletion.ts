@@ -42,7 +42,7 @@ export const DELETION_GRACE_DAYS = GRACE_DAYS;
 // belongs to admin suspension, so cancelling a deletion can never lift one.
 // Returns the id of a reserved cancellation token for the emailed link.
 export async function scheduleAccountDeletion(db: Database, userId: string): Promise<string> {
-	await db.transaction(async (tx) => {
+	return db.transaction(async (tx) => {
 		const scheduled = new Date(Date.now() + GRACE_MS);
 		await tx.update(users).set({ deletionScheduledAt: scheduled }).where(eq(users.id, userId));
 		await tx
@@ -64,8 +64,10 @@ export async function scheduleAccountDeletion(db: Database, userId: string): Pro
 				hiddenByAccountDeletion: true
 			})
 			.where(eq(publications.ownerId, userId));
+		// In the same transaction, so no account is scheduled without its cancel
+		// link; the caller queues the email with it after the commit.
+		return reserveToken(tx, userId, 'deletion_cancel', GRACE_DAYS * 24 * 60);
 	});
-	return reserveToken(db, userId, 'deletion_cancel', GRACE_DAYS * 24 * 60);
 }
 
 // Cancels a scheduled deletion if the token is valid, reactivating the account
@@ -75,8 +77,13 @@ export async function scheduleAccountDeletion(db: Database, userId: string): Pro
 export async function cancelAccountDeletion(db: Database, token: string): Promise<boolean> {
 	const userId = await consumeToken(db, 'deletion_cancel', token);
 	if (!userId) return false;
-	await db.update(users).set({ deletionScheduledAt: null }).where(eq(users.id, userId));
-	return true;
+	// No row when the purge ran in between: there is no account left to keep.
+	const [row] = await db
+		.update(users)
+		.set({ deletionScheduledAt: null })
+		.where(eq(users.id, userId))
+		.returning({ id: users.id });
+	return Boolean(row);
 }
 
 // The admin's way to rescue an account from a pending deletion (the user's

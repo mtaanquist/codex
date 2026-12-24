@@ -185,14 +185,15 @@ export async function writingActivity(
 				from scenes s
 				join stories st on st.id = s.story_id
 				join revisions r on r.entity_type = 'scene' and r.entity_id = s.id
-					and r.created_at >= ${bound}
+					and r.created_at >= ${bound} and r.reason is distinct from 'import'
 				where s.deleted_at is null
 					and st.universe_id = ${universeId} and st.deleted_at is null${storyFilter}
 			) x
 			order by x.entity_id, x.day, x.created_at desc
 		) picked
 	`);
-	// Each scene's last word count from before the window, so the first
+	// Each scene's last word count from before the window, or the text it was
+	// imported with, so the first
 	// in-window day diffs against real prior work instead of zero. One index
 	// probe per scene rather than a sort of the whole history.
 	const baselineRows = await db.execute(sql`
@@ -202,7 +203,8 @@ export async function writingActivity(
 		cross join lateral (
 			select rv.word_count, rv.body_md
 			from revisions rv
-			where rv.entity_type = 'scene' and rv.entity_id = s.id and rv.created_at < ${bound}
+			where rv.entity_type = 'scene' and rv.entity_id = s.id
+				and (rv.created_at < ${bound} or rv.reason = 'import')
 			order by rv.created_at desc
 			limit 1
 		) r
@@ -217,6 +219,7 @@ export async function writingActivity(
 		where r.entity_type = 'scene'
 			and st.universe_id = ${universeId}
 			and st.deleted_at is null
+			and r.reason is distinct from 'import'
 			and r.created_at >= now() - interval '366 days'${storyFilter}
 	`);
 

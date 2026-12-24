@@ -32,6 +32,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
+const { queueEmail } = await import('#lib/server/jobs');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createSession, verifyCredentials } = await import('#lib/server/auth');
 const {
@@ -102,13 +103,14 @@ async function runAction(
 async function runRegisterOptions(
 	account: Account,
 	password: string,
-	cookies: ReturnType<typeof jar>
+	cookies: ReturnType<typeof jar>,
+	code?: string
 ): Promise<Outcome> {
 	try {
 		const response = (await registerOptions.POST({
 			request: new Request(`${ORIGIN}/api/passkeys/register-options`, {
 				method: 'POST',
-				body: JSON.stringify({ password })
+				body: JSON.stringify({ password, code })
 			}),
 			locals: {
 				user: { id: account.userId, email: account.email, displayName: 'W', role: 'user' },
@@ -172,17 +174,17 @@ const GATES: Gate[] = [
 		name: 'disableTotp',
 		acknowledge: true,
 		setup: async (a) => {
-			await enrol(a);
-			return {};
+			const { code } = await enrol(a);
+			return { code };
 		},
 		happened: async (a) => (await totpStatus(db, a.userId)).status === 'off'
 	},
 	{
 		name: 'regenerateRecovery',
 		setup: async (a) => {
-			await enrol(a);
+			const { code } = await enrol(a);
 			oldCodes.set(a.userId, await recoveryHashes(a));
-			return {};
+			return { code };
 		},
 		// Fresh codes replace the old ones.
 		happened: async (a) => {
@@ -289,11 +291,13 @@ async function row(account: Account) {
 	return user;
 }
 
+// Returns a code that is still good: the one that confirmed the setup is spent.
 async function enrol(account: Account) {
 	const begin = await beginEnrollment(db, account.userId, account.email);
 	if (!begin.ok) throw new Error(begin.reason);
 	const confirmed = await confirmEnrollment(db, account.userId, totpCode(begin.secret));
 	if (!confirmed.ok) throw new Error(confirmed.reason);
+	return { code: totpCode(begin.secret, Date.now() + 30_000), recovery: confirmed.recoveryCodes };
 }
 
 let counter = 0;
@@ -466,7 +470,7 @@ describe('a form sent on a provider confirmation', () => {
 		'%s needs the "I understand" tick, but only in place of the password',
 		async (name) => {
 			const who = await account(true);
-			await enrol(who);
+			const { code } = await enrol(who);
 			const refused = await runAction(name, who, {}, grantFor(who.userId, who.sessionId));
 			expect(refused).toMatchObject({
 				ok: false,
@@ -494,17 +498,24 @@ describe('a form sent on a provider confirmation', () => {
 			expect((await row(who)).deletionScheduledAt).toBeNull();
 			expect((await totpStatus(db, who.userId)).status).toBe('on');
 			expect(
-				(await runAction(name, who, { password: PASSWORD }, grantFor(who.userId, who.sessionId))).ok
+				(
+					await runAction(
+						name,
+						who,
+						{ password: PASSWORD, code },
+						grantFor(who.userId, who.sessionId)
+					)
+				).ok
 			).toBe(true);
 		}
 	);
 
 	it.each(['deleteAccount', 'disableTotp'] as const)(
-		'%s goes ahead on the password alone, with no grant and no tick',
+		'%s goes ahead on the password (and code), with no grant and no tick',
 		async (name) => {
 			const who = await account(true);
-			await enrol(who);
-			expect((await runAction(name, who, { password: PASSWORD }, jar())).ok).toBe(true);
+			const { code } = await enrol(who);
+			expect((await runAction(name, who, { password: PASSWORD, code }, jar())).ok).toBe(true);
 		}
 	);
 
@@ -621,6 +632,85 @@ describe('a form sent on a provider confirmation', () => {
 			});
 		}
 		expect((await runAction('revokeOthers', who, { password: PASSWORD }, jar())).ok).toBe(true);
+	});
+});
+
+describe('the email to the owner', () => {
+	const mailed = vi.mocked(queueEmail);
+
+	beforeEach(() => {
+		mailed.mockClear();
+		vi.stubEnv('SMTP_HOST', 'smtp.test');
+	});
+	afterEach(() => void vi.unstubAllEnvs());
+
+	it.each([
+		['changePassword', 'A new password was set for your account'],
+		['changeEmail', 'Someone asked to change the email address of your account'],
+		['disableTotp', 'Two-factor authentication was turned off for your account']
+	])('%s tells the address the account has', async (name, subject) => {
+		const who = await account(true);
+		const gate = GATES.find((g) => g.name === name)!;
+		expect((await attempt(gate, who, 'not it', jar())).outcome.ok).toBe(false);
+		expect(mailed).not.toHaveBeenCalled();
+		await pool.query('delete from user_totp');
+		expect((await attempt(gate, who, PASSWORD, jar())).outcome.ok).toBe(true);
+		expect(mailed.mock.calls[0][0]).toMatchObject({ to: who.email, subject });
+	});
+
+	it('says nothing when two-factor was not on', async () => {
+		const who = await account(true);
+		expect((await runAction('disableTotp', who, { password: PASSWORD }, jar())).ok).toBe(true);
+		expect(mailed).not.toHaveBeenCalled();
+	});
+
+	it('does not stop the change when the email cannot be queued', async () => {
+		const who = await account(true);
+		mailed.mockRejectedValueOnce(new Error('queue down'));
+		const gate = GATES.find((g) => g.name === 'changePassword')!;
+		expect((await attempt(gate, who, PASSWORD, jar())).outcome.ok).toBe(true);
+	});
+});
+
+describe.each(['disableTotp', 'regenerateRecovery'] as const)('%s with two-factor on', (name) => {
+	it('needs a code besides the password', async () => {
+		const who = await account(true);
+		await enrol(who);
+		const before = await recoveryHashes(who);
+		for (const code of ['', '000000', 'aaaaa-bbbbb']) {
+			const outcome = await runAction(name, who, { password: PASSWORD, code }, jar());
+			expect(outcome, code).toMatchObject({ ok: false, status: 400 });
+		}
+		expect((await totpStatus(db, who.userId)).status).toBe('on');
+		expect(await recoveryHashes(who)).toEqual(before);
+	});
+
+	it('takes a recovery code, also while code entry is paused', async () => {
+		const who = await account(true);
+		const { code, recovery } = await enrol(who);
+		// Spaced past the in-memory limit, so only the account's own pause counts.
+		for (let i = 0; i < 10; i++) {
+			resetRateLimits();
+			await runAction(name, who, { password: PASSWORD, code: '000000' }, jar());
+		}
+		resetRateLimits();
+		expect(await runAction(name, who, { password: PASSWORD, code }, jar())).toMatchObject({
+			ok: false,
+			status: 429
+		});
+		expect((await runAction(name, who, { password: PASSWORD, code: recovery[0] }, jar())).ok).toBe(
+			true
+		);
+	});
+});
+
+describe('adding a passkey with two-factor on', () => {
+	it('needs the authenticator code besides the password', async () => {
+		const who = await account(true);
+		const { code } = await enrol(who);
+		expect(await runRegisterOptions(who, PASSWORD, jar())).toMatchObject({ status: 400 });
+		expect(await runRegisterOptions(who, PASSWORD, jar(), '000000')).toMatchObject({ status: 400 });
+		expect(await runRegisterOptions(who, PASSWORD, jar(), code)).toMatchObject({ ok: true });
 	});
 });
 

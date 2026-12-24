@@ -16,11 +16,12 @@
 		type RelationTypeOption,
 		type RelationshipRow
 	} from './EntityRelationships.svelte';
-	import { createAutosave, worstSaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, worstSaveStatus } from '#lib/autosave';
 	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
 	import { page } from '$app/state';
 	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import {
+		MAX_TITLE,
 		entityFields,
 		entityFieldsText,
 		halfFilledDetails,
@@ -37,7 +38,7 @@
 	import { renderReplyMarkdown } from '#lib/markdown';
 
 	let {
-		kind,
+		kind: openKind,
 		entity,
 		categories = [],
 		assetsConfigured = false,
@@ -45,7 +46,7 @@
 		relationTypes = [],
 		relationships = [],
 		targets = {},
-		storyId,
+		storyId: openStoryId,
 		storyNotesMd,
 		membership = null,
 		entityHref,
@@ -128,13 +129,16 @@
 	};
 
 	const SAVE_DEBOUNCE_MS = 800;
-	// kind never changes for an instance; the page keys this component by
-	// entity id.
+	// Read once: the page keys this component by entity and story, and the last
+	// save runs after the page has moved on, when the props already name the next.
 	// svelte-ignore state_referenced_locally
+	const kind = openKind;
+	// svelte-ignore state_referenced_locally
+	const storyId = openStoryId;
+	// svelte-ignore state_referenced_locally
+	const entityId = entity.id;
 	const ENDPOINT = kind === 'character' ? 'characters' : kind === 'place' ? 'places' : 'lore';
-	// svelte-ignore state_referenced_locally
 	const noun = kind === 'lore' ? 'lore entry' : kind;
-	// svelte-ignore state_referenced_locally
 	const BODY_PLACEHOLDER =
 		kind === 'character'
 			? 'Who are they? History, voice, appearance, secrets...'
@@ -187,7 +191,7 @@
 	// Set once an estimate says the whole book fits, so the choice can be shown.
 	let bookRead = $state<ReadEstimate | null>(null);
 	const enrichScope = () =>
-		storyId ? { storyId, entityId: entity.id } : { universeId: universeRef, entityId: entity.id };
+		storyId ? { storyId, entityId } : { universeId: universeRef, entityId };
 
 	async function postEnrich(body: Record<string, unknown>) {
 		return await fetch('/api/assistant/enrich', {
@@ -235,7 +239,8 @@
 			enriching = false;
 			return;
 		}
-		await runEnrich('scenes');
+		// Left while it was counted: no read starts for an entry no longer open.
+		if (mounted) await runEnrich('scenes');
 	}
 
 	// Queues the read and follows it in the activity card. It runs in the
@@ -247,7 +252,7 @@
 		enrichAsk = null;
 		try {
 			await startDetailsJob({
-				entityId: entity.id,
+				entityId,
 				request: storyId ? { storyId } : { universeId: universeRef ?? '' },
 				scope: storyId ? { storyId } : { universeId: entity.universeId ?? universeRef ?? '' },
 				mode,
@@ -353,7 +358,7 @@
 		if (writingArc || !entity.universeId) return;
 		writingArc = true;
 		try {
-			await startArcJob({ characterId: entity.id, universeId: entity.universeId, name });
+			await startArcJob({ characterId: entityId, universeId: entity.universeId, name });
 			if (mounted) await refreshAll();
 		} finally {
 			writingArc = false;
@@ -385,7 +390,7 @@
 	}));
 	// svelte-ignore state_referenced_locally
 	const saver = createRecordSaver<EntityFields>({
-		url: `/api/${ENDPOINT}/${entity.id}`,
+		url: `/api/${ENDPOINT}/${entityId}`,
 		initial: fieldsOf({
 			name: entity.name,
 			tags: entity.aliases ?? entity.keywords ?? [],
@@ -404,10 +409,9 @@
 	let entryStatus: SaveStatus = 'idle';
 	let galleryStatus: SaveStatus = 'idle';
 	// Per story too: the "In this book" notes belong to the story it was opened in.
-	// svelte-ignore state_referenced_locally
 	const local = localCopyKeeper<EntityFields>({
 		account: page.data.user?.id,
-		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}`,
+		target: `${ENDPOINT}:${entityId}:${storyId ?? ''}`,
 		snapshot: () =>
 			view
 				? {
@@ -417,10 +421,9 @@
 					}
 				: null
 	});
-	// svelte-ignore state_referenced_locally
 	const held: LocalKeeper<EntityFields> = localCopyKeeper({
 		account: page.data.user?.id,
-		target: `${ENDPOINT}:${entity.id}:${storyId ?? ''}:held`,
+		target: `${ENDPOINT}:${entityId}:${storyId ?? ''}:held`,
 		snapshot: () => flow.heldCopy()
 	});
 	const autosave = createAutosave({
@@ -445,13 +448,34 @@
 		onSettled: () => void checkRename()
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving(noun, flow.holding, autosave);
+	let galleryEditor = $state<EntityGallery>();
+	guardConflictLeaving(noun, flow.holding, autosave, {
+		local,
+		other: () => galleryEditor?.autosave,
+		unfinished: () =>
+			halfFilledDetails(details).length > 0
+				? {
+						title: 'Leave with a detail half filled in?',
+						body: 'A detail needs both a label and a value to be saved. If you leave now, the half-filled one is lost.',
+						confirmLabel: 'Leave without it'
+					}
+				: null
+	});
+
+	// Same contract as SceneEditor's, for the checkpoint form.
+	export async function flushSave(): Promise<void> {
+		await autosave.flush();
+		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
+	}
+	export function isDirty(): boolean {
+		return autosave.hasUnsaved();
+	}
 
 	async function setMembership(member: boolean) {
 		const response = await fetch(`/api/stories/${storyId}/members`, {
 			method: 'PUT',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ kind, entityId: entity.id, member })
+			body: JSON.stringify({ kind, entityId, member })
 		});
 		if (response.ok) await refreshAll();
 	}
@@ -723,7 +747,7 @@
 	{/if}
 	<div class="detail-head">
 		<EntityBadgePicker
-			entityId={entity.id}
+			{entityId}
 			name={entity.name}
 			{assetsConfigured}
 			{categoryColor}
@@ -735,6 +759,7 @@
 			type="text"
 			placeholder="Name"
 			autocomplete="off"
+			maxlength={MAX_TITLE}
 			bind:value={name}
 			oninput={scheduleSave}
 		/>
@@ -911,14 +936,7 @@
 	<div class="section-label">Description</div>
 	<div class="editor-cm" bind:this={editorEl}></div>
 
-	<EntityRelationships
-		{kind}
-		entityId={entity.id}
-		{relationTypes}
-		{relationships}
-		{targets}
-		{entityHref}
-	/>
+	<EntityRelationships {kind} {entityId} {relationTypes} {relationships} {targets} {entityHref} />
 
 	<div class="section-label">Details</div>
 	<p class="field-hint">Short facts shown with this entry, like Status or Age.</p>
@@ -986,7 +1004,8 @@
 
 	{#if assetsConfigured}
 		<EntityGallery
-			entityId={entity.id}
+			bind:this={galleryEditor}
+			{entityId}
 			initial={gallery}
 			onStatus={(status) => {
 				galleryStatus = status;

@@ -13,10 +13,10 @@ describe('save bases', () => {
 		expect(bases.unsettled()).toBe(true);
 		expect(bases.knows(h('b'))).toBe(true);
 		// Answered and stored: it is the base, and no longer a maybe.
-		bases.answered(h('b'));
+		bases.answered(h('b'), 200);
 		bases.landed(h('b'));
 		expect(bases.current()).toEqual([h('b'), h('c')]);
-		bases.answered(h('c'));
+		bases.answered(h('c'), 409);
 		expect(bases.unsettled()).toBe(false);
 		expect(bases.knows(h('a'))).toBe(false);
 	});

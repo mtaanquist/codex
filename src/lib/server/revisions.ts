@@ -41,7 +41,7 @@ import type { ActionFailure } from './action-result.ts';
 export type RevisionEntityType =
 	'scene' | 'character' | 'place' | 'lore_entry' | 'chapter' | 'note';
 
-export type RevisionReason = 'autosave' | 'checkpoint' | 'restore' | 'suggestion';
+export type RevisionReason = 'autosave' | 'checkpoint' | 'restore' | 'suggestion' | 'import';
 
 // Consecutive autosaves within this window roll the same revision row forward
 // instead of appending, so a writing burst leaves one timeline entry rather
@@ -81,7 +81,9 @@ export async function recordRevision(
 	entityId: string,
 	bodyMd: string,
 	reason: RevisionReason = 'autosave',
-	options: { label?: string; snapshot?: EntitySnapshot | null } = {}
+	// before: the text this replaces, for an item that has no History yet (imported before
+	// imports recorded one).
+	options: { label?: string; snapshot?: EntitySnapshot | null; before?: string } = {}
 ): Promise<{ recorded: boolean; id?: string }> {
 	const snapshot = options.snapshot ?? null;
 	const words = wordCount(bodyMd);
@@ -121,6 +123,9 @@ export async function recordRevision(
 			.where(and(eq(revisions.entityType, entityType), eq(revisions.entityId, entityId)))
 			.orderBy(desc(revisions.createdAt))
 			.limit(1);
+		if (!latest && options.before !== undefined && options.before !== bodyMd) {
+			await recordFirstText(tx, entityType, entityId, options.before);
+		}
 		if (latest && latest.sameBody && snapshotsEqual(latest.snapshot, snapshot)) {
 			return { recorded: false };
 		}
@@ -157,6 +162,19 @@ export async function recordRevision(
 		});
 		return { recorded: true };
 	});
+}
+
+// History starts on text a scene or note was created with (an import, a saved draft),
+// or the first edit would leave nothing to go back to. Its own reason, so the counts of
+// words written (insights.ts, activity-log.ts) start from it instead of adding it.
+export async function recordFirstText(
+	tx: Database,
+	entityType: RevisionEntityType,
+	entityId: string,
+	bodyMd: string,
+	label?: string
+): Promise<void> {
+	if (bodyMd) await recordRevision(tx, entityType, entityId, bodyMd, 'import', { label });
 }
 
 // A scene text change made outside the editor (a review accept, a restore),
@@ -754,7 +772,8 @@ type TimelineSource = { type: RevisionEntityType; entities: SQL };
 // limit per entity walks the timeline index, so the cost is bounded by
 // entities times `limit` rather than by the whole history. Rows with the same
 // timestamp keep the order of `sources` (the order the per-type lists were
-// merged in before), then the id, so the listing is stable.
+// merged in before), then the id, so the listing is stable. The entries a story
+// was imported with are left out: one import would fill the whole list.
 async function recentRevisions(
 	db: Database,
 	sources: TimelineSource[],
@@ -769,6 +788,7 @@ async function recentRevisions(
 				select rv.id, rv.reason, rv.label, rv.created_at
 				from revisions rv
 				where rv.entity_type = ${type} and rv.entity_id = e.entity_id
+					and rv.reason is distinct from 'import'
 				order by rv.created_at desc, rv.id desc
 				limit ${limit}
 			) r`
@@ -860,7 +880,7 @@ export async function universeTimeline(
 	);
 }
 
-// The footer's total: every revision recorded across the universe. One join
+// The footer's total: every revision the timeline can list, so no imports. One join
 // per entity type, so each counts from the timeline index instead of an OR
 // over the whole table.
 export async function universeRevisionCount(db: Database, universeId: string): Promise<number> {
@@ -869,7 +889,7 @@ export async function universeRevisionCount(db: Database, universeId: string): P
 			const table = entityTable(type);
 			return sql`+ (select count(*) from ${table}
 				join revisions r on r.entity_type = ${type} and r.entity_id = ${table.id}
-				where ${table.universeId} = ${universeId})`;
+				where ${table.universeId} = ${universeId} and r.reason is distinct from 'import')`;
 		}),
 		sql` `
 	);
@@ -877,7 +897,8 @@ export async function universeRevisionCount(db: Database, universeId: string): P
 		select (
 			(select count(*) from scenes s join stories st on st.id = s.story_id
 				join revisions r on r.entity_type = 'scene' and r.entity_id = s.id
-				where st.universe_id = ${universeId} and st.deleted_at is null)
+				where st.universe_id = ${universeId} and st.deleted_at is null
+					and r.reason is distinct from 'import')
 			${entityCounts}
 		)::int as total
 	`);

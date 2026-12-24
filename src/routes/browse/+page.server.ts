@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { browseEnabled } from '#lib/server/settings';
 import { browseAuthors, browseStories, resolveFilters } from '#lib/server/browse';
 import { listEntries } from '#lib/server/tags';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { browseIndexable, parseBrowseQuery } from '#lib/browse';
 
 const SEARCHES_PER_MINUTE = 30;
@@ -18,13 +18,13 @@ export const load: PageServerLoad = async ({ url, getClientAddress, setHeaders }
 	const ip = getClientAddress();
 	const limits = [
 		{
-			result: rateLimit(`browse:pages:${ip}`, PAGES_PER_MINUTE, 60_000),
+			result: rateLimit(`browse:pages:${addressKey(ip)}`, PAGES_PER_MINUTE, 60_000),
 			message: 'Too many pages opened from this address just now. Wait a minute and try again.'
 		},
 		...(query.q
 			? [
 					{
-						result: rateLimit(`browse:ip:${ip}`, SEARCHES_PER_MINUTE, 60_000),
+						result: rateLimit(`browse:ip:${addressKey(ip)}`, SEARCHES_PER_MINUTE, 60_000),
 						message: 'Too many searches just now. Wait a minute and try again.'
 					}
 				]

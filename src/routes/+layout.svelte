@@ -179,7 +179,10 @@
 		// leave the device; its unsent text waits for its next sign-in.
 		void dropCopy(account, true).catch(() => {});
 		const shared = isSharedComputer();
-		const keepShell = () => void keepAppShell(account).catch(() => {});
+		// Asked again each time below: another tab can sign in as shared later.
+		const keepShell = () => {
+			if (!isSharedComputer()) void keepAppShell(account).catch(() => {});
+		};
 		if (shared) dropOffline(account);
 		else keepShell();
 		// A new service worker deletes the old build's files the kept shell loads:
@@ -190,11 +193,11 @@
 		void status();
 		window.addEventListener('offline', status);
 		const stop = keepCopyCurrent(account, {
-			copy: !shared,
+			copy: () => !isSharedComputer(),
 			before: async () => {
 				const { result, sent } = await replayAndRefresh(account);
 				// A shared computer keeps a scene's row only while its text waits.
-				if (result === 'signed-out' || shared) dropOffline(account);
+				if (result === 'signed-out' || isSharedComputer()) dropOffline(account);
 				// Changes made offline are on the server now: show them on this page.
 				if (result !== 'signed-out' && sent) void refreshAll();
 			},
@@ -231,5 +234,6 @@
 <UpdatePrompt />
 {#if data.user}
 	<CommandPalette />
-	<ActivityCenter />
 {/if}
+<!-- Guests too: a review action of theirs that fails says so here. -->
+<ActivityCenter />

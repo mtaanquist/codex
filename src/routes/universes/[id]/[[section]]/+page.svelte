@@ -8,8 +8,9 @@
 	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
+	import { DetailsForm } from '#lib/details-form.svelte';
+	import DetailsConflict from '#lib/components/DetailsConflict.svelte';
 	import {
-		autosaveSubmit,
 		autosubmitForm,
 		flushBeforeNavigate,
 		flushFocusedField,
@@ -48,6 +49,21 @@
 	let fandomQuery = $state('');
 	let established = $derived(data.universe.establishedSetting);
 	let detailsForm = $state<HTMLFormElement>();
+	// Afresh for another universe, not on a refresh of this one.
+	const universeId = $derived(data.universe.id);
+	const details = $derived.by(() => {
+		void universeId;
+		return untrack(
+			() =>
+				new DetailsForm(
+					() => ({
+						name: data.universe.name,
+						description: data.universe.descriptionMd
+					}),
+					() => data.universe.slug
+				)
+		);
+	});
 
 	// The Details forms save on change instead of with a button; see
 	// #lib/autosave-form.
@@ -126,18 +142,49 @@
 		entries: number;
 	};
 	let nextKey = 0;
-	// The plain form POST reloads the page, so the initial value is the
-	// fresh one every time this component mounts.
-	// svelte-ignore state_referenced_locally
-	let drafts = $state<CategoryDraft[]>(
+	const storedDrafts = (): CategoryDraft[] =>
 		data.categories.map((category) => ({
 			key: nextKey++,
 			id: category.id,
 			name: category.name,
 			color: category.color,
 			entries: category.entries
-		}))
-	);
+		}));
+	let drafts = $state(storedDrafts());
+	// Posted by id: a category this page never loaded is not one the writer deleted.
+	let deletedCategories = $state<CategoryDraft[]>([]);
+	let savingCategories = $state(false);
+	// Another universe opened on this same page: its own list, not these edits.
+	let draftsOf = untrack(() => data.universe.id);
+	$effect.pre(() => {
+		if (draftsOf === data.universe.id) return;
+		draftsOf = data.universe.id;
+		untrack(() => (drafts = storedDrafts()));
+		deletedCategories = [];
+	});
+
+	function deleteDraft(draft: CategoryDraft) {
+		drafts = drafts.filter((row) => row !== draft);
+		if (draft.id) deletedCategories.push(draft);
+	}
+
+	// A refusal keeps the edited list; a save shows it as stored.
+	const categoriesSubmit: SubmitFunction = () => {
+		savingCategories = true;
+		return async ({ result, update }) => {
+			await reloadKeepingTyped(() => update({ reset: false }));
+			savingCategories = false;
+			if (result.type === 'failure' && result.data?.inUse) {
+				// Not deletable after all: back in the list, or every later save is refused.
+				const back = deletedCategories.filter((row) => row.id === result.data!.inUse);
+				deletedCategories = deletedCategories.filter((row) => !back.includes(row));
+				drafts = [...drafts, ...back];
+			}
+			if (result.type !== 'success') return;
+			drafts = storedDrafts();
+			deletedCategories = [];
+		};
+	};
 
 	const categoriesPayload = $derived(
 		JSON.stringify(drafts.map((draft) => ({ id: draft.id, name: draft.name, color: draft.color })))
@@ -421,7 +468,8 @@
 				method="POST"
 				action="{resolve('/universes/[id]/[[section]]', { id: data.universe.id })}?/update"
 				bind:this={detailsForm}
-				use:enhance={autosaveSubmit}
+				use:enhance={(input) => details.submit(input)}
+				onfocusin={(event) => details.seen(event)}
 				onchange={onDetailsChange}
 			>
 				<!-- Keyed by universe, so moving to another universe's settings starts
@@ -526,6 +574,7 @@
 						differ.
 					</span>
 				</div>
+				<DetailsConflict {details} labels={{ name: 'Name', description: 'Description' }} />
 				<div class="settings-actions">
 					<FormStatus
 						error={form?.action === 'update' && form.message ? form.message : null}
@@ -924,7 +973,12 @@
 					badges. A category can only be deleted once nothing uses it.
 				</p>
 			</div>
-			<form method="POST" action="?/saveCategories">
+			<form
+				method="POST"
+				action="?/saveCategories"
+				use:enhance={categoriesSubmit}
+				inert={savingCategories}
+			>
 				{#if form?.action === 'categories' && form.message}
 					<p class="form-error" role="alert">{form.message}</p>
 				{/if}
@@ -990,7 +1044,7 @@
 								title={draft.entries > 0 ? 'Move or delete its entries first' : 'Delete category'}
 								aria-label="Delete category"
 								disabled={draft.entries > 0}
-								onclick={() => (drafts = drafts.filter((row) => row !== draft))}
+								onclick={() => deleteDraft(draft)}
 							>
 								<Icon name="plus" size={13} />
 							</button>
@@ -1015,6 +1069,11 @@
 					<span class="plus">+</span><span>Add category</span>
 				</button>
 				<input type="hidden" name="categories" value={categoriesPayload} />
+				<input
+					type="hidden"
+					name="deleted"
+					value={JSON.stringify(deletedCategories.map((row) => row.id))}
+				/>
 				<div class="settings-actions">
 					<button class="btn btn-primary" type="submit">Save categories</button>
 				</div>
@@ -1153,7 +1212,10 @@
 		<div class="admin-block">
 			<div class="admin-block-head">
 				<h2 class="admin-block-title">Export universe</h2>
-				<p class="admin-block-sub">Everything in this universe, bundled into a single archive.</p>
+				<p class="admin-block-sub">
+					This universe and its stories as they are now, in a single archive. History, the trash,
+					review comments, drafts that wait for your answer and Assistant chats are not in it.
+				</p>
 			</div>
 			<p class="danger-row-body">
 				A zip of markdown files organised into folders: characters, places, lore, and one folder per

@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
+import { markerExtensions } from './editor-markers';
 import {
 	setAlignmentChanges,
 	setHeadingChanges,
@@ -132,6 +134,38 @@ describe('line prefixes', () => {
 	it('bullets toggle off across both marker styles', () => {
 		const initial = state('- One\n* Two', 0, 11);
 		expect(applied(initial, toggleBulletChanges(initial)).doc.toString()).toBe('One\nTwo');
+	});
+});
+
+describe('line commands keep the rest of the line', () => {
+	it.each([
+		['heading', (at: EditorState) => setHeadingChanges(at, 2)],
+		['quote', toggleQuoteChanges],
+		['bullet', toggleBulletChanges]
+	])('%s leaves a to-do marker and the caret on their words', (_name, command) => {
+		const marker = markerExtensions([{ id: 'm', anchorStart: 6, anchorEnd: 12 }], () => {});
+		const initial = EditorState.create({
+			doc: 'Alice walked home.',
+			selection: { anchor: 6 },
+			extensions: [marker.extension]
+		});
+		const on = applied(initial, command(initial));
+		const prefix = on.doc.length - initial.doc.length;
+		expect(marker.anchors({ state: on } as EditorView)).toEqual([
+			{ id: 'm', anchorStart: 6 + prefix, anchorEnd: 12 + prefix }
+		]);
+		expect(on.selection.main.head).toBe(6 + prefix);
+
+		const off = applied(on, command(on));
+		expect(marker.anchors({ state: off } as EditorView)).toEqual([
+			{ id: 'm', anchorStart: 6, anchorEnd: 12 }
+		]);
+		expect(off.selection.main.head).toBe(6);
+	});
+
+	it('puts the caret after a prefix added to an empty line', () => {
+		const initial = state('', 0);
+		expect(applied(initial, toggleBulletChanges(initial)).selection.main.head).toBe(2);
 	});
 });
 

@@ -83,6 +83,68 @@ describe('detectStructure', () => {
 		expect(chapters[0].scenes).toHaveLength(1);
 	});
 
+	it('reads a title in the "in which" style as a chapter', () => {
+		const title = 'Chapter One, in which Alice falls.';
+		const { chapters } = detectStructure([para(title), para('Down.')]);
+		expect(chapters.map((chapter) => chapter.title)).toEqual([title]);
+	});
+
+	it.each([
+		'Part one of the plan was done.',
+		'Part one, the plan, was done.',
+		'Book two I never finished.',
+		'Prologue was over.'
+	])('keeps a sentence that starts like a chapter label as prose: %s', (text) => {
+		const { chapters } = detectStructure([para('Before.'), para(text)]);
+		expect(chapters).toHaveLength(1);
+		expect(chapters[0].scenes[0].bodyMd).toContain(text);
+		expect(detectStructure([para('Book two of the series')]).chapters[0].title).toBe(
+			'Book two of the series'
+		);
+	});
+
+	it('keeps a title that only starts like a label, and names the numbers it drops', () => {
+		const { chapters, problems } = detectStructure(
+			['Book Club', 'Chapter Mix', 'Part Two', '42'].flatMap((title) => [
+				heading(1, title),
+				para('Text.')
+			])
+		);
+		expect(chapters.map((chapter) => chapter.title)).toEqual([
+			'Book Club',
+			'Chapter Mix',
+			null,
+			null
+		]);
+		expect(problems).toEqual([
+			'Lines read as chapter or part numbers were left out of the text: Part Two, 42.'
+		]);
+	});
+
+	it('says which lines and headings it left out of the text', () => {
+		expect(
+			detectStructure([
+				para('Part One'),
+				para('Chapter 1'),
+				para('a'),
+				para('Chapter 2'),
+				para('b')
+			]).problems
+		).toEqual(['Lines read as chapter or part numbers were left out of the text: Part One.']);
+		expect(detectStructure([para('42'), para('The answer.'), para('MIX')]).problems).toEqual([
+			'Lines read as chapter or part numbers were left out of the text: 42, MIX.'
+		]);
+		expect(
+			detectStructure([
+				heading(1, 'Part One'),
+				heading(2, 'Chapter 1'),
+				para('a'),
+				heading(2, 'Chapter 2'),
+				para('b')
+			]).problems
+		).toEqual(['Headings with no place in the chapters were left out: Part One.']);
+	});
+
 	it('falls back to one chapter and one scene with no structure', () => {
 		const { chapters, problems } = detectStructure([
 			para('Just a paragraph.'),

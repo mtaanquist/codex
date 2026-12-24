@@ -8,7 +8,8 @@ import {
 	reviewers as reviewersTable,
 	scenes,
 	stories,
-	universes
+	universes,
+	users
 } from '../../src/lib/server/db/schema';
 import { reanchorRange } from '../../src/lib/review-anchor';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
@@ -129,6 +130,16 @@ describe('reviewers', () => {
 		expect(first!.id).toBe(second!.id);
 	});
 
+	it('cuts a long guest name and drops an email longer than an address can be', async () => {
+		const { id } = await invite();
+		const guest = await ensureReviewer(db, id, {
+			displayName: 'n'.repeat(300_000),
+			email: `${'a'.repeat(300)}@example.com`
+		});
+		expect(guest!.displayName).toHaveLength(120);
+		expect(guest!.email).toBeNull();
+	});
+
 	it('concurrent first requests settle on one reviewer row per user', async () => {
 		const { id } = await invite();
 		// Without the unique index and upsert, both of these could insert,
@@ -188,6 +199,25 @@ describe('threads and comments', () => {
 		expect(thread.comments[0].isOwner).toBe(false);
 	});
 
+	it('refuses a comment placed on text that has since moved', async () => {
+		const start = BODY.indexOf('brown');
+		const comment = (original: string) =>
+			createThread(db, {
+				storyId,
+				sceneId,
+				anchor: { start, end: start + original.length },
+				original,
+				author: { userId: authorId },
+				body: 'On these words.'
+			});
+		expect(await comment('brown fox')).toMatchObject({ ok: true });
+		await db
+			.update(scenes)
+			.set({ bodyMd: 'Added. ' + BODY })
+			.where(eq(scenes.id, sceneId));
+		expect(await comment('brown fox')).toMatchObject({ ok: false });
+	});
+
 	it('re-anchors after edits and flags a destroyed range', async () => {
 		const { id } = await invite();
 		const robin = await guest(id);
@@ -242,9 +272,14 @@ describe('threads and comments', () => {
 		// Only the owner resolves.
 		expect(await setThreadResolved(db, strangerId, storyId, created.threadId, true)).toBe(false);
 		expect(await setThreadResolved(db, authorId, storyId, created.threadId, true)).toBe(true);
-		const [thread] = await listThreads(db, storyId, reanchorRange);
+		let [thread] = await listThreads(db, storyId, reanchorRange);
 		expect(thread.resolvedAt).not.toBeNull();
 		expect(thread.comments.map((comment) => comment.authorName)).toEqual(['Robin', 'Avery']);
+
+		// Guests see a pen name, never the account's own.
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, authorId));
+		[thread] = await listThreads(db, storyId, reanchorRange);
+		expect(thread.comments[1].authorName).toBe('A. Vane');
 	});
 
 	it('rejects empty bodies, bad anchors, and foreign scenes', async () => {

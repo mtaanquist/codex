@@ -200,7 +200,6 @@ describe('replaceProse', () => {
 	});
 
 	it('keeps the original text of an imported scene in History', async () => {
-		// An import stores scenes with no revision at all.
 		const imported = await runImport(
 			db,
 			{ id: universeId, ownerId },
@@ -214,11 +213,9 @@ describe('replaceProse', () => {
 			}
 		);
 		const [scene] = await db.select().from(scenes).where(eq(scenes.storyId, imported.storyId));
-		expect(await history(scene.id)).toEqual([]);
-
 		await replaceProse(db, universeId, 'May', 'June');
 		expect(await history(scene.id)).toEqual([
-			{ bodyMd: 'May sang. May left.', reason: 'autosave', label: null },
+			{ bodyMd: 'May sang. May left.', reason: 'import', label: null },
 			{ bodyMd: 'June sang. June left.', reason: 'checkpoint', label: 'Renamed "May" to "June"' }
 		]);
 	});

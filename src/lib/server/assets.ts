@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import {
+	DeleteObjectCommand,
+	GetObjectCommand,
+	HeadObjectCommand,
+	PutObjectCommand
+} from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import type { Database } from './auth.ts';
 import { errorFields, logEvent } from './log.ts';
@@ -111,23 +116,40 @@ export async function assetStorageView(db: Database): Promise<S3SettingsView> {
 	return s3SettingsView(db, ASSETS_KEY, assetConfig());
 }
 
+type StoragePlace = Pick<AssetConfig, 'endpoint' | 'region' | 'bucket'>;
+
+// Whether two connections reach the same bucket, whatever keys they use.
+export function sameStorage(a: StoragePlace, b: StoragePlace): boolean {
+	return (
+		a.bucket === b.bucket && (a.endpoint ?? '') === (b.endpoint ?? '') && a.region === b.region
+	);
+}
+
 // Saves the asset storage settings. When storage that already holds objects
 // is being pointed somewhere else, the old connection is stashed first so a
 // migration can copy the objects over (see the migration functions below).
 export async function saveAssetStorage(db: Database, input: SaveS3Input): Promise<SaveS3Result> {
 	const previous = await readAssetConfig(db);
+	// Only one earlier storage is remembered, so a second move would lose track of
+	// the files still in the first. Moving back to it is fine.
+	const waiting = await assetMigrationSource(db);
+	const place = {
+		endpoint: input.endpoint.trim(),
+		region: input.region.trim() || 'auto',
+		bucket: input.bucket.trim()
+	};
+	if (previous && waiting && !sameStorage(previous, place) && !sameStorage(waiting, place)) {
+		return {
+			ok: false,
+			reason:
+				'Files from the earlier storage have not all been copied yet. Copy them, or dismiss the copy, before you change the storage again. If you entered the current storage wrongly, save the earlier one again and dismiss the copy first, so its files are not lost track of.'
+		};
+	}
 	const result = await saveS3Settings(db, ASSETS_KEY, input, ASSET_PREFIX_DEFAULT);
 	if (!result.ok) return result;
 	clearAssetConfigCache();
 	const next = await readAssetConfig(db);
-	if (
-		previous &&
-		next &&
-		(previous.bucket !== next.bucket ||
-			(previous.endpoint ?? '') !== (next.endpoint ?? '') ||
-			previous.region !== next.region) &&
-		(await countStoredObjects(db)) > 0
-	) {
+	if (previous && next && !sameStorage(previous, next) && (await countStoredObjects(db)) > 0) {
 		await stashMigrationSource(db, previous);
 	}
 	return result;
@@ -164,7 +186,10 @@ export async function getObjectOrNull(
 	}
 }
 
-export function s3AssetStore(config: AssetConfig): AssetObjectStore {
+// A store that can also say whether an object is there, without reading it.
+export type CheckableStore = AssetObjectStore & { has(key: string): Promise<boolean> };
+
+export function s3AssetStore(config: AssetConfig): CheckableStore {
 	const client = sharedS3Client(config);
 	return {
 		async put(key, body, contentType) {
@@ -200,6 +225,15 @@ export function s3AssetStore(config: AssetConfig): AssetObjectStore {
 			}
 			if (!object.Body) throw new Error(`empty object: ${key}`);
 			return object.Body as Readable;
+		},
+		async has(key) {
+			try {
+				await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }));
+				return true;
+			} catch (error) {
+				if (isMissingObject(error)) return false;
+				throw error;
+			}
 		},
 		async remove(key) {
 			await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
@@ -745,13 +779,20 @@ async function streamToBuffer(stream: Readable): Promise<Buffer> {
 export async function migrateAssetObjects(
 	db: Database,
 	source: AssetObjectStore,
-	target: AssetObjectStore
+	target: CheckableStore
 ): Promise<{ copied: number; failed: number }> {
 	let copied = 0;
 	let failed = 0;
 	for (const object of await listStoredObjects(db)) {
 		try {
-			const body = await streamToBuffer(await source.get(object.storageKey));
+			// After a move back, files that never left the target are not in the source.
+			const stream = await source.get(object.storageKey).catch(async (error) => {
+				if (error instanceof ObjectNotFoundError && (await target.has(object.storageKey)))
+					return null;
+				throw error;
+			});
+			if (!stream) continue;
+			const body = await streamToBuffer(stream);
 			await target.put(object.storageKey, body, object.contentType);
 			copied += 1;
 		} catch (error) {

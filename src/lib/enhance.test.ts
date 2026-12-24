@@ -11,12 +11,16 @@ vi.mock('$app/forms', () => ({
 }));
 
 const { enhance } = await import('./enhance');
+const { activity } = await import('./activity.svelte');
 
-async function submitWith(submit?: Parameters<typeof enhance>[1]) {
+async function submitWith(
+	submit?: Parameters<typeof enhance>[1],
+	result: object = { type: 'success' }
+) {
 	enhance({} as HTMLFormElement, submit);
 	const update = vi.fn(async () => {});
 	const callback = await registered!({});
-	await callback({ result: { type: 'success' }, update });
+	await callback({ result, update });
 	return update;
 }
 
@@ -42,6 +46,23 @@ describe('enhance', () => {
 			await update({ navigate: true });
 		});
 		expect(update).toHaveBeenCalledWith({ navigate: true });
+	});
+
+	it('keeps the page and says so when the request failed', async () => {
+		const failed = { type: 'error', error: { status: 500, message: 'Internal Error' } };
+		expect(await submitWith(undefined, failed)).not.toHaveBeenCalled();
+		expect(activity.items.at(-1)).toMatchObject({ state: 'failed' });
+
+		const refused = { type: 'error', error: { status: 404, message: 'No such story' } };
+		expect(
+			await submitWith(
+				() =>
+					async ({ update }) =>
+						update(),
+				refused
+			)
+		).not.toHaveBeenCalled();
+		expect(activity.items.at(-1)).toMatchObject({ detail: 'No such story' });
 	});
 
 	it('runs the default when the submit function returns nothing', async () => {

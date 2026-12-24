@@ -1,3 +1,4 @@
+import { stripControlCharacters } from '../control-characters.ts';
 import { slugify } from '../slug.ts';
 import { findAssetReferences, renderEpubMarkdown, rewriteAssetReferences } from '../markdown.ts';
 import { cssEscape, DEFAULT_PAGE_SETUP, lineHeightCss, type PageSetup } from '../page-setup.ts';
@@ -84,13 +85,13 @@ export function sectionTypes(roles: (ChapterRole | null)[]): {
 	return { types, bodyStart };
 }
 
-function xhtmlDocument(title: string, body: string): string {
-	return `<?xml version="1.0" encoding="utf-8"?>
+function xhtmlDocument(title: string, body: string, language: string): string {
+	return stripControlCharacters(`<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${language}" xml:lang="${language}">
 <head><title>${escapeXml(title)}</title><link rel="stylesheet" href="style.css"/></head>
 <body>${body}</body>
-</html>`;
+</html>`);
 }
 
 export async function buildEpub(
@@ -98,7 +99,8 @@ export async function buildEpub(
 	content: StoryContent,
 	loadAssets: AssetLoader,
 	coverAssetId: string | null,
-	setup: PageSetup = DEFAULT_PAGE_SETUP
+	setup: PageSetup = DEFAULT_PAGE_SETUP,
+	language = 'en'
 ): Promise<ZipArchive> {
 	const { chapters: chapterList, scenes: sceneList } = content;
 
@@ -165,13 +167,13 @@ export async function buildEpub(
 		...sections.map((section) => `<itemref idref="${section.id}"/>`)
 	];
 
-	const opf = `<?xml version="1.0" encoding="utf-8"?>
+	const opf = stripControlCharacters(`<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="pub-id">urn:uuid:${story.id}</dc:identifier>
 <dc:title>${escapeXml(story.title)}</dc:title>
 ${story.author ? `<dc:creator>${escapeXml(story.author)}</dc:creator>` : ''}
-<dc:language>en</dc:language>
+<dc:language>${language}</dc:language>
 <meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}</meta>
 </metadata>
 <manifest>
@@ -180,7 +182,7 @@ ${manifestItems.join('\n')}
 <spine>
 ${spineItems.join('\n')}
 </spine>
-</package>`;
+</package>`);
 
 	const { types, bodyStart } = sectionTypes(sections.map((section) => section.role));
 	const landmarks = [
@@ -198,7 +200,8 @@ ${spineItems.join('\n')}
 		`<nav epub:type="toc" id="toc"><h1>${escapeXml(story.title)}</h1><ol>${sections
 			.map((section) => `<li><a href="${section.id}.xhtml">${escapeXml(section.title)}</a></li>`)
 			.join('')}</ol></nav>
-<nav epub:type="landmarks" hidden=""><ol>${landmarks.join('')}</ol></nav>`
+<nav epub:type="landmarks" hidden=""><ol>${landmarks.join('')}</ol></nav>`,
+		language
 	);
 
 	const entries: ZipEntry[] = [
@@ -217,7 +220,9 @@ ${spineItems.join('\n')}
 	];
 	sections.forEach((section, index) => {
 		const html = `<section epub:type="${types[index]}">\n${section.html}\n</section>`;
-		entries.push(textEntry(`OEBPS/${section.id}.xhtml`, xhtmlDocument(section.title, html)));
+		entries.push(
+			textEntry(`OEBPS/${section.id}.xhtml`, xhtmlDocument(section.title, html, language))
+		);
 	});
 	for (const asset of images.values()) {
 		entries.push(assetEntry(`OEBPS/${imageFile(asset.id)}`, asset));

@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { desc, eq, inArray, isNotNull, and, sql } from 'drizzle-orm';
+import { desc, eq, isNotNull, and, sql } from 'drizzle-orm';
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import type { Database } from './auth.ts';
 import { backupRuns } from './db/schema.ts';
+import { errorFields, logEvent } from './log.ts';
 import { makeS3Client } from './s3-client.ts';
 import {
 	effectiveS3,
@@ -364,6 +365,16 @@ async function hashDump(
 	return hash.digest('hex');
 }
 
+// The password goes in the environment: a command line is readable by every
+// process on the host.
+function connection(databaseUrl: string): { url: string; env: NodeJS.ProcessEnv } {
+	if (!URL.canParse(databaseUrl)) return { url: databaseUrl, env: process.env };
+	const url = new URL(databaseUrl);
+	const password = decodeURIComponent(url.password);
+	url.password = '';
+	return { url: url.href, env: password ? { ...process.env, PGPASSWORD: password } : process.env };
+}
+
 // One full backup: dump to a scratch file, skip the upload when nothing
 // changed since the last run, otherwise upload and prune. Failures are
 // recorded too; a backup nobody can see failing is worse than none.
@@ -386,6 +397,7 @@ export async function runBackup(
 	const now = options.now ?? new Date();
 	const scratch = join(tmpdir(), `codex-backup-${run.id}.dump`);
 	try {
+		const { url, env } = connection(databaseUrl);
 		const [cmd, ...args] = options.dumpCommand ?? [
 			'pg_dump',
 			'--format=custom',
@@ -399,9 +411,9 @@ export async function runBackup(
 			// has nowhere to record the next backup.
 			'--exclude-table-data=backup_runs',
 			'--dbname',
-			databaseUrl
+			url
 		];
-		const dump = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+		const dump = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
 		// Listen for the exit before any awaiting, or a fast dump's close
 		// event fires while the file write is in flight and is never seen.
 		const exited = exitCode(dump);
@@ -420,17 +432,22 @@ export async function runBackup(
 		// unchanged-hour skip below actually fires (see hashDump).
 		const contentHash = await hashDump(scratch, options.hashCommand);
 
-		// Same bytes as the last run: record the cadence, upload nothing.
+		// Same bytes as the last upload, and that is still in the bucket (which may
+		// have been changed or emptied since): record the cadence, upload nothing.
 		const [previous] = await db
-			.select({ contentHash: backupRuns.contentHash })
+			.select({ contentHash: backupRuns.contentHash, objectKey: backupRuns.objectKey })
 			.from(backupRuns)
-			.where(and(inArray(backupRuns.status, ['ok', 'skipped']), isNotNull(backupRuns.contentHash)))
+			.where(and(eq(backupRuns.status, 'ok'), isNotNull(backupRuns.objectKey)))
 			.orderBy(desc(backupRuns.startedAt))
 			.limit(1);
-		if (previous?.contentHash === contentHash) {
+		if (
+			previous?.contentHash === contentHash &&
+			// A key that may not list still backs up: uploaded when it cannot tell.
+			(await store.list().catch((): string[] => [])).includes(previous.objectKey!)
+		) {
 			await db
 				.update(backupRuns)
-				.set({ status: 'skipped', sizeBytes, contentHash, finishedAt: sql`now()` })
+				.set({ status: 'skipped', error: null, sizeBytes, contentHash, finishedAt: sql`now()` })
 				.where(eq(backupRuns.id, run.id));
 			return { ok: true, key: null, skipped: true };
 		}
@@ -439,14 +456,26 @@ export async function runBackup(
 		await store.put(key, createReadStream(scratch));
 		await db
 			.update(backupRuns)
-			.set({ status: 'ok', objectKey: key, sizeBytes, contentHash, finishedAt: sql`now()` })
+			.set({
+				status: 'ok',
+				error: null,
+				objectKey: key,
+				sizeBytes,
+				contentHash,
+				finishedAt: sql`now()`
+			})
 			.where(eq(backupRuns.id, run.id));
 
 		// Tiered pruning; the dump that just landed is inside the recent
-		// window by definition.
-		const keys = await store.list();
-		for (const old of selectPrunable(keys, now, config.keepRecentHours, config.keepDays)) {
-			await store.remove(old);
+		// window by definition. It is safe by now, so a failure here is only logged:
+		// the next upload prunes again.
+		try {
+			const keys = await store.list();
+			for (const old of selectPrunable(keys, now, config.keepRecentHours, config.keepDays)) {
+				await store.remove(old);
+			}
+		} catch (error) {
+			logEvent('error', 'backup.prune_failed', errorFields(error));
 		}
 		return { ok: true, key, skipped: false };
 	} catch (error) {
@@ -462,6 +491,15 @@ export async function runBackup(
 	} finally {
 		await rm(scratch, { force: true });
 	}
+}
+
+// Run at worker start: a run still marked running then was cut off with the
+// worker that ran it. One that is finishing after all sets its own status.
+export async function failInterruptedBackups(db: Database): Promise<void> {
+	await db
+		.update(backupRuns)
+		.set({ status: 'failed', error: 'The backup was interrupted.', finishedAt: sql`now()` })
+		.where(eq(backupRuns.status, 'running'));
 }
 
 export async function listRecentBackupRuns(db: Database, limit = 10) {
@@ -569,7 +607,9 @@ async function restoreWithList(
 	dumpFile: string,
 	listFile: string
 ): Promise<void> {
-	const psql = spawn('psql', ['--no-psqlrc', '--quiet', '-v', 'ON_ERROR_STOP=1', databaseUrl], {
+	const { url, env } = connection(databaseUrl);
+	const psql = spawn('psql', ['--no-psqlrc', '--quiet', '-v', 'ON_ERROR_STOP=1', url], {
+		env,
 		stdio: ['pipe', 'ignore', 'pipe']
 	});
 	const psqlExited = exitCode(psql);

@@ -20,6 +20,7 @@ import {
 	MENTIONS_SCENE_QUEUE,
 	MENTIONS_UNIVERSE_QUEUE,
 	BACKUP_QUEUE,
+	BACKUP_SCHEDULE_OPTIONS,
 	EMAIL_QUEUE,
 	EMAIL_DEAD_LETTER_QUEUE,
 	EXPORT_ARTIFACTS_QUEUE,
@@ -39,6 +40,7 @@ import {
 	EMBEDDINGS_SAVE_DELAY_SECONDS,
 	embeddingsSendOptions,
 	JOB_HEARTBEAT_SECONDS,
+	LONG_JOB_OPTIONS,
 	NARRATION_QUEUE,
 	narrationSendOptions,
 	replyKey,
@@ -66,25 +68,32 @@ function getBoss(): Promise<PgBoss> {
 	starting ??= (async () => {
 		const boss = new PgBoss(DATABASE_URL ?? 'postgres://codex:codex@localhost:5432/codex');
 		boss.on('error', (error) => logEvent('error', 'pgboss.error', errorFields(error)));
-		await boss.start();
-		await boss.createQueue(MENTIONS_SCENE_QUEUE);
-		await boss.createQueue(MENTIONS_UNIVERSE_QUEUE);
-		await boss.createQueue(BACKUP_QUEUE);
-		await boss.createQueue(EMAIL_QUEUE);
-		await boss.createQueue(EMAIL_DEAD_LETTER_QUEUE);
-		await boss.createQueue(EXPORT_ARTIFACTS_QUEUE);
-		await boss.createQueue(USER_EXPORT_QUEUE);
-		await boss.createQueue(MIGRATE_ASSETS_QUEUE);
-		await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
-		await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
-		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		return boss;
+		try {
+			await boss.start();
+			await boss.createQueue(MENTIONS_SCENE_QUEUE);
+			await boss.createQueue(MENTIONS_UNIVERSE_QUEUE);
+			await boss.createQueue(BACKUP_QUEUE);
+			await boss.createQueue(EMAIL_QUEUE);
+			await boss.createQueue(EMAIL_DEAD_LETTER_QUEUE);
+			await boss.createQueue(EXPORT_ARTIFACTS_QUEUE);
+			await boss.createQueue(USER_EXPORT_QUEUE);
+			await boss.createQueue(MIGRATE_ASSETS_QUEUE);
+			await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+			await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
+			await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			return boss;
+		} catch (error) {
+			// The next job tries again: a database that was away once is not away for good.
+			starting = null;
+			await boss.stop({ graceful: false }).catch(() => {});
+			throw error;
+		}
 	})();
 	return starting;
 }
@@ -224,7 +233,7 @@ export async function queueExportArtifacts(publicationId: string): Promise<boole
 				singletonKey: publicationId,
 				singletonSeconds: 300,
 				singletonNextSlot: true,
-				heartbeatSeconds: JOB_HEARTBEAT_SECONDS
+				...LONG_JOB_OPTIONS
 			}
 		);
 		return id !== null;
@@ -248,7 +257,7 @@ export async function queueUserExport(exportId: string): Promise<boolean> {
 		const id = await boss.send(
 			USER_EXPORT_QUEUE,
 			{ exportId },
-			{ singletonKey: exportId, heartbeatSeconds: JOB_HEARTBEAT_SECONDS }
+			{ singletonKey: exportId, ...LONG_JOB_OPTIONS }
 		);
 		return id !== null;
 	} catch (error) {
@@ -774,7 +783,7 @@ export async function queueAssetMigration(): Promise<boolean> {
 		const id = await boss.send(
 			MIGRATE_ASSETS_QUEUE,
 			{},
-			{ singletonKey: 'migrate-assets', singletonSeconds: 30 }
+			{ singletonKey: 'migrate-assets', singletonSeconds: 30, ...LONG_JOB_OPTIONS }
 		);
 		return id !== null;
 	} catch (error) {
@@ -789,7 +798,8 @@ export async function queueAssetMigration(): Promise<boolean> {
 export async function applyBackupSchedule(cron: string | null): Promise<void> {
 	try {
 		const boss = await getBoss();
-		if (cron) await boss.schedule(BACKUP_QUEUE, cron, { trigger: 'scheduled' }, { tz: 'UTC' });
+		if (cron)
+			await boss.schedule(BACKUP_QUEUE, cron, { trigger: 'scheduled' }, BACKUP_SCHEDULE_OPTIONS);
 		else await boss.unschedule(BACKUP_QUEUE);
 	} catch (error) {
 		logEvent('error', 'backup.schedule_failed', { cron, ...errorFields(error) });
@@ -805,7 +815,7 @@ export async function queueBackup(): Promise<boolean> {
 		const id = await boss.send(
 			BACKUP_QUEUE,
 			{ trigger: 'manual' },
-			{ singletonKey: 'backup', singletonSeconds: 30 }
+			{ singletonKey: 'backup', singletonSeconds: 30, ...LONG_JOB_OPTIONS }
 		);
 		return id !== null;
 	} catch (error) {

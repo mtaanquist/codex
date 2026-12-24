@@ -1,7 +1,7 @@
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { publicOrigin } from '#lib/server/origin';
-import { rateLimit, slidingRateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit, slidingRateLimit } from '#lib/server/rate-limit';
 import { GRANTABLE_PERMISSIONS, scopeFromPermissions } from '#lib/mcp-access';
 import { REQUESTS_PER_MINUTE, TOKEN_PER_MINUTE } from '#lib/server/mcp/constants';
 import { notFound } from '#lib/server/mcp/http';
@@ -64,7 +64,7 @@ const handle: RequestHandler = async ({ request, url, getClientAddress }) => {
 	// revoked or long since cleaned up, must always get the 401 that tells its
 	// client to refresh or sign in again.
 	if (token && !issuedTokenShape(token)) {
-		const key = `mcp:bad-token:${getClientAddress()}`;
+		const key = `mcp:bad-token:${addressKey(getClientAddress())}`;
 		const failures = rateLimit(key, TOKEN_PER_MINUTE, 60 * 1000);
 		if (!failures.allowed) return tooManyRequests(failures.retryAfterSeconds);
 		return unauthorized(origin, true);

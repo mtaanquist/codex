@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -125,7 +126,7 @@ async function build(
 	expect(requested.ok).toBe(true);
 	const id = (requested as { ok: true; id: string }).id;
 	const { store, objects } = memoryStore();
-	const ran = await runUserExport(db, id, store);
+	const ran = await runUserExport(db, id, store, 'shared');
 	return { id, ran, store, objects };
 }
 
@@ -157,6 +158,7 @@ describe('runUserExport', () => {
 		expect(row.byteSize).toBeGreaterThan(0);
 		// A zip starts with the PK magic bytes.
 		expect(objects.get(row.storageKey!)?.subarray(0, 2).toString()).toBe('PK');
+		expect(row.storageKey).toMatch(new RegExp(`^shared/exports/${ownerId}/`));
 
 		expect(await exportForDownload(db, id, ownerId)).not.toBeNull();
 		expect(await exportForDownload(db, id, otherId)).toBeNull();
@@ -168,8 +170,12 @@ describe('runUserExport', () => {
 		const [zipRow] = await db.select().from(userExports).where(eq(userExports.id, zip.id));
 		expect(zipRow.contentType).toBe('application/zip');
 
+		await db
+			.update(scenes)
+			.set({ bodyMd: `The gate opened. ![x](/assets/${randomUUID()})` })
+			.where(eq(scenes.storyId, storyId));
 		const epub = await build('story', 'epub', storyId);
-		expect(epub.ran).toMatchObject({ ok: true });
+		expect(epub.ran).toMatchObject({ ok: true, missingImages: 1 });
 		const [epubRow] = await db.select().from(userExports).where(eq(userExports.id, epub.id));
 		expect(epubRow.contentType).toBe('application/epub+zip');
 		expect(epubRow.filename).toMatch(/\.epub$/);
@@ -279,7 +285,11 @@ describe('runUserExport', () => {
 			}
 		});
 
-		expect(await runUserExport(lostReply, id, store)).toEqual({ ok: true, ownerId });
+		expect(await runUserExport(lostReply, id, store)).toEqual({
+			ok: true,
+			ownerId,
+			missingImages: 0
+		});
 		const [row] = await db.select().from(userExports).where(eq(userExports.id, id));
 		expect(row.status).toBe('ready');
 		expect(objects.has(row.storageKey!)).toBe(true);
@@ -477,7 +487,7 @@ describe('failStaleExports', () => {
 		const freshId = (fresh as { ok: true; id: string }).id;
 		await db
 			.update(userExports)
-			.set({ createdAt: new Date(Date.now() - 3 * 3_600_000) })
+			.set({ createdAt: new Date(Date.now() - 14 * 3_600_000) })
 			.where(eq(userExports.id, staleId));
 
 		// Listing the exports is what the owner sees, so it sweeps first.

@@ -166,10 +166,10 @@
 		// Inserts a reply's text into the open scene editor at the cursor; only
 		// passed when a single scene editor is open.
 		onInsert?: (text: string) => void;
-		// Replaces the editor's current selection with a reply's text; the /rewrite
-		// command's affordance. Passed alongside getSelection when a scene editor is
-		// open.
-		onReplaceSelection?: (text: string) => void;
+		// Replaces the passage a /rewrite was asked for with the reply's text.
+		// False when that passage is no longer what is selected. Passed alongside
+		// getSelection when a scene editor is open.
+		onReplaceSelection?: (text: string, passage: ChatReference) => boolean;
 		// The scene is saving and swapping; Insert and Replace wait for it.
 		insertPaused?: boolean;
 		// The editor's current selection text, or null when nothing is selected.
@@ -230,9 +230,9 @@
 		// Why a reply with some text broke off; a note under it says so. What
 		// arrived can still be inserted.
 		failed?: string;
-		// A /rewrite reply: its affordance replaces the selection rather than
-		// inserting at the cursor.
-		rewrite?: boolean;
+		// A /rewrite reply: the passage it rewrote, which its affordance replaces
+		// rather than inserting at the cursor.
+		rewrite?: ChatReference;
 		// A /write or /rewrite reply that stopped at the length limit, so it ends
 		// early; it is never offered in place of the selection.
 		cutOff?: boolean;
@@ -942,7 +942,9 @@
 			reply.content = text?.trim() || 'The Assistant did not return a passage.';
 			if (!text?.trim()) markUnsaved(true);
 			else if (cutOff) reply.cutOff = true;
-			else if (payload.rewrite) reply.rewrite = true;
+			else if (payload.rewrite && payload.sceneId && payload.reference) {
+				reply.rewrite = { sceneId: payload.sceneId, text: payload.reference.text };
+			}
 			return true;
 		} catch {
 			if (controller.signal.aborted) {
@@ -1093,6 +1095,15 @@
 			reference: { kind: 'selection', text: selection },
 			rewrite: true
 		});
+	}
+
+	function replaceRewritten(text: string, passage: ChatReference) {
+		if (onReplaceSelection?.(text, passage)) return;
+		flashActivity(
+			'failed',
+			'Select the passage again',
+			'Replace works while the passage you asked to rewrite is selected.'
+		);
 	}
 
 	// /copyedit: kick a full mechanics + prose + lore review at the current scope,
@@ -1855,7 +1866,7 @@
 									type="button"
 									title="Replace the selected passage with this rewrite"
 									disabled={insertPaused}
-									onclick={() => onReplaceSelection(message.content)}
+									onclick={() => replaceRewritten(message.content, message.rewrite!)}
 								>
 									<Icon name="plus" size={12} /> Replace selection
 								</button>

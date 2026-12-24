@@ -2,6 +2,7 @@ import {
 	createAutosave,
 	keepaliveFits,
 	saveFailure,
+	saveTimeoutMs,
 	UnretryableSaveError,
 	type Autosave
 } from './autosave';
@@ -134,6 +135,7 @@ async function save(id: string, entry: Held, keepalive: boolean): Promise<void> 
 		baseHashes,
 		order: { source: entry.source, seq: mine }
 	});
+	const sentKeepalive = keepalive && keepaliveFits(body);
 	let response: Response;
 	try {
 		response = await fetch(`/api/assistant/draft/${id}`, {
@@ -141,8 +143,10 @@ async function save(id: string, entry: Held, keepalive: boolean): Promise<void> 
 			headers: { 'content-type': 'application/json' },
 			// A body too large for keepalive goes as an ordinary request; the page
 			// asks before it is left with an edit unsaved (warnBeforeUnload).
-			keepalive: keepalive && keepaliveFits(body),
-			body
+			keepalive: sentKeepalive,
+			body,
+			// Saves of a draft go one after the other: a stalled one must end.
+			signal: sentKeepalive ? undefined : AbortSignal.timeout(saveTimeoutMs(body))
 		});
 	} catch (err) {
 		// Its outcome is unknown, so the text stays one the server may hold.
@@ -150,7 +154,7 @@ async function save(id: string, entry: Held, keepalive: boolean): Promise<void> 
 		setError(edit, 'Could not save your changes to the draft. It will be tried again.');
 		throw err;
 	}
-	bases.answered(hash);
+	bases.answered(hash, response.status);
 	// A newer save has landed since; this answer says nothing about it.
 	if (mine < entry.applied) return;
 	if (!response.ok) {

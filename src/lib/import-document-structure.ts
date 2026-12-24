@@ -10,7 +10,31 @@ import { toLf } from './line-endings';
 export type DocBlock =
 	{ kind: 'heading'; level: number; text: string } | { kind: 'para'; md: string };
 
-export type DetectedStructure = { chapters: ImportedChapter[]; problems: string[] };
+export type DetectedStructure = {
+	chapters: ImportedChapter[];
+	problems: string[];
+	// Lines that were read as structure, so their text is not in any chapter.
+	removed: Removed;
+};
+type Removed = { numbers: string[]; headings: string[] };
+
+// Up to five names for a problem line, then how many more there are.
+export function shortList(names: string[]): string {
+	const shown = names.slice(0, 5).map((name) => name.slice(0, 100));
+	if (names.length > shown.length) shown.push(`and ${names.length - shown.length} more`);
+	return shown.join(', ');
+}
+
+export function removedProblems({ numbers, headings }: Removed): string[] {
+	return [
+		...(numbers.length > 0
+			? [`Lines read as chapter or part numbers were left out of the text: ${shortList(numbers)}.`]
+			: []),
+		...(headings.length > 0
+			? [`Headings with no place in the chapters were left out: ${shortList(headings)}.`]
+			: [])
+	];
+}
 
 const NUMBER_WORD =
 	'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred';
@@ -23,7 +47,11 @@ const CHAPTER_LABEL = new RegExp(
 const STANDALONE_LABEL = /^(prologue|epilogue|interlude)\b/i;
 // A label with nothing descriptive past the number ("Chapter 1", "Part Two")
 // reads better as the app's own "Chapter N" default than as a literal title.
-const GENERIC_LABEL = /^(chapter|part|book)\b[\s:.-]*(\d+|[ivxlcdm]+|[a-z]+)?$/i;
+// Numerals up to LXXXIX, so "Chapter Mix" and "Chapter Civil" keep their titles.
+const GENERIC_LABEL = new RegExp(
+	`^(chapter|part|book)\\b[\\s:.-]*(\\d+|[ivxl]+|(?:${NUMBER_WORD})(?:[\\s-](?:${NUMBER_WORD}))*)?$`,
+	'i'
+);
 const NUMBER_ONLY = /^\d{1,3}$/;
 // Roman numerals only when upper-case: lower-case "did", "mill", "civic" are
 // real words made of roman letters and would trip a loose match.
@@ -32,9 +60,17 @@ const ROMAN_ONLY = /^[IVXLCDM]+$/;
 function isChapterMarker(text: string): boolean {
 	const s = text.trim();
 	if (s.length === 0 || s.length > 60) return false;
-	return (
-		CHAPTER_LABEL.test(s) || STANDALONE_LABEL.test(s) || NUMBER_ONLY.test(s) || ROMAN_ONLY.test(s)
-	);
+	const label = CHAPTER_LABEL.exec(s) ?? STANDALONE_LABEL.exec(s);
+	// "Part one of the plan was done." is a sentence, not a title;
+	// "Chapter One, in which Alice falls." is one.
+	if (
+		label &&
+		/^(?!, in which\b)[\s,]+(\p{Ll}|I\b).*[.!?,;:]["'\u201d\u2019]?$/u.test(
+			s.slice(label[0].length)
+		)
+	)
+		return false;
+	return label !== null || NUMBER_ONLY.test(s) || ROMAN_ONLY.test(s);
 }
 
 // The visible chapter title, or null to let the schema show "Chapter N".
@@ -110,6 +146,7 @@ function classify(block: DocBlock, chapterLevel: number | null): Boundary | null
 
 export function detectStructure(blocks: DocBlock[]): DetectedStructure {
 	const problems: string[] = [];
+	const removed: Removed = { numbers: [], headings: [] };
 	const chapterLevel = chapterHeadingLevel(blocks);
 
 	const chapters: ImportedChapter[] = [];
@@ -137,9 +174,17 @@ export function detectStructure(blocks: DocBlock[]): DetectedStructure {
 
 	for (const block of blocks) {
 		const boundary = classify(block, chapterLevel);
-		if (boundary?.type === 'skip') continue;
+		if (boundary?.type === 'skip') {
+			if (block.kind === 'heading' && block.text.trim()) removed.headings.push(block.text.trim());
+			continue;
+		}
 		if (boundary?.type === 'chapter') {
 			sawChapterBreak = true;
+			// "Chapter 4" is said again by the chapter's own number.
+			const text = (block.kind === 'para' ? block.md : block.text).trim();
+			if (text && !boundary.title && !/^chapter/i.test(text)) {
+				removed.numbers.push(text);
+			}
 			startChapter(boundary.title);
 			continue;
 		}
@@ -157,13 +202,15 @@ export function detectStructure(blocks: DocBlock[]): DetectedStructure {
 
 	// Drop an implicit, untitled chapter that never gathered any prose (a
 	// document that opens straight on its first chapter heading).
+	problems.push(...removedProblems(removed));
 	const kept = chapters.filter((c) => c.scenes.length > 0 || c.title !== null);
 
 	if (kept.length === 0) {
 		problems.push('No readable text was found; the story was created with one empty scene.');
 		return {
 			chapters: [{ title: null, scenes: [{ title: null, status: null, bodyMd: '' }] }],
-			problems
+			problems,
+			removed
 		};
 	}
 
@@ -173,7 +220,7 @@ export function detectStructure(blocks: DocBlock[]): DetectedStructure {
 		);
 	}
 
-	return { chapters: kept, problems };
+	return { chapters: kept, problems, removed };
 }
 
 // Splits blocks into scenes on scene-break glyphs alone, keeping headings as

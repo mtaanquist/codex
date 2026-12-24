@@ -552,6 +552,7 @@ export async function leaveComment(
 		storyId: scene.storyId,
 		sceneId: input.sceneId,
 		anchor,
+		original: anchor ? scene.bodyMd.slice(anchor.start, anchor.end) : undefined,
 		author: stagingAuthor(ctx),
 		body: input.comment
 	});

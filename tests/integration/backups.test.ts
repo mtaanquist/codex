@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Readable } from 'node:stream';
@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import {
 	backupKey,
 	latestBackupKey,
+	failInterruptedBackups,
 	listRecentBackupRuns,
 	restoreBackupConfig,
 	restoreDumpFile,
@@ -165,6 +166,54 @@ describe('runBackup', () => {
 		expect(objects.size).toBe(sizeBefore + 1);
 	});
 
+	const fake = {
+		config,
+		databaseUrl: TEST_DATABASE_URL,
+		dumpCommand: ['printf', 'fake-dump-bytes'],
+		hashCommand: (scratch: string) => ['cat', scratch]
+	};
+
+	it('uploads an unchanged dump to a bucket that does not hold it', async () => {
+		await runBackup(db, 'manual', { ...fake, store: memoryStore().store });
+		const { store, objects } = memoryStore();
+		expect(await runBackup(db, 'scheduled', { ...fake, store })).toMatchObject({ skipped: false });
+		expect(objects.size).toBe(1);
+	});
+
+	it('stays a good backup when removing old ones fails', async () => {
+		const { store } = memoryStore();
+		vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+		const list = () => Promise.reject(new Error('list refused'));
+		const result = await runBackup(db, 'manual', { ...fake, store: { ...store, list } });
+		expect(result).toMatchObject({ ok: true, skipped: false });
+		expect((await listRecentBackupRuns(db, 1))[0].status).toBe('ok');
+		// Nor does it stop the next, unchanged one, which cannot check the bucket.
+		vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+		expect(await runBackup(db, 'scheduled', { ...fake, store: { ...store, list } })).toMatchObject({
+			ok: true,
+			skipped: false
+		});
+	});
+
+	it('is a good backup when it finishes after being taken for interrupted', async () => {
+		const { store } = memoryStore();
+		const put: typeof store.put = async (key, body) => {
+			await failInterruptedBackups(db);
+			await store.put(key, body);
+		};
+		await runBackup(db, 'manual', { ...fake, store: { ...store, put } });
+		expect((await listRecentBackupRuns(db, 1))[0]).toMatchObject({ status: 'ok', error: null });
+	});
+
+	it('marks a run cut off with its worker as failed', async () => {
+		await db.insert(schema.backupRuns).values({ trigger: 'scheduled', status: 'running' });
+		await failInterruptedBackups(db);
+		expect((await listRecentBackupRuns(db, 1))[0]).toMatchObject({
+			status: 'failed',
+			error: 'The backup was interrupted.'
+		});
+	});
+
 	it('records a failure and uploads nothing', async () => {
 		const { store, objects } = memoryStore();
 		const result = await runBackup(db, 'scheduled', {
@@ -179,6 +228,22 @@ describe('runBackup', () => {
 		expect(run).toMatchObject({ trigger: 'scheduled', status: 'failed' });
 		expect(run.error).toContain('exited with 3');
 		expect(objects.size).toBe(0);
+	});
+
+	it.each([
+		['postgres://codex:p%40ss@db:5432/codex', 'p@ss'],
+		// A socket address has no host, which URL cannot read; it is passed on as it is.
+		['postgres://codex:pw@/codex?host=/run', '']
+	])('hands the dump the password of %s in the environment', async (databaseUrl, password) => {
+		const { store, objects } = memoryStore();
+		await runBackup(db, 'manual', {
+			config,
+			store,
+			databaseUrl,
+			dumpCommand: ['sh', '-c', 'printf "%s" "$PGPASSWORD"'],
+			hashCommand: (scratch) => ['cat', scratch]
+		});
+		expect([...objects.values()].map(String)).toEqual([password]);
 	});
 
 	it('refuses politely when unconfigured', async () => {

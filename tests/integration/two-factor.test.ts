@@ -16,7 +16,6 @@ import {
 	recoveryCodesRemaining,
 	regenerateRecoveryCodes,
 	totpStatus,
-	verifyUserTotp,
 	cancelPendingEnrollment,
 	checkSignInCode,
 	endTotpChallenge,
@@ -100,21 +99,52 @@ describe('enrolment', () => {
 	});
 });
 
+describe('enrolment submits at once', () => {
+	it('confirms once, with the recovery codes of the one that went through', async () => {
+		const begin = await beginEnrollment(db, userId, 'tfa@example.com');
+		if (!begin.ok) throw new Error(begin.reason);
+		const code = totpCode(begin.secret);
+		const results = await Promise.all([1, 2, 3].map(() => confirmEnrollment(db, userId, code)));
+		const won = results.filter((result) => result.ok);
+		expect(won).toHaveLength(1);
+		// A double click shows the last answer, which must not hide that it is on.
+		for (const lost of results) {
+			if (!lost.ok) expect(lost.reason).toContain('make new ones');
+		}
+		expect(await consumeRecoveryCode(db, userId, won[0].recoveryCodes[0])).toBe(true);
+	});
+
+	it('never turns two-factor off again by a setup started beside the confirmation', async () => {
+		for (let i = 0; i < 10; i++) {
+			await disableTotp(db, userId);
+			const begin = await beginEnrollment(db, userId, 'tfa@example.com');
+			if (!begin.ok) throw new Error(begin.reason);
+			const [confirm, restart] = await Promise.all([
+				confirmEnrollment(db, userId, totpCode(begin.secret)),
+				beginEnrollment(db, userId, 'tfa@example.com')
+			]);
+			// Exactly one of them wins.
+			expect(confirm.ok).toBe(!restart.ok);
+			expect(await isTotpEnabled(db, userId)).toBe(confirm.ok);
+		}
+	});
+});
+
 describe('verification', () => {
 	it('accepts a fresh code and rejects a wrong one', async () => {
 		const { secret } = await enroll();
 		// The code that confirmed enrolment is spent; sign in with the next step.
 		const next = totpCode(secret, Date.now() + 30_000);
-		expect(await verifyUserTotp(db, userId, next)).toBe(true);
-		expect(await verifyUserTotp(db, userId, '000000')).toBe(false);
+		expect(await checkSignInCode(db, userId, next)).toEqual({ status: 'right' });
+		expect(await checkSignInCode(db, userId, '000000')).not.toEqual({ status: 'right' });
 	});
 
 	it('rejects a replayed code within the drift window (single use)', async () => {
 		const { secret } = await enroll();
 		const code = totpCode(secret, Date.now() + 30_000);
-		expect(await verifyUserTotp(db, userId, code)).toBe(true);
+		expect(await checkSignInCode(db, userId, code)).toEqual({ status: 'right' });
 		// Same code again, still inside its validity window: a replay, refused.
-		expect(await verifyUserTotp(db, userId, code)).toBe(false);
+		expect(await checkSignInCode(db, userId, code)).not.toEqual({ status: 'right' });
 	});
 });
 

@@ -72,18 +72,18 @@ export async function beginEnrollment(
 	userId: string,
 	accountEmail: string
 ): Promise<{ ok: true; secret: string; otpauthUri: string } | { ok: false; reason: string }> {
-	if (await isTotpEnabled(db, userId)) {
-		return { ok: false, reason: 'Two-factor authentication is already on.' };
-	}
 	const secret = generateSecret();
 	const encrypted = encryptSecret(secret);
-	await db
+	const [started] = await db
 		.insert(userTotp)
 		.values({ userId, secret: encrypted })
 		.onConflictDoUpdate({
 			target: userTotp.userId,
-			set: { secret: encrypted, confirmedAt: null, lastUsedAt: null, createdAt: sql`now()` }
-		});
+			set: { secret: encrypted, lastUsedAt: null, createdAt: sql`now()` },
+			setWhere: isNull(userTotp.confirmedAt)
+		})
+		.returning({ userId: userTotp.userId });
+	if (!started) return { ok: false, reason: 'Two-factor authentication is already on.' };
 	return { ok: true, secret, otpauthUri: otpauthUri(secret, accountEmail, ISSUER) };
 }
 
@@ -104,6 +104,15 @@ export async function pendingEnrollment(
 	return { secret, otpauthUri: otpauthUri(secret, accountEmail, ISSUER) };
 }
 
+// Why there is no setup left to confirm. A double click answers with this one,
+// so it must say that two-factor is on and the codes shown to the first are lost.
+async function setupGone(db: Database, userId: string): Promise<{ ok: false; reason: string }> {
+	const reason = (await isTotpEnabled(db, userId))
+		? 'Two-factor authentication is on. If you did not see your recovery codes, make new ones and save them.'
+		: 'Start setup again.';
+	return { ok: false, reason };
+}
+
 // Confirms enrolment with a code from the app, turning two-factor on and
 // issuing the recovery codes (returned once, in the clear, to show the user).
 // One-shot: it only acts on an unconfirmed row, so a double-submit cannot
@@ -117,36 +126,42 @@ export async function confirmEnrollment(
 		.select()
 		.from(userTotp)
 		.where(and(eq(userTotp.userId, userId), isNull(userTotp.confirmedAt)));
-	if (!row) return { ok: false, reason: 'Start setup again.' };
+	if (!row) return setupGone(db, userId);
 	const step = matchTotpStep(decryptSecret(row.secret), code);
 	if (step === null) {
 		return { ok: false, reason: 'That code is not right. Check your app and try again.' };
 	}
 	const recoveryCodes = generateRecoveryCodes();
-	await db.transaction(async (tx) => {
+	const confirmed = await db.transaction(async (tx) => {
 		// The confirming code's step is recorded so it cannot be replayed at the
-		// next sign-in.
-		await tx
+		// next sign-in. No row matches when a submit alongside this one confirmed
+		// the setup, or started it again with a new secret.
+		const [updated] = await tx
 			.update(userTotp)
 			.set({ confirmedAt: sql`now()`, lastUsedAt: sql`now()`, lastUsedStep: step })
-			.where(eq(userTotp.userId, userId));
+			.where(
+				and(
+					eq(userTotp.userId, userId),
+					isNull(userTotp.confirmedAt),
+					eq(userTotp.secret, row.secret)
+				)
+			)
+			.returning({ userId: userTotp.userId });
+		if (!updated) return false;
 		await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
 		await tx
 			.insert(totpRecoveryCodes)
 			.values(recoveryCodes.map((c) => ({ userId, codeHash: hashRecoveryCode(c) })));
+		return true;
 	});
+	if (!confirmed) return setupGone(db, userId);
 	return { ok: true, recoveryCodes };
 }
 
-// Verifies a code against the confirmed secret (sign-in challenge). Single-use:
+// Checks a code against the confirmed secret, telling a right code whose step was
+// already used (a replay, or a double submit) apart from a wrong one. Single-use:
 // the matched step must be higher than the last one accepted, and the gate is
 // the UPDATE's WHERE so two parallel sign-ins cannot both spend the same code.
-export async function verifyUserTotp(db: Database, userId: string, code: string): Promise<boolean> {
-	return (await matchUserTotp(db, userId, code)) === 'right';
-}
-
-// verifyUserTotp's answer, telling a right code whose step was already used
-// (a replay, or a double submit) apart from a wrong one.
 async function matchUserTotp(
 	db: Database,
 	userId: string,
@@ -229,10 +244,15 @@ export async function cancelPendingEnrollment(db: Database, userId: string): Pro
 	return cleared.length > 0;
 }
 
-export async function disableTotp(db: Database, userId: string): Promise<void> {
-	await db.transaction(async (tx) => {
+// Whether two-factor was on: an unfinished setup goes too, without counting.
+export async function disableTotp(db: Database, userId: string): Promise<boolean> {
+	return await db.transaction(async (tx) => {
 		await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));
-		await tx.delete(userTotp).where(eq(userTotp.userId, userId));
+		const [row] = await tx
+			.delete(userTotp)
+			.where(eq(userTotp.userId, userId))
+			.returning({ confirmedAt: userTotp.confirmedAt });
+		return Boolean(row?.confirmedAt);
 	});
 }
 
@@ -445,7 +465,7 @@ export async function checkSignInCode(
 	return { status: 'wrong', lockedNow, warnNow, challengeSpent };
 }
 
-// A password reset kills the live challenge, so someone mid-way through a
+// A new password kills the live challenge, so someone mid-way through a
 // sign-in with the old password is cut off. The miss window is left alone.
 export async function endTotpChallenge(db: Database, userId: string): Promise<void> {
 	await db

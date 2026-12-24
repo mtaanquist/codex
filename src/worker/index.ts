@@ -1,6 +1,7 @@
 import { PgBoss } from 'pg-boss';
 import {
 	BACKUP_QUEUE,
+	BACKUP_SCHEDULE_OPTIONS,
 	EMAIL_QUEUE,
 	EMAIL_DEAD_LETTER_QUEUE,
 	EXPORT_ARTIFACTS_QUEUE,
@@ -35,7 +36,11 @@ import {
 import { createPool } from '../lib/server/db/pool.ts';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../lib/server/db/schema.ts';
-import { backupConfig, effectiveBackupConfig } from '../lib/server/backups.ts';
+import {
+	backupConfig,
+	effectiveBackupConfig,
+	failInterruptedBackups
+} from '../lib/server/backups.ts';
 import { createHandlers } from './handlers.ts';
 import { registerSchedules } from './schedules.ts';
 import { retireLegacyQueues } from './legacy-queues.ts';
@@ -122,6 +127,10 @@ await boss.work(ASSISTANT_REPLY_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.assistan
 await boss.work(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.embeddingsIndex);
 await boss.work(RECONCILE_EMBEDDINGS_QUEUE, handlers.reconcileEmbeddings);
 await boss.work(NARRATION_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.narrate);
+// Before this worker can take a backup of its own.
+await failInterruptedBackups(db).catch((error) =>
+	logEvent('warn', 'backup.interrupted_failed', errorFields(error))
+);
 await boss.work(BACKUP_QUEUE, handlers.backup);
 await boss.work(EMAIL_QUEUE, handlers.email);
 await boss.work(EMAIL_DEAD_LETTER_QUEUE, handlers.emailDeadLetter);
@@ -146,7 +155,12 @@ const backups = await effectiveBackupConfig(db).catch((error) => {
 	return backupConfig();
 });
 if (backups) {
-	await boss.schedule(BACKUP_QUEUE, backups.cron, { trigger: 'scheduled' }, { tz: 'UTC' });
+	await boss.schedule(
+		BACKUP_QUEUE,
+		backups.cron,
+		{ trigger: 'scheduled' },
+		BACKUP_SCHEDULE_OPTIONS
+	);
 	logEvent('info', 'backup.scheduled', {
 		cron: backups.cron,
 		keepRecentHours: backups.keepRecentHours,

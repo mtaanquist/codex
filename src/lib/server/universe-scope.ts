@@ -1,12 +1,12 @@
-// The trash rules for lookups that do not go through ownedStory or
+// The trash rules, and the one for open review links, for lookups that do not go through ownedStory or
 // ownedUniverse. Trashing a universe or a story only stamps its deleted_at, so
 // any query that reaches a story, scene, or entity by id must also check that
 // its universe (and, for story content, its story) is live. Worker-safe:
 // nothing here touches $env.
-import { and, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { Database } from './auth.ts';
-import { notes, stories, universes } from './db/schema.ts';
+import { notes, reviewInvitations, stories, universes } from './db/schema.ts';
 
 /** A where-clause condition: the universe this column points at is not in the
  * trash. A correlated subquery, so it needs no join and works whatever the
@@ -73,4 +73,13 @@ export function inLiveStory(storyId: AnyPgColumn): SQL {
  * universe is live and, for a story note, so is its story. */
 export function noteIsLive(): SQL {
 	return sql`(${inLiveUniverse(notes.universeId)} and (${notes.storyId} is null or ${inLiveStory(notes.storyId)}))`;
+}
+
+/** A where-clause condition for a query with reviewInvitations in its FROM: the
+ * link is neither revoked nor expired. */
+export function invitationIsOpen(): SQL | undefined {
+	return and(
+		isNull(reviewInvitations.revokedAt),
+		or(isNull(reviewInvitations.expiresAt), gt(reviewInvitations.expiresAt, sql`now()`))
+	);
 }

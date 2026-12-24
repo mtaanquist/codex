@@ -6,7 +6,8 @@ import { ownedScene, sceneInTrash } from '#lib/server/scene-access';
 import { queueSceneMentions, queueStoryEmbeddings } from '#lib/server/jobs';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { outdatedApp } from '#lib/server/outdated-app';
-import { checkNoNull, checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
+import { checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
+import { TITLE_TOO_LONG } from '#lib/record-fields';
 import { saveSceneBody } from '#lib/server/scene-save';
 import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
@@ -83,8 +84,6 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 		error(400, 'bodyMd must be a string');
 	}
 	checkProseLength(payload.bodyMd);
-	checkNoNull(payload.bodyMd, 'bodyMd');
-	if (typeof payload.title === 'string') checkNoNull(payload.title, 'title');
 	// The editor maps marker anchors through edits; they ride the autosave.
 	// A review save omits markers entirely (the review centre does not load
 	// them): when the field is absent, the stored anchors are mapped through
@@ -137,6 +136,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 			);
 		error(404, 'Scene not found');
 	}
+	if (!result.ok && 'titleTooLong' in result) error(400, TITLE_TOO_LONG);
 	if (!result.ok) {
 		// The scene changed somewhere else since this editor last saw it. The
 		// refused text is kept as a conflict copy (keptId), so a replay with no

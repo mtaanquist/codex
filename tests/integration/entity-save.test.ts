@@ -18,11 +18,13 @@ import {
 	universes,
 	users
 } from '../../src/lib/server/db/schema';
-import { saveEntity, type EntitySaveKind } from '../../src/lib/server/entity-save';
+import { ENTITY_TYPE, saveEntity, type EntitySaveKind } from '../../src/lib/server/entity-save';
 import { restoreRevision } from '../../src/lib/server/revisions';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import type { Database } from '../../src/lib/server/auth';
 import { entityFields, entityFieldsText, type EntityFields } from '../../src/lib/record-fields';
+import { MAX_PROSE_CHARS } from '../../src/lib/server/prose-limit';
+import { entityTable } from '../../src/lib/server/entity-lookups';
 import { textHash } from '../../src/lib/text-hash';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 
@@ -119,6 +121,45 @@ describe('saveEntity across kinds', () => {
 			});
 			expect(tagged).toMatchObject({ ok: true, mentionsAffected: true });
 		}
+	});
+
+	it('refuses a new text past its limit, but never one already stored', async () => {
+		for (const kind of KINDS) {
+			const save = (fields: object) =>
+				saveEntity(db, kind, ids[kind], ownerId, { ...BASE, name: 'A', tags: [], ...fields });
+			const refused = { ok: false, code: 'invalid' };
+			const long = 'x'.repeat(MAX_PROSE_CHARS + 1);
+			expect(await save({ name: 'x'.repeat(10_001) })).toMatchObject(refused);
+			expect(await save({ summaryMd: long })).toMatchObject(refused);
+			expect(await save({ tags: [long] })).toMatchObject(refused);
+			expect(await save({ storyId, storyNotesMd: long })).toMatchObject(refused);
+			await db
+				.update(entityTable(ENTITY_TYPE[kind]))
+				.set({ summaryMd: long })
+				.where(eq(entityTable(ENTITY_TYPE[kind]).id, ids[kind]));
+			expect(await save({ summaryMd: long, bodyMd: 'More.' })).toMatchObject({ ok: true });
+		}
+	});
+
+	it('keeps the words of a window that still shows a long name shortened elsewhere', async () => {
+		const long = 'x'.repeat(600);
+		await db.update(characters).set({ name: long }).where(eq(characters.id, ids.character));
+		const save = (name: string, bodyMd: string, overwrite = false) =>
+			saveEntity(db, 'character', ids.character, ownerId, {
+				...BASE,
+				name,
+				bodyMd,
+				tags: [],
+				overwrite,
+				// What this window opened; none once the writer keeps its version.
+				baseHashes: overwrite ? null : [textHash('long name')]
+			});
+		await saveEntity(db, 'character', ids.character, ownerId, { ...BASE, name: 'Al', tags: [] });
+		expect(await save(long, 'Typed here.')).toMatchObject({ conflict: { name: 'Al' } });
+		const { rows } = await pool.query('select body_md from refused_edits');
+		expect(rows).toEqual([{ body_md: 'Typed here.' }]);
+		// The writer keeps this window's version.
+		expect(await save(long, 'Typed here.', true)).toMatchObject({ ok: true });
 	});
 
 	it('refuses a foreign story before writing anything', async () => {

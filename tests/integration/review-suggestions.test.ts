@@ -11,7 +11,8 @@ import {
 	sceneMarkers,
 	scenes,
 	stories,
-	universes
+	universes,
+	users
 } from '../../src/lib/server/db/schema';
 import { destroyStory, trashStory } from '../../src/lib/server/story-lifecycle';
 import { recordRevision } from '../../src/lib/server/revisions';
@@ -141,6 +142,8 @@ describe('author-authored suggestions', () => {
 		const [view] = await listSuggestions(db, storyId);
 		expect(view.isOwner).toBe(true);
 		expect(view.reviewerName).toBe('Avery');
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, authorId));
+		expect((await listSuggestions(db, storyId))[0].reviewerName).toBe('A. Vane');
 		// A guest's suggestion is not flagged as the owner's.
 		const guestStart = BODY.indexOf('brown fox');
 		await suggest({ start: guestStart, end: guestStart + 'brown fox'.length }, 'red vixen');

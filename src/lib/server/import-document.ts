@@ -10,10 +10,21 @@ import { nestInlineFormatting } from './import-inline';
 import {
 	detectStructure,
 	markdownToBlocks,
+	removedProblems,
+	shortList,
 	splitScenes,
 	type DocBlock
 } from '../import-document-structure';
-import type { ImportedAsset, ImportedFreeformNote, ImportPlan } from '../import-markdown';
+import {
+	parseStoryZip,
+	StoryZipError,
+	type ImportedAsset,
+	type ImportedFreeformNote,
+	type ImportedScene,
+	type ImportPlan
+} from '../import-markdown';
+import { stripControlCharacters } from '../control-characters.ts';
+import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import { extensionFor, sniffImageType } from './media-types';
 import { parseAo3Bodies, type Ao3Work } from './import-ao3';
 import { decodeXml, odtMetadata, odtToHtml, OdtNotText, XmlError, XmlTooDeep } from './import-odt';
@@ -39,6 +50,70 @@ const MAX_SPINE_FILE_BYTES = 10 * 1024 * 1024;
 // few megabytes.
 const MAX_DOCX_XML_BYTES = 10 * 1024 * 1024;
 
+// Any file the import takes: a manuscript by its extension, or else a Codex
+// export. Refuses text that could be imported but never saved again, and more of
+// it than one manuscript may hold, which the server would then have to count.
+export async function parseUpload(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
+	let plan: ImportPlan;
+	try {
+		plan = /\.(docx|odt|epub)$/i.test(filename)
+			? await parseDocument(bytes, filename)
+			: parseStoryZip(bytes);
+	} catch (err) {
+		if (err instanceof StoryZipError) throw new DocumentImportError(err.message);
+		throw err;
+	}
+	plan = withoutControlCharacters(plan);
+	const sceneTexts = (scene: ImportedScene) => [
+		scene.bodyMd,
+		scene.summaryMd ?? '',
+		...(scene.markers ?? []).map((marker) => marker.note ?? '')
+	];
+	const texts = [
+		plan.story.descriptionMd,
+		...plan.chapters.flatMap((chapter) => [
+			chapter.summaryMd ?? '',
+			...chapter.scenes.flatMap(sceneTexts)
+		]),
+		...plan.unfiled.flatMap(sceneTexts),
+		...plan.notes.map((note) => note.notesMd),
+		...(plan.freeformNotes ?? []).map((note) => note.bodyMd),
+		...(plan.waitingDrafts ?? []).map((draft) => draft.textMd)
+	];
+	if (texts.some((text) => text.length > MAX_PROSE_CHARS)) {
+		throw new DocumentImportError(
+			'This file has a scene or note longer than Codex can save (2 million characters). Split it into smaller ones, then import it again.'
+		);
+	}
+	if (
+		textSize({ ...plan, assets: [] }) > MAX_MARKDOWN_CHARS ||
+		textSize({ ...plan.story, descriptionMd: '' }) > MAX_STORY_FIELD_CHARS
+	) {
+		throw new DocumentImportError(TOO_LARGE);
+	}
+	return plan;
+}
+
+// A plan with the characters Postgres or an EPUB cannot hold taken out of every
+// text in it.
+function withoutControlCharacters<T>(value: T): T;
+function withoutControlCharacters(value: unknown): unknown {
+	if (typeof value === 'string') return stripControlCharacters(value);
+	if (Array.isArray(value)) return value.map(withoutControlCharacters);
+	if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value; // bytes, dates
+	return Object.fromEntries(
+		Object.entries(value).map(([key, part]) => [key, withoutControlCharacters(part)])
+	);
+}
+
+// The text in a plan or a part of it, each piece counted as a little more than its
+// length, so a long list of short ones adds up too.
+function textSize(value: unknown): number {
+	if (typeof value === 'string') return value.length + 50;
+	if (!value || typeof value !== 'object') return 0;
+	return Object.values(value).reduce<number>((sum, part) => sum + textSize(part), 0);
+}
+
 export async function parseDocument(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
 	if (bytes.length === 0) throw new DocumentImportError('This file is empty.');
 	if (bytes.length > MAX_INPUT_BYTES) {
@@ -54,8 +129,8 @@ export async function parseDocument(bytes: Uint8Array, filename: string): Promis
 }
 
 // Converting a document can take tens of seconds (Turndown slows with the
-// square of the siblings under one element), so the request path converts in a
-// worker thread, which keeps the server answering other requests and is
+// square of the siblings under one element) and unpacking a zip takes seconds
+// too, so the request path reads every import in a worker thread, which keeps the server answering other requests and is
 // stopped after the time limit. The worker runs the TypeScript source, which
 // the production image ships for the background worker; the path is resolved
 // from the working directory because the bundled server code lives elsewhere.
@@ -158,6 +233,8 @@ const MAX_NESTING_DEPTH = 64;
 // Markdown one document may produce, in characters: as much as the largest
 // file Codex accepts, far beyond any real manuscript.
 const MAX_MARKDOWN_CHARS = MAX_INPUT_BYTES;
+// Title, author, labels and settings of a story together, all short fields.
+const MAX_STORY_FIELD_CHARS = 500_000;
 
 const NESTED_TOO_DEEPLY =
 	'This file has formatting nested too deeply to import. Try saving it again from another program.';
@@ -317,17 +394,25 @@ async function parseDocx(bytes: Uint8Array, filename: string): Promise<ImportPla
 	});
 
 	let html: string;
+	let warnings: string[];
 	try {
 		const result = await mammoth.convertToHtml(
 			{ buffer: Buffer.from(bounded.buffer, bounded.byteOffset, bounded.byteLength) },
 			{ convertImage }
 		);
 		html = result.value;
+		// Style and image-format warnings are about looks; the text and image are kept.
+		warnings = [...new Set(result.messages.map((message) => message.message))].filter(
+			(message) => !/ style\b|unlikely to display/.test(message)
+		);
 	} catch {
 		throw new DocumentImportError('This file could not be read as a Word document.');
 	}
 
 	const { chapters, problems } = detectStructure(htmlToBlocks(html, newBudget()));
+	if (warnings.length > 0) {
+		problems.push(`Some of the Word document may be missing: ${shortList(warnings)}.`);
+	}
 	const core = docxCoreProperties(entries['docProps/core.xml']);
 	return buildPlan(core.title ?? fileStem(filename), core.author, chapters, assets, problems);
 }
@@ -524,17 +609,22 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 	const opf = strFromU8(entries[opfPath]);
 	const opfDir = posixDirname(opfPath);
 
-	const manifest = new Map<string, string>();
-	for (const tag of opf.match(/<item\b[^>]*\/?>/g) ?? []) {
+	// The element names may carry a namespace prefix (<opf:item>).
+	const manifest = new Map<string, { href: string; isText: boolean; nav: boolean }>();
+	for (const tag of opf.match(/<(?:[\w.-]+:)?item\b[^>]*\/?>/g) ?? []) {
 		const id = attr(tag, 'id');
 		const href = attr(tag, 'href');
 		// The navigation document is the contents page, not prose, even when the
 		// spine lists it.
 		const nav = (attr(tag, 'properties') ?? '').split(/\s+/).includes('nav');
-		if (id && href && !nav) manifest.set(id, href);
+		// By the declared type first: a chapter may be named anything.
+		const isText =
+			/html|x-oeb1-document/i.test(attr(tag, 'media-type') ?? '') ||
+			/\.x?html?$/i.test(decodePath(href ?? ''));
+		if (id && href) manifest.set(id, { href, isText, nav });
 	}
 	const spine: string[] = [];
-	for (const tag of opf.match(/<itemref\b[^>]*\/?>/g) ?? []) {
+	for (const tag of opf.match(/<(?:[\w.-]+:)?itemref\b[^>]*\/?>/g) ?? []) {
 		const idref = attr(tag, 'idref');
 		if (idref) spine.push(idref);
 	}
@@ -542,23 +632,37 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 	const assets: ImportedAsset[] = [];
 	const assetPaths = new Map<string, string>();
 	const bodies: string[] = [];
+	const leftOut: string[] = [];
 	for (const idref of spine) {
-		const href = manifest.get(idref);
-		if (!href) continue;
-		const path = posixResolve(opfDir, decodePath(href));
-		const data = entries[path];
-		if (!data || !/\.x?html?$/i.test(path)) continue;
+		const item = manifest.get(idref);
+		if (item?.nav) continue;
+		const path = item && posixResolve(opfDir, decodePath(item.href));
+		const data = path && entries[path];
+		if (!data || !item.isText) {
+			leftOut.push(item?.href ?? idref);
+			continue;
+		}
 		if (data.length > MAX_SPINE_FILE_BYTES) throw new DocumentImportError(SECTION_TOO_LARGE);
 		const rewritten = rewriteEpubImages(strFromU8(data), path, entries, assets, assetPaths);
 		bodies.push(closeSelfClosedTags(extractBody(rewritten)));
 	}
+
+	const withLeftOut = (plan: ImportPlan) => {
+		if (leftOut.length > 0) {
+			plan.problems.push(
+				`Parts of the book that are missing from the file or are not text were left out: ${shortList(leftOut)}.`
+			);
+		}
+		return plan;
+	};
 
 	const title = tagText(opf, 'dc:title') ?? fileStem(filename);
 	const author = tagText(opf, 'dc:creator');
 
 	if (tagText(opf, 'dc:publisher') === 'Archive of Our Own') {
 		const work = parseAo3Bodies(bodies);
-		if (work && work.chapters.length > 0) return buildAo3Plan(title, author, work, assets);
+		if (work && work.chapters.length > 0)
+			return withLeftOut(buildAo3Plan(title, author, work, assets));
 	}
 
 	const files: { title: string | null; blocks: DocBlock[] }[] = [];
@@ -578,14 +682,27 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 	// most reflowable EPUBs follow.
 	const combined = detectStructure(files.flatMap((file) => file.blocks));
 	if (combined.chapters.length > 1 || files.length <= 1) {
-		return buildPlan(title, author, combined.chapters, assets, combined.problems);
+		return withLeftOut(buildPlan(title, author, combined.chapters, assets, combined.problems));
 	}
 
-	const chapters = files.map((file) => ({
-		title: file.title,
-		scenes: detectStructure(file.blocks).chapters.flatMap((chapter) => chapter.scenes)
+	const parts = files.map((file) => detectStructure(file.blocks));
+	const chapters = files.map((file, index) => ({
+		title: file.title ?? parts[index].chapters.find((chapter) => chapter.title)?.title ?? null,
+		scenes: parts[index].chapters.flatMap((chapter) => chapter.scenes)
 	}));
-	return buildPlan(title, author, chapters, assets, []);
+	const problems = removedProblems({
+		numbers: parts.flatMap((part, index) =>
+			part.removed.numbers.filter((text) => text !== chapters[index].title)
+		),
+		// One title per file; a second chapter's inside it has nowhere to go.
+		headings: parts.flatMap((part, index) => [
+			...part.removed.headings,
+			...part.chapters.flatMap(({ title }) =>
+				title === chapters[index].title ? [] : (title ?? [])
+			)
+		])
+	});
+	return withLeftOut(buildPlan(title, author, chapters, assets, problems));
 }
 
 // An AO3 download maps onto Codex's own fields: the summary becomes the

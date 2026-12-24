@@ -9,6 +9,7 @@ import { builtBeforeRestructure, withTextSinceRestructure } from './scene-restru
 import { inLiveStory, storyLive } from './universe-scope.ts';
 import { supersededSave, withLanded, type SaveOrder } from '#lib/save-order';
 import { textHash } from '#lib/text-hash';
+import { titleTooLong } from '#lib/record-fields';
 import { wordCount } from '#lib/word-count';
 
 export type SceneSave = {
@@ -60,7 +61,8 @@ export type SceneSaveResult =
 	  }
 	// inTrash: the scene, or its story or universe, is in the trash (or the scene
 	// was merged away); the save's text was kept as a refused edit.
-	| { ok: false; missing: true; inTrash?: true };
+	| { ok: false; missing: true; inTrash?: true }
+	| { ok: false; titleTooLong: true };
 
 function recordRename(tx: Database, sceneId: string, previousTitle: string | null) {
 	return recordActivityEvent(tx, {
@@ -285,6 +287,10 @@ export async function saveSceneBody(
 				...(partial ? { partial: true as const } : {})
 			};
 		}
+		// After the conflict check, which keeps the words; a chosen older version is taken as it is.
+		if (!save.overwrite && titleTooLong(title, current.title)) {
+			return { ok: false as const, titleTooLong: true as const };
+		}
 		const count = wordCount(save.bodyMd);
 		if (bodyChanged || titleChanged) await settleCopiesOf(tx, sceneId, save.bodyMd, title);
 		// An idle editor keeps resending the same text. History already ends on
@@ -346,7 +352,9 @@ export async function saveSceneBody(
 					: {})
 			})
 			.where(eq(scenes.id, sceneId));
-		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave');
+		await recordRevision(tx, 'scene', sceneId, save.bodyMd, 'autosave', {
+			before: current.bodyMd
+		});
 		if (titleChanged) await recordRename(tx, sceneId, current.title);
 		// The Write editor sends anchors only for the markers it highlights. Any
 		// other anchored marker (one the worker's sweep placed after the editor

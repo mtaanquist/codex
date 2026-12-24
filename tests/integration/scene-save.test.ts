@@ -92,12 +92,18 @@ afterAll(async () => {
 	await pool.end();
 });
 
+// The scene had text and no History, as one imported before imports recorded it.
+const FIRST = { bodyMd: START, reason: 'import' };
+
 describe('saveSceneBody', () => {
 	it('saves when the editor saw the stored text', async () => {
 		const result = await saveSceneBody(db, sceneId, save({ bodyMd: 'The gate opened wide.' }));
 		expect(result).toEqual({ ok: true, wordCount: 4, bodyChanged: true });
 		expect((await stored()).bodyMd).toBe('The gate opened wide.');
-		expect(await history()).toEqual([{ bodyMd: 'The gate opened wide.', reason: 'autosave' }]);
+		expect(await history()).toEqual([
+			FIRST,
+			{ bodyMd: 'The gate opened wide.', reason: 'autosave' }
+		]);
 	});
 
 	it('refuses a save from an editor that has not seen the newer text', async () => {
@@ -111,7 +117,10 @@ describe('saveSceneBody', () => {
 		});
 		expect((await stored()).bodyMd).toBe('Newer words from the desktop.');
 		// History holds only the stored text; the refused one is kept apart.
-		expect((await history()).map((row) => row.bodyMd)).toEqual(['Newer words from the desktop.']);
+		expect((await history()).map((row) => row.bodyMd)).toEqual([
+			START,
+			'Newer words from the desktop.'
+		]);
 		expect(await kept()).toEqual([{ bodyMd: 'The gate opened!', title: '' }]);
 	});
 
@@ -160,6 +169,7 @@ describe('saveSceneBody', () => {
 		});
 		expect(await stored()).toMatchObject({ title: 'Mine', bodyMd: 'Mine.' });
 		expect(await history()).toEqual([
+			FIRST,
 			{ bodyMd: 'Elsewhere.', reason: 'autosave' },
 			{ bodyMd: 'Elsewhere.', reason: 'checkpoint' },
 			{ bodyMd: 'Mine.', reason: 'autosave' }
@@ -218,6 +228,23 @@ describe('saveSceneBody', () => {
 			)
 		).toMatchObject({ ok: true });
 		expect((await stored()).title).toBe('Wooden Gate');
+	});
+
+	it('refuses a title past the limit, after a conflict has kept the words', async () => {
+		// Typed offline before there was a limit: the text beside it is not held back.
+		expect(
+			await saveSceneBody(db, sceneId, save({ title: 'x'.repeat(501), bodyMd: START }))
+		).toMatchObject({ ok: true });
+		await saveSceneBody(db, sceneId, save({ title: 'Gate' }));
+		const long = 'x'.repeat(10_001);
+		expect(await saveSceneBody(db, sceneId, save({ title: long }))).toEqual({
+			ok: false,
+			titleTooLong: true
+		});
+		expect(
+			await saveSceneBody(db, sceneId, save({ title: long, bodyMd: 'X', baseHashes: ['stale'] }))
+		).toMatchObject({ ok: false, keptId: expect.any(String) });
+		expect(await kept()).toEqual([{ bodyMd: 'X', title: long }]);
 	});
 
 	it('keeps the refused title only when the save changed it', async () => {
@@ -292,7 +319,7 @@ describe('saveSceneBody', () => {
 		);
 		expect(result).toEqual({ ok: true, wordCount: 4, bodyChanged: false });
 		expect((await stored()).updatedAt).toEqual(before.updatedAt);
-		expect(await history()).toHaveLength(1);
+		expect(await history()).toHaveLength(2);
 	});
 
 	it('saves a new title on unchanged text without touching History', async () => {
