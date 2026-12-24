@@ -257,7 +257,7 @@
 		// Nor when it came back while this page was still loading: with only the
 		// notice of a page that needs a connection here, try again soon.
 		const soon = setTimeout(() => {
-			if (at.from && navigator.onLine && firstTry(at.from)) void back();
+			if (at.from && !leaving && navigator.onLine && firstTry(at.from)) void back();
 		}, 2000);
 		return () => {
 			window.removeEventListener('online', online);
