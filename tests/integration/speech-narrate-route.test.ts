@@ -110,7 +110,7 @@ async function post(body: Record<string, unknown>, user = ownerId) {
 describe('/api/speech/narrate', () => {
 	it('refuses estimates past the lookup limit', async () => {
 		while (lookupLimit(ownerId).allowed);
-		await expect(get({ storyId })).rejects.toMatchObject({ status: 429 });
+		expect(await get({ storyId })).toMatchObject({ status: 429 });
 	});
 
 	it('says why narrating is not offered without a bucket, and queues nothing', async () => {
