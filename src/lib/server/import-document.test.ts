@@ -616,7 +616,29 @@ describe('parseDocumentInWorker', () => {
 	it('passes a refusal back as a plain import error', async () => {
 		const outcome = parseDocumentInWorker(new Uint8Array([1, 2, 3]), 'notes.txt');
 		await expect(outcome).rejects.toBeInstanceOf(DocumentImportError);
-		await expect(outcome).rejects.toThrow(/can import Word/);
+		await expect(outcome).rejects.toThrow(/not a zip archive/);
+	});
+
+	it('reads a Codex export, and refuses a scene too long to save', async () => {
+		const story = (body: string) =>
+			zip({ 'halden/story.md': 'About it.', 'halden/unfiled/01-loose.md': body });
+		const plan = await parseDocumentInWorker(story('A thought.'), 'halden.zip');
+		expect(plan.unfiled[0].bodyMd).toBe('A thought.');
+		await expect(parseDocumentInWorker(story('a'.repeat(2_000_001)), 'halden.zip')).rejects.toThrow(
+			/longer than Codex can save/
+		);
+	});
+
+	it('counts what is not scene text too', async () => {
+		const story = (fields: string) =>
+			zip({ 'halden/story.md': `---\n${fields}---\n`, 'halden/unfiled/01-loose.md': 'A thought.' });
+		for (const fields of [
+			`title: "${'a'.repeat(500_000)}"\n`,
+			`tags:\n${'  - "a"\n'.repeat(10_000)}`
+		])
+			await expect(parseDocumentInWorker(story(fields), 'halden.zip')).rejects.toThrow(
+				/too large to read/
+			);
 	});
 
 	it('stops a slow conversion at the time limit without holding up the server', async () => {

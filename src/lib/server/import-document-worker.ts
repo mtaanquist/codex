@@ -5,9 +5,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import '../../worker/register.js';
 
 const { bytes, filename } = workerData as { bytes: Uint8Array; filename: string };
-const { parseDocument, DocumentImportError } = await import('./import-document.ts');
+const { parseUpload, DocumentImportError } = await import('./import-document.ts');
 try {
-	parentPort!.postMessage({ plan: await parseDocument(bytes, filename) });
+	parentPort!.postMessage({ plan: await parseUpload(bytes, filename) });
 } catch (err) {
 	if (!(err instanceof DocumentImportError)) throw err;
 	parentPort!.postMessage({ importError: err.message });
