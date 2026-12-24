@@ -147,6 +147,17 @@ describe('formatting shows no marks as text', () => {
 		}
 	});
 
+	it('centres and indents the paragraph of a quote the caret is in', () => {
+		const quote = '> One\n> \n> Two';
+		const inTwo = state(quote, quote.length);
+		expect(applied(inTwo, setAlignmentChanges(inTwo, 'center')).doc.toString()).toBe(
+			'> One\n> \n> \\center Two'
+		);
+		expect(applied(inTwo, setIndentChanges(inTwo, 1)).doc.toString()).toBe(
+			'> One\n> \n> \\indent Two'
+		);
+	});
+
 	it('drops the paragraph markers a heading cannot carry', () => {
 		const initial = state('\\center \\indent Title', 0);
 		expect(applied(initial, setHeadingChanges(initial, 2)).doc.toString()).toBe('## Title');
