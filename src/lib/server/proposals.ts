@@ -1,10 +1,10 @@
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
+import { createStoryEntity } from './create-entity.ts';
 import {
 	assistantDrafts,
 	characters,
-	entityCategories,
 	entityProposals,
 	loreEntries,
 	places,
@@ -502,46 +502,21 @@ export async function decideEntityProposal(
 				reason: `This universe now has an entry named "${proposal.name}". Dismiss the suggestion.`
 			};
 		}
-		const base = {
-			universeId: proposal.universeId,
-			ownerId,
-			summaryMd: proposal.descriptionMd
-		};
-		let entityId: string;
-		if (proposal.kind === 'character') {
-			[{ id: entityId }] = await tx
-				.insert(characters)
-				.values({ ...base, name: proposal.name })
-				.returning({ id: characters.id });
-		} else if (proposal.kind === 'place') {
-			[{ id: entityId }] = await tx
-				.insert(places)
-				.values({ ...base, name: proposal.name })
-				.returning({ id: places.id });
-		} else {
-			const [category] = await tx
-				.select({ id: entityCategories.id })
-				.from(entityCategories)
-				.where(eq(entityCategories.universeId, proposal.universeId))
-				.orderBy(asc(entityCategories.sortOrder))
-				.limit(1);
-			if (!category) {
-				return {
-					ok: false,
-					code: 'invalid',
-					reason: 'Add a lore category to this universe first, then accept the entry.'
-				};
-			}
-			[{ id: entityId }] = await tx
-				.insert(loreEntries)
-				.values({ ...base, categoryId: category.id, title: proposal.name })
-				.returning({ id: loreEntries.id });
-		}
+		const itemKind = proposal.kind === 'lore' ? 'lore_entry' : proposal.kind;
+		const created = await createStoryEntity(
+			tx,
+			{ universeId: proposal.universeId, ownerId },
+			itemKind,
+			proposal.name,
+			{ summaryMd: proposal.descriptionMd ?? undefined }
+		);
+		if (!created.ok) return created;
+		const entityId = created.id;
 		await settle('accepted', entityId);
 		await recordActivityEvent(tx, {
 			...(proposal.assistant ? BY_ASSISTANT : { actor: 'app', actorName: proposal.fromName }),
 			action: 'created',
-			itemKind: proposal.kind === 'lore' ? 'lore_entry' : proposal.kind,
+			itemKind,
 			itemId: entityId
 		});
 		return { ok: true, entityId };
