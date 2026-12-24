@@ -19,8 +19,9 @@
 			</p>
 		{:else}
 			<p class="form-error auth-note" role="alert">
-				This confirmation link is not valid. It may have already been used or expired. Try signing
-				up again to get a fresh link. If you got more than one email, use the newest one.
+				This confirmation link is not valid. It may have already been used or expired. Choose
+				"Forgot your password?" on the sign-in page to get a new one. If you got more than one
+				email, use the newest one.
 			</p>
 		{/if}
 	{:else if data.valid}
@@ -32,8 +33,9 @@
 		</form>
 	{:else}
 		<p class="form-error auth-note" role="alert">
-			This confirmation link is not valid. It may have already been used or expired. Try signing up
-			again to get a fresh link. If you got more than one email, use the newest one.
+			This confirmation link is not valid. It may have already been used or expired. Choose "Forgot
+			your password?" on the sign-in page to get a new one. If you got more than one email, use the
+			newest one.
 		</p>
 	{/if}
 	<div class="auth-links">

@@ -178,7 +178,7 @@ describe('oidcErrorMessage', () => {
 	it('matches the password form for refused accounts', () => {
 		expect(oidcErrorMessage('suspended', 'P')).toBe('This account has been suspended.');
 		expect(oidcErrorMessage('unapproved', 'P')).toBe('Your account is awaiting approval.');
-		expect(oidcErrorMessage('unverified', 'P')).toBe(
+		expect(oidcErrorMessage('unverified', 'P')).toContain(
 			'Confirm your email address before signing in.'
 		);
 	});

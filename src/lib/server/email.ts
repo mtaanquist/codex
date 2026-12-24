@@ -366,7 +366,9 @@ export function passwordResetEmail(to: string, link: string): EmailMessage {
 		eyebrow: 'Password',
 		heading: 'Reset your password',
 		blocks: [
-			{ p: 'We received a request to reset your Codex password.' },
+			{
+				p: 'We received a request to reset your Codex password. Choosing a new one also confirms your email address.'
+			},
 			{ button: 'Choose a new password', href: link },
 			{
 				p: 'The link is good for 1 hour. If you did not ask for this, you can ignore this message and your password stays the same.',

@@ -21,7 +21,8 @@ export const LOGIN_ACCOUNT_LIMIT = 15;
 
 // What a refused sign-in says, the same whichever first factor was used.
 export const ACCOUNT_GATE_MESSAGES = {
-	unverified: 'Confirm your email address before signing in.',
+	unverified:
+		'Confirm your email address before signing in. If the link we sent no longer works, choose "Forgot your password?" to get a new one.',
 	unapproved: 'Your account is awaiting approval.',
 	suspended: 'This account has been suspended.'
 } as const;
