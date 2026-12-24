@@ -25,6 +25,7 @@ import {
 	notifyThreadReviewers,
 	notifyUsers
 } from '../../src/lib/server/notify';
+import { NOTIFICATION_DAYS, purgeNotifications } from '../../src/lib/server/notify-core';
 import {
 	applyReviewerOptOut,
 	buildReviewerDigest,
@@ -175,14 +176,41 @@ describe('the bell', () => {
 
 		await markNotificationsRead(db, me.id, [bell.items[0].id]);
 		expect((await listNotifications(db, me.id)).unread).toBe(0);
-		// The other user's row was untouched.
-		expect((await listNotifications(db, other.id)).unread).toBe(1);
 
 		await db
 			.insert(notifications)
 			.values([{ userId: me.id, kind: 'review_reply', payload: { title: 'Second' } }]);
 		await markNotificationsRead(db, me.id, null);
 		expect((await listNotifications(db, me.id)).unread).toBe(0);
+		// Neither call touched the other user's row, named or not.
+		const [theirs] = (await listNotifications(db, other.id)).items;
+		await markNotificationsRead(db, me.id, [theirs.id]);
+		expect((await listNotifications(db, other.id)).unread).toBe(1);
+	});
+
+	it('loses only old rows that are read or were never in it', async () => {
+		const me = await makeUser('me@example.com');
+		const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+		const row = (title: string, days: number, rest: { readAt?: Date; inApp?: boolean } = {}) => ({
+			userId: me.id,
+			kind: 'review_activity' as const,
+			payload: { title },
+			createdAt: daysAgo(days),
+			...rest
+		});
+		await db
+			.insert(notifications)
+			.values([
+				row('Old and read', NOTIFICATION_DAYS + 1, { readAt: daysAgo(1) }),
+				row('Old, email only', NOTIFICATION_DAYS + 1, { inApp: false }),
+				row('Old and unread', NOTIFICATION_DAYS + 1),
+				row('Recent and read', NOTIFICATION_DAYS - 1, { readAt: daysAgo(1) })
+			]);
+		expect(await purgeNotifications(db)).toBe(2);
+		expect((await listNotifications(db, me.id)).items.map((item) => item.title)).toEqual([
+			'Recent and read',
+			'Old and unread'
+		]);
 	});
 });
 

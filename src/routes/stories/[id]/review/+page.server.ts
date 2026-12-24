@@ -196,9 +196,9 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
-		const thread = await ensureSuggestionThread(db, { storyId: story.id, suggestionId });
-		if (!thread.ok) return fail(400, { message: thread.reason });
 		const body = formText(data, 'body');
+		const thread = await ensureSuggestionThread(db, { storyId: story.id, suggestionId, body });
+		if (!thread.ok) return fail(400, { message: thread.reason });
 		const result = await addComment(db, {
 			storyId: story.id,
 			threadId: thread.threadId,

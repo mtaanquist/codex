@@ -501,7 +501,8 @@ async function applyOp(
 		case 'suggestion.reply': {
 			const thread = await ensureSuggestionThread(tx, {
 				storyId,
-				suggestionId: op.suggestionId
+				suggestionId: op.suggestionId,
+				body: op.body
 			});
 			if (!thread.ok) return replyNotKept(thread.reason, op.body);
 			const reply = await addComment(tx, {
