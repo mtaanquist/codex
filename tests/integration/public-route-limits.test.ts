@@ -196,8 +196,7 @@ describe('search limit', () => {
 		const other = '00000000-0000-4000-8000-000000000001';
 		for (let i = 0; i < 120; i++) await query(user.id);
 		expect(searchAll).toHaveBeenCalledTimes(120);
-		const res = await query(user.id);
-		expect(await res.json()).toEqual({ results: [] });
+		await expect(async () => query(user.id)).rejects.toMatchObject({ status: 429 });
 		expect(searchAll).toHaveBeenCalledTimes(120);
 		// Keyed by user: someone else on the same server still searches.
 		await query(other);

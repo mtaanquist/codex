@@ -94,14 +94,11 @@ export function continuationExtensions(storyId: string): Extension {
 							return;
 						}
 						const data = (await response.json()) as { text?: string };
-						dismissActivity(card);
 						const text = (data.text ?? '').replace(/\s+$/, '');
+						if (!text) return failed('The Assistant returned nothing to use.');
+						dismissActivity(card);
 						// Only show it if the caret is still where the request was made.
-						if (
-							text &&
-							view.state.selection.main.head === head &&
-							!view.state.field(suggestionField)
-						) {
+						if (view.state.selection.main.head === head && !view.state.field(suggestionField)) {
 							view.dispatch({ effects: setSuggestion.of({ text, from: head }) });
 						}
 					})

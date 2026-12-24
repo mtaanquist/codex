@@ -95,7 +95,12 @@
 				});
 				result = deserialize(await response.text());
 			} catch {
-				result = { type: 'failure', status: 0 };
+				flashActivity(
+					'failed',
+					'That may not have gone through',
+					'Look at the story before you try again.'
+				);
+				return;
 			}
 			if (result.type === 'failure' || result.type === 'error') {
 				const message = result.type === 'error' ? result.error?.message : result.data?.message;
@@ -681,7 +686,7 @@
 					</div>
 				{:else if mode === 'words' && searchFailed}
 					<div class="empty-state tight" role="alert">
-						<p class="empty-state-text">Could not search. Check your connection and try again.</p>
+						<p class="empty-state-text">Could not search. Try again in a moment.</p>
 					</div>
 				{:else if items.length === 0}
 					<div class="empty-state tight">
