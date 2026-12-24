@@ -4,6 +4,7 @@ import { embeddingIndexes, sceneChunks, scenes, stories } from '../../db/schema.
 import { errorFields, logEvent } from '../../log.ts';
 import { tokensForChars } from '../context/budgets.ts';
 import { isLockTimeout } from '../../db-errors.ts';
+import { advisoryLock } from '../../row-locks.ts';
 import { jobSpendMeter } from '../job-spend.ts';
 import { SpendCapError, spentFields } from '../spend.ts';
 import { chunkHash, chunkScene } from './chunks.ts';
@@ -179,9 +180,7 @@ async function writeSceneChunks(
 ): Promise<boolean> {
 	return await db.transaction(async (tx) => {
 		if (!(await stillRunModel(tx, run))) throw new ModelChangedError();
-		await tx.execute(
-			sql`select pg_advisory_xact_lock(hashtextextended(${`scene-chunks:${scene.id}`}, 0))`
-		);
+		await advisoryLock(tx, 'scene-chunks', scene.id);
 		// The index row is held while the rows go in, so turning the index off
 		// either waits for this and then deletes them, or wins and leaves none.
 		const live = await tx.execute(sql`

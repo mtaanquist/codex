@@ -2,6 +2,8 @@
 // snapshots. Pure types and helpers only; building and applying snapshots
 // is server-side work (src/lib/server/entity-history.ts).
 
+export type EntityKind = 'character' | 'place' | 'lore';
+
 export type EntityDetail = { label: string; value: string };
 
 export type SnapshotRelationship = {

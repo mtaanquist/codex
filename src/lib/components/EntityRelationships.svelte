@@ -21,7 +21,7 @@
 	import { entityColor } from '#lib/entity-color';
 	import { del, post } from '#lib/api';
 	import { flashActivity } from '#lib/activity.svelte';
-	import type { EntityKind } from './EntityEditor.svelte';
+	import type { EntityKind } from '#lib/entity-snapshot';
 
 	// The typed relationships block: the existing rows and the add form.
 	// Relationships are added and removed one at a time, not part of the

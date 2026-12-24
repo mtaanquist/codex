@@ -1,7 +1,3 @@
-<script lang="ts" module>
-	export type EntityKind = 'character' | 'place' | 'lore';
-</script>
-
 <script lang="ts">
 	import type { ResolvedPathname } from '$app/types';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -30,7 +26,12 @@
 		shownDetails,
 		type EntityFields
 	} from '#lib/record-fields';
-	import { MAX_DETAIL_LABEL, MAX_DETAIL_VALUE, MAX_DETAILS } from '#lib/entity-snapshot';
+	import {
+		MAX_DETAIL_LABEL,
+		MAX_DETAIL_VALUE,
+		MAX_DETAILS,
+		type EntityKind
+	} from '#lib/entity-snapshot';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
