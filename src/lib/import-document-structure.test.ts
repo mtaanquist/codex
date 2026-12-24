@@ -83,6 +83,12 @@ describe('detectStructure', () => {
 		expect(chapters[0].scenes).toHaveLength(1);
 	});
 
+	it('reads a title in the "in which" style as a chapter', () => {
+		const title = 'Chapter One, in which Alice falls.';
+		const { chapters } = detectStructure([para(title), para('Down.')]);
+		expect(chapters.map((chapter) => chapter.title)).toEqual([title]);
+	});
+
 	it.each([
 		'Part one of the plan was done.',
 		'Part one, the plan, was done.',

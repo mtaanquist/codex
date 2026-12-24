@@ -487,7 +487,7 @@ describe('failStaleExports', () => {
 		const freshId = (fresh as { ok: true; id: string }).id;
 		await db
 			.update(userExports)
-			.set({ createdAt: new Date(Date.now() - 3 * 3_600_000) })
+			.set({ createdAt: new Date(Date.now() - 14 * 3_600_000) })
 			.where(eq(userExports.id, staleId));
 
 		// Listing the exports is what the owner sees, so it sweeps first.

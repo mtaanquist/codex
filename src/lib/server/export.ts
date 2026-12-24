@@ -27,7 +27,7 @@ import {
 	universes
 } from './db/schema.ts';
 import { draftOutline, type DraftContent, type DraftEntityType } from '../drafts.ts';
-import { toLf } from '../line-endings.ts';
+import { bodyText, toLf } from '../line-endings.ts';
 import { findAssetReferences, rewriteAssetReferences } from '../markdown.ts';
 import { preferenceLines } from '../assistant-preferences.ts';
 import { effectiveAssetConfig, s3AssetStore, type CheckableStore } from './assets.ts';
@@ -70,6 +70,9 @@ function summaryBy(row: { summaryMd?: string | null; summaryGeneratedAt?: Date |
 // Front matter as written: an object goes in as JSON, which is valid YAML.
 type Front = Record<string, string | object | null | undefined>;
 
+// The most marker text written into one story's archive.
+const MAX_MARKER_TEXT_CHARS = 5_000_000;
+
 /** What the writer keeps on each scene beside its text, as front matter by scene
  * id. Apart from gatherStory, whose content reviewers and readers are shown too. */
 export async function gatherSceneFronts(
@@ -80,6 +83,7 @@ export async function gatherSceneFronts(
 	const rows = await db
 		.select({
 			id: scenes.id,
+			bodyMd: scenes.bodyMd,
 			summaryMd: scenes.summaryMd,
 			summaryGeneratedAt: scenes.summaryGeneratedAt,
 			storyTime: scenes.storyTime,
@@ -94,34 +98,50 @@ export async function gatherSceneFronts(
 			sceneId: sceneMarkers.sceneId,
 			kind: sceneMarkers.kind,
 			note: sceneMarkers.bodyMd,
-			start: sceneMarkers.anchorStart,
-			end: sceneMarkers.anchorEnd,
-			resolvedAt: sceneMarkers.resolvedAt,
-			sceneBody: scenes.bodyMd
+			anchorStart: sceneMarkers.anchorStart,
+			anchorEnd: sceneMarkers.anchorEnd,
+			resolvedAt: sceneMarkers.resolvedAt
 		})
 		.from(sceneMarkers)
 		.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
 		.where(live)
 		.orderBy(asc(sceneMarkers.anchorStart), asc(sceneMarkers.createdAt));
+	// Each scene's text as the archive holds it, and how far that moved it.
+	const bodies = new Map(
+		rows.map((row) => {
+			const whole = toLf(row.bodyMd);
+			const body = bodyText(whole);
+			return [row.id, { body, lead: whole.indexOf(body) }];
+		})
+	);
 	const markers = new Map<string, object[]>();
-	for (const { sceneId, sceneBody, kind, note, start, end, resolvedAt } of markerRows) {
-		const placed = start !== null && end !== null && end > start;
+	let written = 0;
+	for (const { sceneId, kind, note, resolvedAt, ...anchor } of markerRows) {
+		const { body, lead } = bodies.get(sceneId)!;
+		const start = Math.max(0, (anchor.anchorStart ?? 0) - lead);
+		// Many markers over a whole long scene would fill the memory with its text:
+		// past the limit a marker keeps its place and only the first of its words.
+		const longest = written > MAX_MARKER_TEXT_CHARS ? 200 : Infinity;
+		const end = Math.max(0, (anchor.anchorEnd ?? 0) - lead);
+		const text = body.slice(start, Math.min(end, start + longest));
+		written += text.length;
+		const placed = text !== '';
 		// Nothing left to say: no note, and no words it points at.
 		if (!placed && !note) continue;
 		const list = markers.get(sceneId) ?? [];
 		list.push({
 			...(note && { note }),
-			...(placed && { text: toLf(sceneBody).slice(start, end), start }),
+			...(placed && { text, start }),
 			...(kind !== 'todo' && { kind }),
 			...(resolvedAt && { resolved: true })
 		});
 		markers.set(sceneId, list);
 	}
-	const characterNames = await namesByType(
-		db,
-		'character',
-		rows.flatMap((row) => [row.povCharacterId ?? [], row.charactersPresent ?? []].flat())
-	);
+	const characterNames = await namesByType(db, 'character', [
+		...new Set(
+			rows.flatMap((row) => [row.povCharacterId ?? [], row.charactersPresent ?? []].flat())
+		)
+	]);
 	const placeNames = await namesByType(
 		db,
 		'place',

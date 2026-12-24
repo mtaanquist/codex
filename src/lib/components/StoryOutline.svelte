@@ -344,7 +344,9 @@
 							use:enhance={() =>
 								async ({ result, update }) => {
 									await update();
-									if (result.type !== 'error') renamingChapterId = null;
+									// A refused name stays in the field to be shortened.
+									if (result.type !== 'error' && result.type !== 'failure')
+										renamingChapterId = null;
 								}}
 						>
 							<input type="hidden" name="chapterId" value={chapter.id} />

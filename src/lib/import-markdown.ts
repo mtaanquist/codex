@@ -6,7 +6,7 @@ import { isCalendarDay } from './calendar-day';
 import { normalisePageSetup, type PageSetup } from './page-setup';
 import { stripControlCharacters } from './control-characters';
 import { shortList } from './import-document-structure';
-import { toLf } from './line-endings';
+import { bodyText, toLf } from './line-endings';
 import { normaliseLanguage, type WritingLanguage } from './writing-languages';
 import {
 	MAX_ASSISTANT_NOTES,
@@ -173,17 +173,6 @@ function parseScalar(value: string): string {
 	} catch {
 		return value;
 	}
-}
-
-// A file's body without the blank lines around it. The first line keeps its
-// indent: four leading spaces make a code block. The end is trimmed with a
-// loop, since an unanchored-start regex like /[ \t\n]+$/ is quadratic on a
-// long whitespace run inside the body.
-function bodyText(body: string): string {
-	const text = body.replace(/^(?:[ \t]*\n)+/, '');
-	let end = text.length;
-	while (end > 0 && ' \t\n'.includes(text[end - 1])) end--;
-	return text.slice(0, end);
 }
 
 function scalar(fields: FrontMatter, key: string): string | null {

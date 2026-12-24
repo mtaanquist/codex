@@ -31,3 +31,14 @@ export function storedOffset(text: string, offset: number): number {
 	}
 	return i;
 }
+
+// A file's body without the blank lines around it. The first line keeps its
+// indent: four leading spaces make a code block. The end is trimmed with a
+// loop, since an unanchored-start regex like /[ \t\n]+$/ is quadratic on a
+// long whitespace run inside the body.
+export function bodyText(body: string): string {
+	const text = body.replace(/^(?:[ \t]*\n)+/, '');
+	let end = text.length;
+	while (end > 0 && ' \t\n'.includes(text[end - 1])) end--;
+	return text.slice(0, end);
+}

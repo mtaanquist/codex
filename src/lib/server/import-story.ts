@@ -517,7 +517,9 @@ export async function runImport(
 							scene.markers.map((marker) => {
 								const text = rewriteFront(marker.text);
 								const { start } = marker;
-								const at = [start, start + shift].find((i) => text && bodyMd.startsWith(text, i));
+								const at = [start, start + shift].find(
+									(i) => text && i >= 0 && bodyMd.startsWith(text, i)
+								);
 								const search = markerSearch + text.length <= MAX_MARKER_SEARCH_CHARS;
 								if (at === undefined && search) markerSearch += text.length;
 								if (at === undefined && !search) unsearched += 1;
