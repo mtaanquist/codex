@@ -1296,6 +1296,45 @@ describe('gateway tool loop', () => {
 		expect(after.bodyMd).toBe('The dog sat on the mat.');
 	});
 
+	it('runs none of the tool calls left once the writer has stopped the turn', async () => {
+		await configure(true);
+		const { storyId, sceneId } = await seedStoryScene('The cat sat on the mat.');
+		const stop = new AbortController();
+		const script = scriptedProvider([
+			{
+				content: '',
+				toolCalls: [
+					{
+						id: 'c1',
+						name: 'suggest_edit',
+						arguments: JSON.stringify({ sceneId, original: 'cat', replacement: 'dog' })
+					}
+				]
+			}
+		]);
+		const respond = script.provider.respond;
+		script.provider.respond = async (...args) => {
+			const response = await respond(...args);
+			stop.abort();
+			return response;
+		};
+		await expect(
+			complete(
+				db,
+				{
+					userId,
+					storyId,
+					role: 'reviewer',
+					enableTools: true,
+					messages: [{ role: 'user', content: 'edit it' }],
+					signal: stop.signal
+				},
+				{ provider: script.provider, http: noHttp }
+			)
+		).rejects.toThrow();
+		expect(await listSuggestions(db, storyId)).toEqual([]);
+	});
+
 	it('suggest_edit tolerates reshaped quotes and refuses a repeat of itself', async () => {
 		await configure(true);
 		const body = 'She said "run", and the dog\'s ears  went flat.';
