@@ -80,6 +80,7 @@ import {
 	storyTagView
 } from '#lib/server/tags';
 import { MAX_GENRES } from '#lib/story-tags';
+import { isCalendarDay } from '#lib/calendar-day';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
 import { storySeriesPlace } from '#lib/server/series';
 
@@ -373,12 +374,7 @@ export const actions: Actions = {
 			}
 			targetWords = Math.trunc(n) > 0 ? Math.trunc(n) : null;
 		}
-		// A day that does not exist (2026-02-31) reads back as another one, or none.
-		const day = new Date(`${rawDeadline}T00:00:00Z`);
-		const deadline =
-			!Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === rawDeadline
-				? rawDeadline
-				: null;
+		const deadline = isCalendarDay(rawDeadline) ? rawDeadline : null;
 		await db.update(stories).set({ targetWords, deadline }).where(eq(stories.id, story.id));
 		return { action: 'goals', saved: true };
 	},

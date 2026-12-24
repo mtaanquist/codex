@@ -1062,7 +1062,7 @@ Not a storage concern, but noted for portability. A story or universe should be 
 
 ### Account export and deletion
 
-A user can export everything they own (every universe, story, scene, entity, note, and uploaded asset) as a single archive. Deletion is a hard delete, not a soft flag, to satisfy GDPR erasure: removing a user removes every row they own, cascading from universes down through stories, scenes, chapters, entities, relationships, notes, mentions, revisions, publications, and assets, and also removes their uploaded files from the storage backend. On the hosted service, deletion additionally purges any synced editions and assets from the central reader store, so nothing survives in the public archive. Foreign keys are defined with `on delete cascade` along ownership paths so a single delete is complete and leaves no orphans.
+A user can export everything they own (every universe, story, scene, entity, note, and image they use) as a single archive, as it is now: History, the trash, Assistant chats and editor settings are not in it. Deletion is a hard delete, not a soft flag, to satisfy GDPR erasure: removing a user removes every row they own, cascading from universes down through stories, scenes, chapters, entities, relationships, notes, mentions, revisions, publications, and assets, and also removes their uploaded files from the storage backend. On the hosted service, deletion additionally purges any synced editions and assets from the central reader store, so nothing survives in the public archive. Foreign keys are defined with `on delete cascade` along ownership paths so a single delete is complete and leaves no orphans.
 
 ---
 
