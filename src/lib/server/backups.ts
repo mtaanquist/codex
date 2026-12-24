@@ -367,6 +367,7 @@ async function hashDump(
 // The password goes in the environment: a command line is readable by every
 // process on the host.
 function connection(databaseUrl: string): { url: string; env: NodeJS.ProcessEnv } {
+	if (!URL.canParse(databaseUrl)) return { url: databaseUrl, env: process.env };
 	const url = new URL(databaseUrl);
 	const password = decodeURIComponent(url.password);
 	url.password = '';
