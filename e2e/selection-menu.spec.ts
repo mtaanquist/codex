@@ -37,6 +37,13 @@ test('selection menu: create a character from a selection, then bold it', async 
 	await expect(page).toHaveURL(/scene=/);
 	await expect(page.locator('.cm-content .ref-word', { hasText: 'Veylan' })).toBeVisible();
 
+	// Autocomplete offers it at once too.
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Vey');
+	await expect(page.locator('.cm-tooltip-autocomplete li', { hasText: 'Veylan' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+
 	// Quick formatting from the same menu: bold the selection.
 	await page.keyboard.press('ControlOrMeta+a');
 	const boldSave = page.waitForResponse(
