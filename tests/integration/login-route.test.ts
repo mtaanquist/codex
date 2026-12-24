@@ -333,7 +333,7 @@ describe('a password reset', () => {
 				event({ token, password: 'a whole new password' }) as never
 			);
 			expect(queueEmail).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ to: EMAIL, subject: 'The password of your account was changed' })
+				expect.objectContaining({ to: EMAIL, subject: 'A new password was set for your account' })
 			);
 		} finally {
 			vi.unstubAllEnvs();

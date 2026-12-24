@@ -635,7 +635,7 @@ describe('the email to the owner', () => {
 	afterEach(() => void vi.unstubAllEnvs());
 
 	it.each([
-		['changePassword', 'The password of your account was changed'],
+		['changePassword', 'A new password was set for your account'],
 		['changeEmail', 'Someone asked to change the email address of your account'],
 		['disableTotp', 'Two-factor authentication was turned off for your account']
 	])('%s tells the address the account has', async (name, subject) => {
@@ -646,6 +646,12 @@ describe('the email to the owner', () => {
 		await pool.query('delete from user_totp');
 		expect((await attempt(gate, who, PASSWORD, jar())).outcome.ok).toBe(true);
 		expect(mailed.mock.calls[0][0]).toMatchObject({ to: who.email, subject });
+	});
+
+	it('says nothing when two-factor was not on', async () => {
+		const who = await account(true);
+		expect((await runAction('disableTotp', who, { password: PASSWORD }, jar())).ok).toBe(true);
+		expect(mailed).not.toHaveBeenCalled();
 	});
 
 	it('does not stop the change when the email cannot be queued', async () => {

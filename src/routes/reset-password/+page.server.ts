@@ -22,7 +22,7 @@ export const actions: Actions = {
 		if (!result.ok) {
 			return fail(400, { message: result.reason });
 		}
-		await emailSecurityChange(result.userId, 'The password of your account was changed');
+		await emailSecurityChange(result.userId, 'A new password was set for your account');
 		// A reset takes back an account, but a provider someone else connected
 		// still signs them in, so the owner is shown what is connected (with the
 		// provider's email only when it is an address, see providerEmail).
