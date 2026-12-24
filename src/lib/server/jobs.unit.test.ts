@@ -4,10 +4,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // the calls are read back off it.
 const sends: { queue: string; data: unknown; options: Record<string, unknown> }[] = [];
 
+const start = vi.fn(async () => {});
+const stop = vi.fn(async () => {});
+
 vi.mock('pg-boss', () => ({
 	PgBoss: class {
 		on() {}
-		async start() {}
+		start = start;
+		stop = stop;
 		async createQueue() {}
 		async send(queue: string, data: unknown, options: Record<string, unknown> = {}) {
 			sends.push({ queue, data, options });
@@ -25,6 +29,18 @@ const { NO_LANGUAGE } = await import('../writing-languages');
 
 beforeEach(() => {
 	sends.length = 0;
+});
+
+// First, while no queue handle exists yet: a started one is kept.
+it('starts the queue again after a start that failed', async () => {
+	start.mockRejectedValueOnce(new Error('database away'));
+	vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+	await queueAssistantReview({ userId: 'u', storyId: 's', categories: [] }).catch(() => {});
+	expect(sends).toHaveLength(0);
+	expect(stop).toHaveBeenCalledOnce();
+
+	await queueAssistantReview({ userId: 'u', storyId: 's', categories: [] });
+	expect(sends).toHaveLength(1);
 });
 
 describe('Assistant job send options (long runs)', () => {
