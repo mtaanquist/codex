@@ -2,7 +2,7 @@ import { chapterLabels, chapterRoleOf } from '../chapter-role.ts';
 import { existsSync } from 'node:fs';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { exportArtifacts, publications, stories } from './db/schema.ts';
+import { exportArtifacts, publications, stories, universes } from './db/schema.ts';
 import { effectiveAssetConfig, s3AssetStore, type AssetObjectStore } from './assets.ts';
 import {
 	asBuffer,
@@ -28,6 +28,7 @@ import {
 	pdfRenderOptions,
 	type PageSetup
 } from '../page-setup.ts';
+import { effectiveLanguage } from '../writing-languages.ts';
 import { storyPageSetup } from './page-setup.ts';
 
 // Stored export artifacts: when an edition publishes, the worker generates
@@ -72,7 +73,8 @@ export function buildEditionHtml(
 	meta: { title: string; author: string | null },
 	content: StoryContent,
 	images: Map<string, ExportAsset>,
-	setup: PageSetup = DEFAULT_PAGE_SETUP
+	setup: PageSetup = DEFAULT_PAGE_SETUP,
+	language = 'en'
 ): string {
 	const dataUri = (id: string) => {
 		const asset = images.get(id);
@@ -103,7 +105,7 @@ export function buildEditionHtml(
 	}
 
 	return `<!DOCTYPE html>
-<html lang="en">
+<html lang="${language}">
 <head><meta charset="utf-8"/><title>${escapeHtml(meta.title)}</title><style>${pageCss(setup, { includePageRule: true })}</style></head>
 <body>
 <header class="title-page"><h1>${escapeHtml(meta.title)}</h1>${
@@ -230,10 +232,13 @@ export async function generateEditionArtifacts(
 			content: publications.content,
 			removedAt: publications.removedAt,
 			coverAssetId: stories.coverAssetId,
-			ownerId: stories.ownerId
+			ownerId: stories.ownerId,
+			storyLanguage: stories.language,
+			universeLanguage: universes.language
 		})
 		.from(publications)
 		.innerJoin(stories, eq(publications.storyId, stories.id))
+		.innerJoin(universes, eq(stories.universeId, universes.id))
 		.where(eq(publications.id, publicationId));
 	if (!edition) return { ok: false, reason: 'That edition no longer exists.' };
 	if (edition.removedAt) return { ok: false, reason: 'That edition was taken down.' };
@@ -242,6 +247,7 @@ export async function generateEditionArtifacts(
 	// page setup, so "Generate again" picks up setup changes without a new
 	// edition.
 	const setup = await storyPageSetup(db, edition.storyId);
+	const language = effectiveLanguage(edition.storyLanguage, edition.universeLanguage) ?? undefined;
 
 	const story: ExportStory = {
 		id: edition.id,
@@ -270,7 +276,7 @@ export async function generateEditionArtifacts(
 		{
 			format: 'epub',
 			build: async () => ({
-				...(await buildEpub(story, content, loadAssets, edition.coverAssetId, setup)),
+				...(await buildEpub(story, content, loadAssets, edition.coverAssetId, setup, language)),
 				contentType: 'application/epub+zip'
 			})
 		},
@@ -286,7 +292,8 @@ export async function generateEditionArtifacts(
 					{ title: edition.title, author: edition.author },
 					content,
 					images,
-					setup
+					setup,
+					language
 				);
 				return {
 					filename: `${slug}.pdf`,

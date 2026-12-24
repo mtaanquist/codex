@@ -48,6 +48,19 @@ describe('parseFrontMatter', () => {
 	});
 });
 
+describe('parseStoryZip with several stories', () => {
+	it('names the stories an account archive holds beside the imported one', () => {
+		const plan = parseStoryZip(
+			zip({
+				'me/ash/stories/first/story.md': '---\ntitle: "First"\n---\n',
+				'me/ash/stories/second/story.md': '---\ntitle: "Second"\n---\n'
+			})
+		);
+		expect(plan.story.title).toBe('First');
+		expect(plan.problems).toEqual([expect.stringContaining('stay out: second.')]);
+	});
+});
+
 describe('parseStoryZip', () => {
 	const full = () =>
 		zip({

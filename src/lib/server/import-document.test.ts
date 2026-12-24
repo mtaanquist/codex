@@ -182,6 +182,19 @@ describe('parseDocument (docx)', () => {
 		}
 	);
 
+	it('passes on what the converter left out, but not style warnings', async () => {
+		const plan = await parseDocument(
+			buildDocx(
+				'<w:p><w:pPr><w:pStyle w:val="Odd"/></w:pPr><w:r><w:t>Kept.</w:t></w:r><w:r><w:pict><v:imagedata/></w:pict></w:r></w:p>'
+			),
+			'warn.docx'
+		);
+		expect(plan.problems).toEqual([
+			expect.stringContaining('single scene'),
+			expect.stringMatching(/^Some of the Word document may be missing: .*imagedata\.$/)
+		]);
+	});
+
 	it('ignores a style map stored inside the document', async () => {
 		const files = unzipSync(buildDocx(paragraph('Kept.')));
 		files['mammoth/style-map'] = strToU8('p => !');
@@ -440,6 +453,15 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters[1].scenes[0].bodyMd).toBe('Another file.');
 	});
 
+	it('keeps a chapter title that is a plain paragraph', async () => {
+		const epub = buildEpub([
+			{ name: 'a.xhtml', xhtml: '<p>Prologue: The Fall</p><p>Text.</p>' },
+			{ name: 'b.xhtml', xhtml: '<p>Another file.</p>' }
+		]);
+		const plan = await parseDocument(epub, 'book.epub');
+		expect(plan.chapters.map((chapter) => chapter.title)).toContain('Prologue: The Fall');
+	});
+
 	it('rewrites embedded image references and bundles the bytes', async () => {
 		const epub = buildEpub(
 			[{ name: 'ch1.xhtml', xhtml: '<h1>One</h1><p>See <img src="images/pic.png" alt="x"/></p>' }],
@@ -627,6 +649,18 @@ describe('parseDocumentInWorker', () => {
 		await expect(parseDocumentInWorker(story('a'.repeat(2_000_001)), 'halden.zip')).rejects.toThrow(
 			/longer than Codex can save/
 		);
+	});
+
+	it('takes characters the database or an EPUB cannot hold out of the text', async () => {
+		const plan = await parseDocumentInWorker(
+			zip({
+				'story.md': '---\ntitle: "A\u0000sh"\n---\n',
+				'unfiled/01-s.md': 'One\u0000 two\u000b\tthree \u{1f600}.\n'
+			}),
+			'story.zip'
+		);
+		expect(plan.story.title).toBe('Ash');
+		expect(plan.unfiled[0].bodyMd).toBe('One two\tthree \u{1f600}.');
 	});
 
 	it('counts what is not scene text too', async () => {

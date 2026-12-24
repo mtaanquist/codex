@@ -10,6 +10,8 @@ import { nestInlineFormatting } from './import-inline';
 import {
 	detectStructure,
 	markdownToBlocks,
+	removedProblems,
+	shortList,
 	splitScenes,
 	type DocBlock
 } from '../import-document-structure';
@@ -20,6 +22,7 @@ import {
 	type ImportedFreeformNote,
 	type ImportPlan
 } from '../import-markdown';
+import { stripControlCharacters } from '../control-characters.ts';
 import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import { extensionFor, sniffImageType } from './media-types';
 import { parseAo3Bodies, type Ao3Work } from './import-ao3';
@@ -59,6 +62,7 @@ export async function parseUpload(bytes: Uint8Array, filename: string): Promise<
 		if (err instanceof StoryZipError) throw new DocumentImportError(err.message);
 		throw err;
 	}
+	plan = withoutControlCharacters(plan);
 	const texts = [
 		plan.story.descriptionMd,
 		...plan.chapters.flatMap((chapter) => [
@@ -82,6 +86,18 @@ export async function parseUpload(bytes: Uint8Array, filename: string): Promise<
 		throw new DocumentImportError(TOO_LARGE);
 	}
 	return plan;
+}
+
+// A plan with the characters Postgres or an EPUB cannot hold taken out of every
+// text in it.
+function withoutControlCharacters<T>(value: T): T;
+function withoutControlCharacters(value: unknown): unknown {
+	if (typeof value === 'string') return stripControlCharacters(value);
+	if (Array.isArray(value)) return value.map(withoutControlCharacters);
+	if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value; // bytes, dates
+	return Object.fromEntries(
+		Object.entries(value).map(([key, part]) => [key, withoutControlCharacters(part)])
+	);
 }
 
 // The text in a plan or a part of it, each piece counted as a little more than its
@@ -372,17 +388,25 @@ async function parseDocx(bytes: Uint8Array, filename: string): Promise<ImportPla
 	});
 
 	let html: string;
+	let warnings: string[];
 	try {
 		const result = await mammoth.convertToHtml(
 			{ buffer: Buffer.from(bounded.buffer, bounded.byteOffset, bounded.byteLength) },
 			{ convertImage }
 		);
 		html = result.value;
+		// Style and image-format warnings are about looks; the text and image are kept.
+		warnings = [...new Set(result.messages.map((message) => message.message))].filter(
+			(message) => !/ style\b|unlikely to display/.test(message)
+		);
 	} catch {
 		throw new DocumentImportError('This file could not be read as a Word document.');
 	}
 
 	const { chapters, problems } = detectStructure(htmlToBlocks(html, newBudget()));
+	if (warnings.length > 0) {
+		problems.push(`Some of the Word document may be missing: ${shortList(warnings)}.`);
+	}
 	const core = docxCoreProperties(entries['docProps/core.xml']);
 	return buildPlan(core.title ?? fileStem(filename), core.author, chapters, assets, problems);
 }
@@ -619,10 +643,8 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 
 	const withLeftOut = (plan: ImportPlan) => {
 		if (leftOut.length > 0) {
-			const names = leftOut.slice(0, 5).map((name) => name.slice(0, 100));
-			if (leftOut.length > names.length) names.push(`and ${leftOut.length - names.length} more`);
 			plan.problems.push(
-				`Parts of the book that are missing from the file or are not text were left out: ${names.join(', ')}.`
+				`Parts of the book that are missing from the file or are not text were left out: ${shortList(leftOut)}.`
 			);
 		}
 		return plan;
@@ -657,11 +679,16 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 		return withLeftOut(buildPlan(title, author, combined.chapters, assets, combined.problems));
 	}
 
-	const chapters = files.map((file) => ({
-		title: file.title,
-		scenes: detectStructure(file.blocks).chapters.flatMap((chapter) => chapter.scenes)
+	const parts = files.map((file) => detectStructure(file.blocks));
+	const chapters = files.map((file, index) => ({
+		title: file.title ?? parts[index].chapters.find((chapter) => chapter.title)?.title ?? null,
+		scenes: parts[index].chapters.flatMap((chapter) => chapter.scenes)
 	}));
-	return withLeftOut(buildPlan(title, author, chapters, assets, []));
+	const problems = removedProblems({
+		numbers: parts.flatMap((part) => part.removed.numbers),
+		headings: parts.flatMap((part) => part.removed.headings)
+	});
+	return withLeftOut(buildPlan(title, author, chapters, assets, problems));
 }
 
 // An AO3 download maps onto Codex's own fields: the summary becomes the
