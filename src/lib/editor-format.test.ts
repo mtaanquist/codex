@@ -10,6 +10,7 @@ import {
 	toggleInlineMark,
 	toggleQuoteChanges
 } from './editor-format';
+import { renderMarkdown } from './markdown';
 
 function state(doc: string, anchor: number, head = anchor) {
 	return EditorState.create({ doc, selection: EditorSelection.single(anchor, head) });
@@ -114,6 +115,34 @@ describe('setHeadingChanges', () => {
 	it('toggles off when every selected line is already at the level', () => {
 		const initial = state('## One\n## Two', 0, 13);
 		expect(applied(initial, setHeadingChanges(initial, 2)).doc.toString()).toBe('One\nTwo');
+	});
+});
+
+describe('formatting shows no marks as text', () => {
+	it('leaves the blank lines between paragraphs alone', () => {
+		const initial = state('One\n\nTwo', 0, 8);
+		const headed = applied(initial, setHeadingChanges(initial, 1));
+		expect(headed.doc.toString()).toBe('# One\n\n# Two');
+		expect(applied(headed, setHeadingChanges(headed, 1)).doc.toString()).toBe('One\n\nTwo');
+		expect(applied(initial, toggleQuoteChanges(initial)).doc.toString()).toBe('> One\n\n> Two');
+		expect(applied(initial, toggleBulletChanges(initial)).doc.toString()).toBe('- One\n\n- Two');
+	});
+
+	it('drops the paragraph markers a heading cannot carry', () => {
+		const initial = state('\\center \\indent Title', 0);
+		expect(applied(initial, setHeadingChanges(initial, 2)).doc.toString()).toBe('## Title');
+	});
+
+	it('keeps them in a quote or a bullet, which render them', () => {
+		const initial = state('\\center Title', 0);
+		for (const [toggle, prefix] of [
+			[toggleQuoteChanges, '> '],
+			[toggleBulletChanges, '- ']
+		] as const) {
+			const text = applied(initial, toggle(initial)).doc.toString();
+			expect(text).toBe(`${prefix}\\center Title`);
+			expect(renderMarkdown(text)).not.toContain('center Title');
+		}
 	});
 });
 

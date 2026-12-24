@@ -1,4 +1,9 @@
-import { EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state';
+import {
+	EditorSelection,
+	type EditorState,
+	type Line,
+	type TransactionSpec
+} from '@codemirror/state';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
 import { alignmentMarker, alignmentOf, type Alignment } from './alignment';
 import { indentMarker, indentOf, MAX_INDENT } from './indent';
@@ -67,6 +72,20 @@ export function toggleInlineMark(state: EditorState, mark: string): TransactionS
 	};
 }
 
+// The lines the main selection touches. A blank line counts only on its own:
+// among others it is the gap between paragraphs, and takes no prefix.
+function selectedLines(state: EditorState): Line[] {
+	const { from, to } = state.selection.main;
+	const first = state.doc.lineAt(from).number;
+	const last = state.doc.lineAt(to).number;
+	const lines: Line[] = [];
+	for (let number = first; number <= last; number++) {
+		const line = state.doc.line(number);
+		if (first === last || line.text.trim() !== '') lines.push(line);
+	}
+	return lines;
+}
+
 // Swaps the prefix of every line the main selection touches: `transform` gives
 // how much comes off the start and what goes there. Only the prefix changes,
 // so a to-do marker in the line keeps its place. Returns null when no line
@@ -75,12 +94,8 @@ function mapSelectedLines(
 	state: EditorState,
 	transform: (text: string) => { cut: number; insert: string }
 ): TransactionSpec | null {
-	const { from, to } = state.selection.main;
 	const changes: { from: number; to: number; insert: string }[] = [];
-	const first = state.doc.lineAt(from).number;
-	const last = state.doc.lineAt(to).number;
-	for (let number = first; number <= last; number++) {
-		const line = state.doc.line(number);
+	for (const line of selectedLines(state)) {
 		const { cut, insert } = transform(line.text);
 		if (line.text.slice(0, cut) !== insert) {
 			changes.push({ from: line.from, to: line.from + cut, insert });
@@ -93,21 +108,22 @@ function mapSelectedLines(
 
 const HEADING = /^#{1,6}\s+/;
 
+// What a new heading replaces: the old one, and the alignment and indent
+// markers, which only a paragraph can carry (a heading would show them as text).
+function headingCut(text: string): number {
+	let cut = HEADING.exec(text)?.[0].length ?? 0;
+	cut += alignmentOf(text.slice(cut))?.markerLength ?? 0;
+	cut += indentOf(text.slice(cut))?.markerLength ?? 0;
+	return cut;
+}
+
 // Sets the selected lines to the given heading level; if every line is
 // already at that level, removes the heading instead (a toggle).
 export function setHeadingChanges(state: EditorState, level: 1 | 2 | 3): TransactionSpec | null {
 	const prefix = '#'.repeat(level) + ' ';
-	const { from, to } = state.selection.main;
-	const first = state.doc.lineAt(from).number;
-	const last = state.doc.lineAt(to).number;
-	let allAtLevel = true;
-	for (let number = first; number <= last; number++) {
-		if (!state.doc.line(number).text.startsWith(prefix)) allAtLevel = false;
-	}
+	const allAtLevel = selectedLines(state).every((line) => line.text.startsWith(prefix));
 	return mapSelectedLines(state, (text) =>
-		allAtLevel
-			? { cut: prefix.length, insert: '' }
-			: { cut: HEADING.exec(text)?.[0].length ?? 0, insert: prefix }
+		allAtLevel ? { cut: prefix.length, insert: '' } : { cut: headingCut(text), insert: prefix }
 	);
 }
 
@@ -119,13 +135,7 @@ function toggleLinePrefix(
 	matcher: RegExp,
 	prefix: string
 ): TransactionSpec | null {
-	const { from, to } = state.selection.main;
-	const first = state.doc.lineAt(from).number;
-	const last = state.doc.lineAt(to).number;
-	let allPrefixed = true;
-	for (let number = first; number <= last; number++) {
-		if (!matcher.test(state.doc.line(number).text)) allPrefixed = false;
-	}
+	const allPrefixed = selectedLines(state).every((line) => matcher.test(line.text));
 	return mapSelectedLines(state, (text) => {
 		if (allPrefixed) return { cut: matcher.exec(text)![0].length, insert: '' };
 		return { cut: 0, insert: matcher.test(text) ? '' : prefix };
