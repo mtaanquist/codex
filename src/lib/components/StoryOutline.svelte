@@ -219,9 +219,9 @@
 		if (spot.chapterId) collapsed.delete(spot.chapterId);
 		await tick();
 		// The row was moved or made anew, which drops the focus. A writer who went
-		// on to type elsewhere keeps theirs.
+		// on to type elsewhere, a chapter's name included, keeps theirs.
 		const active = document.activeElement;
-		if (active && active !== document.body && !outlineEl?.contains(active)) return;
+		if (active && active !== document.body) return;
 		outlineEl?.querySelector<HTMLElement>(`[data-scene-row="${sceneId}"]`)?.focus();
 	}
 
