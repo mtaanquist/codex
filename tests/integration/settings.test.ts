@@ -46,6 +46,8 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+	// Mail settings saved under this file's secret would break the next file's emails.
+	await pool.query('truncate table app_settings');
 	await pool.end();
 	delete process.env.APP_SECRET;
 });
