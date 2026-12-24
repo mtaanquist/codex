@@ -70,7 +70,9 @@ test('universe settings: contents, categories, history, export, and the trash', 
 	await expect(entry.locator('.pill')).toHaveText('Character');
 	await page.getByRole('button', { name: 'Checkpoints only' }).click();
 	await expect(page.locator('.revision-entry', { hasText: 'Histor' })).toHaveCount(0);
+	await expect(page).toHaveURL(/filter=checkpoints/);
 	await page.getByRole('button', { name: 'All', exact: true }).click();
+	await expect(entry).toBeVisible();
 
 	// Export: prepare the archive (built in the worker), then download it.
 	const exportUrl = `/universes/settle-${stamp}/export`;
