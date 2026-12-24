@@ -118,7 +118,7 @@ export async function finishPasskeyRegistration(
 			publicKey: Buffer.from(credential.publicKey).toString('base64url'),
 			signCount: credential.counter,
 			transports: credential.transports ?? null,
-			name: name.trim() || null
+			name: name.trim().slice(0, 60) || null
 		});
 	} catch (err) {
 		if (isUniqueViolation(err)) {

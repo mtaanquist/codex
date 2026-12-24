@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
 import { hashPassword, isPasswordSet, verifyPassword } from './password';
-import { consumeToken, peekToken, reserveToken, revokeTokens } from './tokens';
+import { consumeToken, lockAccount, peekToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
 import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
 import { endTotpChallenge } from './two-factor';
@@ -246,6 +246,8 @@ export async function storePassword(
 	await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
 	await revokeTokens(tx, userId, 'email_change');
 	await revokeTokens(tx, userId, 'password_reset');
+	// A provider link waiting to be connected may be confirmed with the old password.
+	await revokeTokens(tx, userId, 'oidc_link');
 	// A sign-in waiting for its two-factor code passed the old password.
 	await endTotpChallenge(tx, userId);
 	await endOtherAccess(tx, userId, keepSessionId);
@@ -339,12 +341,6 @@ export async function startEmailChange(
 		return reserveToken(tx, userId, 'email_change', EMAIL_CHANGE_TTL_MINUTES);
 	});
 	return { ok: true, tokenId, newEmail: email };
-}
-
-// Held by both ends of an email change, so a link only ever confirms the address
-// it was made for.
-async function lockAccount(tx: Database, userId: string): Promise<void> {
-	await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
 }
 
 // Confirms an email change: swaps the pending address in as the live, verified
