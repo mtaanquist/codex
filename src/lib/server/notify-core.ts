@@ -1,4 +1,4 @@
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { notifications, users } from './db/schema.ts';
 import { normaliseNotifications } from './preferences.ts';
@@ -40,4 +40,20 @@ export async function insertNotifications(
 	}
 	if (inserts.length > 0) await db.insert(notifications).values(inserts);
 	return digestUsers;
+}
+
+export const NOTIFICATION_DAYS = 90;
+
+/** Deletes notifications older than NOTIFICATION_DAYS, but never one waiting unread in the bell. */
+export async function purgeNotifications(db: Database): Promise<number> {
+	const removed = await db
+		.delete(notifications)
+		.where(
+			and(
+				lt(notifications.createdAt, sql`now() - make_interval(days => ${NOTIFICATION_DAYS})`),
+				or(isNotNull(notifications.readAt), eq(notifications.inApp, false))
+			)
+		)
+		.returning({ id: notifications.id });
+	return removed.length;
 }

@@ -230,7 +230,7 @@
 								? `, and ${imported.waitingDraftsCreated} waiting ${imported.waitingDraftsCreated === 1 ? 'draft' : 'drafts'}`
 								: ''}.
 						</p>
-						{#each imported.problems as problem (problem)}
+						{#each imported.problems as problem, i (i)}
 							<p class="import-flag">{problem}</p>
 						{/each}
 					</div>
@@ -262,7 +262,7 @@
 						{/if}
 						{#if preview.notes.length > 0}
 							<ul class="import-notes">
-								{#each preview.notes as note (note.kind + note.name)}
+								{#each preview.notes as note, i (i)}
 									<li>
 										<strong>{note.name}</strong>
 										({note.kind === 'lore' ? 'lore entry' : note.kind})
@@ -271,7 +271,7 @@
 								{/each}
 							</ul>
 						{/if}
-						{#each preview.problems as problem (problem)}
+						{#each preview.problems as problem, i (i)}
 							<p class="import-flag">{problem}</p>
 						{/each}
 					</div>

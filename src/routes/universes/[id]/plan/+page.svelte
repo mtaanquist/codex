@@ -81,6 +81,7 @@
 				type="text"
 				name="title"
 				placeholder="Story title"
+				aria-label="Story title"
 				required
 				autofocus
 				onkeydown={(e) => {

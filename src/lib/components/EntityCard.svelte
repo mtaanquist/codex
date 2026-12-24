@@ -51,7 +51,7 @@
 
 		{#if card.aliases.length > 0}
 			<div class="insp-aliases">
-				{#each card.aliases as alias (alias)}
+				{#each card.aliases as alias, i (i)}
 					<span class="chip">{alias}</span>
 				{/each}
 			</div>
@@ -70,7 +70,7 @@
 		{#if card.related.length > 0}
 			<div class="insp-label">Relationships</div>
 			<div class="insp-rels">
-				{#each card.related as relation (relation.id + relation.label)}
+				{#each card.related as relation, i (i)}
 					<button class="insp-rel" type="button" onclick={() => onOpen(relation.id)}>
 						<span class="insp-rel-type">{relation.label}</span>
 						<EntityBadge name={relation.name} size="dot" />
@@ -83,7 +83,8 @@
 		{#if card.details.length > 0}
 			<div class="insp-label">Details</div>
 			<div class="insp-fields">
-				{#each card.details as field (field.label)}
+				<!-- Labels are the writer's own and may repeat, so they cannot be keys. -->
+				{#each card.details as field, i (i)}
 					<div class="insp-field">
 						<span class="insp-field-k">{field.label}</span>
 						<span class="insp-field-v">{field.value}</span>

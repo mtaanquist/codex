@@ -13,6 +13,7 @@
 	let unread = $state(0);
 	let items = $state<NotificationItem[]>([]);
 	let open = $state(false);
+	let button = $state<HTMLButtonElement>();
 	let loaded = $state(false);
 
 	async function load() {
@@ -68,8 +69,12 @@
 	}
 </script>
 
-<div class="bell" use:dismiss={{ enabled: open, close: () => (open = false) }}>
+<div
+	class="bell"
+	use:dismiss={{ enabled: open, close: () => (open = false), refocus: () => button?.focus() }}
+>
 	<button
+		bind:this={button}
 		class="icon-btn bell-btn"
 		type="button"
 		title="Notifications"

@@ -315,10 +315,13 @@ export async function createThread(
 // thread carries no anchor or opening comment of its own: the suggestion's
 // card is the anchor, and the first reply is the first comment. Idempotent -
 // the unique suggestion_id makes a concurrent first reply settle on one row.
+// body: the reply it is made for, so one that is refused leaves no empty thread.
 export async function ensureSuggestionThread(
 	db: Database,
-	input: { storyId: string; suggestionId: string }
+	input: { storyId: string; suggestionId: string; body: string }
 ): Promise<{ ok: true; threadId: string } | { ok: false; reason: string }> {
+	const refused = refusedComment(input.body.trim());
+	if (refused) return { ok: false, reason: refused };
 	const [suggestion] = await db
 		.select({ id: reviewSuggestions.id, sceneId: reviewSuggestions.sceneId })
 		.from(reviewSuggestions)
@@ -366,6 +369,11 @@ export async function ensureSuggestionThread(
 		: { ok: false, reason: 'That thread could not be created.' };
 }
 
+function refusedComment(body: string): string | null {
+	if (!body) return 'Write a comment first.';
+	return body.length > MAX_COMMENT_LENGTH ? 'That comment is too long.' : null;
+}
+
 // Replies to an existing thread. The caller has already established the
 // author's right to this story; the thread only needs to belong to it.
 export async function addComment(
@@ -385,10 +393,8 @@ export async function addComment(
 	}
 ): Promise<{ ok: true; commentId: string } | { ok: false; reason: string }> {
 	const body = input.body.trim();
-	if (!body) return { ok: false, reason: 'Write a comment first.' };
-	if (body.length > MAX_COMMENT_LENGTH) {
-		return { ok: false, reason: 'That comment is too long.' };
-	}
+	const refused = refusedComment(body);
+	if (refused) return { ok: false, reason: refused };
 	const { author } = input;
 	// The thread row is locked with the insert so a reply cannot land between
 	// a retraction's "everyone here is me" check and its delete; the retraction

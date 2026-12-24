@@ -77,6 +77,7 @@
 				type="button"
 				class="chip"
 				class:active={selectedCategories.has(category)}
+				aria-pressed={selectedCategories.has(category)}
 				onclick={() => toggleCategory(category)}
 			>
 				{CATEGORY_LABELS[category] ?? category}
@@ -97,7 +98,7 @@
 		<svg
 			class="web"
 			viewBox="0 0 {WIDTH} {HEIGHT}"
-			role="img"
+			role="group"
 			aria-label="Relationship web: entities connected by their relationships"
 		>
 			{#each placed.links as link (link.id)}

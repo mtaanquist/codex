@@ -104,7 +104,7 @@ import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
 import { purgeSyncRecords } from '../lib/server/sync-changes.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
-import { insertNotifications } from '../lib/server/notify-core.ts';
+import { insertNotifications, purgeNotifications } from '../lib/server/notify-core.ts';
 import { storyIsLive } from '../lib/server/universe-scope.ts';
 import { chapterOrdinal, ordinalOf } from '../lib/server/chapter-sql.ts';
 import { chapterInSentence } from '../lib/chapter-role.ts';
@@ -1220,6 +1220,9 @@ export function createHandlers(deps: WorkerDeps) {
 			// So do refused edits past their REFUSED_EDIT_DAYS.
 			const refused = await purgeRefusedEdits(db);
 			if (refused > 0) logEvent('info', 'purge.refused_edits', { removed: refused });
+			// And read notifications past their NOTIFICATION_DAYS.
+			const notices = await purgeNotifications(db);
+			if (notices > 0) logEvent('info', 'purge.notifications', { removed: notices });
 			// And offline sync's deletions and op answers past their SYNC_KEEP_DAYS.
 			const sync = await purgeSyncRecords(db);
 			if (sync > 0) logEvent('info', 'purge.sync_records', { removed: sync });

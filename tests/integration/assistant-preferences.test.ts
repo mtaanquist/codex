@@ -569,6 +569,7 @@ describe('the assistant preferences', () => {
 			} as never)) as { assistantPreferencesShown: boolean; assistantModels: unknown };
 			const universe = (await universePage.load({
 				params: { id: 'ardenfall' },
+				url: new URL('http://localhost/universes/ardenfall'),
 				locals: { user, session: null }
 			} as never)) as { assistantPreferencesShown: boolean; assistantModels: unknown };
 			return [story, universe];
@@ -589,6 +590,7 @@ describe('the assistant preferences', () => {
 		await expect(
 			universePage.load({
 				params: { id: 'ardenfall', section: 'preferences' },
+				url: new URL('http://localhost/universes/ardenfall/preferences'),
 				locals: { user, session: null }
 			} as never)
 		).rejects.toMatchObject({ status: 404 });
@@ -602,6 +604,7 @@ describe('the assistant preferences', () => {
 		await expect(
 			universePage.load({
 				params: { id: 'ardenfall', section: 'preferences' },
+				url: new URL('http://localhost/universes/ardenfall/preferences'),
 				locals: { user, session: null }
 			} as never)
 		).resolves.toMatchObject({ assistantPreferencesShown: true });

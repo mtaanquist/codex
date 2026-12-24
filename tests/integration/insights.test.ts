@@ -234,6 +234,19 @@ describe('entityHeat', () => {
 			sceneCount: 0
 		});
 	});
+
+	it('leaves out a story in the trash', async () => {
+		const trash = (deletedAt: Date | null) =>
+			db.update(stories).set({ deletedAt }).where(eq(stories.id, storyAId));
+		await trash(new Date());
+		try {
+			const heat = await entityHeat(db, universeId);
+			expect(heat).toHaveLength(3);
+			expect(heat.find((entity) => entity.id === aliceId)!.mentionCount).toBeLessThan(3);
+		} finally {
+			await trash(null);
+		}
+	});
 });
 
 describe('writingActivity', () => {
