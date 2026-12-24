@@ -8,11 +8,13 @@ import {
 	egressAdvice,
 	endpointIsPrivate,
 	egressHttpRequest,
+	MAX_REPLY_BYTES,
 	EgressDeniedError,
 	EgressTimeoutError,
 	type AddressClass,
 	type EgressPolicy
 } from './egress';
+import { EndpointReplyError } from './providers/types';
 
 describe('classifyAddress', () => {
 	const cases: [string, AddressClass][] = [
@@ -140,6 +142,38 @@ describe('egressHttpRequest', () => {
 			await expect(
 				http(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', headers: {} })
 			).rejects.toBeInstanceOf(EgressTimeoutError);
+		} finally {
+			server.closeAllConnections();
+			server.close();
+		}
+	});
+
+	it('stops reading a reply past the size limit, buffered or streamed', async () => {
+		const piece = Buffer.alloc(1024 * 1024, 'a');
+		let closed = 0;
+		const server = createServer((_req, res) => {
+			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			res.on('close', () => (closed += 1));
+			const send = () => {
+				while (!res.destroyed && res.write(piece));
+				if (!res.destroyed) res.once('drain', send);
+			};
+			send();
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const { port } = server.address() as AddressInfo;
+		try {
+			const http = egressHttpRequest({ policy: 'open', allowlist: [] });
+			const get = () => http(`http://127.0.0.1:${port}/`, { method: 'GET', headers: {} });
+			await expect((await get()).text()).rejects.toBeInstanceOf(EndpointReplyError);
+			let read = 0;
+			await expect(
+				(async () => {
+					for await (const chunk of (await get()).body) read += chunk.length;
+				})()
+			).rejects.toBeInstanceOf(EndpointReplyError);
+			expect(read).toBeLessThanOrEqual(MAX_REPLY_BYTES);
+			await expect.poll(() => closed).toBe(2);
 		} finally {
 			server.closeAllConnections();
 			server.close();
