@@ -941,8 +941,6 @@ export async function reviewStoryScenes(
 				notes += pass.notes;
 				failures.push(...pass.failures);
 				if (pass.capped) capped = true;
-				// The scenes go to the same model, so they would fail too.
-				if (pass.gaveUp) stoppedFailing = true;
 				scenePrior = pass.prior;
 			} catch (err) {
 				notes += saved.notes;

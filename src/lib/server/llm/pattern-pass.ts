@@ -298,8 +298,6 @@ export type PatternPassResult = {
 	capped: boolean;
 	// The open pattern notes per scene, for the scene reviews that follow.
 	prior: Map<string, PriorNote[]>;
-	// Set when the pass ended because request after request failed.
-	gaveUp: boolean;
 };
 
 type PatternState = PatternUnitState['patterns'][number];
@@ -461,6 +459,8 @@ async function surveyUnit(
 		if (unit.whole && !entry.partial?.parts) {
 			try {
 				found = await surveyPart(db, req, unit, unit.scenes, open, [], deps);
+				// Left by an earlier run that fell back to the chapters and got none.
+				delete entry.partial;
 			} catch (err) {
 				if (err instanceof SpendCapError || req.signal?.aborted || !unit.chapters) throw err;
 				logEvent('info', 'assistant.patterns.book_fallback', {
@@ -885,10 +885,10 @@ export async function runPatternPass(
 	}
 	if (failing.gaveUp) {
 		failures.push({
-			message: `The review stopped while looking for repeated habits, after ${MAX_FAILURES_IN_A_ROW} requests in a row failed.`
+			message: `The search for repeated habits stopped after ${MAX_FAILURES_IN_A_ROW} requests in a row failed.`
 		});
 	}
-	return { notes, failures, capped, prior, gaveUp: failing.gaveUp };
+	return { notes, failures, capped, prior };
 }
 
 // The edits for this pattern a scene already has, pending or rejected, as proposed
