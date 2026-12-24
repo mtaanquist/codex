@@ -116,23 +116,40 @@ export async function assetStorageView(db: Database): Promise<S3SettingsView> {
 	return s3SettingsView(db, ASSETS_KEY, assetConfig());
 }
 
+type StoragePlace = Pick<AssetConfig, 'endpoint' | 'region' | 'bucket'>;
+
+// Whether two connections reach the same bucket, whatever keys they use.
+export function sameStorage(a: StoragePlace, b: StoragePlace): boolean {
+	return (
+		a.bucket === b.bucket && (a.endpoint ?? '') === (b.endpoint ?? '') && a.region === b.region
+	);
+}
+
 // Saves the asset storage settings. When storage that already holds objects
 // is being pointed somewhere else, the old connection is stashed first so a
 // migration can copy the objects over (see the migration functions below).
 export async function saveAssetStorage(db: Database, input: SaveS3Input): Promise<SaveS3Result> {
 	const previous = await readAssetConfig(db);
+	// Only one earlier storage is remembered, so a second move would lose track of
+	// the files still in the first. Moving back to it is fine.
+	const waiting = await assetMigrationSource(db);
+	const place = {
+		endpoint: input.endpoint.trim(),
+		region: input.region.trim() || 'auto',
+		bucket: input.bucket.trim()
+	};
+	if (previous && waiting && !sameStorage(previous, place) && !sameStorage(waiting, place)) {
+		return {
+			ok: false,
+			reason:
+				'Files from the earlier storage have not all been copied yet. Copy them, or dismiss the copy, before you change the storage again.'
+		};
+	}
 	const result = await saveS3Settings(db, ASSETS_KEY, input, ASSET_PREFIX_DEFAULT);
 	if (!result.ok) return result;
 	clearAssetConfigCache();
 	const next = await readAssetConfig(db);
-	if (
-		previous &&
-		next &&
-		(previous.bucket !== next.bucket ||
-			(previous.endpoint ?? '') !== (next.endpoint ?? '') ||
-			previous.region !== next.region) &&
-		(await countStoredObjects(db)) > 0
-	) {
+	if (previous && next && !sameStorage(previous, next) && (await countStoredObjects(db)) > 0) {
 		await stashMigrationSource(db, previous);
 	}
 	return result;

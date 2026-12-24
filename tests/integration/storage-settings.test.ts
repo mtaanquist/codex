@@ -214,6 +214,22 @@ describe('saveAssetStorage migration stash', () => {
 		expect(await assetMigrationSource(db)).toBeNull();
 	});
 
+	it('refuses a second move while the first copy waits, but not moving back', async () => {
+		const owner = await makeOwner();
+		await insertAsset(owner, 'codex-assets/one');
+		await saveAssetStorage(db, SAVE_INPUT);
+		await saveAssetStorage(db, { ...SAVE_INPUT, bucket: 'bucket-b' });
+
+		expect((await saveAssetStorage(db, { ...SAVE_INPUT, bucket: 'bucket-c' })).ok).toBe(false);
+		expect(await effectiveAssetConfig(db)).toMatchObject({ bucket: 'bucket-b' });
+		expect(await assetMigrationSource(db)).toMatchObject({ bucket: 'bucket-a' });
+
+		const rotated = { ...SAVE_INPUT, bucket: 'bucket-b', accessKeyId: 'new-key' };
+		expect((await saveAssetStorage(db, rotated)).ok).toBe(true);
+		expect((await saveAssetStorage(db, SAVE_INPUT)).ok).toBe(true);
+		expect(await assetMigrationSource(db)).toMatchObject({ bucket: 'bucket-b' });
+	});
+
 	it('does not stash when nothing is stored or the bucket stays the same', async () => {
 		// Empty instance: nothing to migrate.
 		await saveAssetStorage(db, SAVE_INPUT);

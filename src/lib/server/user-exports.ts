@@ -4,6 +4,7 @@ import type { Database } from './auth.ts';
 import { errorFields, logEvent } from './log.ts';
 import { stories, universes, userExports } from './db/schema.ts';
 import {
+	ASSET_PREFIX_DEFAULT,
 	queueObjectRemovals,
 	removeQueuedObjects,
 	scheduleObjectDeletions,
@@ -168,7 +169,8 @@ async function discardArchive(
 export async function runUserExport(
 	db: Database,
 	exportId: string,
-	store: AssetObjectStore | null
+	store: AssetObjectStore | null,
+	prefix = ASSET_PREFIX_DEFAULT
 ): Promise<{ ok: true; ownerId: string } | { ok: false; reason: string }> {
 	const [row] = await db.select().from(userExports).where(eq(userExports.id, exportId));
 	if (!row) return { ok: false, reason: 'That export no longer exists.' };
@@ -229,7 +231,7 @@ export async function runUserExport(
 		// outlasts any build. The sweep keeps (and unqueues) it if a row points at
 		// it by then, and removes it otherwise: the archive of a run that was
 		// killed, failed or overwritten by an overlapping run is never leaked.
-		const storageKey = `exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
+		const storageKey = `${prefix}/exports/${row.ownerId}/${row.id}-${randomUUID()}.${row.format}`;
 		// shortcut: a build running longer than the wait could have its archive
 		// swept before its row is marked ready; builds take minutes, the wait at
 		// least a day, so this needs a requeue at ready time only if that changes.

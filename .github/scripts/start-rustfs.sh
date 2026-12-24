@@ -9,7 +9,7 @@ bucket=$3
 # The RustFS tag must match compose.yaml; Dependabot does not see this file.
 docker run -d --name rustfs --network host \
   -e RUSTFS_ACCESS_KEY="$access_key" -e RUSTFS_SECRET_KEY="$secret_key" \
-  rustfs/rustfs:1.0.3
+  rustfs/rustfs:1.1.0
 
 # /health can answer before the S3 API does (a 503 on the first PUT), so
 # retry the bucket create itself. 409 means it exists.

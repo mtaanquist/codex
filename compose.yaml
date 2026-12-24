@@ -23,6 +23,9 @@ services:
     image: codex-app
     restart: unless-stopped
     command: codex-app
+    # Keeps a run of large imports from starving the host. APP_MEM_LIMIT in .env.
+    mem_limit: ${APP_MEM_LIMIT:-4g}
+    security_opt: ['no-new-privileges:true']
     # Loopback only by default: the app trusts X-Forwarded-For below, which is
     # safe only while the proxy is the one thing that can reach it. Caddy
     # reaches it over the compose network and needs no published port.
@@ -98,6 +101,7 @@ services:
     # Chromium renders PDF exports here, next to the database; the cap keeps
     # a runaway render from starving the host. WORKER_MEM_LIMIT in .env.
     mem_limit: ${WORKER_MEM_LIMIT:-2g}
+    security_opt: ['no-new-privileges:true']
     environment:
       DATABASE_URL: postgres://codex:${POSTGRES_PASSWORD:-codex}@db:5432/codex
       # Links in digest emails point here; the worker will not start without it.
