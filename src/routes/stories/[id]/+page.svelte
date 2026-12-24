@@ -64,7 +64,8 @@
 	import type { ActionData, PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
-	import { post } from '#lib/api';
+	import { post, put } from '#lib/api';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { textHash } from '#lib/text-hash';
 	import { createPlaceTracker } from '#lib/last-place';
 	import {
@@ -319,12 +320,13 @@
 	// data refresh re-render the underlines (the editor reconfigures its
 	// mentions when the pins change).
 	async function pinMention(name: string, target: { type: string; id: string }) {
-		const response = await fetch(`/api/stories/${data.story.id}/mention-pins`, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ name, targetType: target.type, targetId: target.id })
-		});
-		if (response.ok) await refreshAll();
+		const result = await post(
+			`/api/stories/${data.story.id}/mention-pins`,
+			{ name, targetType: target.type, targetId: target.id },
+			'Try again in a moment.'
+		);
+		if (result.ok) await refreshAll();
+		else flashActivity('failed', 'Your choice for that name was not saved', result.message);
 	}
 
 	const mentionOptions = $derived({
@@ -343,12 +345,17 @@
 
 	async function loadCard(entityId: string) {
 		inspectCard = null;
-		const response = await fetch(`/api/entities/${entityId}/card`);
-		if (!response.ok) {
+		const card = await fetch(`/api/entities/${entityId}/card`)
+			.then((response) => (response.ok ? (response.json() as Promise<EntityCardData>) : null))
+			.catch(() => null);
+		// Another card was opened, or this one closed, while it loaded.
+		if (inspectStack.at(-1) !== entityId) return;
+		if (!card) {
 			closeInspect();
+			flashActivity('failed', 'That entry could not be opened', 'Try again in a moment.');
 			return;
 		}
-		inspectCard = (await response.json()) as EntityCardData;
+		inspectCard = card;
 	}
 
 	// On a narrow window one pane shows at a time (the .pane-tabs bar).
@@ -1500,11 +1507,17 @@
 														title="Mark done"
 														aria-label="Mark done"
 														onclick={async () => {
-															await fetch(`/api/markers/${todo.markerId}`, {
-																method: 'PUT',
-																headers: { 'content-type': 'application/json' },
-																body: JSON.stringify({ resolved: true })
-															});
+															const result = await put(
+																`/api/markers/${todo.markerId}`,
+																{ resolved: true },
+																'Try again in a moment.'
+															);
+															if (!result.ok)
+																flashActivity(
+																	'failed',
+																	'The to-do was not marked done',
+																	result.message
+																);
 															await refreshAll();
 														}}
 													></button>

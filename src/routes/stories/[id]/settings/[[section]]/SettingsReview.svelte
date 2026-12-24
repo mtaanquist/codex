@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { copyText } from '#lib/copy-text';
 	import { formatDate } from '#lib/format';
 	import { resolve } from '$app/paths';
 	import HelpLink from '#lib/components/HelpLink.svelte';
@@ -16,11 +17,10 @@
 	}
 
 	let copiedReviewLink = $state(false);
-	function copyReviewLink(path: string) {
-		navigator.clipboard.writeText(`${location.origin}${path}`).then(() => {
-			copiedReviewLink = true;
-			setTimeout(() => (copiedReviewLink = false), 1500);
-		});
+	async function copyReviewLink(path: string) {
+		if (!(await copyText(`${location.origin}${path}`))) return;
+		copiedReviewLink = true;
+		setTimeout(() => (copiedReviewLink = false), 1500);
 	}
 
 	// Queues a whole-story Assistant review (a background job) and tracks it in

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { clickTool } from './toolbar';
+import { savedWith } from './saves';
 
 // Increase/decrease indent: a toolbar button steps a paragraph's block indent,
 // stored as a \indent marker that renders as a left margin in the editor and
@@ -40,9 +41,7 @@ test('a paragraph can be indented from the toolbar, in the editor and preview', 
 
 	// Decrease once: the marker drops to a single level. Wait for the save so
 	// the preview reads the updated body, not the stale one.
-	const saved = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const saved = savedWith(page, '/api/scenes/', 'indent ');
 	await clickTool(page, 'Decrease indent (Ctrl+[)');
 	await expect(page.locator('.cm-content')).toContainText('\\indent ');
 	await expect(page.locator('.cm-content')).not.toContainText('\\indent2');

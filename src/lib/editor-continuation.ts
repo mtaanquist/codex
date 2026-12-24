@@ -1,4 +1,6 @@
 import { Decoration, EditorView, keymap, WidgetType } from '@codemirror/view';
+import { dismissActivity, resolveActivity, startActivity } from '#lib/activity.svelte';
+import { apiErrorMessage } from '#lib/format';
 import { Prec, StateEffect, StateField, type Extension } from '@codemirror/state';
 
 // LLM continuation: on the request key the Assistant offers grey inline prose at the
@@ -73,25 +75,37 @@ export function continuationExtensions(storyId: string): Extension {
 				pending = controller;
 				// Clear any showing suggestion while the next one is fetched.
 				view.dispatch({ effects: setSuggestion.of(null) });
+				const card = startActivity('Continuing your text');
+				const failed = (detail: string) =>
+					resolveActivity(card, {
+						state: 'failed',
+						label: 'The Assistant could not continue your text',
+						detail
+					});
 				fetch('/api/assistant/continuation', {
 					method: 'POST',
 					headers: { 'content-type': 'application/json' },
 					body: JSON.stringify({ storyId, textBefore: before, maxTokens: MAX_TOKENS }),
 					signal: controller.signal
 				})
-					.then((response) => (response.ok ? response.json() : Promise.reject(response)))
-					.then((data: { text?: string }) => {
+					.then(async (response) => {
+						if (!response.ok) {
+							failed(await apiErrorMessage(response, 'Try again in a moment.'));
+							return;
+						}
+						const data = (await response.json()) as { text?: string };
 						const text = (data.text ?? '').replace(/\s+$/, '');
+						if (!text) return failed('The Assistant returned nothing to use.');
+						dismissActivity(card);
 						// Only show it if the caret is still where the request was made.
-						if (
-							text &&
-							view.state.selection.main.head === head &&
-							!view.state.field(suggestionField)
-						) {
+						if (view.state.selection.main.head === head && !view.state.field(suggestionField)) {
 							view.dispatch({ effects: setSuggestion.of({ text, from: head }) });
 						}
 					})
-					.catch(() => {})
+					.catch(() => {
+						if (controller.signal.aborted) dismissActivity(card);
+						else failed('Try again in a moment.');
+					})
 					.finally(() => {
 						if (pending === controller) pending = null;
 					});

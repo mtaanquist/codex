@@ -24,7 +24,14 @@ export default defineConfig({
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
 				runes: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true,
+				// Svelte 5.62 calls these three deprecated; they work until Svelte 6.
+				// shortcut: not migrated, move to attachments, class objects and
+				// declaration tags before Svelte 6.
+				warningFilter: ({ code }) =>
+					!['action_deprecated', 'class_directive_deprecated', 'const_tag_deprecated'].includes(
+						code
+					)
 			},
 			adapter: adapter(),
 			// The cross-site form check runs in hooks.server.ts instead, where the

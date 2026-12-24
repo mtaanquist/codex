@@ -98,6 +98,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
 	await pool.query('truncate table users cascade');
+	// Another file on this database may have left sign-ups closed.
+	await pool.query("delete from app_settings where key = 'signup'");
 	resetRateLimits();
 	vi.mocked(queueEmail).mockClear();
 	vi.mocked(registerUser).mockClear();
@@ -196,8 +198,7 @@ describe('search limit', () => {
 		const other = '00000000-0000-4000-8000-000000000001';
 		for (let i = 0; i < 120; i++) await query(user.id);
 		expect(searchAll).toHaveBeenCalledTimes(120);
-		const res = await query(user.id);
-		expect(await res.json()).toEqual({ results: [] });
+		await expect(async () => query(user.id)).rejects.toMatchObject({ status: 429 });
 		expect(searchAll).toHaveBeenCalledTimes(120);
 		// Keyed by user: someone else on the same server still searches.
 		await query(other);

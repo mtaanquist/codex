@@ -296,7 +296,8 @@ export async function estimateStoryReview(
 	// or habit-survey work. Summaries are kept on the scenes whichever way the
 	// writer chooses, so they do not count.
 	const keeps =
-		!!stopped && (read > 0 || !!stopped.patterns?.some((unit) => unit.surveyed || unit.partial));
+		!!stopped &&
+		(read > 0 || !!stopped.patterns?.some((unit) => unit.surveyed || unit.partial?.parts));
 	const carryOn = keeps ? { read, total: targets.length } : undefined;
 	const carrying = keeps && !opts.startOver;
 	// The scenes this run reads one by one; the cross-scene pass below still

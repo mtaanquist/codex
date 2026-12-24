@@ -36,6 +36,8 @@
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { SaveStatus } from '#lib/autosave';
+	import { post, put } from '#lib/api';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
 	import { renderReplyMarkdown } from '#lib/markdown';
@@ -480,12 +482,13 @@
 	}
 
 	async function setMembership(member: boolean) {
-		const response = await fetch(`/api/stories/${storyId}/members`, {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ kind, entityId, member })
-		});
-		if (response.ok) await refreshAll();
+		const result = await put(
+			`/api/stories/${storyId}/members`,
+			{ kind, entityId, member },
+			'Try again in a moment.'
+		);
+		if (result.ok) await refreshAll();
+		else flashActivity('failed', 'That was not changed', result.message);
 	}
 
 	// Rename propagation: once a rename settles (a save lands and no edit
@@ -522,13 +525,17 @@
 		if (!renameOffer || renameBusy) return;
 		renameBusy = true;
 		try {
-			const response = await fetch(`/api/universes/${universeRef}/prose-replace`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ find: renameOffer.from, replace: name.trim() })
-			});
-			if (!response.ok) return;
-			const { tooLong } = (await response.json()) as { tooLong: { title: string | null }[] };
+			const result = await post<{ tooLong: { title: string | null }[] }>(
+				`/api/universes/${universeRef}/prose-replace`,
+				{ find: renameOffer.from, replace: name.trim() },
+				// A lost answer may hide a replace that went through.
+				'Look at the text before you try again.'
+			);
+			if (!result.ok) {
+				flashActivity('failed', 'The old name may not have been replaced', result.message);
+				return;
+			}
+			const { tooLong } = result;
 			renameNote =
 				tooLong.length === 0
 					? ''
