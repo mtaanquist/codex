@@ -154,10 +154,12 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await page.getByRole('menuitem', { name: 'Move down' }).click();
 	await expect(rows.nth(1).locator('.scene-name')).toHaveText('Untitled scene');
 	await expect(rows.nth(1)).toBeFocused();
-	await rows.nth(1).click({ button: 'right' });
+	// Moved from the row's button, the focus is on the button.
+	const menuButton = page.getByRole('button', { name: 'Menu for Untitled scene' });
+	await menuButton.click();
 	await page.getByRole('menuitem', { name: 'Move up' }).click();
 	await expect(rows.nth(0).locator('.scene-name')).toHaveText('Untitled scene');
-	await expect(rows.nth(0)).toBeFocused();
+	await expect(menuButton).toBeFocused();
 
 	// Issue #626: a refused reorder says so, and the order stays as saved.
 	await page.route('**/scene-order', (route) =>

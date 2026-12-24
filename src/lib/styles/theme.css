@@ -626,7 +626,7 @@ html.pane-resizing * {
 .chapter {
 	border-radius: 8px;
 }
-/* Chapters collapse on click and act on right-click; only scenes drag,
+/* Chapters collapse on click; only scenes drag,
    so the grab cursor stays off here. */
 /* The rows render as buttons (Review) or anchors (Write), so the recipe
    neutralises both elements' chrome here instead of per screen. */
@@ -747,7 +747,7 @@ html.pane-resizing * {
 }
 /* Chapter management and the scene trash: an inline rename field, the
    deleted-scenes list, and small buttons on its rows. The chapter and
-   scene actions themselves live in the sidebar's right-click menu. */
+   scene actions themselves live in the row's menu. */
 .chapter-row.as-label {
 	cursor: default;
 }

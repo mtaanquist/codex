@@ -386,7 +386,7 @@
 
 	function openRowMenu(event: MouseEvent, target: RowMenuTarget) {
 		rowMenuTrigger = event.currentTarget as HTMLElement;
-		rowMenu = rowMenuAt(event, target);
+		rowMenu = rowMenuAt(event, target, rowMenu);
 	}
 
 	function closeRowMenu(refocus = false) {
@@ -837,6 +837,7 @@
 					onSelectScene={navSelectScene}
 					sceneMeta={reviewCount}
 					onOpenRowMenu={openRowMenu}
+					menuFor={rowMenu?.target.id ?? null}
 					{mergeSelection}
 					bind:renamingChapterId
 				/>

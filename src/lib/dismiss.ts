@@ -7,6 +7,9 @@ export type DismissParams = {
 	// sits on an always-rendered container. Defaults to true, for elements
 	// that only exist while open.
 	enabled?: boolean;
+	// The button that opens and closes the menu, when it sits outside the
+	// element: its own click does the closing.
+	trigger?: HTMLElement | null;
 	// Where focus returns on Escape (the editor, the trigger button). Runs
 	// before close, while the menu is still rendered.
 	refocus?: () => void;
@@ -14,7 +17,7 @@ export type DismissParams = {
 
 // The one "close on outside pointerdown or Escape" behaviour for menus and
 // popovers. Attach to the element whose inside should not dismiss (include
-// the trigger, or a click on it closes and immediately reopens the menu).
+// the trigger or pass it, or a click on it closes and immediately reopens the menu).
 // Escape stops propagating, so an outer Escape handler (focus mode, a parent
 // menu) does not also fire on the same press.
 export const dismiss: Action<HTMLElement, DismissParams> = (node, params) => {
@@ -30,6 +33,7 @@ export const dismiss: Action<HTMLElement, DismissParams> = (node, params) => {
 	function onPointerDown(event: PointerEvent) {
 		if (current.enabled === false) return;
 		if (inside(event.target, '[data-over-menus]')) return;
+		if (current.trigger?.contains(event.target as Node)) return;
 		if (!node.contains(event.target as Node)) current.close();
 	}
 	function onKeydown(event: KeyboardEvent) {
