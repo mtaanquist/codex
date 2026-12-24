@@ -192,6 +192,36 @@ describe('assistantSseResponse', () => {
 		]);
 	});
 
+	it('sends a comment while the model is silent, so a proxy keeps the reply open', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+		try {
+			let answer = () => {};
+			const silent = new Promise<void>((resolve) => (answer = resolve));
+			providerSlot.current = streamingProvider(async function* () {
+				await silent;
+				yield { type: 'token', text: 'At last.' };
+				yield { type: 'done' };
+			});
+			const response = sse(new Request('http://localhost/api/assistant/chat', { method: 'POST' }));
+			expect(response.headers.get('x-accel-buffering')).toBe('no');
+			const reader = response.body!.getReader();
+			vi.advanceTimersByTime(15_000);
+			const first = await reader.read();
+			expect(new TextDecoder().decode(first.value)).toBe(': wait\n\n');
+			answer();
+			let rest = '';
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				rest += new TextDecoder().decode(value);
+			}
+			expect(parseFrames(rest)).toEqual([{ type: 'token', text: 'At last.' }, { type: 'done' }]);
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('stores nothing when the client aborts mid-stream', async () => {
 		providerSlot.current = streamingProvider(async function* (signal) {
 			yield { type: 'token', text: 'A partial ' };

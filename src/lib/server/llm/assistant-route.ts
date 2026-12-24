@@ -112,6 +112,10 @@ export async function requireChat(
 	return { id: chatId, created: !named, ...(named ? {} : { title }) };
 }
 
+// A turn with tools sends nothing until its last round, and a proxy may close a
+// response that is silent for a minute (nginx's default).
+const KEEP_ALIVE_MS = 15_000;
+
 // Streams a gateway turn back as Server-Sent Events. The reply accumulates
 // and persists to the stored conversation only when the stream ends cleanly,
 // before the done frame is sent; an aborted or failed turn stores nothing. Proposals (split cards) and a
@@ -156,6 +160,13 @@ export function assistantSseResponse(options: {
 			const proposals: SplitProposal[] = [];
 			let suggested: { count: number; href: string } | undefined;
 			let stopped: 'context' | 'budget' | undefined;
+			const waiting = setInterval(() => {
+				try {
+					controller.enqueue(encoder.encode(': wait\n\n'));
+				} catch {
+					// already closed by a client disconnect
+				}
+			}, KEEP_ALIVE_MS);
 			try {
 				for await (const event of stream(db, {
 					userId,
@@ -210,6 +221,7 @@ export function assistantSseResponse(options: {
 					}
 				}
 			} finally {
+				clearInterval(waiting);
 				if (options.chat.created) {
 					await dropChatIfEmpty(db, chatId).catch(() => {});
 				}
@@ -227,6 +239,8 @@ export function assistantSseResponse(options: {
 			'content-type': 'text/event-stream',
 			'cache-control': 'no-cache, no-transform',
 			connection: 'keep-alive',
+			// nginx holds a reply back in its buffer without this.
+			'x-accel-buffering': 'no',
 			'x-chat-id': chatId,
 			// A chat the panel had not opened yet: its stored title, and whether
 			// this request made it (else an earlier, stopped send did).
