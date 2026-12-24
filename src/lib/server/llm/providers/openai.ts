@@ -380,8 +380,20 @@ export const openaiProvider: Provider = {
 				finish_reason?: unknown;
 			}[];
 			usage?: unknown;
+			error?: { message?: unknown; code?: unknown };
 		};
 		const choice = json?.choices?.[0];
+		// Some gateways answer 200 when their upstream fails, with the failure in the
+		// body. Reported as its own status where it names one, so a retry can tell.
+		if (json?.error) {
+			const { message, code } = json.error;
+			const text = typeof message === 'string' && message ? truncate(message) : CLOSED_EARLY;
+			const status = Number(code);
+			throw withBilledUsage(
+				new Error(status >= 400 && status < 600 ? `Endpoint returned ${status}: ${text}` : text),
+				parseUsage(json.usage)
+			);
+		}
 		// OpenRouter's mark for a reply that failed partway, billed all the same.
 		if (choice?.finish_reason === 'error') {
 			throw withBilledUsage(new Error(CLOSED_EARLY), parseUsage(json?.usage));

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openaiProvider } from './openai';
+import { isTransientFailure } from '../retry';
 import { billedUsage } from './types';
 import type { Connection, HttpRequest, HttpResponse, StreamEvent } from './types';
 
@@ -476,6 +477,21 @@ describe('openaiProvider.respond', () => {
 			.catch((e: unknown) => e);
 		expect(String(error)).toContain('before the reply finished');
 		expect(billedUsage(error)).toEqual({ promptTokens: 10, completionTokens: 2 });
+	});
+
+	it('fails a reply that carries an error with status 200, as the status it names', async () => {
+		const failure = (error: unknown) =>
+			openaiProvider
+				.respond({ model: 'm', messages: [], maxTokens: 16 }, conn, async () =>
+					jsonResponse(200, { error, usage: { prompt_tokens: 10, completion_tokens: 2 } })
+				)
+				.catch((e: unknown) => e);
+		const upstream = await failure({ code: 502, message: 'Upstream dropped' });
+		expect(String(upstream)).toContain('Endpoint returned 502: Upstream dropped');
+		expect(isTransientFailure(upstream)).toBe(true);
+		expect(billedUsage(upstream)).toEqual({ promptTokens: 10, completionTokens: 2 });
+		expect(isTransientFailure(await failure({ code: 400, message: 'Bad request' }))).toBe(false);
+		expect(String(await failure({ message: 'No code' }))).toContain('No code');
 	});
 
 	it('flags a truncated tool call so the caller can refuse to run it', async () => {
