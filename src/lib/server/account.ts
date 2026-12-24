@@ -2,9 +2,10 @@ import { and, desc, eq, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import { sessions, users } from './db/schema';
 import { hashPassword, isPasswordSet, verifyPassword } from './password';
-import { consumeToken, reserveToken, revokeTokens } from './tokens';
+import { consumeToken, peekToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
 import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
+import { endTotpChallenge } from './two-factor';
 import { revokeAllGrants } from './mcp/oauth.ts';
 import type { Role } from '#lib/roles';
 import { MIN_PASSWORD } from '#lib/password';
@@ -234,7 +235,7 @@ export async function setAccountPassword(
 // change (if it was wanted, requesting it again costs one form; after a reset
 // it was possibly started by whoever the owner is recovering from), every
 // outstanding reset link, so one issued before cannot take the account over
-// afterwards, and the access endOtherAccess ends. Call it inside the change's
+// afterwards, any sign-in at the two-factor step, and the access endOtherAccess ends. Call it inside the change's
 // transaction.
 export async function storePassword(
 	tx: Database,
@@ -245,6 +246,8 @@ export async function storePassword(
 	await tx.update(users).set({ passwordHash, pendingEmail: null }).where(eq(users.id, userId));
 	await revokeTokens(tx, userId, 'email_change');
 	await revokeTokens(tx, userId, 'password_reset');
+	// A sign-in waiting for its two-factor code passed the old password.
+	await endTotpChallenge(tx, userId);
 	await endOtherAccess(tx, userId, keepSessionId);
 }
 
@@ -330,6 +333,7 @@ export async function startEmailChange(
 	// Revoke any earlier pending change before issuing the new one, so an older
 	// link cannot later confirm whatever address is pending at that moment.
 	const tokenId = await db.transaction(async (tx) => {
+		await lockAccount(tx, userId);
 		await revokeTokens(tx, userId, 'email_change');
 		await tx.update(users).set({ pendingEmail: email }).where(eq(users.id, userId));
 		return reserveToken(tx, userId, 'email_change', EMAIL_CHANGE_TTL_MINUTES);
@@ -337,43 +341,54 @@ export async function startEmailChange(
 	return { ok: true, tokenId, newEmail: email };
 }
 
+// Held by both ends of an email change, so a link only ever confirms the address
+// it was made for.
+async function lockAccount(tx: Database, userId: string): Promise<void> {
+	await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
+}
+
 // Confirms an email change: swaps the pending address in as the live, verified
 // email. Idempotent if the pending address was cleared; reports a collision if
 // the address was taken in the meantime.
 export async function confirmEmailChange(db: Database, token: string): Promise<AccountResult> {
-	const userId = await consumeToken(db, 'email_change', token);
-	if (!userId) {
-		return {
-			ok: false,
-			reason:
-				'This confirmation link is not valid or has expired. If you got more than one email, use the newest one.'
-		};
-	}
-	const [user] = await db
-		.select({ pendingEmail: users.pendingEmail })
-		.from(users)
-		.where(eq(users.id, userId));
-	if (!user?.pendingEmail) return { ok: true };
-	try {
+	return await db.transaction(async (tx): Promise<AccountResult> => {
+		// The account is locked before the link is spent: a change that superseded
+		// this link has then either revoked it or not begun.
+		const holder = await peekToken(tx, 'email_change', token);
+		if (holder) await lockAccount(tx, holder);
+		const userId = await consumeToken(tx, 'email_change', token);
+		if (!userId) {
+			return {
+				ok: false,
+				reason:
+					'This confirmation link is not valid or has expired. If you got more than one email, use the newest one.'
+			};
+		}
+		const [user] = await tx
+			.select({ pendingEmail: users.pendingEmail })
+			.from(users)
+			.where(eq(users.id, userId));
+		if (!user?.pendingEmail) return { ok: true };
 		const pendingEmail = user.pendingEmail;
-		await db.transaction(async (tx) => {
-			await tx
-				.update(users)
-				.set({ email: pendingEmail, pendingEmail: null, emailVerifiedAt: sql`now()` })
-				.where(eq(users.id, userId));
-			// Links mailed to the old address must not open the account once it
-			// has moved away from that inbox.
-			await revokeTokens(tx, userId, 'sign_in');
-			await revokeTokens(tx, userId, 'password_reset');
-		});
-		return { ok: true };
-	} catch (err) {
-		if (isUniqueViolation(err)) {
-			await db.update(users).set({ pendingEmail: null }).where(eq(users.id, userId));
+		try {
+			// A savepoint, so a taken address still spends the link.
+			await tx.transaction((sp) =>
+				sp
+					.update(users)
+					.set({ email: pendingEmail, pendingEmail: null, emailVerifiedAt: sql`now()` })
+					.where(eq(users.id, userId))
+			);
+		} catch (err) {
+			if (!isUniqueViolation(err)) throw err;
+			await tx.update(users).set({ pendingEmail: null }).where(eq(users.id, userId));
 			return { ok: false, reason: 'That email address is no longer available.' };
 		}
-		throw err;
-	}
+		// Links mailed to the old address must not open the account once it
+		// has moved away from that inbox.
+		await revokeTokens(tx, userId, 'sign_in');
+		await revokeTokens(tx, userId, 'password_reset');
+		return { ok: true };
+	});
 }
 
 export type ActiveSession = {
