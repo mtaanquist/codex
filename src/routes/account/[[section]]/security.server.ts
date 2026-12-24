@@ -19,7 +19,6 @@ import { queueEmail } from '#lib/server/jobs';
 import { secretsAvailable } from '#lib/server/crypto';
 import {
 	beginEnrollment,
-	checkSignInCode,
 	cancelPendingEnrollment,
 	confirmEnrollment,
 	disableTotp,
