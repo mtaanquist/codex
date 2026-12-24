@@ -21,7 +21,8 @@ import {
 	restoreRevision,
 	storyTimeline,
 	universeRevisionCount,
-	universeTimeline
+	universeTimeline,
+	type TimelineFilter
 } from '../../src/lib/server/revisions';
 import { saveEntity } from '../../src/lib/server/entity-save';
 import type { Database } from '../../src/lib/server/auth';
@@ -437,6 +438,45 @@ describe('universe timeline limits', () => {
 			base + 30 * hour,
 			base + 9 * hour
 		]);
+	});
+
+	it('applies a filter to the whole history, not to the newest rows', async () => {
+		const hour = 60 * 60 * 1000;
+		const [entry] = await db
+			.insert(characters)
+			.values({ universeId, ownerId, name: 'Kept', bodyMd: '' })
+			.returning();
+		await db.insert(revisions).values([
+			{
+				entityType: 'character',
+				entityId: entry.id,
+				bodyMd: 'kept',
+				reason: 'checkpoint',
+				createdAt: new Date(Date.now() - 24 * 30 * hour)
+			},
+			...Array.from({ length: 5 }, (_, i) => ({
+				entityType: 'scene' as const,
+				entityId: sceneId,
+				bodyMd: `later ${i}`,
+				reason: 'autosave',
+				createdAt: new Date(Date.now() + (3000 + i) * hour)
+			}))
+		]);
+		const names = async (filter: TimelineFilter, limit = 3) =>
+			(await universeTimeline(db, universeId, limit, filter)).map((row) => row.entityName);
+		expect(await names('all')).not.toContain('Kept');
+		expect(await names('checkpoints', 50)).toContain('Kept');
+		expect(
+			(await universeTimeline(db, universeId, 50, 'checkpoints')).every(
+				(row) => row.reason === 'checkpoint'
+			)
+		).toBe(true);
+		expect(
+			(await universeTimeline(db, universeId, 50, 'world')).some(
+				(row) => row.entityType === 'scene'
+			)
+		).toBe(false);
+		expect(await names('week', 50)).not.toContain('Kept');
 	});
 
 	it('counts every revision in the universe', async () => {
