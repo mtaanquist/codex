@@ -517,7 +517,7 @@ describe('the chapter pattern pass', () => {
 		for (const messages of reviews) expect(asked(messages)).toContain('Pattern note (Sighing)');
 	});
 
-	it('stops asking for fixes after three in a row fail (#2798)', async () => {
+	it('stops asking for fixes after three in a row fail, and still reviews the scenes (#2798)', async () => {
 		for (let i = 0; i < 2; i++) {
 			const [{ chapterId }] = await db.select({ chapterId: scenes.chapterId }).from(scenes);
 			const [scene] = await db
@@ -538,8 +538,9 @@ describe('the chapter pattern pass', () => {
 			{ provider }
 		);
 		expect(seen.filter(isApply)).toHaveLength(3);
-		expect(result).toMatchObject({ reviewed: 0, total: 5, stoppedFailing: true });
-		expect(result.failures.at(-1)?.message).toContain('looking for repeated habits');
+		expect(result).toMatchObject({ reviewed: 5, total: 5 });
+		expect(result.stoppedFailing).toBeUndefined();
+		expect(result.failures.at(-1)?.message).toContain('search for repeated habits stopped');
 	});
 
 	it('asks for fixes against the scene as it reads now, and skips one deleted since', async () => {
@@ -1075,6 +1076,8 @@ describe('the whole-book pattern pass', () => {
 			const carried = await run(`up-${window}`, provider);
 			expect(carried).toMatchObject({ reviewed: 5, failures: [] });
 			expect(await patternNotes()).toHaveLength(1);
+			const saved = await loadReviewRun(db, `up-${window}`);
+			expect(saved?.patterns).toMatchObject([{ surveyed: true }]);
 		}
 	});
 

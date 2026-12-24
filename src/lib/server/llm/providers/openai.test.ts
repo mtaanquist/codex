@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openaiProvider } from './openai';
+import { endpointAnswered } from '../gateway';
 import { isTransientFailure } from '../retry';
 import { billedUsage } from './types';
 import type { Connection, HttpRequest, HttpResponse, StreamEvent } from './types';
@@ -494,6 +495,10 @@ describe('openaiProvider.respond', () => {
 		expect(isTransientFailure(await failure({ code: 'invalid_api_key', message: 'No' }))).toBe(
 			false
 		);
+		// Too long is about this one request, so a run may go on to its next item.
+		const tooLong = await failure({ code: 'context_length_exceeded', message: 'Too long' });
+		expect(endpointAnswered(tooLong)).toBe(true);
+		expect(isTransientFailure(tooLong)).toBe(false);
 		const unnamed = await failure({ message: 'No code' });
 		expect(String(unnamed)).toContain('No code');
 		expect(isTransientFailure(unnamed)).toBe(true);

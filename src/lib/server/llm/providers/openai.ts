@@ -391,11 +391,12 @@ export const openaiProvider: Provider = {
 		if (json?.error) {
 			const { message, code } = json.error;
 			const text = typeof message === 'string' && message ? truncate(message) : CLOSED_EARLY;
-			const status = Number(code);
+			// Too long is a 400 where it comes with a status, so it is reported as one.
+			const status = code === 'context_length_exceeded' ? 400 : Number(code);
 			const failure =
 				status >= 400 && status < 600
 					? new Error(`Endpoint returned ${status}: ${text}`)
-					: // A named reason ("context_length_exceeded") comes back the same on a retry.
+					: // A named reason ("insufficient_quota") comes back the same on a retry.
 						typeof code === 'string'
 						? new EndpointReplyError(text)
 						: new Error(text);
