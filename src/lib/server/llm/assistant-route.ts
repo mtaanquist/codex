@@ -12,7 +12,7 @@ import {
 	ReplyRefusedError,
 	stream
 } from './gateway';
-import { EgressDeniedError } from './egress';
+import { EgressDeniedError, EgressTimeoutError } from './egress';
 import {
 	appendChat,
 	dropChatIfEmpty,
@@ -23,6 +23,7 @@ import {
 import { CHAT_MISSING, type ChatModelSettings } from '#lib/assistant-chat';
 import { isUuid } from '#lib/slug';
 import {
+	EndpointReplyError,
 	writerStopSignal,
 	type ChatMessage,
 	type SplitProposal,
@@ -88,6 +89,8 @@ function tellsTheWriter(err: unknown): err is Error {
 	return (
 		err instanceof AssistantDisabledError ||
 		err instanceof EgressDeniedError ||
+		err instanceof EgressTimeoutError ||
+		err instanceof EndpointReplyError ||
 		err instanceof ReplyCutOffError ||
 		err instanceof ReplyPausedError ||
 		err instanceof ReplyRefusedError ||

@@ -105,7 +105,7 @@ export class ReplyCutOffError extends Error {
 // The model declined to answer. The same request is declined again, so it is
 // reported rather than retried, and a review counts it as a failed scene.
 export class ReplyRefusedError extends Error {
-	constructor(message = 'The model declined to answer this request. Nothing was applied.') {
+	constructor(message = 'The model declined to answer this request.') {
 		super(message);
 		this.name = 'ReplyRefusedError';
 	}
@@ -962,7 +962,7 @@ async function agentLoop(
 			response = await round(tokens);
 			if (response.finishReason === 'length') {
 				throw new ReplyCutOffError(
-					`The model's reply was cut off at the ${tokens} token limit, twice in a row. Nothing was applied. Raise the role's Longest reply in its Tune window under Account, Assistant.`
+					`The model's reply was cut off at the ${tokens} token limit, twice in a row. Raise the role's Longest reply in its Tune window under Account, Assistant.`
 				);
 			}
 		}
