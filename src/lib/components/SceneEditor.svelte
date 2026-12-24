@@ -933,12 +933,10 @@
 
 	// Pinning a shared name or creating an entity changes the underlines at
 	// once: the page data refresh delivers new pins or entities, and the
-	// mentions compartment reloads.
+	// mentions compartment reloads. The whole entity counts, since the hover
+	// card shows its summary, details and colour, and autocomplete offers it.
 	function mentionFingerprint() {
-		return JSON.stringify([
-			mentionOptions.pins ?? {},
-			entities.map((entity) => [entity.id, entity.name, entity.aliases])
-		]);
+		return JSON.stringify([mentionOptions.pins ?? {}, entities]);
 	}
 	let appliedMentions = mentionFingerprint();
 	$effect(() => {
@@ -946,7 +944,10 @@
 		if (!view || incoming === appliedMentions) return;
 		appliedMentions = incoming;
 		view.dispatch({
-			effects: mentionsCompartment.reconfigure(mentionExtensions(entities, mentionOptions))
+			effects: [
+				mentionsCompartment.reconfigure(mentionExtensions(entities, mentionOptions)),
+				autocompleteCompartment.reconfigure(autocompleteExtensions(entities, autocompleteMode))
+			]
 		});
 	});
 
