@@ -27,7 +27,7 @@ import {
 import { draftOutline, type DraftContent, type DraftEntityType } from '../drafts.ts';
 import { findAssetReferences, rewriteAssetReferences } from '../markdown.ts';
 import { preferenceLines } from '../assistant-preferences.ts';
-import { effectiveAssetConfig, s3AssetStore, type AssetObjectStore } from './assets.ts';
+import { effectiveAssetConfig, s3AssetStore, type CheckableStore } from './assets.ts';
 import { galleryImagesFor } from './entity-gallery.ts';
 import { extensionFor } from './media-types.ts';
 import { assetEntry, textEntry, type ZipArchive, type ZipEntry } from './zip-stream.ts';
@@ -140,7 +140,7 @@ export async function readAssets(
 export function bucketAssetLoader(
 	db: Database,
 	ownerId: string,
-	override?: AssetObjectStore
+	override?: CheckableStore
 ): AssetLoader {
 	return async (ids) => {
 		if (ids.length === 0) return [];
@@ -156,6 +156,16 @@ export function bucketAssetLoader(
 			.from(assets)
 			.where(and(inArray(assets.id, ids), eq(assets.ownerId, ownerId)));
 		const byId = new Map(rows.map((row) => [row.id, row]));
+		// One image gone from the bucket is left out, instead of failing the export.
+		for (let i = 0; i < rows.length; i += 20) {
+			await Promise.all(
+				rows.slice(i, i + 20).map(async ({ id, storageKey }) => {
+					if (await bucket.has(storageKey)) return;
+					byId.delete(id);
+					logEvent('warn', 'export.image_missing', { assetId: id });
+				})
+			);
+		}
 		return ids.flatMap((id) => {
 			const row = byId.get(id);
 			if (!row) return [];
@@ -426,6 +436,17 @@ function uniqueNamer(): (base: string) => string {
 	};
 }
 
+// Tells the writer which images the text links to are not in the archive.
+function missingImages(root: string, wanted: string[], loaded: AssetRef[]): ZipEntry[] {
+	const found = new Set(loaded.map((asset) => asset.id));
+	const missing = wanted.filter((id) => !found.has(id));
+	if (missing.length === 0) return [];
+	const text =
+		'These images could not be read from storage and are not in this archive.\n' +
+		'Search the files for an id to see where the image belongs.\n\n';
+	return [textEntry(`${root}missing-images.txt`, text + missing.join('\n') + '\n')];
+}
+
 export async function buildStoryZip(
 	story: ExportStory,
 	content: StoryContent,
@@ -552,6 +573,7 @@ export async function buildStoryZip(
 	for (const asset of loaded) {
 		entries.push(assetEntry(`${root}/${assetPath.get(asset.id)!}`, asset));
 	}
+	entries.push(...missingImages(`${root}/`, referenced, loaded));
 
 	return { filename: `${root}.zip`, entries };
 }
@@ -974,7 +996,8 @@ async function packDocs(
 ): Promise<ZipArchive> {
 	// Collect every referenced and cover asset, load once, then write each doc
 	// with links rewritten relative to its own depth.
-	const loaded = await loadAssets(docAssets(docs));
+	const referenced = docAssets(docs);
+	const loaded = await loadAssets(referenced);
 	const assetPath = new Map(
 		loaded.map((a) => [a.id, `assets/${a.id}.${extensionFor(a.contentType)}`])
 	);
@@ -983,6 +1006,7 @@ async function packDocs(
 	for (const asset of loaded) {
 		entries.push(assetEntry(assetPath.get(asset.id)!, asset));
 	}
+	entries.push(...missingImages('', referenced, loaded));
 	if (docs.length === 0)
 		entries.push(textEntry('README.md', '# Codex export\n\nThere is no content here yet.\n'));
 
