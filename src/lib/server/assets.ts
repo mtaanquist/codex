@@ -142,7 +142,7 @@ export async function saveAssetStorage(db: Database, input: SaveS3Input): Promis
 		return {
 			ok: false,
 			reason:
-				'Files from the earlier storage have not all been copied yet. Copy them, or dismiss the copy, before you change the storage again.'
+				'Files from the earlier storage have not all been copied yet. Copy them, or dismiss the copy, before you change the storage again. If you entered the current storage wrongly, save the earlier one again and dismiss the copy first, so its files are not lost track of.'
 		};
 	}
 	const result = await saveS3Settings(db, ASSETS_KEY, input, ASSET_PREFIX_DEFAULT);

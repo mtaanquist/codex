@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { and, asc, eq, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -249,7 +249,15 @@ describe('runImport', () => {
 		const noteTexts = await db
 			.select({ bodyMd: revisions.bodyMd })
 			.from(revisions)
-			.where(eq(revisions.entityType, 'note'));
+			.where(
+				and(
+					eq(revisions.entityType, 'note'),
+					inArray(
+						revisions.entityId,
+						imported.map((note) => note.id)
+					)
+				)
+			);
 		expect(noteTexts.map((row) => row.bodyMd).sort()).toEqual(
 			imported.map((note) => note.bodyMd).sort()
 		);
@@ -568,12 +576,14 @@ describe('runImport', () => {
 		const assetId = '11111111-1111-1111-1111-111111111111';
 		const [scene] = await db
 			.update(scenes)
-			.set({ bodyMd: 'One\r\n\r\nTwo', summaryMd: `![map](/assets/${assetId})` })
+			.set({ bodyMd: '\r\nOne\r\n\r\nTwo\r\n', summaryMd: `![map](/assets/${assetId})` })
 			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Departure')))
 			.returning();
-		await db
-			.insert(sceneMarkers)
-			.values({ sceneId: scene.id, ownerId, anchorStart: 5, anchorEnd: 8 });
+		await db.insert(sceneMarkers).values([
+			{ sceneId: scene.id, ownerId, bodyMd: 'Blank.', anchorStart: 0, anchorEnd: 0 },
+			{ sceneId: scene.id, ownerId, bodyMd: 'Gone.' },
+			{ sceneId: scene.id, ownerId, anchorStart: 6, anchorEnd: 10 }
+		]);
 		const zip = await buildStoryZip(
 			original,
 			{
@@ -583,8 +593,35 @@ describe('runImport', () => {
 			async (ids) => ids.map((id) => inMemoryAsset(id, 'image/png', new Uint8Array([1])))
 		);
 		const plan = parseStoryZip(await zipBytes(zip.entries));
-		expect(plan.chapters[0].scenes[0].markers).toMatchObject([{ text: 'Two', start: 5 }]);
+		expect(plan.chapters[0].scenes[0].markers).toEqual([
+			expect.objectContaining({ note: 'Blank.', text: '' }),
+			expect.objectContaining({ text: 'Two', start: 5 }),
+			expect.objectContaining({ note: 'Gone.', text: '' })
+		]);
 		expect(plan.assets.map((asset) => asset.id)).toEqual([assetId]);
+	});
+
+	it('writes many markers over a long scene without holding its text once per marker', async () => {
+		const original = await seedStory();
+		const [scene] = await db
+			.update(scenes)
+			.set({ bodyMd: 'é'.repeat(1_000_000) })
+			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Departure')))
+			.returning();
+		await db.insert(sceneMarkers).values(
+			Array.from({ length: 300 }, () => ({
+				sceneId: scene.id,
+				ownerId,
+				anchorStart: 0,
+				anchorEnd: 1_000_000
+			}))
+		);
+		const fronts = await gatherSceneFronts(db, original.id);
+		const written = (fronts.get(scene.id)!.markers as { text: string; start: number }[]).map(
+			(marker) => marker.text.length
+		);
+		expect(written).toHaveLength(300);
+		expect(written.reduce((sum, length) => sum + length, 0)).toBeLessThan(7_000_000);
 	});
 
 	it('round-trips chapter summaries', async () => {

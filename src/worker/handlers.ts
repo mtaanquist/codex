@@ -825,6 +825,8 @@ export function createHandlers(deps: WorkerDeps) {
 		// run.
 		async userExport(jobs: Job<{ exportId: string }>[]) {
 			for (const job of jobs) {
+				// The storage may have been changed moments ago, on the web server.
+				clearAssetConfigCache();
 				const config = await effectiveAssetConfig(db);
 				const store = config ? services.s3AssetStore(config) : null;
 				const result = await runUserExport(db, job.data.exportId, store, config?.prefix);

@@ -41,9 +41,9 @@ const EXPORT_TTL_HOURS = 24;
 // oldest. Expired ones go in the daily object sweep (dropExpiredExports).
 const MAX_EXPORTS_PER_OWNER = 10;
 // A build still pending after this long is taken as dead: a worker killed
-// mid-build (out of memory, say) never reaches the code that marks it failed,
-// and pg-boss has long since used up its retries by then.
-const STALE_EXPORT_HOURS = 2;
+// mid-build (out of memory, say) never reaches the code that marks it failed.
+// Longer than one run may take (LONG_JOB_OPTIONS) after waiting for another.
+const STALE_EXPORT_HOURS = 13;
 
 export type ExportRow = typeof userExports.$inferSelect;
 

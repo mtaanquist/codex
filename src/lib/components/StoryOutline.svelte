@@ -137,7 +137,7 @@
 		dropTarget = { chapterId, index: chapterScenes(chapterId).length };
 	}
 
-	let reorderError = $state<string | null>(null);
+	let outlineError = $state<string | null>(null);
 
 	function buildOrder(sceneId: string, target: { chapterId: string | null; index: number }) {
 		const chapterLists = chapters.map((chapter) => ({
@@ -179,7 +179,7 @@
 			order,
 			'Could not move the scene. Try again.'
 		);
-		reorderError = result.ok ? null : result.message;
+		outlineError = result.ok ? null : result.message;
 		await refreshAll();
 	}
 
@@ -325,8 +325,8 @@
 			{/if}
 		</div>
 	{/if}
-	{#if reorderError}
-		<div class="outline-error"><FormStatus block error={reorderError} /></div>
+	{#if outlineError}
+		<div class="outline-error"><FormStatus block error={outlineError} /></div>
 	{/if}
 	<div class="chapters">
 		{#each chapters as chapter, index (chapter.id)}
@@ -344,7 +344,13 @@
 							use:enhance={() =>
 								async ({ result, update }) => {
 									await update();
-									if (result.type !== 'error') renamingChapterId = null;
+									// A refused name stays in the field to be shortened.
+									outlineError =
+										result.type === 'failure'
+											? String(result.data?.message ?? 'Not renamed.')
+											: null;
+									if (result.type !== 'error' && result.type !== 'failure')
+										renamingChapterId = null;
 								}}
 						>
 							<input type="hidden" name="chapterId" value={chapter.id} />

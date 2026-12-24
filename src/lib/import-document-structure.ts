@@ -61,8 +61,14 @@ function isChapterMarker(text: string): boolean {
 	const s = text.trim();
 	if (s.length === 0 || s.length > 60) return false;
 	const label = CHAPTER_LABEL.exec(s) ?? STANDALONE_LABEL.exec(s);
-	// "Part one of the plan was done." is a sentence, not a title.
-	if (label && /^[\s,]+(\p{Ll}|I\b).*[.!?,;:]["'\u201d\u2019]?$/u.test(s.slice(label[0].length)))
+	// "Part one of the plan was done." is a sentence, not a title;
+	// "Chapter One, in which Alice falls." is one.
+	if (
+		label &&
+		/^(?!, in which\b)[\s,]+(\p{Ll}|I\b).*[.!?,;:]["'\u201d\u2019]?$/u.test(
+			s.slice(label[0].length)
+		)
+	)
 		return false;
 	return label !== null || NUMBER_ONLY.test(s) || ROMAN_ONLY.test(s);
 }
