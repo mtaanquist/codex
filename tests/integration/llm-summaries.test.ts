@@ -770,6 +770,18 @@ describe('summary pass stops and reports', () => {
 		expect(result).toMatchObject({ scenes: 0, failed: 0, changed: 1 });
 	});
 
+	it('stops after three summaries in a row fail (#2798)', async () => {
+		for (let i = 0; i < 3; i++) {
+			await db.insert(scenes).values({ storyId, globalPosition: 50 + i, bodyMd: `More ${i}.` });
+		}
+		duringCall = async () => {
+			throw new Error('Endpoint returned 400: no');
+		};
+		const result = await summariseStory(db, { userId: ownerId, storyId }, deps);
+		expect(result).toMatchObject({ scenes: 0, chapters: 0, failed: 3, stoppedFailing: true });
+		expect(calls).toBe(3);
+	});
+
 	it('stops at once when no model is chosen', async () => {
 		await saveAccountLlmConfig(db, ownerId, {
 			enabled: true,

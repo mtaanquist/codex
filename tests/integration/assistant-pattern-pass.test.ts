@@ -517,6 +517,32 @@ describe('the chapter pattern pass', () => {
 		for (const messages of reviews) expect(asked(messages)).toContain('Pattern note (Sighing)');
 	});
 
+	it('stops asking for fixes after three in a row fail (#2798)', async () => {
+		for (let i = 0; i < 2; i++) {
+			const [{ chapterId }] = await db.select({ chapterId: scenes.chapterId }).from(scenes);
+			const [scene] = await db
+				.insert(scenes)
+				.values({ storyId, chapterId, globalPosition: 5 + i, bodyMd: 'Ana sighed.' })
+				.returning({ id: scenes.id });
+			sceneIds.push(scene.id);
+		}
+		const { provider, seen } = patternProvider(
+			(messages) => {
+				if (isApply(messages)) throw new Error('Endpoint returned 400: no');
+			},
+			{ surveyIds: () => sceneIds }
+		);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter' },
+			{ provider }
+		);
+		expect(seen.filter(isApply)).toHaveLength(3);
+		expect(result.failures.some((f) => f.message.includes('sent no more after 3'))).toBe(true);
+		// The scene reviews answered, so they all ran.
+		expect(result.reviewed).toBe(5);
+	});
+
 	it('asks for fixes against the scene as it reads now, and skips one deleted since', async () => {
 		// The writer edits one scene and deletes another while the survey runs.
 		const { provider, seen } = patternProvider(async (messages) => {

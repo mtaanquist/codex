@@ -4,6 +4,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import * as schema from '../lib/server/db/schema.ts';
 import type { ReviewFailure } from '../lib/server/db/schema.ts';
 import { logEvent } from '../lib/server/log.ts';
+import { MAX_FAILURES_IN_A_ROW } from '../lib/server/llm/enrich.ts';
 import { failureMessage } from '../lib/server/llm/scene-review.ts';
 import { ReviewRunLoadError } from '../lib/server/review-runs.ts';
 import { storyIsLive } from '../lib/server/universe-scope.ts';
@@ -194,6 +195,8 @@ export async function assistantReviewJobs(
 				title = `The review of "${story.title}" was stopped before it finished.`;
 			} else if (result.reviewed === 0 && result.failed > 0) {
 				title = `The Assistant could not review "${story.title}": ${problem}`;
+			} else if (result.stoppedFailing) {
+				title = `The review of "${story.title}" stopped after ${result.reviewed} of ${result.total} scenes, because ${MAX_FAILURES_IN_A_ROW} in a row failed. Check the endpoint in your settings, then run the review again.`;
 			} else if (result.total === 0) {
 				title = `There is no text to review in ${chapterId ? 'that chapter of ' : ''}"${story.title}" yet.`;
 			} else if (result.notes === 0) {

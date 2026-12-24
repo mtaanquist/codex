@@ -23,6 +23,7 @@ import {
 	storyReviewSettingsKey,
 	type ReviewSettings
 } from '../review-runs.ts';
+import { MAX_FAILURES_IN_A_ROW } from './enrich.ts';
 import { needsSummary, summariseStory } from './summaries.ts';
 import {
 	planBookPass,
@@ -400,6 +401,11 @@ async function refreshSummaries(
 		// spends it stops the review before it starts. Said plainly here, or the
 		// run reports a stop with nothing to explain it.
 		if (result.capped) failures.push({ message: SUMMARIES_CAPPED_MESSAGE });
+		if (result.stoppedFailing) {
+			failures.push({
+				message: `Bringing the summaries up to date stopped after ${MAX_FAILURES_IN_A_ROW} in a row failed.`
+			});
+		}
 		return {
 			refreshed: result.scenes + result.chapters > 0,
 			failures,
@@ -756,6 +762,8 @@ export type StoryReviewResult = {
 	spentEstimated?: boolean;
 	// Set when the request held back could alone cost more than the whole cap.
 	overCap?: boolean;
+	// Set when the run gave up after MAX_FAILURES_IN_A_ROW failed scenes.
+	stoppedFailing?: boolean;
 };
 
 // A whole-story or single-chapter review of every live scene in scope that has text. A failing scene
@@ -945,6 +953,8 @@ export async function reviewStoryScenes(
 	// does not embed the scene again, and whether the lookups are off for the
 	// rest of the run, the cross-scene pass included.
 	const relatedRun = newRelatedRun();
+	let failedInARow = 0;
+	let stoppedFailing = false;
 	sceneLoop: for (const scene of targets) {
 		if (aborted) break;
 		if (opts.signal?.aborted) {
@@ -1083,6 +1093,15 @@ export async function reviewStoryScenes(
 		run.state.notes = notes;
 		run.state.failures = failures;
 		await run.save();
+		failedInARow = ended === 'failed' ? failedInARow + 1 : 0;
+		const left = targets.filter((target) => !done.has(target.id)).length;
+		if (failedInARow >= MAX_FAILURES_IN_A_ROW && left > 0) {
+			stoppedFailing = true;
+			failures.push({
+				message: `The review stopped after ${MAX_FAILURES_IN_A_ROW} scenes in a row failed, with ${left} not reviewed.`
+			});
+			break;
+		}
 	}
 	run.state.currentSceneTitle = null;
 
@@ -1092,7 +1111,11 @@ export async function reviewStoryScenes(
 	// last scene spent the ceiling, the run is capped so that running it again
 	// does only this pass.
 	const crossScene =
-		!aborted && isFullReview(opts.categories ?? []) && targets.length > 1 && reviewed > 0;
+		!aborted &&
+		!stoppedFailing &&
+		isFullReview(opts.categories ?? []) &&
+		targets.length > 1 &&
+		reviewed > 0;
 	if (crossScene && meter.capReached) capped = true;
 	if (crossScene && !capped) {
 		run.state.phase = 'consistency';
@@ -1147,6 +1170,7 @@ export async function reviewStoryScenes(
 		failures,
 		total: targets.length,
 		...(aborted ? { aborted: true } : {}),
+		...(stoppedFailing ? { stoppedFailing: true } : {}),
 		...(capped ? { capped: true, ...spentFields(meter) } : {}),
 		...(summaries.refreshed ? { summariesRefreshed: true } : {})
 	};

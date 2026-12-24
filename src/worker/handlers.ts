@@ -892,6 +892,8 @@ export function createHandlers(deps: WorkerDeps) {
 					title = `The Assistant is turned off, so it stopped summarising "${story.title}"${after}. Switch it back on in your settings, then run it again.`;
 				} else if (written === 0 && result.failed > 0) {
 					title = `The Assistant could not summarise "${story.title}". Check the endpoint in your settings.`;
+				} else if (result.stoppedFailing) {
+					title = `The Assistant stopped summarising "${story.title}"${after}, because ${MAX_FAILURES_IN_A_ROW} in a row failed. Check the endpoint in your settings, then run it again.`;
 				} else if (written === 0 && result.unusable) {
 					title = `The Assistant wrote no new summary in "${story.title}".`;
 				} else if (written === 0 && result.changed) {
@@ -922,12 +924,13 @@ export function createHandlers(deps: WorkerDeps) {
 					failed: result.failed,
 					...(result.changed ? { changed: result.changed } : {}),
 					...(result.unusable ? { unusable: result.unusable } : {}),
+					...(result.stoppedFailing ? { stoppedFailing: true } : {}),
 					...(result.noModel ? { noModel: true } : {}),
 					...(result.disabled ? { disabled: true } : {})
 				});
 				// Settled as failed, as an enrich pass that stops the same way is: a
 				// retry would be refused again.
-				if (result.noModel || result.disabled) {
+				if (result.noModel || result.disabled || result.stoppedFailing) {
 					await boss.complete(job.name, job, { failed: true });
 				}
 			}
