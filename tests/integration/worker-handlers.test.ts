@@ -1878,7 +1878,8 @@ describe('account purge', () => {
 			await client.query('commit');
 			await purge;
 		} finally {
-			client.release();
+			// Closed rather than reused: a failure above leaves its transaction open.
+			client.release(true);
 		}
 
 		const left = (await db.select({ id: users.id }).from(users)).map((row) => row.id);
