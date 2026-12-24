@@ -126,6 +126,10 @@ await boss.work(ASSISTANT_REPLY_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.assistan
 await boss.work(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.embeddingsIndex);
 await boss.work(RECONCILE_EMBEDDINGS_QUEUE, handlers.reconcileEmbeddings);
 await boss.work(NARRATION_QUEUE, ASSISTANT_WORK_OPTIONS, handlers.narrate);
+// Before this worker can take a backup of its own.
+await failInterruptedBackups(db).catch((error) =>
+	logEvent('warn', 'backup.interrupted_failed', errorFields(error))
+);
 await boss.work(BACKUP_QUEUE, handlers.backup);
 await boss.work(EMAIL_QUEUE, handlers.email);
 await boss.work(EMAIL_DEAD_LETTER_QUEUE, handlers.emailDeadLetter);
@@ -159,10 +163,6 @@ if (backups) {
 } else {
 	await boss.unschedule(BACKUP_QUEUE);
 }
-
-await failInterruptedBackups(db).catch((error) =>
-	logEvent('warn', 'backup.interrupted_failed', errorFields(error))
-);
 
 logEvent('info', 'worker.started');
 

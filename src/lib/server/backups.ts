@@ -431,11 +431,12 @@ export async function runBackup(
 			.limit(1);
 		if (
 			previous?.contentHash === contentHash &&
-			(await store.list()).includes(previous.objectKey!)
+			// A key that may not list still backs up: uploaded when it cannot tell.
+			(await store.list().catch(() => [])).includes(previous.objectKey!)
 		) {
 			await db
 				.update(backupRuns)
-				.set({ status: 'skipped', sizeBytes, contentHash, finishedAt: sql`now()` })
+				.set({ status: 'skipped', error: null, sizeBytes, contentHash, finishedAt: sql`now()` })
 				.where(eq(backupRuns.id, run.id));
 			return { ok: true, key: null, skipped: true };
 		}
@@ -444,7 +445,14 @@ export async function runBackup(
 		await store.put(key, createReadStream(scratch));
 		await db
 			.update(backupRuns)
-			.set({ status: 'ok', objectKey: key, sizeBytes, contentHash, finishedAt: sql`now()` })
+			.set({
+				status: 'ok',
+				error: null,
+				objectKey: key,
+				sizeBytes,
+				contentHash,
+				finishedAt: sql`now()`
+			})
 			.where(eq(backupRuns.id, run.id));
 
 		// Tiered pruning; the dump that just landed is inside the recent

@@ -187,6 +187,22 @@ describe('runBackup', () => {
 		const result = await runBackup(db, 'manual', { ...fake, store: { ...store, list } });
 		expect(result).toMatchObject({ ok: true, skipped: false });
 		expect((await listRecentBackupRuns(db, 1))[0].status).toBe('ok');
+		// Nor does it stop the next, unchanged one, which cannot check the bucket.
+		vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+		expect(await runBackup(db, 'scheduled', { ...fake, store: { ...store, list } })).toMatchObject({
+			ok: true,
+			skipped: false
+		});
+	});
+
+	it('is a good backup when it finishes after being taken for interrupted', async () => {
+		const { store } = memoryStore();
+		const put: typeof store.put = async (key, body) => {
+			await failInterruptedBackups(db);
+			await store.put(key, body);
+		};
+		await runBackup(db, 'manual', { ...fake, store: { ...store, put } });
+		expect((await listRecentBackupRuns(db, 1))[0]).toMatchObject({ status: 'ok', error: null });
 	});
 
 	it('marks a run cut off with its worker as failed', async () => {
