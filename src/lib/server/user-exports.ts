@@ -16,6 +16,7 @@ import {
 	buildStoryZip,
 	buildUniverseExport,
 	gatherDrafts,
+	gatherSceneFronts,
 	gatherStory
 } from './export.ts';
 import { buildEpub } from './epub.ts';
@@ -214,7 +215,8 @@ export async function runUserExport(
 							{
 								...content,
 								drafts: await gatherDrafts(db, story.id),
-								series: await storySeriesPlace(db, story.id)
+								series: await storySeriesPlace(db, story.id),
+								sceneFronts: await gatherSceneFronts(db, story.id)
 							},
 							loadAssets
 						);

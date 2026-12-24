@@ -9,6 +9,7 @@ import {
 	assistantDrafts,
 	chapters,
 	characters,
+	characterBookArcs,
 	characterStoryNotes,
 	entityRelationships,
 	places,
@@ -124,6 +125,72 @@ describe('buildAccountExport', () => {
 		expect(zip.text(sceneFile!)).toContain('assets/11111111-1111-1111-1111-111111111111.png');
 		expect(zip.raw('assets/11111111-1111-1111-1111-111111111111.png')).toEqual(
 			new Uint8Array([1, 2, 3])
+		);
+	});
+
+	it('carries what is kept beside the text: scene summaries, arcs, badges, story relationships', async () => {
+		const [universe] = await db.insert(universes).values({ ownerId, name: 'Mythos' }).returning();
+		const story = await seedStory(db, ownerId, { universeId: universe.id, title: 'Halden' });
+		const [alice, bo] = await db
+			.insert(characters)
+			.values([
+				{
+					universeId: universe.id,
+					ownerId,
+					name: 'Alice',
+					arcSummaryMd: 'She learns to stay.',
+					badgeColor: 'var(--cat-1)'
+				},
+				{ universeId: universe.id, ownerId, name: 'Bo' }
+			])
+			.returning();
+		await db.insert(characterBookArcs).values({
+			characterId: alice.id,
+			storyId: story.id,
+			arcMd: 'She leaves.',
+			input: 'x',
+			storyIds: []
+		});
+		await db.insert(scenes).values({
+			storyId: story.id,
+			globalPosition: 1,
+			title: 'Gate',
+			bodyMd: 'Words.',
+			summaryMd: 'They argue.'
+		});
+		const [relation] = await db
+			.insert(relationTypes)
+			.values({
+				universeId: universe.id,
+				key: 'envies',
+				forwardLabel: 'envies',
+				fromType: 'character',
+				toType: 'character'
+			})
+			.returning();
+		await db.insert(entityRelationships).values({
+			universeId: universe.id,
+			ownerId,
+			storyId: story.id,
+			relationTypeId: relation.id,
+			fromType: 'character',
+			fromId: alice.id,
+			toType: 'character',
+			toId: bo.id
+		});
+
+		const zip = entries(
+			await zipBytes((await buildAccountExport(db, ownerId, stubLoader)).entries)
+		);
+		const character = zip.text('universes/mythos/characters/alice.md');
+		expect(character).toContain('arc: "She learns to stay."');
+		expect(character).toContain('  - {"story":"Halden","arc":"She leaves."}');
+		expect(character).toContain('badge-color: "var(--cat-1)"');
+		expect(zip.text('universes/mythos/stories/halden/unfiled/01-gate.md')).toContain(
+			'summary: "They argue."'
+		);
+		expect(zip.text('universes/mythos/stories/halden/relationships.md')).toContain(
+			'- Alice (character) - envies - Bo (character)'
 		);
 	});
 

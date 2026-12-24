@@ -1212,7 +1212,10 @@
 		<div class="admin-block">
 			<div class="admin-block-head">
 				<h2 class="admin-block-title">Export universe</h2>
-				<p class="admin-block-sub">Everything in this universe, bundled into a single archive.</p>
+				<p class="admin-block-sub">
+					This universe and its stories as they are now, in a single archive. History, the trash,
+					review comments, drafts that wait for your answer and Assistant chats are not in it.
+				</p>
 			</div>
 			<p class="danger-row-body">
 				A zip of markdown files organised into folders: characters, places, lore, and one folder per
