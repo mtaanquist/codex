@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } 
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { Readable as ReadableStream } from 'node:stream';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { JobWithMetadata } from 'pg-boss';
@@ -23,7 +23,8 @@ import {
 	scenes,
 	stories,
 	universes,
-	userExports
+	userExports,
+	users
 } from '../../src/lib/server/db/schema';
 import {
 	assetMigrationResult,
@@ -49,7 +50,7 @@ import {
 } from '../../src/lib/server/llm/gateway';
 import { EndpointReplyError, stoppedByWriter } from '../../src/lib/server/llm/providers/types';
 import { ReviewRunLoadError } from '../../src/lib/server/review-runs';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedScene, seedStory as seedStoryRow, seedUser } from './seed';
 
 // The worker's job handlers run here without pg-boss: jobs are plain objects
@@ -1849,6 +1850,79 @@ describe('trash purge', () => {
 
 		expect(await db.select().from(universes)).toEqual([]);
 		expect(await db.select().from(stories)).toEqual([]);
+	});
+});
+
+describe('account purge', () => {
+	it('keeps an account whose deletion is cancelled after the list was read, and takes the rest', async () => {
+		const due = new Date(Date.now() - 60 * 60 * 1000);
+		const cancelled = await makeUser('cancelled@example.com');
+		const leaving = await makeUser('leaving@example.com');
+		const staying = await makeUser('staying@example.com');
+		await db
+			.update(users)
+			.set({ deletionScheduledAt: due })
+			.where(inArray(users.id, [cancelled.id, leaving.id]));
+		const { handlers } = harness();
+
+		// The cancellation holds the row while the job reads its list and comes
+		// to this account, then commits.
+		const client = await pool.connect();
+		try {
+			await client.query('begin');
+			await client.query('update users set deletion_scheduled_at = null where id = $1', [
+				cancelled.id
+			]);
+			const purge = handlers.purgeAccounts();
+			await waitForLock(pool);
+			await client.query('commit');
+			await purge;
+		} finally {
+			client.release();
+		}
+
+		const left = (await db.select({ id: users.id }).from(users)).map((row) => row.id);
+		expect(left.sort()).toEqual([cancelled.id, staying.id].sort());
+	});
+});
+
+describe('account exports', () => {
+	it('builds the archive, prunes the expired one and tells the owner', async () => {
+		const { owner } = await seedStory();
+		const values = { ownerId: owner.id, scope: 'account', format: 'zip' } as const;
+		await db.insert(userExports).values({
+			...values,
+			status: 'ready',
+			storageKey: 'exports/expired.zip',
+			expiresAt: new Date(Date.now() - 1000)
+		});
+		const [asked] = await db.insert(userExports).values(values).returning();
+		await saveAssetStorage(db, {
+			endpoint: '',
+			region: 'auto',
+			bucket: 'exports',
+			prefix: 'codex-assets',
+			forcePathStyle: true,
+			accessKeyId: 'key-id',
+			secretAccessKey: 'very-secret'
+		});
+		const stored: string[] = [];
+		const { handlers } = harness({
+			s3AssetStore: () =>
+				({
+					async upload(key: string, body: AsyncIterable<unknown>) {
+						for await (const chunk of body) void chunk;
+						stored.push(key);
+					}
+				}) as unknown as CheckableStore
+		});
+
+		await handlers.userExport([{ data: { exportId: asked.id } } as never]);
+
+		const [row] = await db.select().from(userExports);
+		expect(row).toMatchObject({ id: asked.id, status: 'ready', storageKey: stored[0] });
+		expect(await db.select().from(userExports)).toHaveLength(1);
+		expect(await titles(owner.id)).toEqual(['Your export is ready to download.']);
 	});
 });
 
