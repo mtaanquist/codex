@@ -325,7 +325,9 @@
 	async function acceptSuggestion(s: AssistantSuggestion) {
 		const response = await postDecision(s, 'accept').catch(() => null);
 		if (!response?.ok) {
-			enrichNote = 'Could not update that suggestion.';
+			enrichNote = response
+				? await apiErrorMessage(response, 'Could not update that suggestion.')
+				: 'Could not update that suggestion.';
 			return;
 		}
 		applyLocally(s);
