@@ -1165,6 +1165,7 @@
 					{mergeSelection}
 					bind:renamingChapterId
 					onOpenRowMenu={openRowMenu}
+					menuFor={rowMenu?.target.id ?? null}
 				/>
 			</div>
 		</aside>

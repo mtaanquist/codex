@@ -47,6 +47,7 @@
 		mergeSelection = new SvelteSet<string>(),
 		renamingChapterId = $bindable(null),
 		onOpenRowMenu = () => {},
+		menuFor = null,
 		canManage = true,
 		onSelectScene = null,
 		sceneMeta = null
@@ -76,6 +77,8 @@
 		// Which chapter shows its inline rename field; the row menu sets it.
 		renamingChapterId?: string | null;
 		onOpenRowMenu?: (event: MouseEvent, target: RowMenuTarget) => void;
+		// The scene or chapter whose row menu is open.
+		menuFor?: string | null;
 		// Review reuses this sidebar read-or-manage. canManage=false (the guest
 		// reviewer) hides the menu, drag, create, and trash. onSelectScene makes a
 		// row select in place instead of navigating. sceneMeta replaces the word
@@ -240,6 +243,11 @@
 		});
 	}
 
+	function openChapterMenu(event: MouseEvent, index: number) {
+		const { id, role } = chapters[index];
+		onOpenRowMenu(event, { kind: 'chapter', id, index, role: role ?? null });
+	}
+
 	function endDrag() {
 		draggingSceneId = null;
 		dropTarget = null;
@@ -260,62 +268,83 @@
 	{/if}
 {/snippet}
 
+<!-- Safari on iOS sends no contextmenu event for a long press, so the row menu
+     needs a button of its own. -->
+{#snippet rowMenuButton(label: string, id: string, open: (event: MouseEvent) => void)}
+	<button
+		class="icon-btn sm row-more"
+		type="button"
+		title={label}
+		aria-label={label}
+		aria-haspopup="menu"
+		aria-expanded={menuFor === id}
+		onclick={open}
+	>
+		<Icon name="more" size={14} />
+	</button>
+{/snippet}
+
 {#snippet sceneRow(
 	scene: OutlineScene,
 	chapterId: string | null,
 	index: number,
 	draggable: boolean
 )}
-	{#if onSelectScene}
-		<button
-			class="scene-row"
-			data-scene-row={scene.id}
-			class:active={scene.id === selectedSceneId}
-			class:merge-selected={mergeSelection.has(scene.id)}
-			type="button"
-			draggable={canManage && draggable}
-			oncontextmenu={canManage ? (e) => openSceneMenu(e, scene.id) : undefined}
-			onclick={() => onSelectScene?.(scene.id)}
-			ondragstart={canManage
-				? (e) => {
-						draggingSceneId = scene.id;
-						e.dataTransfer?.setData('text/plain', scene.id);
-					}
-				: undefined}
-			ondragover={canManage ? (e) => overScene(e, chapterId, index) : undefined}
-			ondrop={canManage ? commitDrop : undefined}
-			ondragend={canManage ? endDrag : undefined}
-		>
-			<span class="scene-status st-{scene.status ?? 'draft'}" title={scene.status ?? 'draft'}
-			></span>
-			<span class="scene-name">{scene.title ?? 'Untitled scene'}</span>
-			{@render sceneMetaBadge(scene)}
-		</button>
-	{:else}
-		<a
-			class="scene-row"
-			data-scene-row={scene.id}
-			class:active={scene.id === selectedSceneId}
-			class:merge-selected={mergeSelection.has(scene.id)}
-			href={viewStory || !storyPath
-				? `#scene-${scene.id}`
-				: withQuery(storyPath, { scene: scene.id })}
-			{draggable}
-			oncontextmenu={(e) => openSceneMenu(e, scene.id)}
-			ondragstart={(e) => {
-				draggingSceneId = scene.id;
-				e.dataTransfer?.setData('text/plain', scene.id);
-			}}
-			ondragover={(e) => overScene(e, chapterId, index)}
-			ondrop={commitDrop}
-			ondragend={endDrag}
-		>
-			<span class="scene-status st-{scene.status ?? 'draft'}" title={scene.status ?? 'draft'}
-			></span>
-			<span class="scene-name">{scene.title ?? 'Untitled scene'}</span>
-			{@render sceneMetaBadge(scene)}
-		</a>
-	{/if}
+	<div class="row-wrap">
+		{#if onSelectScene}
+			<button
+				class="scene-row"
+				data-scene-row={scene.id}
+				class:active={scene.id === selectedSceneId}
+				class:merge-selected={mergeSelection.has(scene.id)}
+				type="button"
+				draggable={canManage && draggable}
+				oncontextmenu={canManage ? (e) => openSceneMenu(e, scene.id) : undefined}
+				onclick={() => onSelectScene?.(scene.id)}
+				ondragstart={canManage
+					? (e) => {
+							draggingSceneId = scene.id;
+							e.dataTransfer?.setData('text/plain', scene.id);
+						}
+					: undefined}
+				ondragover={canManage ? (e) => overScene(e, chapterId, index) : undefined}
+				ondrop={canManage ? commitDrop : undefined}
+				ondragend={canManage ? endDrag : undefined}
+			>
+				<span class="scene-status st-{scene.status ?? 'draft'}" title={scene.status ?? 'draft'}
+				></span>
+				<span class="scene-name">{scene.title ?? 'Untitled scene'}</span>
+				{@render sceneMetaBadge(scene)}
+			</button>
+		{:else}
+			<a
+				class="scene-row"
+				data-scene-row={scene.id}
+				class:active={scene.id === selectedSceneId}
+				class:merge-selected={mergeSelection.has(scene.id)}
+				href={viewStory || !storyPath
+					? `#scene-${scene.id}`
+					: withQuery(storyPath, { scene: scene.id })}
+				{draggable}
+				oncontextmenu={(e) => openSceneMenu(e, scene.id)}
+				ondragstart={(e) => {
+					draggingSceneId = scene.id;
+					e.dataTransfer?.setData('text/plain', scene.id);
+				}}
+				ondragover={(e) => overScene(e, chapterId, index)}
+				ondrop={commitDrop}
+				ondragend={endDrag}
+			>
+				<span class="scene-status st-{scene.status ?? 'draft'}" title={scene.status ?? 'draft'}
+				></span>
+				<span class="scene-name">{scene.title ?? 'Untitled scene'}</span>
+				{@render sceneMetaBadge(scene)}
+			</a>
+		{/if}
+		{#if canManage}
+			{@render rowMenuButton('Scene menu', scene.id, (e) => openSceneMenu(e, scene.id))}
+		{/if}
+	</div>
 {/snippet}
 
 <div
@@ -441,33 +470,32 @@
 							</button>
 						</form>
 					{:else}
-						<button
-							class="chapter-row"
-							class:scene-target={dropTarget?.chapterId === chapter.id &&
-								dropTarget.index === list.length &&
-								!open}
-							type="button"
-							aria-expanded={open}
-							onclick={() =>
-								collapsed.has(chapter.id)
-									? collapsed.delete(chapter.id)
-									: collapsed.add(chapter.id)}
-							oncontextmenu={canManage
-								? (e) =>
-										onOpenRowMenu(e, {
-											kind: 'chapter',
-											id: chapter.id,
-											index,
-											role: chapter.role ?? null
-										})
-								: undefined}
-							ondragover={(e) => overChapterHeader(e, chapter.id)}
-							ondrop={commitDrop}
-						>
-							<span class="tw" class:open><Icon name="chevron" size={12} /></span>
-							<span class="chapter-name">{chapterLabel(chapter, numbers[index])}</span>
-							<span class="chapter-meta">{list.length}</span>
-						</button>
+						<div class="row-wrap">
+							<button
+								class="chapter-row"
+								class:scene-target={dropTarget?.chapterId === chapter.id &&
+									dropTarget.index === list.length &&
+									!open}
+								type="button"
+								aria-expanded={open}
+								onclick={() =>
+									collapsed.has(chapter.id)
+										? collapsed.delete(chapter.id)
+										: collapsed.add(chapter.id)}
+								oncontextmenu={canManage ? (e) => openChapterMenu(e, index) : undefined}
+								ondragover={(e) => overChapterHeader(e, chapter.id)}
+								ondrop={commitDrop}
+							>
+								<span class="tw" class:open><Icon name="chevron" size={12} /></span>
+								<span class="chapter-name">{chapterLabel(chapter, numbers[index])}</span>
+								<span class="chapter-meta">{list.length}</span>
+							</button>
+							{#if canManage}
+								{@render rowMenuButton('Chapter menu', chapter.id, (e) =>
+									openChapterMenu(e, index)
+								)}
+							{/if}
+						</div>
 					{/if}
 					{#if open}
 						<div class="scenes">
@@ -588,6 +616,34 @@
 </div>
 
 <style>
+	.row-wrap {
+		position: relative;
+	}
+	.row-more {
+		position: absolute;
+		right: 4px;
+		top: 50%;
+		transform: translateY(-50%);
+		opacity: 0;
+	}
+	/* The count moves aside for the button. */
+	.row-wrap:is(:hover, :focus-within, :has(> .row-more[aria-expanded='true'])) {
+		> .row-more {
+			opacity: 1;
+		}
+		> :not(:last-child) {
+			padding-right: 38px;
+		}
+	}
+	/* Nothing hovers on a touch screen. */
+	@media (any-pointer: coarse) {
+		.row-more {
+			opacity: 1;
+		}
+		.row-wrap > :not(:last-child) {
+			padding-right: 38px;
+		}
+	}
 	.scene-row.merge-selected {
 		box-shadow: inset 0 0 0 1.5px var(--accent-line);
 		border-radius: 6px;

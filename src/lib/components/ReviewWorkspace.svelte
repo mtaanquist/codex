@@ -837,6 +837,7 @@
 					onSelectScene={navSelectScene}
 					sceneMeta={reviewCount}
 					onOpenRowMenu={openRowMenu}
+					menuFor={rowMenu?.target.id ?? null}
 					{mergeSelection}
 					bind:renamingChapterId
 				/>

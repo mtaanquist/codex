@@ -1,5 +1,6 @@
 <script lang="ts" module>
-	// Right-click menu for sidebar rows: chapter tools or the scene actions.
+	// The menu of a sidebar row, from its button or a right-click: chapter tools or
+	// the scene actions.
 	import type { ChapterRole } from '#lib/chapter-role';
 	export type RowMenuTarget =
 		| { kind: 'chapter'; id: string; index: number; role: ChapterRole | null }
@@ -82,10 +83,13 @@
 	let width = $state(0);
 	let height = $state(0);
 
-	// A flyout opened low moves up by as much as it would fall off the window.
+	// A flyout moves back by as much as it would fall off the window.
 	function fitSubmenu(node: HTMLElement) {
-		const over = node.getBoundingClientRect().bottom + 8 - window.innerHeight;
-		if (over > 0) node.style.marginTop = `${-over}px`;
+		const rect = node.getBoundingClientRect();
+		const below = rect.bottom + 8 - window.innerHeight;
+		if (below > 0) node.style.marginTop = `${-below}px`;
+		const beside = rect.right + 8 - window.innerWidth;
+		if (beside > 0) node.style.marginLeft = `${-beside}px`;
 	}
 
 	// Management forms refresh in place rather than reloading the page; the menu
@@ -98,6 +102,16 @@
 
 	// The flyout open inside the menu, if any.
 	let subOpen = $state<'assistant' | 'role' | null>(null);
+	// Hover is the mouse's alone: a tap would open the flyout here, and close it
+	// again with its click.
+	function hoverSub(event: PointerEvent, sub: 'assistant' | 'role') {
+		if (event.pointerType === 'mouse') subOpen = sub;
+	}
+	function leaveSub(event: PointerEvent & { currentTarget: HTMLElement }) {
+		// Keyboard focus inside the flyout keeps it open.
+		if (event.pointerType === 'mouse' && !event.currentTarget.contains(document.activeElement))
+			subOpen = null;
+	}
 	const roleChoices = [
 		{ value: '', label: REGULAR_CHAPTER_LABEL },
 		...CHAPTER_ROLES.map((role) => ({ value: role, label: CHAPTER_ROLE_LABELS[role] }))
@@ -159,11 +173,8 @@
 			<div
 				class="row-sub"
 				role="presentation"
-				onmouseenter={() => (subOpen = 'assistant')}
-				onmouseleave={(event) => {
-					// Keyboard focus inside the flyout keeps it open.
-					if (!event.currentTarget.contains(document.activeElement)) subOpen = null;
-				}}
+				onpointerenter={(event) => hoverSub(event, 'assistant')}
+				onpointerleave={leaveSub}
 			>
 				<button
 					class="menu-item row-sub-trigger"
@@ -203,10 +214,8 @@
 		<div
 			class="row-sub"
 			role="presentation"
-			onmouseenter={() => (subOpen = 'role')}
-			onmouseleave={(event) => {
-				if (!event.currentTarget.contains(document.activeElement)) subOpen = null;
-			}}
+			onpointerenter={(event) => hoverSub(event, 'role')}
+			onpointerleave={leaveSub}
 		>
 			<button
 				class="menu-item row-sub-trigger"
@@ -318,11 +327,8 @@
 			<div
 				class="row-sub"
 				role="presentation"
-				onmouseenter={() => (subOpen = 'assistant')}
-				onmouseleave={(event) => {
-					// Keyboard focus inside the flyout keeps it open.
-					if (!event.currentTarget.contains(document.activeElement)) subOpen = null;
-				}}
+				onpointerenter={(event) => hoverSub(event, 'assistant')}
+				onpointerleave={leaveSub}
 			>
 				<button
 					class="menu-item row-sub-trigger"

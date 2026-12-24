@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { gotoReady, waitForHydration } from './navigate';
-import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { newStory, pickFromLibraryMenu, startStoryInUniverse } from './library';
 
 // Every menu shares one keyboard contract: Enter on the trigger opens it with
 // the first item focused, the arrow keys move and wrap, Home and End jump to
@@ -125,4 +125,28 @@ test('story menus: crumb menu and the toolbar overflow', async ({ page }) => {
 	await page.keyboard.press('Escape');
 	await expect(overflow).toHaveCount(0);
 	await expect(page.locator('.cm-content')).toBeFocused();
+});
+
+// Safari on iOS has no long press for the row menu, so a tap must reach it all.
+test.describe('on a phone', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+	test('the scene and chapter menus open from their buttons', async ({ page }) => {
+		await newStory(page, 'Tapped');
+		await page.getByRole('button', { name: 'Scenes', exact: true }).tap();
+		const menu = page.locator('.row-menu');
+
+		await page.getByRole('button', { name: 'Chapter menu' }).tap();
+		await menu.getByRole('menuitem', { name: 'Chapter type' }).tap();
+		const prologue = menu.getByRole('menuitemradio', { name: 'Prologue' });
+		await expect(prologue).toBeInViewport({ ratio: 1 });
+		await prologue.tap();
+		await expect(page.locator('.chapter-name')).toHaveText('Prologue');
+
+		const scene = page.getByRole('button', { name: 'Scene menu' });
+		await scene.tap();
+		await expect(scene).toHaveAttribute('aria-expanded', 'true');
+		await menu.getByRole('menuitem', { name: 'Duplicate scene' }).tap();
+		await expect(page.locator('.scene-row')).toHaveCount(2);
+	});
 });
