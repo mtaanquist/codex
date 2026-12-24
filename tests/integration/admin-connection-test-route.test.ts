@@ -26,7 +26,8 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
-const { saveAssetStorage, clearAssetConfigCache } = await import('#lib/server/assets');
+const { saveAssetStorage, clearAssetConfigCache, clearAssetMigrationSource } =
+	await import('#lib/server/assets');
 const { saveSmtp } = await import('#lib/server/settings');
 const { actions } = await import('../../src/routes/admin/[[section]]/+page.server');
 
@@ -197,6 +198,8 @@ describe('saving keeps a stored secret only for the same destination', () => {
 		expect(await saveAssetStorage(db, { ...S3_FORM, bucket: 'b2', secretAccessKey: '' })).toEqual({
 			ok: true
 		});
+		// With files left by another test file, that change waits for a copy.
+		await clearAssetMigrationSource(db);
 		for (const changed of [
 			{ accessKeyId: 'other-key' },
 			{ endpoint: 'https://elsewhere.example' }
