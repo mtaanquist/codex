@@ -28,6 +28,7 @@ describe('addressKey', () => {
 	it('keeps IPv4 addresses apart, also in their IPv6 form', () => {
 		expect(addressKey('203.0.113.1')).toBe('203.0.113.1');
 		expect(addressKey('::ffff:203.0.113.1')).not.toBe(addressKey('::ffff:203.0.113.2'));
+		expect(addressKey('64:ff9b::203.0.113.1')).not.toBe(addressKey('64:ff9b::203.0.113.2'));
 	});
 });
 
