@@ -28,6 +28,8 @@ import {
 import {
 	assetMigrationResult,
 	assetMigrationSource,
+	clearAssetConfigCache,
+	effectiveAssetConfig,
 	saveAssetStorage,
 	type AssetConfig,
 	type AssetObjectStore
@@ -1747,6 +1749,27 @@ describe('asset migration', () => {
 
 		expect(await assetMigrationResult(db)).toMatchObject({ copied: 1, failed: 1 });
 		expect(await assetMigrationSource(db)).not.toBeNull();
+	});
+
+	it('copies to the new storage when this process still remembers the old one', async () => {
+		await stashMove();
+		const asset = `where key = 'asset-storage'`;
+		const { rows } = await pool.query(`select value from app_settings ${asset}`);
+		// What the worker holds when it used storage just before the change.
+		await pool.query(
+			`update app_settings set value = jsonb_set(value, '{bucket}', '"bucket-a"') ${asset}`
+		);
+		clearAssetConfigCache();
+		expect(await effectiveAssetConfig(db)).toMatchObject({ bucket: 'bucket-a' });
+		await pool.query(`update app_settings set value = $1 ${asset}`, [rows[0].value]);
+		const { buckets, store } = memoryBuckets({
+			'bucket-a': { 'codex-assets/one': 'one', 'codex-assets/two': 'two' }
+		});
+		const { handlers } = harness({ s3AssetStore: store });
+
+		await handlers.migrateAssets();
+
+		expect(buckets.get('bucket-b')?.size).toBe(2);
 	});
 
 	it('clears the stashed source once everything copied', async () => {

@@ -41,12 +41,14 @@ import { sweepUnusedSpeechAudio } from '../lib/server/tts/audio-sweep.ts';
 import { narrate, type NarrationExpect } from '../lib/server/tts/narrate.ts';
 import {
 	assetMigrationSource,
+	clearAssetConfigCache,
 	clearAssetMigrationSource,
 	effectiveAssetConfig,
 	migrateAssetObjects,
 	objectDeletionGraceDays,
 	recordAssetMigrationResult,
 	s3AssetStore,
+	sameStorage,
 	sweepDeletedObjects
 } from '../lib/server/assets.ts';
 import {
@@ -787,10 +789,17 @@ export function createHandlers(deps: WorkerDeps) {
 		// storage to the current one, after the admin re-points asset storage and
 		// asks for the copy. Failures leave the stash in place for another run.
 		async migrateAssets() {
+			// The app saved the change; this process may still hold the old storage.
+			clearAssetConfigCache();
 			const source = await assetMigrationSource(db);
 			const target = await effectiveAssetConfig(db);
 			if (!source || !target) {
 				logEvent('warn', 'assets.migration_skipped', { reason: 'no source or no storage' });
+				return;
+			}
+			if (sameStorage(source, target)) {
+				logEvent('info', 'assets.migration_skipped', { reason: 'already the storage in use' });
+				await clearAssetMigrationSource(db);
 				return;
 			}
 			const result = await migrateAssetObjects(
@@ -814,7 +823,7 @@ export function createHandlers(deps: WorkerDeps) {
 			for (const job of jobs) {
 				const config = await effectiveAssetConfig(db);
 				const store = config ? services.s3AssetStore(config) : null;
-				const result = await runUserExport(db, job.data.exportId, store);
+				const result = await runUserExport(db, job.data.exportId, store, config?.prefix);
 				if (!result.ok) {
 					logEvent('warn', 'export.failed', { exportId: job.data.exportId, reason: result.reason });
 					continue;
