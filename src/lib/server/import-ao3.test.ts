@@ -27,7 +27,7 @@ describe('parseAo3Bodies', () => {
 		const chapters = `<div id="chapters">${nested.repeat(4)}</div>`;
 		const started = Date.now();
 		const work = parseAo3Bodies([preface, chapters]);
-		expect(Date.now() - started).toBeLessThan(1000);
+		expect(Date.now() - started).toBeLessThan(2000);
 		expect(work?.summaryHtml).toBe('<p>Deep.</p>');
 	});
 

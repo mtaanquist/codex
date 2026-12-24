@@ -15,7 +15,7 @@ import { countProseMatches, replaceProse } from '../../src/lib/server/prose-repl
 import { runImport } from '../../src/lib/server/import-story';
 import { MAX_PROSE_CHARS } from '../../src/lib/server/validation';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
@@ -107,19 +107,6 @@ beforeEach(async () => {
 afterAll(async () => {
 	await pool.end();
 });
-
-// Waits until a statement in this database is blocked on a lock.
-async function waitForLockWait() {
-	for (let i = 0; i < 100; i++) {
-		const { rows } = await pool.query(
-			`select count(*)::int as n from pg_stat_activity
-			 where datname = current_database() and wait_event_type = 'Lock'`
-		);
-		if (rows[0].n >= 1) return;
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-	throw new Error('nothing blocked');
-}
 
 async function history(sceneId: string) {
 	return await db
@@ -270,7 +257,7 @@ describe('replaceProse', () => {
 			await holder.query('begin');
 			await holder.query('select id from scenes where id = $1 for update', [hit]);
 			const sweeping = replaceProse(db, universeId, 'Alice', 'Alicia');
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query('update scenes set deleted_at = now() where id = $1', [hit]);
 			await holder.query('commit');
 			expect(await sweeping).toEqual({ scenes: 0, occurrences: 0, tooLong: [] });

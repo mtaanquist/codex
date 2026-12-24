@@ -12,7 +12,7 @@ import {
 	users
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, waitForLock } from './test-db';
 
 // Reports on published stories: the reader's form, the queue's actions, and
 // who hears about a report.
@@ -154,7 +154,7 @@ describe('createReport', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await filing).toBe(false);
@@ -191,7 +191,7 @@ describe('createReport', () => {
 					settled = true;
 					return value;
 				});
-				await new Promise((resolve) => setTimeout(resolve, 200));
+				await waitForLock(pool);
 				expect(settled).toBe(false);
 				await client.query('commit');
 				expect(await filing).toBe(false);
@@ -225,7 +225,7 @@ describe('createReport', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await filing).toBe(false);
@@ -413,7 +413,7 @@ describe('the queue', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await restoring).toBe(true);
@@ -446,7 +446,7 @@ describe('the queue', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await restoring).toBe(false);
@@ -552,7 +552,7 @@ describe('the report form', () => {
 			await client.query('begin');
 			await client.query('select id from stories where id = $1 for update', [edition.storyId]);
 			const filing = report({ reason: 'spam' });
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			await client.query(`update stories set visibility = 'private' where id = $1`, [
 				edition.storyId
 			]);

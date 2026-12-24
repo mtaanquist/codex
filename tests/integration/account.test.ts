@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -25,7 +25,7 @@ import { consumeTotpChallenge, issueTotpChallenge } from '../../src/lib/server/t
 import { sentToken } from './token-helpers';
 import { hashPassword, verifyPassword } from '../../src/lib/server/password';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'account-test-secret';
 
@@ -335,17 +335,10 @@ describe('email change', () => {
 
 		const newer = await pool.connect();
 		try {
-			const { rows } = await newer.query('select pg_backend_pid() as pid');
 			await newer.query('begin');
 			await newer.query('select 1 from users where id = $1 for no key update', [userId]);
 			const confirming = confirmEmailChange(db, firstLink);
-			await vi.waitFor(async () => {
-				const blocked = await pool.query(
-					'select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
-					[rows[0].pid]
-				);
-				expect(blocked.rowCount).toBe(1);
-			});
+			await waitForLock(pool);
 			await newer.query('update auth_tokens set consumed_at = now() where id = $1', [
 				first.tokenId
 			]);

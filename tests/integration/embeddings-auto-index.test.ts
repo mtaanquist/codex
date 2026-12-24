@@ -15,7 +15,7 @@ import type { Database } from '../../src/lib/server/auth';
 import type { EmbeddingsProvider } from '../../src/lib/server/llm/embeddings';
 import type { ImportPlan } from '../../src/lib/import-markdown';
 import { ASSISTANT_QUEUE_OPTIONS, EMBEDDINGS_INDEX_QUEUE } from '../../src/lib/server/queues';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedEmbeddings } from './seed';
 import { saveAccountLlmConfig } from './llm-seed';
 
@@ -232,18 +232,6 @@ async function universeWithText(owner: string, name: string, bodyMd = `The ${nam
 		.returning({ id: stories.id });
 	await makeScene(st.id, bodyMd);
 	return u.id;
-}
-
-// Until this many queries of this database wait on a row lock.
-async function waitForLockWait(count = 1) {
-	for (let i = 0; i < 200; i++) {
-		const { rows } = await pool.query(
-			`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
-		);
-		if (rows.length >= count) return;
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	throw new Error('Nothing waited on a lock.');
 }
 
 describe('the sweep', () => {
@@ -480,7 +468,7 @@ describe('the sweep', () => {
 			await holder.query('select 1 from users where id = $1 for update', [userId]);
 			started = startAutoIndex(db, userId, universeId, async () => 'job');
 			enabled = enableEmbeddingIndex(db, userId, universeId);
-			await waitForLockWait(2);
+			await waitForLock(pool, 2);
 			await holder.query('commit');
 		} finally {
 			holder.release();
@@ -716,7 +704,7 @@ describe('the sweep', () => {
 			await holder.query('begin');
 			await holder.query('select 1 from users where id = $1 for update', [userId]);
 			const started = startAutoIndex(db, userId, universeId, async () => 'job');
-			await waitForLockWait();
+			await waitForLock(pool);
 			await holder.query(
 				`update users set llm_config = jsonb_set(llm_config, array['byProfile', embeddings_profile_id::text, 'model'], '"other-embed"') where id = $1`,
 				[userId]

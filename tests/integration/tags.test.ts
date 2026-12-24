@@ -26,7 +26,7 @@ import {
 	unmergeTag
 } from '../../src/lib/server/tags';
 import { publishStory } from '../../src/lib/server/publish';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 
 let pool: pg.Pool;
 let db: Database;
@@ -99,14 +99,7 @@ async function whileHeld<T>(
 		await holder.query('begin');
 		await hold(holder);
 		const pending = run();
-		for (let i = 0; i < 200; i++) {
-			const { rows } = await pool.query(
-				`select count(*)::int as n from pg_stat_activity
-				 where datname = current_database() and wait_event_type = 'Lock'`
-			);
-			if (rows[0].n > 0) break;
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
+		await waitForLock(pool);
 		await holder.query('commit');
 		return await pending;
 	} finally {
@@ -512,14 +505,7 @@ describe('story tags', () => {
 				renameTag(db, 'warning', id, first),
 				renameTag(db, 'warning', id, second)
 			]);
-			for (let i = 0; i < 300; i++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					 where datname = current_database() and wait_event_type = 'Lock'`
-				);
-				if (rows[0].n >= 2) break;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
+			await waitForLock(pool, 2);
 			await holder.query('commit');
 			results = await pending;
 		} finally {

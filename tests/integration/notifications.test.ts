@@ -38,7 +38,7 @@ import {
 } from '../../src/lib/server/notification-digest';
 import { addComment, clearReviews } from '../../src/lib/server/review';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedScene, seedStory } from './seed';
 
 // Opt-out tokens are signed with APP_SECRET; any stable value will do here.
@@ -86,15 +86,7 @@ async function claimTwiceAtOnce<T>(lockRow: string, params: unknown[], claim: ()
 	await holder.query('begin');
 	await holder.query(lockRow, params);
 	const claims = Promise.all([claim(), claim()]);
-	await expect
-		.poll(async () => {
-			const { rows } = await pool.query(
-				`select count(*)::int as n from pg_stat_activity
-				 where datname = current_database() and wait_event_type = 'Lock'`
-			);
-			return rows[0].n;
-		})
-		.toBe(2);
+	await waitForLock(pool, 2);
 	await holder.query('commit');
 	holder.release();
 	return claims;

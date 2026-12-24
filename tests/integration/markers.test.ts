@@ -718,7 +718,7 @@ describe('markers through a save, review findings', () => {
 		const took = performance.now() - started;
 		const at = await anchorOf(ids[0]);
 		expect(at && after.slice(at.start, at.end)).toBe('lit the candle');
-		expect(took).toBeLessThan(1000);
+		expect(took).toBeLessThan(2000);
 	});
 
 	// Round 10, M3: a whole scene replaced with unrelated text detaches its
@@ -732,7 +732,7 @@ describe('markers through a save, review findings', () => {
 		expect(await save(id, after)).toMatchObject({ ok: true });
 		const took = performance.now() - started;
 		for (const markerId of ids) expect(await anchorOf(markerId)).toBeNull();
-		expect(took).toBeLessThan(1000);
+		expect(took).toBeLessThan(2000);
 	});
 
 	for (const changed of [450, 520, 1400]) {

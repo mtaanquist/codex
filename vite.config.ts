@@ -15,7 +15,8 @@ const serialFiles = [
 	'tests/integration/oidc-link.test.ts',
 	'src/lib/import-markdown.test.ts',
 	'src/lib/server/import-ao3.test.ts',
-	'src/lib/server/import-document.test.ts'
+	'src/lib/server/import-document.test.ts',
+	'src/lib/server/import-odt.test.ts'
 ];
 
 export default defineConfig({

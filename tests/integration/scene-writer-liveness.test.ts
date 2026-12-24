@@ -23,7 +23,7 @@ import { saveSceneBody } from '../../src/lib/server/scene-save';
 import { fillSceneFromDraft } from '../../src/lib/server/scene-drafts';
 import { restoreDraftScene, saveDraft } from '../../src/lib/server/story-drafts';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 
 // #2571, #2572, #2576: the scene text writers (the autosave, review accept and
 // undo, saved-draft restore, revision restore) refuse a scene in the trash,
@@ -167,18 +167,7 @@ async function trashStoryWhileLocked<T>(
 		await holder.query('begin');
 		await holder.query('select id from scenes where id = $1 for update', [sceneId]);
 		const written = write();
-		await expect
-			.poll(
-				async () =>
-					(
-						await pool.query(
-							`select count(*)::int as n from pg_stat_activity
-							where datname = current_database() and wait_event_type = 'Lock'`
-						)
-					).rows[0].n,
-				{ timeout: 3000 }
-			)
-			.toBeGreaterThan(0);
+		await waitForLock(pool);
 		await holder.query(trash, [trash.includes('universes') ? universeId : storyId]);
 		await holder.query('commit');
 		return await written;

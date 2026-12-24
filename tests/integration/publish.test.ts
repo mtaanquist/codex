@@ -43,7 +43,7 @@ import {
 	type EditionContent
 } from '../../src/lib/server/publish';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 import { seedUser } from './seed';
 
 let pool: pg.Pool;
@@ -699,7 +699,7 @@ describe('publish while the account deletion is being scheduled', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await publishing).toMatchObject({ ok: false });

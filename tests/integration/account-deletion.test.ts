@@ -57,7 +57,12 @@ import { requestExport, runUserExport } from '../../src/lib/server/user-exports'
 import { issueToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { createSession, validateSession, type Database } from '../../src/lib/server/auth';
-import { ensureBuiltInRelationTypes, ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import {
+	ensureBuiltInRelationTypes,
+	ensureTestDatabase,
+	TEST_DATABASE_URL,
+	waitForLock
+} from './test-db';
 import { seedScene, seedStory, seedUser } from './seed';
 
 let pool: pg.Pool;
@@ -513,14 +518,7 @@ describe('purgeAccount lock order', () => {
 			await holder.query('select id from users where id = $1 for no key update', [owner]);
 			const purge = purgeAccount(db, owner, stubStore);
 			// Until the purge is stuck waiting on the account row.
-			for (let i = 0; i < 200; i++) {
-				const { rows } = await probe.query(
-					`select count(*)::int as n from pg_stat_activity
-					 where datname = current_database() and wait_event_type = 'Lock'`
-				);
-				if (rows[0].n > 0) break;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
+			await waitForLock(pool);
 			await probe.query('begin');
 			const free = await probe
 				.query('select id from assets where id = $1 for update nowait', [avatar.id])
@@ -558,14 +556,7 @@ describe('purgeAccount and an upload it waited for', () => {
 				[owner, `late-${owner}`]
 			);
 			const purge = purgeAccount(db, owner, stubStore);
-			for (let i = 0; i < 200; i++) {
-				const { rows } = await probe.query(
-					`select count(*)::int as n from pg_stat_activity
-					 where datname = current_database() and wait_event_type = 'Lock'`
-				);
-				if (rows[0].n > 0) break;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
+			await waitForLock(pool);
 			await holder.query('commit');
 			await purge;
 			expect(removedKeys).toContain(`late-${owner}`);
