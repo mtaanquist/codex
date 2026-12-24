@@ -3,6 +3,7 @@ import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { addEntity } from './plan';
 import { confirmPrompt } from './confirm';
+import { savedWith } from './saves';
 
 // The journey signs in as an account of its own (seeded by global-setup), so
 // the preferences it changes cannot race the specs on the shared e2e account.
@@ -114,9 +115,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await page.getByRole('textbox', { name: 'Scene text' }).click();
 	await page.keyboard.type('The gate of Halden opened the way it always did.');
 	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
-	const titleSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const titleSave = savedWith(page, '/api/scenes/', 'Departure from Halden');
 	await page.getByPlaceholder('Untitled scene').fill('Departure from Halden');
 	await titleSave;
 	// The sidebar name tracks the rename without a reload.
@@ -189,9 +188,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	const docEditor = page
 		.locator('.doc-scene', { hasText: 'The gate of Halden' })
 		.locator('.cm-content');
-	const docSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const docSave = savedWith(page, '/api/scenes/', 'Edited in the flow.');
 	await docEditor.click();
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type(' Edited in the flow.');
@@ -228,9 +225,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	// the name before hydration loses the selection when Svelte binds the
 	// field, and the new text lands after the old name.
 	await waitForHydration(page);
-	const characterSave = page.waitForResponse(
-		(r) => r.url().includes('/api/characters/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const characterSave = savedWith(page, '/api/characters/', 'Starts the book in debt.');
 	await page.getByPlaceholder('Name', { exact: true }).fill('Alice Vane');
 	// Aliases are tags: open the input, then add each on Enter.
 	await page.getByRole('button', { name: 'Add alias' }).click();
@@ -249,9 +244,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 
 	// Details edit one cell at a time: Enter saves and opens the next,
 	// Escape finishes, and the saved facts read back as plain cells.
-	const detailsSave = page.waitForResponse(
-		(r) => r.url().includes('/api/characters/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const detailsSave = savedWith(page, '/api/characters/', 'Alive');
 	await page.getByRole('button', { name: '+ Add detail' }).click();
 	await page.getByLabel('Detail label').fill('Age');
 	await page.getByLabel('Detail value').fill('32');
@@ -284,9 +277,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	// "Faction") has its own Add row, named for it.
 	await addEntity(page, 'Add Lore entry', 'Toll-pass');
 	await expect(page).toHaveURL(/entity=/);
-	const loreSave = page.waitForResponse(
-		(r) => r.url().includes('/api/lore/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const loreSave = savedWith(page, '/api/lore/', 'gate');
 	await page.getByRole('button', { name: 'Add keyword' }).click();
 	await page.getByLabel('Add keyword').fill('gate');
 	await page.getByLabel('Add keyword').press('Enter');
@@ -341,9 +332,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await page.keyboard.press('ControlOrMeta+End');
 	// Capture the autosave so the prose (and its mention rebuild) is persisted
 	// before the reload below, independent of the autosave debounce.
-	const fenwickSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const fenwickSave = savedWith(page, '/api/scenes/', 'Mrs. Fenwick waited.');
 	await page.keyboard.type(' Mrs. Fenwick waited.');
 	await expect(page.locator('.cm-content')).toContainText('Mrs. Fenwick waited.');
 	// The body mentions the lore keyword "gate", the place "Halden", and the
@@ -416,9 +405,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 		'character'
 	);
 	await expect(page.locator('.cm-tooltip-autocomplete .ac-foot')).toBeVisible();
-	const acceptSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const acceptSave = savedWith(page, '/api/scenes/', 'Mrs. Fenwick waited. Alice Vane');
 	await page.locator('.cm-tooltip-autocomplete li', { hasText: 'Alice Vane' }).click();
 	await expect(page.locator('.cm-content')).toContainText('Mrs. Fenwick waited. Alice Vane');
 	await acceptSave;
@@ -434,9 +421,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type(' Hal');
 	await expect(page.locator('.cm-ghost-text')).toHaveText('den');
-	const ghostSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const ghostSave = savedWith(page, '/api/scenes/', 'Alice Vane Halden');
 	await page.keyboard.press('Tab');
 	await expect(page.locator('.cm-content')).toContainText('Alice Vane Halden');
 	await ghostSave;
@@ -465,9 +450,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await expect(page.locator('.hist-label').first()).toHaveText('Before the rewrite');
 
 	// An edit after the checkpoint, so the preview has changes to show.
-	const tailSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const tailSave = savedWith(page, '/api/scenes/', 'The end.');
 	await page.locator('.cm-content').click();
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type(' The end.');
@@ -504,9 +487,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 		if (request.url().includes('__data.json')) pageLoads.push(request.url());
 	};
 	page.on('request', countPageLoads);
-	const todoSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const todoSave = savedWith(page, '/api/scenes/', 'tighten the toll scene');
 	await page.locator('.cm-content').click();
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.press('Enter');
@@ -613,9 +594,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 		// than splitting a word; the drop handler falls back to the caret when
 		// the drop point is past the text.
 		await page.keyboard.press('ControlOrMeta+End');
-		const dropSave = page.waitForResponse(
-			(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-		);
+		const dropSave = savedWith(page, '/api/scenes/', '![sketch.png](/assets/');
 		await page.evaluate((b64) => {
 			const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 			const transfer = new DataTransfer();
@@ -774,9 +753,7 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 	await expect(page.locator('.r-line-name')).toHaveText('Departure from Halden');
 
 	// An edit made at universe scope persists.
-	const universeScopeSave = page.waitForResponse(
-		(r) => r.url().includes('/api/characters/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const universeScopeSave = savedWith(page, '/api/characters/', 'A toll-road smuggler in debt.');
 	await page
 		.getByPlaceholder('One or two lines. Shown when a mention is hovered.')
 		.fill('A toll-road smuggler in debt.');

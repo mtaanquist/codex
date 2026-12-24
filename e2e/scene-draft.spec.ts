@@ -121,6 +121,17 @@ test('a scene draft is costed first, waits for the writer, and fills the empty s
 	await page.mouse.up({ clickCount: 2 });
 	await page.waitForTimeout(300);
 	expect(asked).toEqual([]);
+	// The page data is read again (here for a new chapter) between the draft's
+	// start and its first read, which must not bring the form back later.
+	await page.route(
+		'**/api/assistant/draft?*',
+		async (route) => {
+			await page.getByRole('button', { name: 'New chapter' }).click();
+			await expect(page.locator('.chapter-name')).toHaveCount(2);
+			await route.continue();
+		},
+		{ times: 1 }
+	);
 	await page.keyboard.press('Enter');
 
 	// The finished draft waits in the panel; the scene is still empty.
@@ -709,6 +720,10 @@ test('a draft edited in two windows: the second is refused and loads the first',
 	await other.getByRole('option', { name: 'Command Focus mode' }).click();
 	await expect(other.locator('.app.focus-mode')).toHaveCount(1);
 	await expect(textIn(other)).toBeHidden();
+	// The card learns that it is out of sight a frame later.
+	await other.evaluate(
+		() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+	);
 	release();
 	expect((await answer).status()).toBe(409);
 	expect(await asksBeforeClosing(other)).toBe(true);

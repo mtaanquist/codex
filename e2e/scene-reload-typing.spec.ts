@@ -3,6 +3,7 @@ import { gotoReady } from './navigate';
 import { newStory } from './library';
 import { clickTool } from './toolbar';
 import { openRowMenu } from './context-menu';
+import { savedWith } from './saves';
 
 // Typing while a scene change is loading (#772). The open scene stays on
 // screen until the next one's data lands; words typed into it in that moment
@@ -23,16 +24,21 @@ const editor = (page: Page) => page.getByRole('textbox', { name: 'Scene text' })
 test('the open scene takes no typing while another scene opens', async ({ page }) => {
 	test.slow();
 	const storyPath = await newStory(page, `Switch ${Date.now()}`);
-	const firstSave = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const firstSave = savedWith(page, '/api/scenes/', 'The first scene.');
 	await editor(page).click();
 	await page.keyboard.type('The first scene.');
 	await firstSave;
+	// The story reopens at the scene last open, once the server has been told.
+	const first = new URL(page.url()).searchParams.get('scene')!;
+	const opened = page.waitForResponse(
+		(r) =>
+			r.url().endsWith('/last-place') && r.ok() && !(r.request().postData() ?? '').includes(first)
+	);
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page.locator('.scene-row')).toHaveCount(2);
+	await opened;
 
-	// Opening the story bare shows the scene edited last: the new, empty one.
+	// Opening the story bare shows the scene opened last: the new, empty one.
 	await gotoReady(page, storyPath);
 	await expect(page.locator('.cm-content')).not.toContainText('The first scene.');
 
