@@ -26,6 +26,12 @@ out your other sessions, disconnects every app listed under Connected apps, and 
 new address, and the change only takes effect once you follow that link, so a
 typo can never lock you out.
 
+Codex emails you when your password changes, when a change of email address is
+asked for (at the old address), when two-factor is turned off, and when a passkey
+or sign-in provider is added, if this site can send mail. If one of these was
+not you, set a new password with "Forgot your password?" on the sign-in page
+straight away.
+
 ## Two-factor authentication
 
 Two-factor adds a code from an authenticator app on top of your password. To

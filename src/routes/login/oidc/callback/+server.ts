@@ -14,7 +14,7 @@ import {
 	type ReauthErrorCode
 } from '#lib/server/reauth';
 import { providerConnectedEmail } from '#lib/server/email';
-import { emailAccountOwner } from '#lib/server/oidc-email';
+import { emailAccountOwner, emailSecurityChange } from '#lib/server/oidc-email';
 import { signupMode } from '#lib/server/settings';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
 import { signupAllowed, signupNotification } from '#lib/server/signup';
@@ -124,6 +124,10 @@ async function finishLink(event: RequestEvent, challenge: OidcChallenge): Promis
 		issuer: claims.issuer,
 		ip
 	});
+	await emailSecurityChange(
+		userId,
+		`${oidcSettings()?.name ?? 'A sign-in provider'} was connected to your account`
+	);
 	backToSecurity(cookies, 'linked');
 }
 

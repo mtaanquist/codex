@@ -35,6 +35,7 @@ import {
 } from '#lib/server/reauth';
 import { MIN_PASSWORD } from '#lib/password';
 import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
+import { emailSecurityChange } from '#lib/server/oidc-email';
 import { logEvent } from '#lib/server/log';
 import {
 	accountProvider,
@@ -175,6 +176,10 @@ export const securityActions = {
 		const refused = await reconfirm({ locals, cookies }, data, 'totp', { acknowledge: true });
 		if (refused) return refused;
 		await disableTotp(db, locals.user!.id);
+		await emailSecurityChange(
+			locals.user!.id,
+			'Two-factor authentication was turned off for your account'
+		);
 		return { scope: 'totp', disabled: true };
 	},
 	regenerateRecovery: async ({ request, locals, cookies }) => {
@@ -313,6 +318,12 @@ export const securityActions = {
 		if (refused) return refused;
 		const result = await startEmailChange(db, locals.user!.id, formText(data, 'newEmail'));
 		if (!result.ok) return fail(400, { scope: 'email', message: result.reason });
+		// The old address first: once the change goes through, a reset no longer reaches it.
+		await emailSecurityChange(
+			locals.user!.id,
+			'Someone asked to change the email address of your account',
+			'The change goes through when the link we sent to the new address is opened. After that, this address no longer signs in to your account or resets its password.'
+		);
 		await queueEmail({ tokenId: result.tokenId, to: result.newEmail, origin: publicOrigin(url) });
 		return { scope: 'email', sent: true };
 	},
@@ -333,6 +344,7 @@ export const securityActions = {
 		if (refused) return refused;
 		const result = await setAccountPassword(db, locals.user!.id, locals.session!.id, newPassword);
 		if (!result.ok) return fail(400, { scope: 'password', message: result.reason });
+		await emailSecurityChange(locals.user!.id, 'The password of your account was changed');
 		return { scope: 'password', saved: true };
 	},
 	// Revoking one session stays ungated on purpose, so a lost device can be

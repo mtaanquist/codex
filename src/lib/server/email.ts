@@ -311,6 +311,21 @@ export function providerLinkFailedEmail(to: string, providerName: string): Email
 	});
 }
 
+// Sent when someone signed in changed how the account is protected or reached.
+// A reset ends every session, app, token and email change someone else began.
+export function securityChangeEmail(to: string, change: string, detail?: string): EmailMessage {
+	return compose(to, change, {
+		eyebrow: 'Security',
+		heading: change,
+		blocks: [
+			...(detail ? [{ p: detail }] : []),
+			{
+				note: 'If this was you, there is nothing to do. If it was not, choose "Forgot your password?" on the sign-in page now to set a new password, which also signs everyone else out. Then check the passkeys, sign-in providers and two-factor authentication in Account > Security, and tell whoever runs this site.'
+			}
+		]
+	});
+}
+
 export function totpLockedEmail(to: string): EmailMessage {
 	return compose(to, 'Too many wrong two-factor codes on your account', {
 		eyebrow: 'Security alert',
