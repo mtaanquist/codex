@@ -1090,8 +1090,7 @@ describe('the whole-book pattern pass', () => {
 		const goingDown: Provider = {
 			...first.provider,
 			async respond(...args) {
-				if (isBookSurvey(args[0].messages) && calls++ === 0)
-					return first.provider.respond(...args);
+				if (isBookSurvey(args[0].messages) && calls++ === 0) return first.provider.respond(...args);
 				throw new Error('Endpoint returned 401: no');
 			}
 		};
