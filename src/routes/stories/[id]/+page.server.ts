@@ -16,7 +16,8 @@ import { effectiveLanguage } from '#lib/writing-languages';
 import { readingPageRef } from '#lib/server/publish';
 import { createSceneNote, listSceneNotes, listStoryNotes } from '#lib/server/notes';
 import { isUuid } from '#lib/slug';
-import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
+import { muteActions } from '#lib/server/assistant-mute';
+import { assistantLayout } from '#lib/server/llm/config';
 import { waitingDrafts } from '#lib/server/scene-drafts';
 import { assistantDraftJobState } from '#lib/server/jobs';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
@@ -303,14 +304,5 @@ export const actions: Actions = {
 		const noteId = await createSceneNote(db, locals.user!.id, universe.id, story.id, sceneId);
 		redirect(303, `/stories/${story.slug}/notes?note=${noteId}`);
 	},
-	muteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: false });
-		return { scope: 'assistant-mute' };
-	},
-	unmuteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: null });
-		return { scope: 'assistant-mute' };
-	}
+	...muteActions
 };

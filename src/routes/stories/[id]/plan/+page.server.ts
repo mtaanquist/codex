@@ -5,31 +5,17 @@ import { db } from '#lib/server/db';
 import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
 import { galleryOf } from '#lib/server/entity-gallery';
-import {
-	chapters,
-	characterStoryNotes,
-	loreStoryNotes,
-	placeStoryNotes,
-	sceneMarkers,
-	scenes
-} from '#lib/server/db/schema';
+import { chapters, sceneMarkers, scenes } from '#lib/server/db/schema';
+import type { EntityType } from '#lib/server/entity-lookups';
+import { readStoryNotes } from '#lib/server/entity-story-notes';
 import { ownedStory } from '#lib/server/story-access';
 import { listStoryNotes, listUniverseNotes } from '#lib/server/notes';
 import { countProposals } from '#lib/server/proposals';
 import { readingPageRef } from '#lib/server/publish';
 import { planActions } from '#lib/server/plan-actions';
-import {
-	declareMembership,
-	membershipStatus,
-	storyEntityLists,
-	type MembershipStatus
-} from '#lib/server/membership';
+import { declareMembership, membershipStatus, storyEntityLists } from '#lib/server/membership';
 import { listRevisions, type RevisionRow } from '#lib/server/revisions';
-import {
-	listRefusedEdits,
-	type RefusedEditRow,
-	type RefusedEntityType
-} from '#lib/server/refused-edits';
+import { listRefusedEdits, type RefusedEditRow } from '#lib/server/refused-edits';
 import { getHistoryEntry } from '#lib/server/refused-edit-restore';
 import {
 	entityAppearances,
@@ -43,7 +29,8 @@ import {
 	listRelationTypes,
 	type RelationshipView
 } from '#lib/server/relationships';
-import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
+import { muteActions } from '#lib/server/assistant-mute';
+import { assistantLayout } from '#lib/server/llm/config';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listPendingForEntity, type EntitySuggestion } from '#lib/server/entity-suggestions';
 import { planArc } from '#lib/server/llm/arc-summary';
@@ -53,12 +40,24 @@ import { formText } from '#lib/server/validation';
 export const load: PageServerLoad = async ({ params, locals, url }) => {
 	const { story, universe } = await ownedStory(params.id, locals.user!.id);
 
+	// Guard the uuid casts: a tampered query value would throw in Postgres
+	// and 500 instead of being ignored.
+	const entityId = url.searchParams.get('entity');
+	const [universeLists, storyLists, resolved, assistant] = await Promise.all([
+		planEntityLists(db, universe.id),
+		storyEntityLists(db, universe.id, story.id),
+		entityId && isUuid(entityId)
+			? resolvePlanEntity(db, universe.id, entityId)
+			: Promise.resolve(null),
+		// The Assistant can enrich the open entity (suggest aliases, details, a
+		// summary) when it is on for this story. The Plan page also hosts the
+		// Assistant chat tab (same per-story thread as the Write page).
+		assistantLayout(db, locals.user!.id, story.id)
+	]);
 	// The sidebar shows the story's cast: declared members plus anyone
 	// mentioned in its prose. The full universe lists feed the "add an
 	// existing entity" selects and the relationship targets. Lore stays
 	// universe-wide; it has no membership.
-	const universeLists = await planEntityLists(db, universe.id);
-	const storyLists = await storyEntityLists(db, universe.id, story.id);
 	const inStory = new Set([...storyLists.characters, ...storyLists.places].map((row) => row.id));
 	const lists = {
 		...universeLists,
@@ -68,165 +67,102 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		availableCharacters: universeLists.characters.filter((row) => !inStory.has(row.id)),
 		availablePlaces: universeLists.places.filter((row) => !inStory.has(row.id))
 	};
-
-	// Guard the uuid casts: a tampered query value would throw in Postgres
-	// and 500 instead of being ignored.
-	const entityId = url.searchParams.get('entity');
-	let selected = null;
-	let selectedKind: EntityKind = 'character';
-	let arc: Awaited<ReturnType<typeof planArc>> = null;
-	let storyNotesMd = '';
-	if (entityId && isUuid(entityId)) {
-		const resolved = await resolvePlanEntity(db, universe.id, entityId);
-		if (resolved) {
-			selected = resolved.entity;
-			selectedKind = resolved.kind;
-			arc = await planArc(db, resolved);
-			// The per-story "In this book" notes live in a table per kind.
-			let notes: { notesMd: string } | undefined;
-			if (resolved.kind === 'character') {
-				[notes] = await db
-					.select({ notesMd: characterStoryNotes.notesMd })
-					.from(characterStoryNotes)
-					.where(
-						and(
-							eq(characterStoryNotes.characterId, resolved.entity.id),
-							eq(characterStoryNotes.storyId, story.id)
-						)
-					);
-			} else if (resolved.kind === 'place') {
-				[notes] = await db
-					.select({ notesMd: placeStoryNotes.notesMd })
-					.from(placeStoryNotes)
-					.where(
-						and(
-							eq(placeStoryNotes.placeId, resolved.entity.id),
-							eq(placeStoryNotes.storyId, story.id)
-						)
-					);
-			} else {
-				[notes] = await db
-					.select({ notesMd: loreStoryNotes.notesMd })
-					.from(loreStoryNotes)
-					.where(
-						and(
-							eq(loreStoryNotes.loreEntryId, resolved.entity.id),
-							eq(loreStoryNotes.storyId, story.id)
-						)
-					);
-			}
-			storyNotesMd = notes?.notesMd ?? '';
-		}
-	}
-
-	// Every mention of the selected entity in this story, for the
-	// "Appears in" panel. Grouped by scene in the page.
-	let appearsIn: PlanAppearance[] = [];
-	let mentionTotal = 0;
-	if (selected) {
-		appearsIn = await entityAppearances(
-			db,
-			{ kind: selectedKind, id: selected.id },
-			{ storyId: story.id }
-		);
-		mentionTotal = await entityMentionCount(
-			db,
-			{ kind: selectedKind, id: selected.id },
-			universe.id
-		);
-	}
-
-	const relationTypes = await listRelationTypes(db, universe.id);
-	let relationships: RelationshipView[] = [];
-	let membership: MembershipStatus | null = null;
-	if (selected) {
-		relationships = await listEntityRelationships(db, universe.id, {
-			kind: selectedKind,
-			id: selected.id
-		});
-		if (selectedKind !== 'lore') {
-			membership = await membershipStatus(db, selectedKind, selected.id, story.id);
-		}
-	}
-
-	// The Assistant can enrich the open entity (suggest aliases, details, a
-	// summary) when it is on for this story; its pending suggestions ride along.
-	// The Plan page also hosts the Assistant chat tab (same per-story thread as
-	// the Write page), so the stored transcript loads when the tab is available.
-	const assistant = await assistantLayout(db, locals.user!.id, story.id);
-	const assistantChat = assistant.tabEnabled
-		? await loadAssistantChat(db, locals.user!.id, { storyId: story.id })
-		: null;
-	let assistantSuggestions: EntitySuggestion[] = [];
-	if (selected) {
-		assistantSuggestions = await listPendingForEntity(
-			db,
-			locals.user!.id,
-			selectedKind,
-			selected.id
-		);
-	}
-
-	const chapterList = await db
-		.select({ id: chapters.id, title: chapters.title, role: chapters.role })
-		.from(chapters)
-		.where(eq(chapters.storyId, story.id))
-		.orderBy(asc(chapters.position));
-	// Full rows for the scene board.
-	const sceneList = await db
-		.select({
-			id: scenes.id,
-			title: scenes.title,
-			status: scenes.status,
-			wordCount: scenes.wordCount,
-			chapterId: scenes.chapterId
-		})
-		.from(scenes)
-		.where(and(eq(scenes.storyId, story.id), isNull(scenes.deletedAt)))
-		.orderBy(asc(scenes.globalPosition));
-	// Open TODOs per scene, shown on the board cards.
-	const todoRows = await db
-		.select({ sceneId: sceneMarkers.sceneId, todos: count() })
-		.from(sceneMarkers)
-		.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
-		.where(
-			and(
-				eq(scenes.storyId, story.id),
-				isNull(scenes.deletedAt),
-				eq(sceneMarkers.kind, 'todo'),
-				isNull(sceneMarkers.resolvedAt)
-			)
-		)
-		.groupBy(sceneMarkers.sceneId);
-	const todoCounts = Object.fromEntries(todoRows.map((row) => [row.sceneId, row.todos]));
-
+	const selected = resolved?.entity ?? null;
+	const selectedKind: EntityKind = resolved?.kind ?? 'character';
 	// The open item's timeline, and the previewed revision if the URL
 	// names one. Selection above already enforced ownership.
-	const revisionTarget: { type: RefusedEntityType; id: string } | null = selected
+	const revisionTarget: { type: EntityType; id: string } | null = selected
 		? { type: selectedKind === 'lore' ? 'lore_entry' : selectedKind, id: selected.id }
 		: null;
-	let revisionRows: RevisionRow[] = [];
-	let refusedRows: RefusedEditRow[] = [];
-	let revisionPreview = null;
-	if (revisionTarget) {
-		revisionRows = await listRevisions(db, revisionTarget.type, revisionTarget.id);
-		refusedRows = await listRefusedEdits(
-			db,
-			locals.user!.id,
-			revisionTarget.type,
-			revisionTarget.id
-		);
-		const revisionId = url.searchParams.get('revision');
-		if (revisionId && isUuid(revisionId)) {
-			revisionPreview = await getHistoryEntry(
-				db,
-				locals.user!.id,
-				revisionId,
-				revisionTarget.type,
-				revisionTarget.id
-			);
-		}
-	}
+	const revisionId = url.searchParams.get('revision');
+
+	// Everything below depends only on the selection, so it runs together.
+	const [
+		arc,
+		storyNotesMd,
+		appearsIn,
+		mentionTotal,
+		relationTypes,
+		relationships,
+		membership,
+		assistantChat,
+		assistantSuggestions,
+		chapterList,
+		sceneList,
+		todoRows,
+		revisionRows,
+		refusedRows,
+		revisionPreview,
+		gallery
+	] = await Promise.all([
+		planArc(db, resolved),
+		revisionTarget
+			? readStoryNotes(db, revisionTarget.type, revisionTarget.id, story.id)
+			: Promise.resolve(''),
+		// Every mention of the selected entity in this story, for the
+		// "Appears in" panel. Grouped by scene in the page.
+		selected
+			? entityAppearances(db, { kind: selectedKind, id: selected.id }, { storyId: story.id })
+			: Promise.resolve([] as PlanAppearance[]),
+		selected
+			? entityMentionCount(db, { kind: selectedKind, id: selected.id }, universe.id)
+			: Promise.resolve(0),
+		listRelationTypes(db, universe.id),
+		selected
+			? listEntityRelationships(db, universe.id, { kind: selectedKind, id: selected.id })
+			: Promise.resolve([] as RelationshipView[]),
+		selected && selectedKind !== 'lore'
+			? membershipStatus(db, selectedKind, selected.id, story.id)
+			: Promise.resolve(null),
+		assistant.tabEnabled
+			? loadAssistantChat(db, locals.user!.id, { storyId: story.id })
+			: Promise.resolve(null),
+		selected
+			? listPendingForEntity(db, locals.user!.id, selectedKind, selected.id)
+			: Promise.resolve([] as EntitySuggestion[]),
+		db
+			.select({ id: chapters.id, title: chapters.title, role: chapters.role })
+			.from(chapters)
+			.where(eq(chapters.storyId, story.id))
+			.orderBy(asc(chapters.position)),
+		// Full rows for the scene board.
+		db
+			.select({
+				id: scenes.id,
+				title: scenes.title,
+				status: scenes.status,
+				wordCount: scenes.wordCount,
+				chapterId: scenes.chapterId
+			})
+			.from(scenes)
+			.where(and(eq(scenes.storyId, story.id), isNull(scenes.deletedAt)))
+			.orderBy(asc(scenes.globalPosition)),
+		// Open TODOs per scene, shown on the board cards.
+		db
+			.select({ sceneId: sceneMarkers.sceneId, todos: count() })
+			.from(sceneMarkers)
+			.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
+			.where(
+				and(
+					eq(scenes.storyId, story.id),
+					isNull(scenes.deletedAt),
+					eq(sceneMarkers.kind, 'todo'),
+					isNull(sceneMarkers.resolvedAt)
+				)
+			)
+			.groupBy(sceneMarkers.sceneId),
+		revisionTarget
+			? listRevisions(db, revisionTarget.type, revisionTarget.id)
+			: Promise.resolve([] as RevisionRow[]),
+		revisionTarget
+			? listRefusedEdits(db, locals.user!.id, revisionTarget.type, revisionTarget.id)
+			: Promise.resolve([] as RefusedEditRow[]),
+		revisionTarget && revisionId && isUuid(revisionId)
+			? getHistoryEntry(db, locals.user!.id, revisionId, revisionTarget.type, revisionTarget.id)
+			: Promise.resolve(null),
+		selected ? galleryOf(db, selected.id) : Promise.resolve([])
+	]);
+	const todoCounts = Object.fromEntries(todoRows.map((row) => [row.sceneId, row.todos]));
 
 	return {
 		story,
@@ -242,8 +178,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		selected,
 		selectedKind,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
-		// Selection above already enforced ownership.
-		gallery: selected ? await galleryOf(db, selected.id) : [],
+		gallery,
 		storyNotesMd,
 		appearsIn,
 		mentionTotal,
@@ -292,17 +227,5 @@ export const actions: Actions = {
 		}
 		redirect(303, `/stories/${story.slug}/plan?entity=${entityId}`);
 	},
-	// The Assistant tab's per-story mute, the same control the Write page carries
-	// (the tab stays to un-mute). A story can only subtract; the account master
-	// stays the kill switch.
-	muteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: false });
-		return { scope: 'assistant-mute' };
-	},
-	unmuteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: null });
-		return { scope: 'assistant-mute' };
-	}
+	...muteActions
 };

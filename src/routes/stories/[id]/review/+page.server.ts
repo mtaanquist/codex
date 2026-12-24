@@ -29,7 +29,8 @@ import { storyPageSetup } from '#lib/server/page-setup';
 import { reviewMentionData } from '#lib/server/mention-entities';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '#lib/review-anchor';
 import { queueSceneMentions } from '#lib/server/jobs';
-import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
+import { muteActions } from '#lib/server/assistant-mute';
+import { assistantLayout } from '#lib/server/llm/config';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { notifySuggestionDiscussion, notifyThreadReviewers } from '#lib/server/notify';
 import { shownNameOf } from '#lib/server/shown-name';
@@ -407,16 +408,5 @@ export const actions: Actions = {
 		await clearReviews(db, story.id, scope, seenBefore);
 		return { done: true };
 	},
-	// The Assistant tab's mute and un-mute, the same per-story override as the
-	// Write editor's; the gate re-renders on the returned scope.
-	muteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: false });
-		return { scope: 'assistant-mute' };
-	},
-	unmuteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: null });
-		return { scope: 'assistant-mute' };
-	}
+	...muteActions
 };
