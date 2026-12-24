@@ -55,7 +55,7 @@ export function sceneManageActions(base: (slug: string) => string): Actions {
 			const chapterId = formText(data, 'chapterId');
 			if (!isUuid(chapterId)) return fail(404, { message: 'That chapter does not exist.' });
 			const title = formText(data, 'title');
-			if (titleTooLong(title, null)) return fail(400, { message: TITLE_TOO_LONG });
+			if (titleTooLong(title)) return fail(400, { message: TITLE_TOO_LONG });
 			const ok = await renameChapter(db, locals.user!.id, chapterId, title);
 			if (!ok) return fail(404, { message: 'That chapter does not exist.' });
 			redirect(303, sceneReturn(story.slug, data));

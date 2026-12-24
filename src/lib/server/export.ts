@@ -50,7 +50,12 @@ import {
 
 // chapter.md's fields. A summary the Assistant wrote is marked so an import
 // keeps refreshing it instead of taking it as the writer's own.
-function chapterFront(chapter: StoryContent['chapters'][number]) {
+function chapterFront(chapter: {
+	title: string | null;
+	role?: string | null;
+	summaryMd?: string | null;
+	summaryGeneratedAt?: Date | string | null;
+}) {
 	return {
 		title: chapter.title,
 		role: chapter.role ?? null,
@@ -58,7 +63,7 @@ function chapterFront(chapter: StoryContent['chapters'][number]) {
 	};
 }
 
-function summaryBy(row: { summaryMd?: string | null; summaryGeneratedAt?: Date | null }) {
+function summaryBy(row: { summaryMd?: string | null; summaryGeneratedAt?: Date | string | null }) {
 	return row.summaryGeneratedAt && row.summaryMd?.trim() ? 'assistant' : null;
 }
 
@@ -100,7 +105,7 @@ export async function gatherSceneFronts(
 		.orderBy(asc(sceneMarkers.anchorStart), asc(sceneMarkers.createdAt));
 	const markers = new Map<string, object[]>();
 	for (const { sceneId, sceneBody, kind, note, start, end, resolvedAt } of markerRows) {
-		const placed = start !== null && end !== null;
+		const placed = start !== null && end !== null && end > start;
 		// Nothing left to say: no note, and no words it points at.
 		if (!placed && !note) continue;
 		const list = markers.get(sceneId) ?? [];
@@ -1308,7 +1313,13 @@ function draftDocs(draft: ExportDraft, dir: string): Doc[] {
 		docs.push({
 			dir: sceneDir,
 			name,
-			front: { title: scene.title, status: scene.status },
+			front: {
+				title: scene.title,
+				status: scene.status,
+				summary: scene.summaryMd,
+				'summary-by': summaryBy(scene),
+				time: scene.storyTime
+			},
 			body: scene.bodyMd
 		});
 	};
@@ -1317,7 +1328,7 @@ function draftDocs(draft: ExportDraft, dir: string): Doc[] {
 		docs.push({
 			dir: chapterDir,
 			name: 'chapter.md',
-			front: { title: chapter.title, role: chapterRoleOf(chapter.role) },
+			front: chapterFront({ ...chapter, role: chapterRoleOf(chapter.role) }),
 			body: chapter.summaryMd ?? ''
 		});
 		chapter.scenes.forEach((scene, si) => addScene(scene, si, chapterDir));

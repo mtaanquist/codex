@@ -473,6 +473,8 @@ describe('runImport', () => {
 			start: 0
 		});
 
+		const preview = await previewImport(db, universe, plan);
+		expect(preview.problems).toEqual([expect.stringMatching(/left off: The Gate\.$/)]);
 		const result = await runImport(db, universe, plan);
 		expect(result.problems).toEqual([expect.stringMatching(/left off: The Gate\.$/)]);
 		const [story] = await db.select().from(stories).where(eq(stories.id, result.storyId));
@@ -508,6 +510,31 @@ describe('runImport', () => {
 			{ bodyMd: 'Words gone.', anchorStart: null, anchorEnd: null, resolvedAt: expect.any(Date) },
 			{ bodyMd: 'Edited out of the zip', anchorStart: null, anchorEnd: null }
 		]);
+	});
+
+	it('imports many long markers that match nowhere without holding up the server', async () => {
+		const original = await seedStory();
+		const zip = await buildStoryZip(original, await gatherStory(db, original), noAssets);
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		plan.chapters[0].scenes[0].bodyMd = 'a'.repeat(400_000);
+		const text = 'b' + 'a'.repeat(40_000);
+		plan.chapters[0].scenes[0].markers = Array.from({ length: 110 }, (_, index) => ({
+			note: `Note ${index}`,
+			kind: 'todo' as const,
+			resolved: false,
+			text,
+			start: 5000
+		}));
+		const started = Date.now();
+		const result = await runImport(db, universe, plan);
+		expect(Date.now() - started).toBeLessThan(5000);
+		const kept = await db
+			.select({ start: sceneMarkers.anchorStart })
+			.from(sceneMarkers)
+			.innerJoin(scenes, eq(sceneMarkers.sceneId, scenes.id))
+			.where(eq(scenes.storyId, result.storyId));
+		expect(kept).toHaveLength(110);
+		expect(kept.every((marker) => marker.start === null)).toBe(true);
 	});
 
 	it("exports a marker's words from an old body with \\r\\n and bundles a summary's image", async () => {

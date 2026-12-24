@@ -12,10 +12,15 @@ export const MAX_TITLE = 500;
 
 export const TITLE_TOO_LONG = `A title or name can be at most ${MAX_TITLE} characters.`;
 
-// Whether a save's title or name is over the limit. One already stored longer (an
-// import) may stay, or shrink step by step, so it never blocks the text saved with it.
-export function titleTooLong(title: string | null | undefined, stored: string | null): boolean {
-	return (title ?? '').trim().length > Math.max(MAX_TITLE, stored?.length ?? 0);
+// What a save still takes. The fields stop typing at MAX_TITLE, so a longer one is an
+// import's, an undo of one, or typed offline before the limit: refusing it would hold
+// back the text saved with it.
+const MAX_SAVED_TITLE = 10_000;
+
+// Whether a new title or name is over the limit; with the stored one, whether a save's is.
+export function titleTooLong(title: string | null | undefined, stored?: string | null): boolean {
+	const limit = stored === undefined ? MAX_TITLE : Math.max(MAX_SAVED_TITLE, stored?.length ?? 0);
+	return (title ?? '').trim().length > limit;
 }
 
 export type NoteFields = { title: string | null; bodyMd: string };

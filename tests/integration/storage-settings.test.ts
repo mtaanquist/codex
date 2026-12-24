@@ -13,8 +13,9 @@ import {
 	clearAssetMigrationSource,
 	effectiveAssetConfig,
 	migrateAssetObjects,
+	ObjectNotFoundError,
 	saveAssetStorage,
-	type AssetObjectStore
+	type CheckableStore
 } from '../../src/lib/server/assets';
 import {
 	backupStorageView,
@@ -92,7 +93,7 @@ async function insertAsset(ownerId: string, storageKey: string) {
 }
 
 // An in-memory stand-in for the bucket, enough for the copy job.
-function memoryStore(objects = new Map<string, Buffer>()): AssetObjectStore & {
+function memoryStore(objects = new Map<string, Buffer>()): CheckableStore & {
 	objects: Map<string, Buffer>;
 } {
 	return {
@@ -107,8 +108,11 @@ function memoryStore(objects = new Map<string, Buffer>()): AssetObjectStore & {
 		},
 		async get(key): Promise<Readable> {
 			const body = objects.get(key);
-			if (!body) throw new Error(`missing object: ${key}`);
+			if (!body) throw new ObjectNotFoundError(key);
 			return ReadableStream.from(body);
+		},
+		async has(key) {
+			return objects.has(key);
 		},
 		async remove(key) {
 			objects.delete(key);
@@ -263,6 +267,16 @@ describe('migrateAssetObjects', () => {
 		expect(result).toEqual({ copied: 2, failed: 1 });
 		expect(target.objects.get('codex-assets/one')?.toString()).toBe('aaa');
 		expect(target.objects.get('codex-assets/two')?.toString()).toBe('bbb');
+	});
+
+	it('counts no failure for a file that never left the storage moved back to', async () => {
+		const owner = await makeOwner();
+		await insertAsset(owner, 'codex-assets/stayed');
+		await insertAsset(owner, 'codex-assets/new');
+		const first = memoryStore(new Map([['codex-assets/stayed', Buffer.from('aaa')]]));
+		const second = memoryStore(new Map([['codex-assets/new', Buffer.from('bbb')]]));
+		expect(await migrateAssetObjects(db, second, first)).toEqual({ copied: 1, failed: 0 });
+		expect([...first.objects.keys()].sort()).toEqual(['codex-assets/new', 'codex-assets/stayed']);
 	});
 });
 

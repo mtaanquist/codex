@@ -462,6 +462,19 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters.map((chapter) => chapter.title)).toContain('Prologue: The Fall');
 	});
 
+	it('names the headings it had to drop when no file has a single title', async () => {
+		const plan = await parseDocument(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>Dawn</h1><p>One.</p><h1>Noon</h1><p>Two.</p>' },
+				{ name: 'b.xhtml', xhtml: '<p>Another file.</p>' }
+			]),
+			'book.epub'
+		);
+		const kept = JSON.stringify([plan.chapters, plan.problems]);
+		expect(kept).toContain('Dawn');
+		expect(kept).toContain('Noon');
+	});
+
 	it('rewrites embedded image references and bundles the bytes', async () => {
 		const epub = buildEpub(
 			[{ name: 'ch1.xhtml', xhtml: '<h1>One</h1><p>See <img src="images/pic.png" alt="x"/></p>' }],

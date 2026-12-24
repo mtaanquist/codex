@@ -97,6 +97,16 @@ describe('detectStructure', () => {
 		);
 	});
 
+	it('keeps a title that only starts like a label, and names the numbers it drops', () => {
+		const { chapters, problems } = detectStructure(
+			['Book Club', 'Part Two', '42'].flatMap((title) => [heading(1, title), para('Text.')])
+		);
+		expect(chapters.map((chapter) => chapter.title)).toEqual(['Book Club', null, null]);
+		expect(problems).toEqual([
+			'Lines read as chapter or part numbers were left out of the text: Part Two, 42.'
+		]);
+	});
+
 	it('says which lines and headings it left out of the text', () => {
 		expect(
 			detectStructure([
@@ -118,7 +128,7 @@ describe('detectStructure', () => {
 				heading(2, 'Chapter 2'),
 				para('b')
 			]).problems
-		).toEqual(['Headings above the chapters were left out: Part One.']);
+		).toEqual(['Headings with no place in the chapters were left out: Part One.']);
 	});
 
 	it('falls back to one chapter and one scene with no structure', () => {
