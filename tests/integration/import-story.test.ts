@@ -465,6 +465,13 @@ describe('runImport', () => {
 		await db.update(places).set({ name: 'Old gate' }).where(eq(places.id, gate.id));
 		const plan = parseStoryZip(await zipBytes(zip.entries));
 		expect(plan.problems).toEqual([]);
+		plan.chapters[0].scenes[0].markers!.push({
+			note: null,
+			kind: 'todo',
+			resolved: false,
+			text: 'Edited out of the zip',
+			start: 0
+		});
 
 		const result = await runImport(db, universe, plan);
 		expect(result.problems).toEqual([expect.stringMatching(/left off: The Gate\.$/)]);
@@ -498,8 +505,33 @@ describe('runImport', () => {
 			.orderBy(asc(sceneMarkers.anchorStart));
 		expect(markers).toMatchObject([
 			{ bodyMd: 'Which gate?', anchorStart: 4, anchorEnd: 8, resolvedAt: null },
-			{ bodyMd: 'Words gone.', anchorStart: null, anchorEnd: null, resolvedAt: expect.any(Date) }
+			{ bodyMd: 'Words gone.', anchorStart: null, anchorEnd: null, resolvedAt: expect.any(Date) },
+			{ bodyMd: 'Edited out of the zip', anchorStart: null, anchorEnd: null }
 		]);
+	});
+
+	it("exports a marker's words from an old body with \\r\\n and bundles a summary's image", async () => {
+		const original = await seedStory();
+		const assetId = '11111111-1111-1111-1111-111111111111';
+		const [scene] = await db
+			.update(scenes)
+			.set({ bodyMd: 'One\r\n\r\nTwo', summaryMd: `![map](/assets/${assetId})` })
+			.where(and(eq(scenes.storyId, original.id), eq(scenes.title, 'Departure')))
+			.returning();
+		await db
+			.insert(sceneMarkers)
+			.values({ sceneId: scene.id, ownerId, anchorStart: 5, anchorEnd: 8 });
+		const zip = await buildStoryZip(
+			original,
+			{
+				...(await gatherStory(db, original)),
+				sceneFronts: await gatherSceneFronts(db, original.id)
+			},
+			async (ids) => ids.map((id) => inMemoryAsset(id, 'image/png', new Uint8Array([1])))
+		);
+		const plan = parseStoryZip(await zipBytes(zip.entries));
+		expect(plan.chapters[0].scenes[0].markers).toMatchObject([{ text: 'Two', start: 5 }]);
+		expect(plan.assets.map((asset) => asset.id)).toEqual([assetId]);
 	});
 
 	it('round-trips chapter summaries', async () => {

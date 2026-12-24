@@ -27,6 +27,7 @@ import {
 	universes
 } from './db/schema.ts';
 import { draftOutline, type DraftContent, type DraftEntityType } from '../drafts.ts';
+import { toLf } from '../line-endings.ts';
 import { findAssetReferences, rewriteAssetReferences } from '../markdown.ts';
 import { preferenceLines } from '../assistant-preferences.ts';
 import { effectiveAssetConfig, s3AssetStore, type AssetObjectStore } from './assets.ts';
@@ -105,7 +106,7 @@ export async function gatherSceneFronts(
 		const list = markers.get(sceneId) ?? [];
 		list.push({
 			...(note && { note }),
-			...(placed && { text: sceneBody.slice(start, end), start }),
+			...(placed && { text: toLf(sceneBody).slice(start, end), start }),
 			...(kind !== 'todo' && { kind }),
 			...(resolvedAt && { resolved: true })
 		});
@@ -534,6 +535,7 @@ export async function buildStoryZip(
 	const referenced = [
 		...new Set([
 			...findAssetReferences(story.descriptionMd ?? ''),
+			...[...(content.sceneFronts?.values() ?? [])].flatMap(summaryAssets),
 			...sceneList.flatMap((scene) => findAssetReferences(scene.bodyMd)),
 			...chapterList.flatMap((chapter) => findAssetReferences(chapter.summaryMd ?? '')),
 			...noteList.flatMap((note) => findAssetReferences(note.notesMd)),
@@ -1190,11 +1192,17 @@ function notebookDocs(
 	}));
 }
 
+// The images in a scene's summary, which its front matter carries with app links.
+function summaryAssets(front: Front | null | undefined): string[] {
+	return typeof front?.summary === 'string' ? findAssetReferences(front.summary) : [];
+}
+
 // Every image a set of docs points at, covers included.
 function docAssets(docs: Doc[]): string[] {
 	const referenced = new Set<string>();
 	for (const doc of docs) {
 		findAssetReferences(doc.body).forEach((id) => referenced.add(id));
+		summaryAssets(doc.front).forEach((id) => referenced.add(id));
 		if (doc.coverId) referenced.add(doc.coverId);
 	}
 	return [...referenced];
