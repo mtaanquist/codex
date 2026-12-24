@@ -1,8 +1,7 @@
-import { and, count, desc, eq, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, count, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import {
 	authTokens,
-	inviteCodes,
 	publications,
 	sessions,
 	stories,
@@ -239,8 +238,8 @@ export async function setUserRole(
 }
 
 // Suspends or unsuspends an account. Suspending blocks sign-in and revokes the
-// account's live sessions, unused sign-in links, invite codes and connected apps then
-// and there, so unsuspending later cannot bring old access back to life; it never touches an admin.
+// account's live sessions, unused sign-in links and connected apps then and there, so
+// unsuspending later cannot bring old access back to life; it never touches an admin.
 export async function setUserSuspended(
 	db: Database,
 	userId: string,
@@ -261,12 +260,6 @@ export async function setUserSuspended(
 			await revokeTokens(tx, userId, 'sign_in');
 			// Connected apps and personal access tokens go the same way.
 			await revokeAllGrants(tx, userId);
-			// Invite codes that would still let someone in; used-up ones stay as a record.
-			await tx
-				.delete(inviteCodes)
-				.where(
-					and(eq(inviteCodes.createdBy, userId), lt(inviteCodes.usedCount, inviteCodes.maxUses))
-				);
 		}
 		return true;
 	});

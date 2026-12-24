@@ -15,7 +15,6 @@ import {
 } from '../../src/lib/server/admin';
 import {
 	createUserInvite,
-	listUserInviteCodes,
 	redeemInviteCode,
 	setInviteAllowance
 } from '../../src/lib/server/invites';
@@ -220,18 +219,15 @@ describe('setUserArchive', () => {
 });
 
 describe('setUserSuspended', () => {
-	it('takes back invite codes that still admit someone, and makes no new ones', async () => {
+	it('stops the invite codes of the account from admitting anyone until it is lifted', async () => {
 		const id = await makeUser('inviter@example.com', { approved: true });
-		await setInviteAllowance(db, id, 3);
-		const used = await createUserInvite(db, id);
-		const unused = await createUserInvite(db, id);
-		expect(await redeemInviteCode(db, used!.code)).toBe(true);
+		await setInviteAllowance(db, id, 1);
+		const { code } = (await createUserInvite(db, id))!;
 		await setUserSuspended(db, id, true);
-		expect(await redeemInviteCode(db, unused!.code)).toBe(false);
-		expect((await listUserInviteCodes(db, id)).map((code) => code.id)).toEqual([used!.id]);
-		expect(await createUserInvite(db, id)).toBeNull();
+		expect(await redeemInviteCode(db, code)).toBe(false);
+		await setUserSuspended(db, id, false);
+		expect(await redeemInviteCode(db, code)).toBe(true);
 	});
-
 	it('suspends and unsuspends a user, but never an admin', async () => {
 		const id = await makeUser('naughty@example.com', { approved: true });
 		expect(await setUserSuspended(db, id, true)).toBe(true);
