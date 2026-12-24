@@ -133,6 +133,21 @@ describe('formatting shows no marks as text', () => {
 		expect(applied(initial, setHeadingChanges(initial, 2)).doc.toString()).toBe('## Title');
 	});
 
+	it('aligns and indents a quote or a bullet inside its mark, and never a heading', () => {
+		const run = (doc: string, change: typeof setAlignmentChanges | null) => {
+			const initial = state(doc, 0);
+			const spec = change ? change(initial, 'center') : setIndentChanges(initial, 1);
+			return applied(initial, spec).doc.toString();
+		};
+		expect(run('> Title', setAlignmentChanges)).toBe('> \\center Title');
+		expect(run('- Title', null)).toBe('- \\indent Title');
+		expect(run('# Title', setAlignmentChanges)).toBe('# Title');
+		expect(run('# Title', null)).toBe('# Title');
+		// One centred before: a heading takes both marks off.
+		const old = state('\\center # Title', 0);
+		expect(applied(old, setHeadingChanges(old, 2)).doc.toString()).toBe('## Title');
+	});
+
 	it('keeps them in a quote or a bullet, which render them', () => {
 		const initial = state('\\center Title', 0);
 		for (const [toggle, prefix] of [

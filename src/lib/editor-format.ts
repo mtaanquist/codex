@@ -111,10 +111,19 @@ const HEADING = /^#{1,6}\s+/;
 // What a new heading replaces: the old one, and the alignment and indent
 // markers, which only a paragraph can carry (a heading would show them as text).
 function headingCut(text: string): number {
-	let cut = HEADING.exec(text)?.[0].length ?? 0;
-	cut += alignmentOf(text.slice(cut))?.markerLength ?? 0;
-	cut += indentOf(text.slice(cut))?.markerLength ?? 0;
-	return cut;
+	const markers = (from: number) => {
+		const align = alignmentOf(text.slice(from))?.markerLength ?? 0;
+		return from + align + (indentOf(text.slice(from + align))?.markerLength ?? 0);
+	};
+	const before = markers(0);
+	return markers(before + (HEADING.exec(text.slice(before))?.[0].length ?? 0));
+}
+
+// Where a line's alignment and indent markers go: after its quote and bullet
+// marks. Null for a heading, which cannot carry them.
+function markerOffset(text: string): number | null {
+	const offset = /^(?:>\s?|[-*]\s+)*/.exec(text)![0].length;
+	return HEADING.test(text.slice(offset)) ? null : offset;
 }
 
 // Sets the selected lines to the given heading level; if every line is
@@ -173,10 +182,13 @@ export function setAlignmentChanges(state: EditorState, align: Alignment): Trans
 		}
 		if (!atParagraphStart) continue;
 		atParagraphStart = false;
-		const found = alignmentOf(line.text);
+		const offset = markerOffset(line.text);
+		if (offset === null) continue;
+		const found = alignmentOf(line.text.slice(offset));
 		const current = found?.align ?? 'left';
 		if (current === align) continue;
-		changes.push({ from: line.from, to: line.from + (found?.markerLength ?? 0), insert: marker });
+		const from = line.from + offset;
+		changes.push({ from, to: from + (found?.markerLength ?? 0), insert: marker });
 	}
 	if (changes.length === 0) return null;
 	return { changes };
@@ -201,7 +213,9 @@ export function setIndentChanges(state: EditorState, delta: number): Transaction
 		}
 		if (!atParagraphStart) continue;
 		atParagraphStart = false;
-		const offset = alignmentOf(line.text)?.markerLength ?? 0;
+		const start = markerOffset(line.text);
+		if (start === null) continue;
+		const offset = start + (alignmentOf(line.text.slice(start))?.markerLength ?? 0);
 		const found = indentOf(line.text.slice(offset));
 		const current = found?.level ?? 0;
 		const next = Math.min(Math.max(current + delta, 0), MAX_INDENT);
