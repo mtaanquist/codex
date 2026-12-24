@@ -46,13 +46,14 @@ export function rateLimit(
 
 // The part of a client address that names one visitor, for keys by address. An
 // IPv6 connection usually owns a whole /64, so a full address would give it a
-// fresh budget per request; IPv4, also written as ::ffff:1.2.3.4, stays whole.
+// fresh budget per request; IPv4, also written as ::ffff:1.2.3.4 or by a NAT64
+// gateway as 64:ff9b::1.2.3.4, stays whole.
 export function addressKey(ip: string): string {
 	const [address] = ip.split('%');
 	if (!isIPv6(address)) return ip;
 	// The URL parser writes every spelling of an address the same way.
 	const host = new URL(`http://[${address}]`).hostname.slice(1, -1);
-	if (host.startsWith('::ffff:')) return host;
+	if (/^(::ffff|64:ff9b:):/.test(host)) return host;
 	const [head, tail] = host.split('::');
 	const groups = head ? head.split(':') : [];
 	const after = tail ? tail.split(':').length : 0;
