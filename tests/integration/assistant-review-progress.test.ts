@@ -144,7 +144,7 @@ describe('review failures (#528)', () => {
 		const storyId = await seedStory(2);
 		await db
 			.insert(scenes)
-			.values({ storyId, globalPosition: 3, title: 'Scene 3', bodyMd: ' \n\n ' });
+			.values({ storyId, globalPosition: 3, title: 'Scene 3', bodyMd: ' \n\u00a0\n ' });
 		const { provider: p, seen } = provider();
 		const result = await reviewStoryScenes(db, { userId, storyId }, { provider: p });
 		expect(result).toMatchObject({ reviewed: 2, total: 2 });

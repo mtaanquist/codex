@@ -53,6 +53,7 @@ import {
 } from './scene-review.ts';
 import { adoptCappedRun, reviewScopeKey, storyReviewSettingsKey } from '../review-runs.ts';
 import { storyIsLive } from '../universe-scope.ts';
+import { WHITE_SPACE_CLASS } from '../white-space.ts';
 import { MINIMAL_TOOL_NAMES, toolSpecs } from './tools/registry.ts';
 
 // The pre-flight estimate a review run is confirmed against: how many scenes it
@@ -62,6 +63,9 @@ import { MINIMAL_TOOL_NAMES, toolSpecs } from './tools/registry.ts';
 //
 // Read-only by construction: it assembles the same context the run would and
 // counts it. Nothing is queued and no provider request is made.
+
+// Whether a scene has something to review, told as String.trim does it in the run.
+const HAS_TEXT = sql<boolean>`${scenes.bodyMd} ~ ${`[^${WHITE_SPACE_CLASS}]`}`;
 
 // A provisional allowance, not measured. Each per-scene request carries the
 // persona system message and, on a tool-enabled turn, the tool schemas; the task
@@ -255,7 +259,7 @@ export async function estimateStoryReview(
 			chapterId: scenes.chapterId,
 			summaryMd: surveyPossible ? scenes.summaryMd : sql<string | null>`null`,
 			bodyMd: bodiesNeeded ? scenes.bodyMd : sql<string>`''`,
-			hasText: sql<boolean>`${scenes.bodyMd} ~ '\\S'`
+			hasText: HAS_TEXT
 		})
 		.from(scenes)
 		.innerJoin(stories, eq(scenes.storyId, stories.id))
@@ -628,7 +632,8 @@ export async function wholeBookCheck(
 				eq(scenes.storyId, opts.storyId),
 				eq(stories.ownerId, opts.userId),
 				storyIsLive(),
-				isNull(scenes.deletedAt)
+				isNull(scenes.deletedAt),
+				HAS_TEXT
 			)
 		)
 		.orderBy(asc(scenes.globalPosition));
