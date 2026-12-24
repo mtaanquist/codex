@@ -4,6 +4,7 @@ import { db } from '#lib/server/db';
 import { logEvent } from '#lib/server/log';
 import { publicOrigin } from '#lib/server/origin';
 import { formText } from '#lib/server/validation';
+import { rateLimitLookups } from '#lib/server/write-guard';
 import { BASE_PERMISSION, PERMISSION_TEXT, withUsableApply } from '#lib/mcp-access';
 import {
 	AUTHORIZE_FIELDS,
@@ -23,6 +24,7 @@ import { mcpAccountEnabled, mcpInstanceEnabled } from '#lib/server/mcp/settings'
 export const load: PageServerLoad = async ({ url, locals, setHeaders }) => {
 	if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
 	setHeaders({ 'cache-control': 'no-store' });
+	rateLimitLookups(locals.user!.id);
 	const check = await checkAuthorizeRequest(
 		db,
 		(name) => url.searchParams.get(name),
@@ -75,8 +77,9 @@ export const load: PageServerLoad = async ({ url, locals, setHeaders }) => {
 	};
 };
 
-async function recheck(data: FormData, url: URL) {
+async function recheck(data: FormData, url: URL, userId: string) {
 	if (!(await mcpInstanceEnabled(db))) error(404, 'Not found');
+	rateLimitLookups(userId);
 	return checkAuthorizeRequest(
 		db,
 		(name) => (data.has(name) ? formText(data, name) : null),
@@ -93,7 +96,7 @@ const FAULTY =
 export const actions: Actions = {
 	allow: async ({ request, url, locals }) => {
 		const data = await request.formData();
-		const check = await recheck(data, url);
+		const check = await recheck(data, url, locals.user!.id);
 		if (check.kind === 'invalid') return fail(400, { message: check.message });
 		if (check.kind === 'refused') return fail(400, { message: FAULTY });
 		const user = locals.user!;
@@ -132,7 +135,7 @@ export const actions: Actions = {
 	},
 	deny: async ({ request, url, locals }) => {
 		const data = await request.formData();
-		const check = await recheck(data, url);
+		const check = await recheck(data, url, locals.user!.id);
 		if (check.kind === 'invalid') return fail(400, { message: check.message });
 		if (check.kind === 'refused') return fail(400, { message: FAULTY });
 		logEvent('info', 'oauth.denied', {
