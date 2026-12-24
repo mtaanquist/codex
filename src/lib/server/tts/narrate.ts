@@ -29,6 +29,7 @@ import {
 	MAX_SAVED_CHUNK_BYTES,
 	saveChunk,
 	savedChunkIds,
+	savedHashesByScene,
 	speechAudioStore,
 	type SpeechAudioStore
 } from './saved-audio.ts';
@@ -234,15 +235,26 @@ async function planScene(
 	bodyMd: string,
 	voice: SceneVoice
 ): Promise<PlannedChunk[]> {
-	const chunks = sceneChunks(bodyMd, voice).map((chunk) => ({
-		text: chunk.text,
-		hash: serverChunkHash(chunk.text, voice)
-	}));
+	const chunks = voiceChunks(bodyMd, voice);
 	const saved = await savedChunkIds(
 		db,
 		sceneId,
 		chunks.map((chunk) => chunk.hash)
 	);
+	return markSaved(chunks, saved);
+}
+
+function voiceChunks(bodyMd: string, voice: SceneVoice): { text: string; hash: string }[] {
+	return sceneChunks(bodyMd, voice).map((chunk) => ({
+		text: chunk.text,
+		hash: serverChunkHash(chunk.text, voice)
+	}));
+}
+
+function markSaved(
+	chunks: { text: string; hash: string }[],
+	saved: Map<string, string | null>
+): PlannedChunk[] {
 	const seen = new Set<string>();
 	return chunks.map((chunk) => {
 		const repeat = seen.has(chunk.hash);
@@ -322,8 +334,14 @@ export async function estimateNarration(
 	let chunks = 0;
 	let saved = 0;
 	let chars = 0;
-	for (const scene of await scopeScenes(db, userId, scope, ready.voice)) {
-		const plan = await planScene(db, scene.id, scene.bodyMd, ready.voice);
+	const toRead = await scopeScenes(db, userId, scope, ready.voice);
+	const savedOf = await savedHashesByScene(
+		db,
+		toRead.map((scene) => scene.id)
+	);
+	for (const scene of toRead) {
+		const savedHashes = savedOf.get(scene.id) ?? new Map<string, null>();
+		const plan = markSaved(voiceChunks(scene.bodyMd, ready.voice), savedHashes);
 		sceneCount += 1;
 		chunks += plan.length;
 		for (const chunk of plan) {

@@ -34,6 +34,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { encryptSecret } = await import('#lib/server/crypto');
 const { NO_BUCKET_MESSAGE, NOTHING_TO_NARRATE_MESSAGE } = await import('#lib/server/tts/narrate');
+const { lookupLimit } = await import('#lib/server/rate-limit');
 const route = await import('../../src/routes/api/speech/narrate/+server');
 
 let ownerId: string;
@@ -107,6 +108,11 @@ async function post(body: Record<string, unknown>, user = ownerId) {
 }
 
 describe('/api/speech/narrate', () => {
+	it('refuses estimates past the lookup limit', async () => {
+		while (lookupLimit(ownerId).allowed);
+		expect(await get({ storyId })).toMatchObject({ status: 429 });
+	});
+
 	it('says why narrating is not offered without a bucket, and queues nothing', async () => {
 		const res = (await get({ storyId })) as Response;
 		expect(await res.json()).toEqual({ available: false, message: NO_BUCKET_MESSAGE });
