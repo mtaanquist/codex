@@ -158,15 +158,10 @@ export async function confirmEnrollment(
 	return { ok: true, recoveryCodes };
 }
 
-// Verifies a code against the confirmed secret (sign-in challenge). Single-use:
+// Checks a code against the confirmed secret, telling a right code whose step was
+// already used (a replay, or a double submit) apart from a wrong one. Single-use:
 // the matched step must be higher than the last one accepted, and the gate is
 // the UPDATE's WHERE so two parallel sign-ins cannot both spend the same code.
-export async function verifyUserTotp(db: Database, userId: string, code: string): Promise<boolean> {
-	return (await matchUserTotp(db, userId, code)) === 'right';
-}
-
-// verifyUserTotp's answer, telling a right code whose step was already used
-// (a replay, or a double submit) apart from a wrong one.
 async function matchUserTotp(
 	db: Database,
 	userId: string,

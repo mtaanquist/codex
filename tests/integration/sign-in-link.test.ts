@@ -30,7 +30,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { queueEmail } = await import('#lib/server/jobs');
 const { requestSignInLink, redeemSignInLink } = await import('../../src/lib/server/sign-in-link');
-const { changePassword, confirmEmailChange, requestEmailChange, revokeOtherSessions } =
+const { confirmEmailChange, revokeOtherSessions, setAccountPassword, startEmailChange } =
 	await import('../../src/lib/server/account');
 const { requestPasswordReset, resetPassword } = await import('../../src/lib/server/password-reset');
 const { beginEnrollment, confirmEnrollment, TOTP_CHALLENGE_COOKIE } =
@@ -162,9 +162,7 @@ describe('a sign-in link dies when the account changes hands', () => {
 			.insert(sessions)
 			.values({ userId, tokenHash: 'h', expiresAt: new Date(Date.now() + 60_000) })
 			.returning({ id: sessions.id });
-		expect((await changePassword(db, userId, session.id, PASSWORD, 'a new password')).ok).toBe(
-			true
-		);
+		expect((await setAccountPassword(db, userId, session.id, 'a new password')).ok).toBe(true);
 		expect(await redeemSignInLink(db, link)).toBeNull();
 	});
 
@@ -188,7 +186,7 @@ describe('a sign-in link dies when the account changes hands', () => {
 	it('on an email change, along with a reset link sent to the old address', async () => {
 		const link = await sentLink();
 		const reset = await sentToken(db, (await requestPasswordReset(db, EMAIL))!);
-		const change = await requestEmailChange(db, userId, PASSWORD, 'moved@example.com');
+		const change = await startEmailChange(db, userId, 'moved@example.com');
 		if (!change.ok) throw new Error(change.reason);
 		expect((await confirmEmailChange(db, await sentToken(db, change.tokenId))).ok).toBe(true);
 		expect(await redeemSignInLink(db, link)).toBeNull();

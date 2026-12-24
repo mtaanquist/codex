@@ -16,7 +16,6 @@ import {
 	recoveryCodesRemaining,
 	regenerateRecoveryCodes,
 	totpStatus,
-	verifyUserTotp,
 	cancelPendingEnrollment,
 	checkSignInCode,
 	endTotpChallenge,
@@ -136,16 +135,16 @@ describe('verification', () => {
 		const { secret } = await enroll();
 		// The code that confirmed enrolment is spent; sign in with the next step.
 		const next = totpCode(secret, Date.now() + 30_000);
-		expect(await verifyUserTotp(db, userId, next)).toBe(true);
-		expect(await verifyUserTotp(db, userId, '000000')).toBe(false);
+		expect(await checkSignInCode(db, userId, next)).toEqual({ status: 'right' });
+		expect(await checkSignInCode(db, userId, '000000')).not.toEqual({ status: 'right' });
 	});
 
 	it('rejects a replayed code within the drift window (single use)', async () => {
 		const { secret } = await enroll();
 		const code = totpCode(secret, Date.now() + 30_000);
-		expect(await verifyUserTotp(db, userId, code)).toBe(true);
+		expect(await checkSignInCode(db, userId, code)).toEqual({ status: 'right' });
 		// Same code again, still inside its validity window: a replay, refused.
-		expect(await verifyUserTotp(db, userId, code)).toBe(false);
+		expect(await checkSignInCode(db, userId, code)).not.toEqual({ status: 'right' });
 	});
 });
 

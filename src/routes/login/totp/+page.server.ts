@@ -2,7 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
-import { createSession, SESSION_COOKIE } from '#lib/server/auth';
+import { createSession } from '#lib/server/auth';
 import {
 	checkSignInCode,
 	consumeTotpChallenge,
@@ -20,7 +20,7 @@ import { users } from '#lib/server/db/schema';
 import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
-import { takeReturnTo } from '#lib/server/return-to';
+import { startSession } from '#lib/server/sign-in';
 
 // The second sign-in step. Reachable only with a valid challenge cookie, which
 // the login form sets after the password checks out.
@@ -116,12 +116,6 @@ export const actions: Actions = {
 		});
 		cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 		if (!session) redirect(303, '/login');
-		cookies.set(SESSION_COOKIE, session.token, {
-			path: '/',
-			httpOnly: true,
-			sameSite: 'lax',
-			expires: session.expiresAt
-		});
-		redirect(303, takeReturnTo(cookies) ?? '/');
+		redirect(303, startSession(cookies, userId, session, useRecovery ? 'recovery_code' : 'totp'));
 	}
 };
