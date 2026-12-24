@@ -147,6 +147,19 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 		'Untitled scene'
 	);
 
+	// The same without dragging, from the row's menu: down, then back up. The
+	// moved row has the focus again each time.
+	const rows = page.locator('.scene-row');
+	await rows.nth(0).click({ button: 'right' });
+	await expect(page.getByRole('menuitem', { name: 'Move up' })).toBeDisabled();
+	await page.getByRole('menuitem', { name: 'Move down' }).click();
+	await expect(rows.nth(1).locator('.scene-name')).toHaveText('Untitled scene');
+	await expect(rows.nth(1)).toBeFocused();
+	await rows.nth(1).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Move up' }).click();
+	await expect(rows.nth(0).locator('.scene-name')).toHaveText('Untitled scene');
+	await expect(rows.nth(0)).toBeFocused();
+
 	// Issue #626: a refused reorder says so, and the order stays as saved.
 	await page.route('**/scene-order', (route) =>
 		route.fulfill({ status: 429, json: { message: 'Too many requests. Try again shortly.' } })

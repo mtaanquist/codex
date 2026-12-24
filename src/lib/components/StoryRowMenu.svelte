@@ -3,7 +3,13 @@
 	import type { ChapterRole } from '#lib/chapter-role';
 	export type RowMenuTarget =
 		| { kind: 'chapter'; id: string; index: number; role: ChapterRole | null }
-		| { kind: 'scene'; id: string };
+		// The two moves are null where the scene has nowhere to go.
+		| {
+				kind: 'scene';
+				id: string;
+				moveUp: (() => void) | null;
+				moveDown: (() => void) | null;
+		  };
 	export type RowMenuState = { x: number; y: number; target: RowMenuTarget };
 
 	// Where a row's context menu opens. A keyboard-invoked context menu
@@ -278,6 +284,23 @@
 		>
 			<Icon name="copy" size={13} /> Duplicate scene
 		</button>
+		{#each [{ label: 'Move up', move: target.moveUp, turn: 'turn-up' }, { label: 'Move down', move: target.moveDown, turn: 'turn-down' }] as item (item.label)}
+			<button
+				class="menu-item {item.turn}"
+				type="button"
+				role="menuitem"
+				disabled={!item.move}
+				onclick={() => {
+					// Closing takes the target, and the item with it.
+					const move = item.move;
+					onClose(true);
+					move?.();
+				}}
+			>
+				<Icon name="chevron" size={13} />
+				{item.label}
+			</button>
+		{/each}
 		{#if assistantEnabled}
 			<div
 				class="row-sub"

@@ -2,7 +2,7 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { withQuery } from '#lib/href';
 	import { confirmSubmit } from '#lib/confirm.svelte';
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -10,6 +10,7 @@
 	import Icon from './Icon.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import { put } from '#lib/api';
+	import { neighbourSpot, type SceneSpot } from '#lib/scene-moves';
 	import { dismiss } from '#lib/dismiss';
 	import { filterChapter, filterOrphanScenes } from '#lib/outline-filter';
 	import { chapterLabel, chapterNumbers, type ChapterRole } from '#lib/chapter-role';
@@ -121,7 +122,7 @@
 	// plus an insertion index; on drop the full order is sent to the server,
 	// which renumbers global_position and position_in_chapter.
 	let draggingSceneId = $state<string | null>(null);
-	let dropTarget = $state<{ chapterId: string | null; index: number } | null>(null);
+	let dropTarget = $state<SceneSpot | null>(null);
 
 	function overScene(event: DragEvent, chapterId: string | null, index: number) {
 		if (!draggingSceneId) return;
@@ -139,7 +140,7 @@
 
 	let outlineError = $state<string | null>(null);
 
-	function buildOrder(sceneId: string, target: { chapterId: string | null; index: number }) {
+	function buildOrder(sceneId: string, target: SceneSpot) {
 		const chapterLists = chapters.map((chapter) => ({
 			id: chapter.id,
 			sceneIds: chapterScenes(chapter.id).map((scene) => scene.id)
@@ -171,9 +172,15 @@
 	async function commitDrop(event: DragEvent) {
 		event.preventDefault();
 		if (!draggingSceneId || !dropTarget) return;
-		const order = buildOrder(draggingSceneId, { ...dropTarget });
+		const sceneId = draggingSceneId;
+		const target = { ...dropTarget };
 		draggingSceneId = null;
 		dropTarget = null;
+		await moveScene(sceneId, target);
+	}
+
+	async function moveScene(sceneId: string, target: SceneSpot) {
+		const order = buildOrder(sceneId, target);
 		const result = await put(
 			`/api/stories/${story.id}/scene-order`,
 			order,
@@ -181,6 +188,40 @@
 		);
 		outlineError = result.ok ? null : result.message;
 		await refreshAll();
+	}
+
+	let outlineEl = $state<HTMLElement>();
+
+	// The row menu with Move up and Move down, the way to reorder without a mouse.
+	function openSceneMenu(event: MouseEvent, sceneId: string) {
+		const groups = [
+			...chapters.map((chapter) => ({
+				chapterId: chapter.id,
+				sceneIds: chapterScenes(chapter.id).map((scene) => scene.id)
+			})),
+			// Unfiled scenes only show, and only take a scene, while there are some.
+			...(orphanScenes.length > 0
+				? [{ chapterId: null, sceneIds: orphanScenes.map((scene) => scene.id) }]
+				: [])
+		];
+		const mover = (direction: 'up' | 'down') => {
+			// While a search hides rows, a move could land out of sight.
+			const spot = query === '' ? neighbourSpot(groups, sceneId, direction) : null;
+			if (!spot) return null;
+			return async () => {
+				await moveScene(sceneId, spot);
+				if (spot.chapterId) collapsed.delete(spot.chapterId);
+				await tick();
+				// The row was moved or made anew, which drops the focus.
+				outlineEl?.querySelector<HTMLElement>(`[data-scene-row="${sceneId}"]`)?.focus();
+			};
+		};
+		onOpenRowMenu(event, {
+			kind: 'scene',
+			id: sceneId,
+			moveUp: mover('up'),
+			moveDown: mover('down')
+		});
 	}
 
 	function endDrag() {
@@ -212,13 +253,12 @@
 	{#if onSelectScene}
 		<button
 			class="scene-row"
+			data-scene-row={scene.id}
 			class:active={scene.id === selectedSceneId}
 			class:merge-selected={mergeSelection.has(scene.id)}
 			type="button"
 			draggable={canManage && draggable}
-			oncontextmenu={canManage
-				? (e) => onOpenRowMenu(e, { kind: 'scene', id: scene.id })
-				: undefined}
+			oncontextmenu={canManage ? (e) => openSceneMenu(e, scene.id) : undefined}
 			onclick={() => onSelectScene?.(scene.id)}
 			ondragstart={canManage
 				? (e) => {
@@ -238,13 +278,14 @@
 	{:else}
 		<a
 			class="scene-row"
+			data-scene-row={scene.id}
 			class:active={scene.id === selectedSceneId}
 			class:merge-selected={mergeSelection.has(scene.id)}
 			href={viewStory || !storyPath
 				? `#scene-${scene.id}`
 				: withQuery(storyPath, { scene: scene.id })}
 			{draggable}
-			oncontextmenu={(e) => onOpenRowMenu(e, { kind: 'scene', id: scene.id })}
+			oncontextmenu={(e) => openSceneMenu(e, scene.id)}
 			ondragstart={(e) => {
 				draggingSceneId = scene.id;
 				e.dataTransfer?.setData('text/plain', scene.id);
@@ -261,7 +302,12 @@
 	{/if}
 {/snippet}
 
-<div class="outline" class:selectable={onSelectScene} class:manageable={canManage}>
+<div
+	class="outline"
+	class:selectable={onSelectScene}
+	class:manageable={canManage}
+	bind:this={outlineEl}
+>
 	{#if onSelectScene}
 		<!-- Review shows a static book label; the switcher would jump to another
 		     story's editor, which makes no sense mid-review. -->
