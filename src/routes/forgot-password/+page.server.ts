@@ -3,7 +3,7 @@ import type { Actions } from './$types';
 import { db } from '#lib/server/db';
 import { requestPasswordReset } from '#lib/server/password-reset';
 import { queueEmail } from '#lib/server/jobs';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formEmail } from '#lib/server/validation';
 
@@ -22,7 +22,8 @@ export const actions: Actions = {
 		// On the limit, return the same response without mailing, keeping the
 		// reply identical whether or not the address has an account.
 		const overLimit =
-			!rateLimit(`reset:ip:${getClientAddress()}`, RESET_IP_LIMIT, RESET_WINDOW_MS).allowed ||
+			!rateLimit(`reset:ip:${addressKey(getClientAddress())}`, RESET_IP_LIMIT, RESET_WINDOW_MS)
+				.allowed ||
 			(email && !rateLimit(`reset:${email}`, RESET_LIMIT, RESET_WINDOW_MS).allowed);
 		if (overLimit) {
 			logEvent('warn', 'password_reset.rate_limited', { email });

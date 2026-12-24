@@ -110,6 +110,17 @@ describe('resetPassword', () => {
 		expect(live).toHaveLength(0);
 	});
 
+	it('confirms the address of an account that never was, and keeps an earlier date', async () => {
+		const verifiedAt = async () =>
+			(await db.select().from(users).where(eq(users.id, userId)))[0].emailVerifiedAt;
+		await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, userId));
+		await resetPassword(db, await sentReset(), 'brand-new-password');
+		const first = await verifiedAt();
+		expect(first).not.toBeNull();
+		await resetPassword(db, await sentReset(), 'another-password');
+		expect(await verifiedAt()).toEqual(first);
+	});
+
 	it('refuses a too-short password without consuming the token', async () => {
 		const token = await sentReset();
 		expect((await resetPassword(db, token, 'short')).ok).toBe(false);

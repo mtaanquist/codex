@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import { and, count, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNotNull, isNull, lt, notExists, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { inviteCodes, users } from './db/schema.ts';
 import { isUniqueViolation } from './db-errors.ts';
@@ -148,7 +148,14 @@ export async function redeemInviteCode(db: DbLike, code: string): Promise<boolea
 			and(
 				eq(inviteCodes.code, normalized),
 				lt(inviteCodes.usedCount, inviteCodes.maxUses),
-				or(isNull(inviteCodes.expiresAt), gt(inviteCodes.expiresAt, sql`now()`))
+				or(isNull(inviteCodes.expiresAt), gt(inviteCodes.expiresAt, sql`now()`)),
+				// A suspended account's codes admit no one while it is suspended.
+				notExists(
+					db
+						.select({ id: users.id })
+						.from(users)
+						.where(and(eq(users.id, inviteCodes.createdBy), isNotNull(users.suspendedAt)))
+				)
 			)
 		)
 		.returning({ id: inviteCodes.id });

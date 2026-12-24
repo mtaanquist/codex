@@ -5,7 +5,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { readJson } from '#lib/server/validation';
 import { finishPasskeySignIn, PASSKEY_CHALLENGE_COOKIE } from '#lib/server/passkeys';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import {
 	ACCOUNT_GATE_MESSAGES,
@@ -17,7 +17,7 @@ import {
 // gates as the password path, and create the session. A verified passkey
 // already proves possession plus a local check, so no TOTP step follows.
 export const POST: RequestHandler = async ({ cookies, getClientAddress, request, url }) => {
-	if (!rateLimit(`passkey:${getClientAddress()}`, 30, 5 * 60 * 1000).allowed) {
+	if (!rateLimit(`passkey:${addressKey(getClientAddress())}`, 30, 5 * 60 * 1000).allowed) {
 		error(429, 'Too many attempts. Wait a few minutes.');
 	}
 	const body = await readJson<{ response?: AuthenticationResponseJSON }>(request);

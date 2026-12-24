@@ -74,6 +74,8 @@
 			if (!optionsResponse.ok) {
 				throw new Error((await optionsResponse.json()).message ?? 'Could not start.');
 			}
+			// Spent by now: a retry after a closed prompt needs a new one.
+			passkeyCode = '';
 			const { startRegistration } = await import('@simplewebauthn/browser');
 			const response = await startRegistration({ optionsJSON: await optionsResponse.json() });
 			const verifyResponse = await fetch('/api/passkeys/register', {
@@ -86,7 +88,6 @@
 			}
 			passkeyName = '';
 			passkeyPassword = '';
-			passkeyCode = '';
 			passkeyAdded = true;
 			await refreshAll();
 		} catch (err) {

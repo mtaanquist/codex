@@ -6,7 +6,7 @@ import { consumeToken } from './tokens.ts';
 import { redeemInviteCode } from './invites.ts';
 import type { SignupMode } from './settings.ts';
 import { isUniqueViolation } from './db-errors.ts';
-import { rateLimit } from './rate-limit.ts';
+import { addressKey, rateLimit } from './rate-limit.ts';
 import { MIN_PASSWORD } from '#lib/password';
 import { SIGNUP_NOTE_MAX } from '#lib/signup-note';
 
@@ -44,7 +44,7 @@ const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 // limits above. Each call counts as an attempt.
 export function signupAllowed(ip: string, email: string): boolean {
 	return (
-		rateLimit(`signup:ip:${ip}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS).allowed &&
+		rateLimit(`signup:ip:${addressKey(ip)}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS).allowed &&
 		(!email || rateLimit(`signup:${email}`, SIGNUP_LIMIT, SIGNUP_WINDOW_MS).allowed)
 	);
 }

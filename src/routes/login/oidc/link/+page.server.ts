@@ -4,7 +4,7 @@ import { db } from '#lib/server/db';
 import { providerConnectedEmail, providerLinkFailedEmail } from '#lib/server/email';
 import { logEvent } from '#lib/server/log';
 import { emailAccountOwner, emailWrongCodes } from '#lib/server/oidc-email';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import {
 	continueSignIn,
 	LOGIN_ACCOUNT_LIMIT,
@@ -88,7 +88,7 @@ export const actions: Actions = {
 		// The sign-in form's budgets, shared with it, on top of the pending
 		// link's own cap on wrong answers.
 		const allowed =
-			rateLimit(`login:ip:${ip}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed &&
+			rateLimit(`login:ip:${addressKey(ip)}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed &&
 			rateLimit(`login:${pending.email}`, LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS).allowed;
 		if (!allowed) {
 			logEvent('warn', 'oidc.link_confirm_rate_limited', { userId, ip });

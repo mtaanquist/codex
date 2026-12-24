@@ -3,7 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { publicOrigin } from '#lib/server/origin';
 import { queueEmail } from '#lib/server/jobs';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
 import {
@@ -52,7 +52,8 @@ export const actions: Actions = {
 		// On the limit, return the same response without mailing, keeping the
 		// reply identical whether or not the address has an account.
 		const overLimit =
-			!rateLimit(`sign_in_link:ip:${getClientAddress()}`, SEND_IP_LIMIT, SEND_WINDOW_MS).allowed ||
+			!rateLimit(`sign_in_link:ip:${addressKey(getClientAddress())}`, SEND_IP_LIMIT, SEND_WINDOW_MS)
+				.allowed ||
 			(email && !rateLimit(`sign_in_link:${email}`, SEND_LIMIT, SEND_WINDOW_MS).allowed);
 		if (overLimit) {
 			logEvent('warn', 'sign_in_link.rate_limited', { email });
@@ -70,7 +71,10 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const token = formText(data, 'token');
 
-		if (!rateLimit(`login:ip:${getClientAddress()}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
+		if (
+			!rateLimit(`login:ip:${addressKey(getClientAddress())}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS)
+				.allowed
+		) {
 			logEvent('warn', 'login.rate_limited', { via: 'link' });
 			// The link is not spent, so the page keeps its button.
 			return fail(429, {
