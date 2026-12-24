@@ -254,7 +254,8 @@ export async function estimateStoryReview(
 			title: scenes.title,
 			chapterId: scenes.chapterId,
 			summaryMd: surveyPossible ? scenes.summaryMd : sql<string | null>`null`,
-			bodyMd: bodiesNeeded ? scenes.bodyMd : sql<string>`''`
+			bodyMd: bodiesNeeded ? scenes.bodyMd : sql<string>`''`,
+			hasText: sql<boolean>`${scenes.bodyMd} ~ '\\S'`
 		})
 		.from(scenes)
 		.innerJoin(stories, eq(scenes.storyId, stories.id))
@@ -267,9 +268,9 @@ export async function estimateStoryReview(
 			)
 		)
 		.orderBy(asc(scenes.globalPosition));
-	const targets = opts.chapterId
-		? allScenes.filter((scene) => scene.chapterId === opts.chapterId)
-		: allScenes;
+	const targets = allScenes.filter(
+		(scene) => scene.hasText && (!opts.chapterId || scene.chapterId === opts.chapterId)
+	);
 
 	// The scenes a stopped run over the same scope already read, which a run
 	// that carries on skips (as reviewStoryScenes does through adoptCappedRun).
