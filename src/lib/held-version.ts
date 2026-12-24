@@ -1,4 +1,4 @@
-// A scene editor's version held after Load newer version (SceneEditor kept):
+// A scene editor's version held after Load newer version (SceneConflictFlow kept):
 // which parts of it each conflict copy gave, so declining one copy lets go
 // only what that copy gave (#2719).
 

@@ -6,6 +6,7 @@ import {
 	released,
 	UNSAVED_STORE
 } from './local-copies';
+import { isSceneText, parseTarget } from './copy-target';
 import {
 	entryCopyStory,
 	goneEntryNotice,
@@ -58,7 +59,7 @@ export type AccountWaiting = {
 	stories: Record<string, string>;
 };
 
-const SCENE_TEXT = /^(scene|review):([^:]+)(:held)?$/;
+const isScene = (copy: { target: string }) => isSceneText(parseTarget(copy.target));
 const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : null);
 
 /** Every account but signedIn with text or changes waiting on this device;
@@ -106,8 +107,9 @@ async function accountWaiting(account: string): Promise<AccountWaiting> {
 	]);
 	const scenes: AccountWaiting['scenes'] = {};
 	for (const copy of copies) {
-		const id = SCENE_TEXT.exec(copy.target)?.[2];
-		if (id) scenes[id] = (await idbOutbox.scene(account, id).catch(() => null)) ?? {};
+		const id = parseTarget(copy.target)?.id;
+		if (id && isScene(copy))
+			scenes[id] = (await idbOutbox.scene(account, id).catch(() => null)) ?? {};
 	}
 	const stories = Object.fromEntries(
 		storyRows.map((row) => [row.id, String(row.value.title ?? '')])
@@ -123,8 +125,8 @@ export const mentioned = (all: AccountWaiting[]) => all.filter((one) => waitingW
 export function waitingWords(all: AccountWaiting[]): string {
 	const total = { scenes: 0, notes: 0, entries: 0, other: 0 };
 	for (const one of all) {
-		const sceneCopies = one.copies.filter((copy) => SCENE_TEXT.test(copy.target));
-		const opened = one.copies.filter((copy) => !SCENE_TEXT.test(copy.target));
+		const sceneCopies = one.copies.filter(isScene);
+		const opened = one.copies.filter((copy) => !isScene(copy));
 		const counts = waiting(
 			one.ops,
 			sceneCopies as SceneCopy[],
@@ -183,12 +185,12 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 			sections++;
 		};
 		for (const copy of one.copies) {
-			const held = copy.target.endsWith(':held') ? ' (version kept after a conflict)' : '';
-			const scene = SCENE_TEXT.exec(copy.target);
-			if (scene) {
-				const row = one.scenes[scene[2]] ?? {};
+			const of = parseTarget(copy.target);
+			const held = of?.held ? ' (version kept after a conflict)' : '';
+			if (of && isSceneText(of)) {
+				const row = one.scenes[of.id] ?? {};
 				const title = quoted(text(copy.data.title) ?? row.title, 'Untitled scene');
-				const what = scene[1] === 'review' ? `Review edits of scene ${title}` : `Scene ${title}`;
+				const what = of.kind === 'review' ? `Review edits of scene ${title}` : `Scene ${title}`;
 				// Emptied text, or a title changed over it, is still the writer's change.
 				const words = text(copy.data.bodyMd);
 				section(
@@ -202,7 +204,7 @@ export function waitingMarkdown(all: AccountWaiting[], now = new Date()): string
 				);
 				continue;
 			}
-			const note = copy.target.startsWith('note:');
+			const note = of?.kind === 'note';
 			const name = text(copy.data.name) ?? text(copy.data.title);
 			const heading = note
 				? `Note ${quoted(name, '(untitled)')}`
