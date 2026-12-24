@@ -74,7 +74,9 @@ export async function listEntityRelationships(
 // it has one).
 export async function relatedEntitySummaries(
 	db: Database,
-	universeId: string
+	universeId: string,
+	// Whether a related entity may be named.
+	keep: (id: string) => boolean
 ): Promise<Map<string, { name: string; color: string | null }[]>> {
 	const rows = await db
 		.select({
@@ -123,7 +125,7 @@ export async function relatedEntitySummaries(
 		if (seen.has(`${id}:${otherId}`)) return;
 		seen.add(`${id}:${otherId}`);
 		const other = summaries.get(otherId);
-		if (!other) return;
+		if (!other || !keep(otherId)) return;
 		const list = related.get(id) ?? [];
 		list.push(other);
 		related.set(id, list);

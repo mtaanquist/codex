@@ -30,9 +30,9 @@ export const ACCOUNT_GATE_MESSAGES = {
 type SessionMeta = { userAgent?: string | null; ip?: string | null };
 type SignInEvent = { request: Request; cookies: Cookies; getClientAddress: () => string };
 
-// A session for a sign-in with a provider identity or a passkey, made only if
-// that identity or passkey is still on the account once the account lock is
-// held (see lockedMethodRemains). Null when it was removed in the meantime.
+// A session for a sign-in with a provider identity, a passkey or a password, made
+// only if that is still a way into the account once the account lock is held (see
+// lockedMethodRemains). Null when it was removed or changed in the meantime.
 export async function createSessionIfMethodRemains(
 	db: Database,
 	userId: string,
@@ -51,22 +51,22 @@ export async function createSessionIfMethodRemains(
 // or an outside provider) has checked out. With two-factor on, a password or
 // link is only half: a signed challenge goes in a short-lived cookie and a code
 // is asked for before any session exists. A provider sign-in skips the code,
-// the way a passkey does: the provider owns that step. It names the identity
-// it used, and gets null instead of a session when that identity was
-// disconnected in the meantime. Otherwise returns where to send the browser
+// the way a passkey does: the provider owns that step. A provider or password
+// sign-in names the identity or password it used, and gets null when that was
+// disconnected or changed in the meantime. Otherwise returns where to send the browser
 // next: the two-factor step, a page that was waiting on the sign-in (see
 // return-to.ts), or home.
 export async function continueSignIn(
 	db: Database,
 	userId: string,
 	event: SignInEvent,
-	via: 'password' | 'link'
+	via: 'link'
 ): Promise<string>;
 export async function continueSignIn(
 	db: Database,
 	userId: string,
 	event: SignInEvent,
-	via: 'oidc',
+	via: 'password' | 'oidc',
 	method: SignInMethodUsed
 ): Promise<string | null>;
 export async function continueSignIn(
@@ -78,7 +78,13 @@ export async function continueSignIn(
 ): Promise<string | null> {
 	const { request, cookies, getClientAddress } = event;
 	if (via !== 'oidc' && (await isTotpEnabled(db, userId))) {
-		cookies.set(TOTP_CHALLENGE_COOKIE, await issueTotpChallenge(db, userId), {
+		const challenge = await db.transaction(async (tx) =>
+			!method || (await lockedMethodRemains(tx, userId, method))
+				? await issueTotpChallenge(tx, userId)
+				: null
+		);
+		if (!challenge) return null;
+		cookies.set(TOTP_CHALLENGE_COOKIE, challenge, {
 			path: '/',
 			httpOnly: true,
 			sameSite: 'lax',
