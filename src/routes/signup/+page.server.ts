@@ -9,6 +9,7 @@ import {
 	VERIFY_TTL_MINUTES
 } from '#lib/server/signup';
 import { signupMode } from '#lib/server/settings';
+import { requestUnconfirmedReset } from '#lib/server/password-reset';
 import { reserveToken } from '#lib/server/tokens';
 import { queueEmail } from '#lib/server/jobs';
 import { notifyAdmins } from '#lib/server/notify';
@@ -48,12 +49,16 @@ export const actions: Actions = {
 		const result = await registerUser(db, { email, password, displayName, inviteCode, note }, mode);
 
 		// A taken email is treated like success so the page never reveals whether
-		// an address already has an account; no second account or email is made.
+		// an address already has an account; no second account is made. One that was
+		// never confirmed gets a way back in, since the first link may be lost.
 		if (!result.ok && result.reason !== 'duplicate') {
 			return fail(400, { email, displayName, inviteCode, note, message: result.reason });
 		}
 
-		if (result.ok) {
+		if (!result.ok) {
+			const tokenId = await requestUnconfirmedReset(db, email);
+			if (tokenId) await queueEmail({ tokenId, to: email, origin: publicOrigin(url) });
+		} else {
 			const tokenId = await reserveToken(db, result.userId, 'email_verify', VERIFY_TTL_MINUTES);
 			await queueEmail({ tokenId, to: email, origin: publicOrigin(url) });
 
