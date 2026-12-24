@@ -1201,7 +1201,8 @@ a.nav-item {
 	align-items: center;
 	gap: 6px;
 }
-.tfa-guard input[type='password'] {
+.tfa-guard input[type='password'],
+.tfa-guard input[type='text'] {
 	flex: 1;
 	min-width: 0;
 	background: var(--bg-inset);
@@ -1212,7 +1213,8 @@ a.nav-item {
 	padding: 6px 9px;
 	outline: none;
 }
-.tfa-guard input[type='password']:focus {
+.tfa-guard input[type='password']:focus,
+.tfa-guard input[type='text']:focus {
 	border-color: var(--accent);
 }
 .tfa-guard .btn {

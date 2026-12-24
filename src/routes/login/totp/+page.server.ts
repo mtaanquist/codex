@@ -1,5 +1,4 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { createSession, SESSION_COOKIE } from '#lib/server/auth';
@@ -15,9 +14,7 @@ import {
 	TOTP_LOCKED_MESSAGE,
 	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
-import { users } from '#lib/server/db/schema';
-import { totpLockedEmail, totpWarningEmail } from '#lib/server/email';
-import { emailAccountOwner } from '#lib/server/oidc-email';
+import { emailWrongCodes } from '#lib/server/oidc-email';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
@@ -87,12 +84,7 @@ export const actions: Actions = {
 			logEvent('info', 'totp.failed', { userId, ip, recovery: useRecovery });
 			if (result.lockedNow || result.warnNow) {
 				logEvent('warn', result.lockedNow ? 'totp.locked' : 'totp.warned', { userId, ip });
-				const [owner] = await db
-					.select({ email: users.email })
-					.from(users)
-					.where(eq(users.id, userId));
-				const email = result.lockedNow ? totpLockedEmail : totpWarningEmail;
-				if (owner) await emailAccountOwner(userId, email(owner.email));
+				await emailWrongCodes(userId, result.lockedNow);
 			}
 			if (result.challengeSpent) cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
 			return fail(400, {

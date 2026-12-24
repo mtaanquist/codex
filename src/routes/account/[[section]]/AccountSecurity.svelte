@@ -238,6 +238,18 @@
 	</div>
 </div>
 
+{#snippet codeField()}
+	<input
+		type="text"
+		name="code"
+		placeholder="Code"
+		autocomplete="one-time-code"
+		aria-label="Authenticator or recovery code"
+		title="The code from your authenticator app, or a recovery code"
+		required
+	/>
+{/snippet}
+
 <div class="admin-block" id="security-two-factor">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Two-factor authentication</h2>
@@ -318,6 +330,7 @@
 					<div class="tfa-on-actions">
 						<form method="POST" action="?/regenerateRecovery" class="tfa-guard">
 							<ReauthField {reauth} inline />
+							{@render codeField()}
 							<button type="submit" class="btn btn-secondary btn-sm" disabled={reauth.locked}>
 								Recovery codes
 							</button>
@@ -334,6 +347,7 @@
 							})}
 						>
 							<ReauthField {reauth} inline acknowledge />
+							{@render codeField()}
 							<button type="submit" class="btn btn-ghost btn-sm danger" disabled={reauth.locked}>
 								Turn off
 							</button>
