@@ -78,6 +78,16 @@
 
 	const target = $derived(menu.target);
 
+	// Kept inside the window: opened low, the last items (Delete) fell off it.
+	let width = $state(0);
+	let height = $state(0);
+
+	// A flyout opened low moves up by as much as it would fall off the window.
+	function fitSubmenu(node: HTMLElement) {
+		const over = node.getBoundingClientRect().bottom + 8 - window.innerHeight;
+		if (over > 0) node.style.marginTop = `${-over}px`;
+	}
+
 	// Management forms refresh in place rather than reloading the page; the menu
 	// closes once the action lands. The two confirm-guarded forms (delete chapter,
 	// delete forever) keep the plain submit, where a reload is fine.
@@ -111,7 +121,10 @@
 	role="menu"
 	use:dismiss={{ close: () => onClose(), refocus: () => onClose(true) }}
 	use:menuKeys={{ close: () => onClose(), refocus: () => onClose(true) }}
-	style="left: {menu.x}px; top: {menu.y}px;"
+	bind:offsetWidth={width}
+	bind:offsetHeight={height}
+	style:left="max(8px, min({menu.x}px, 100vw - {width + 8}px))"
+	style:top="max(8px, min({menu.y}px, 100dvh - {height + 8}px))"
 >
 	{#if target.kind === 'chapter'}
 		<button
@@ -164,7 +177,7 @@
 					<Icon name="chevron" size={12} />
 				</button>
 				{#if subOpen === 'assistant'}
-					<div class="row-submenu popover" role="menu">
+					<div use:fitSubmenu class="row-submenu popover" role="menu">
 						<button
 							class="menu-item"
 							type="button"
@@ -207,7 +220,7 @@
 				<Icon name="chevron" size={12} />
 			</button>
 			{#if subOpen === 'role'}
-				<div class="row-submenu popover" role="menu" aria-label="Chapter type">
+				<div use:fitSubmenu class="row-submenu popover" role="menu" aria-label="Chapter type">
 					{#each roleChoices as choice (choice.value)}
 						{@const current = (target.role ?? '') === choice.value}
 						<form method="POST" action="?/setChapterRole" use:enhance={closeAfter}>
@@ -323,7 +336,7 @@
 					<Icon name="chevron" size={12} />
 				</button>
 				{#if subOpen === 'assistant'}
-					<div class="row-submenu popover" role="menu">
+					<div use:fitSubmenu class="row-submenu popover" role="menu">
 						<button
 							class="menu-item"
 							type="button"

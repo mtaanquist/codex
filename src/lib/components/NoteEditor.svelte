@@ -167,6 +167,7 @@
 			class="detail-title-input"
 			type="text"
 			placeholder="Untitled note"
+			aria-label="Note title"
 			autocomplete="off"
 			maxlength={MAX_TITLE}
 			bind:value={title}
