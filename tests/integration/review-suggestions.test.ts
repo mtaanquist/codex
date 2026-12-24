@@ -165,6 +165,13 @@ describe('createSuggestion', () => {
 		expect(view.anchor).toEqual({ start, end: start + 'brown fox'.length });
 	});
 
+	it('stores Windows line endings as plain newlines', async () => {
+		const made = await suggest({ start: 0, end: 3 }, 'One.\r\n\r\nThe');
+		const [row] = await db.select().from(reviewSuggestions);
+		expect(made).toMatchObject({ ok: true, suggestionId: row.id });
+		expect(row.replacement).toBe('One.\n\nThe');
+	});
+
 	it('rejects no-ops and bad ranges', async () => {
 		const start = BODY.indexOf('brown');
 		expect(await suggest({ start, end: start + 5 }, 'brown')).toMatchObject({ ok: false });

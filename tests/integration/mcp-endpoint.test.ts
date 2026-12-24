@@ -1302,7 +1302,11 @@ async function guestSays(who: World, threadId: string, body: string) {
 // The discussion under a suggested edit, opened as the writer's first reply
 // there would open it.
 async function discussionOf(who: World, suggestionId: string): Promise<string> {
-	const thread = await ensureSuggestionThread(db, { storyId: who.storyId, suggestionId });
+	const thread = await ensureSuggestionThread(db, {
+		body: 'A reply.',
+		storyId: who.storyId,
+		suggestionId
+	});
 	if (!thread.ok) throw new Error(thread.reason);
 	return thread.threadId;
 }

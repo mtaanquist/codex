@@ -168,6 +168,7 @@ export async function createSuggestion(
 		original?: string;
 	}
 ): Promise<{ ok: true; suggestionId: string } | { ok: false; reason: string; gone?: true }> {
+	input = { ...input, replacement: toLf(input.replacement) };
 	if (input.replacement.length > MAX_REPLACEMENT_LENGTH) {
 		return { ok: false, reason: 'That suggestion is too long.' };
 	}
@@ -212,7 +213,7 @@ export async function createSuggestion(
 			reason: 'The scene changed while this was staged; find the passage again.'
 		};
 	}
-	if (scene.bodyMd.slice(start, end) === input.replacement) {
+	if (toLf(scene.bodyMd.slice(start, end)) === input.replacement) {
 		return { ok: false, reason: 'That suggestion changes nothing.' };
 	}
 
@@ -1262,6 +1263,7 @@ export async function updateAssistantSuggestion(
 		forCommentId?: string;
 	}
 ): Promise<{ ok: true } | { ok: false; reason: string; notFound?: true }> {
+	input = { ...input, replacement: toLf(input.replacement) };
 	if (input.replacement.length > MAX_REPLACEMENT_LENGTH) {
 		return { ok: false, reason: 'That suggestion is too long.' };
 	}
@@ -1325,7 +1327,7 @@ export async function updateAssistantSuggestion(
 			.select({ bodyMd: revisions.bodyMd })
 			.from(revisions)
 			.where(eq(revisions.id, own.baseRevisionId));
-		if (base && base.bodyMd.slice(own.rangeStart, own.rangeEnd) === input.replacement) {
+		if (base && toLf(base.bodyMd.slice(own.rangeStart, own.rangeEnd)) === input.replacement) {
 			return { ok: false, reason: 'That suggestion changes nothing.' };
 		}
 		const [twin] = await tx
@@ -1431,13 +1433,14 @@ export async function decideSuggestion(
 		if (!row.suggestion.patternThreadId) {
 			return { ok: false, reason: 'Only the edits of a pattern note can be reworded here.' };
 		}
+		override = toLf(override);
 		if (override.length > MAX_REPLACEMENT_LENGTH) {
 			return { ok: false, reason: 'That suggestion is too long.' };
 		}
 	}
 
 	if (!accept) {
-		await db
+		const [rejected] = await db
 			.update(reviewSuggestions)
 			.set({
 				status: 'rejected',
@@ -1445,7 +1448,10 @@ export async function decideSuggestion(
 				decidedAt: sql`now()`,
 				withdrawnAt: null
 			})
-			.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'pending')));
+			.where(and(eq(reviewSuggestions.id, suggestionId), eq(reviewSuggestions.status, 'pending')))
+			.returning({ id: reviewSuggestions.id });
+		// Another tab decided it since the check above.
+		if (!rejected) return { ok: false, reason: 'That suggestion was already decided.' };
 		return { ok: true, sceneId: null, bodyMd: null, baseHash: null };
 	}
 
@@ -1627,6 +1633,7 @@ export async function reviseAcceptedSuggestion(
 		if (!row.suggestion.patternThreadId) {
 			return { ok: false, reason: 'Only the edits of a pattern note can be reworded here.' };
 		}
+		change = { wording: toLf(change.wording) };
 		if (change.wording.length > MAX_REPLACEMENT_LENGTH) {
 			return { ok: false, reason: 'That suggestion is too long.' };
 		}
