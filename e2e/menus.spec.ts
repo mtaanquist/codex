@@ -149,6 +149,15 @@ test.describe('on a phone', () => {
 		// A second tap closes it.
 		await scene.tap();
 		await expect(menu).toHaveCount(0);
+		// Low in the window the menu goes above the button, still not over it.
+		await page.addStyleTag({ content: '.chapter-name { margin-top: 480px }' });
+		await scene.tap();
+		await expect(menu).toBeInViewport({ ratio: 1 });
+		const row = (await scene.boundingBox())!;
+		const box = (await menu.boundingBox())!;
+		expect(box.y + box.height).toBeLessThanOrEqual(row.y + 1);
+		await scene.tap();
+		await expect(menu).toHaveCount(0);
 		await scene.tap();
 		await menu.getByRole('menuitem', { name: 'Duplicate scene' }).tap();
 		await expect(page.locator('.scene-row')).toHaveCount(2);

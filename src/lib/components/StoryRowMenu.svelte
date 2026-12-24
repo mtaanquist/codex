@@ -21,7 +21,7 @@
 
 	// Where a row's context menu opens. A keyboard-invoked context menu
 	// (Shift+F10) reports (0,0); it is anchored to the row instead of dropped in
-	// the corner. The button's menu goes below it, to leave it free to close it.
+	// the corner. The button's menu goes below it (or above, see `top`).
 	// Null when the button of the open menu is pressed again, which closes it.
 	export function rowMenuAt(
 		event: MouseEvent,
@@ -96,6 +96,13 @@
 	// Kept inside the window: opened low, the last items (Delete) fell off it.
 	let width = $state(0);
 	let height = $state(0);
+	// Never over its own button: a second tap must close the menu, not pick
+	// the item that landed under the finger.
+	const top = $derived(
+		menu.trigger && menu.y + height + 8 > window.innerHeight
+			? menu.trigger.getBoundingClientRect().top - height
+			: menu.y
+	);
 
 	// A flyout moves back by as much as it would fall off the window.
 	function fitSubmenu(node: HTMLElement) {
@@ -152,7 +159,7 @@
 	bind:offsetWidth={width}
 	bind:offsetHeight={height}
 	style:left="max(8px, min({menu.x}px, 100vw - {width + 8}px))"
-	style:top="max(8px, min({menu.y}px, 100dvh - {height + 8}px))"
+	style:top="max(8px, min({top}px, 100dvh - {height + 8}px))"
 >
 	{#if target.kind === 'chapter'}
 		<button
