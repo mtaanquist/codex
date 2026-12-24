@@ -50,8 +50,8 @@ test('a page opened with no connection shows the offline page', async ({ page, c
 	await page.goto('/offline-app?from=%2Faccount');
 	await expect(page).toHaveURL('/account');
 
-	// Signed out meanwhile, it still moves on, to the sign-in page.
-	await context.clearCookies();
-	await page.goto('/offline-app?from=%2Flogin');
-	await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+	// Only once: a page that fails to load comes back here, and is not asked for every 2 seconds.
+	await page.goto('/offline-app?from=%2Faccount');
+	await page.waitForTimeout(4000);
+	await expect(page.getByText('This page needs a connection.')).toBeVisible();
 });

@@ -189,12 +189,23 @@
 			() => false
 		);
 
+	// Once per page in this tab: one whose load fails comes straight back here.
+	function firstTry(from: string): boolean {
+		try {
+			if (sessionStorage.getItem('codex:offline-tried') === from) return false;
+			sessionStorage.setItem('codex:offline-tried', from);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	// Back online: hand over to the page this one stands for, with a full load.
 	// Its editor restores the unsaved copy and the layout sends the outbox, as
 	// on any page. Stays while a reply or a chapter name is half written, so it is not lost.
 	let leaving = false;
 	async function back({ say = false } = {}) {
-		if (leaving) return;
+		if (!account || leaving) return;
 		if (!(await reachable())) {
 			if (say) news = 'Codex still cannot reach its server. Your changes stay on this device.';
 			return;
@@ -243,9 +254,11 @@
 		// No online event when the network stayed up and the server came back.
 		const retry = () => navigator.onLine && void back();
 		const timer = setInterval(retry, 30_000);
-		// Nor when it came back while this page was still loading: with nothing
-		// open here to read or type in, try again soon.
-		const soon = setTimeout(() => (!account || at.from) && retry(), 2000);
+		// Nor when it came back while this page was still loading: with only the
+		// notice of a page that needs a connection here, try again soon.
+		const soon = setTimeout(() => {
+			if (at.from && navigator.onLine && firstTry(at.from)) void back();
+		}, 2000);
 		return () => {
 			window.removeEventListener('online', online);
 			clearTimeout(soon);
