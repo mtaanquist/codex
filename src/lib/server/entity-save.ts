@@ -7,6 +7,7 @@ import {
 	REPLACED_LABEL
 } from './revisions';
 import { recordRefusedEdit } from './refused-edits.ts';
+import { MAX_PROSE_CHARS } from './prose-limit.ts';
 import type { EntitySnapshot, RefusedEntityFields } from '#lib/entity-snapshot';
 import {
 	categoryInUniverse,
@@ -20,7 +21,13 @@ import {
 import { entityCategories, stories } from './db/schema';
 import { readStoryNotes, upsertStoryNotes } from './entity-story-notes';
 import type { EntityDetail } from '#lib/entity-snapshot';
-import { entityFields, entityFieldsText, type EntityFields } from '#lib/record-fields';
+import {
+	entityFields,
+	entityFieldsText,
+	TITLE_TOO_LONG,
+	titleTooLong,
+	type EntityFields
+} from '#lib/record-fields';
 import { textHash } from '#lib/text-hash';
 import { supersededSave, withLanded, type LandedSave, type SaveOrder } from '#lib/save-order';
 import type { ActionFailure } from './action-result.ts';
@@ -242,6 +249,26 @@ export async function saveEntity(
 				fields: await refusedFieldsOf(tx, next, save.storyId)
 			});
 			return { ok: false as const, conflict: stored };
+		}
+		// After the conflict check, which keeps the words; a chosen older version is taken as it is.
+		if (!save.overwrite) {
+			if (titleTooLong(name, stored.name)) {
+				return { ok: false as const, code: 'invalid' as const, reason: TITLE_TOO_LONG };
+			}
+			// Text already stored longer (an import) may stay, or shrink.
+			const tooLong = (text?: string | null, before?: string | null) =>
+				(text?.length ?? 0) > Math.max(MAX_PROSE_CHARS, before?.length ?? 0);
+			if (
+				tooLong(next.summaryMd, stored.summaryMd) ||
+				tooLong(next.storyNotesMd, stored.storyNotesMd) ||
+				tooLong(tags.join(''), stored.tags.join(''))
+			) {
+				return {
+					ok: false as const,
+					code: 'invalid' as const,
+					reason: 'That is too long to save.'
+				};
+			}
 		}
 		if (save.overwrite) {
 			// The version being replaced, with its story notes when the save

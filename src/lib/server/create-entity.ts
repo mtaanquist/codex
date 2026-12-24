@@ -10,8 +10,7 @@ import {
 	placeStoryMemberships
 } from './db/schema';
 import type { EntityType } from './entity-lookups';
-
-export const ENTITY_NAME_MAX = 120;
+import { titleTooLong } from '../record-fields';
 
 type Scope = { universeId: string; ownerId: string; storyId: string };
 
@@ -31,7 +30,7 @@ export async function createStoryEntity(
 ): Promise<{ ok: true; id: string } | ActionFailure> {
 	const name = rawName.replace(/\s+/g, ' ').trim();
 	if (!name) return { ok: false, code: 'invalid', reason: 'The selection is empty.' };
-	if (name.length > ENTITY_NAME_MAX) {
+	if (titleTooLong(name, null)) {
 		return { ok: false, code: 'invalid', reason: 'That selection is too long for a name.' };
 	}
 	if (type === 'character') {

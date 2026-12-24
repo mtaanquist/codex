@@ -4,7 +4,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { createMarker } from '#lib/server/markers';
-import { readJson } from '#lib/server/validation';
+import { checkProseLength, readJson } from '#lib/server/validation';
 
 // Turns the editor's current selection into a checkable marker. baseHash is
 // the fingerprint of the text the anchors count into; a 409 means the scene
@@ -20,6 +20,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (typeof payload.anchorStart !== 'number' || typeof payload.anchorEnd !== 'number') {
 		error(400, 'anchorStart and anchorEnd must be numbers');
 	}
+	if (typeof payload.bodyMd === 'string') checkProseLength(payload.bodyMd);
 	const result = await createMarker(
 		db,
 		locals.user!.id,

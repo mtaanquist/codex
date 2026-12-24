@@ -7,6 +7,7 @@ import { queueSceneMentions, queueStoryEmbeddings } from '#lib/server/jobs';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { outdatedApp } from '#lib/server/outdated-app';
 import { checkProseLength, readBaseHashes, readJson } from '#lib/server/validation';
+import { TITLE_TOO_LONG } from '#lib/record-fields';
 import { saveSceneBody } from '#lib/server/scene-save';
 import { setSceneStatus } from '#lib/server/scene-status';
 import { isSceneStatus } from '#lib/scene-status';
@@ -135,6 +136,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 			);
 		error(404, 'Scene not found');
 	}
+	if (!result.ok && 'titleTooLong' in result) error(400, TITLE_TOO_LONG);
 	if (!result.ok) {
 		// The scene changed somewhere else since this editor last saw it. The
 		// refused text is kept as a conflict copy (keptId), so a replay with no

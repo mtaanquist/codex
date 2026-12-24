@@ -4,7 +4,7 @@ import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { rateLimitWrites } from '#lib/server/write-guard';
 import { createRelationship } from '#lib/server/relationships';
-import { readJson } from '#lib/server/validation';
+import { checkProseLength, readJson } from '#lib/server/validation';
 import { isUuid } from '#lib/slug';
 
 const KINDS = ['character', 'place', 'lore'] as const;
@@ -30,6 +30,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		error(400, 'fromKind, fromId, relationTypeId and toId are required');
 	}
 
+	if (typeof payload.notesMd === 'string') checkProseLength(payload.notesMd);
 	const result = await createRelationship(db, locals.user!.id, {
 		fromKind: payload.fromKind as (typeof KINDS)[number],
 		fromId: payload.fromId,
