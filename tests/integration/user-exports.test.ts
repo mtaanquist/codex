@@ -125,7 +125,7 @@ async function build(
 	expect(requested.ok).toBe(true);
 	const id = (requested as { ok: true; id: string }).id;
 	const { store, objects } = memoryStore();
-	const ran = await runUserExport(db, id, store);
+	const ran = await runUserExport(db, id, store, 'shared');
 	return { id, ran, store, objects };
 }
 
@@ -157,6 +157,7 @@ describe('runUserExport', () => {
 		expect(row.byteSize).toBeGreaterThan(0);
 		// A zip starts with the PK magic bytes.
 		expect(objects.get(row.storageKey!)?.subarray(0, 2).toString()).toBe('PK');
+		expect(row.storageKey).toMatch(new RegExp(`^shared/exports/${ownerId}/`));
 
 		expect(await exportForDownload(db, id, ownerId)).not.toBeNull();
 		expect(await exportForDownload(db, id, otherId)).toBeNull();
