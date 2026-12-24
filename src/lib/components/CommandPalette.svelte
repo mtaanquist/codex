@@ -105,6 +105,7 @@
 				const message = result.type === 'error' ? result.error?.message : result.data?.message;
 				flashActivity('failed', 'That did not go through', message ?? 'Try again in a moment.');
 			} else if (result.type === 'redirect') {
+				// eslint-disable-next-line svelte/no-navigation-without-resolve -- the action's own redirect
 				await goto(result.location, { refreshAll: true });
 			} else {
 				await refreshAll();
