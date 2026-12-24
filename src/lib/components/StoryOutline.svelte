@@ -192,30 +192,45 @@
 
 	let outlineEl = $state<HTMLElement>();
 
+	// The outline as it reads.
+	const sceneGroups = () => [
+		...chapters.map((chapter) => ({
+			chapterId: chapter.id,
+			sceneIds: chapterScenes(chapter.id).map((scene) => scene.id)
+		})),
+		// Unfiled scenes only show, and only take a scene, while there are some.
+		...(orphanScenes.length > 0
+			? [{ chapterId: null, sceneIds: orphanScenes.map((scene) => scene.id) }]
+			: [])
+	];
+	let moving = false;
+
+	async function moveByOne(sceneId: string, direction: 'up' | 'down') {
+		const spot = neighbourSpot(sceneGroups(), sceneId, direction);
+		// A second move sends the whole order, so it waits for the first to show.
+		if (!spot || moving) return;
+		moving = true;
+		try {
+			await moveScene(sceneId, spot);
+		} finally {
+			moving = false;
+		}
+		if (spot.chapterId) collapsed.delete(spot.chapterId);
+		await tick();
+		// The row was moved or made anew, which drops the focus. A writer who went
+		// on to type elsewhere keeps theirs.
+		const active = document.activeElement;
+		if (active && active !== document.body && !outlineEl?.contains(active)) return;
+		outlineEl?.querySelector<HTMLElement>(`[data-scene-row="${sceneId}"]`)?.focus();
+	}
+
 	// The row menu with Move up and Move down, the way to reorder without a mouse.
 	function openSceneMenu(event: MouseEvent, sceneId: string) {
-		const groups = [
-			...chapters.map((chapter) => ({
-				chapterId: chapter.id,
-				sceneIds: chapterScenes(chapter.id).map((scene) => scene.id)
-			})),
-			// Unfiled scenes only show, and only take a scene, while there are some.
-			...(orphanScenes.length > 0
-				? [{ chapterId: null, sceneIds: orphanScenes.map((scene) => scene.id) }]
-				: [])
-		];
-		const mover = (direction: 'up' | 'down') => {
+		const mover = (direction: 'up' | 'down') =>
 			// While a search hides rows, a move could land out of sight.
-			const spot = query === '' ? neighbourSpot(groups, sceneId, direction) : null;
-			if (!spot) return null;
-			return async () => {
-				await moveScene(sceneId, spot);
-				if (spot.chapterId) collapsed.delete(spot.chapterId);
-				await tick();
-				// The row was moved or made anew, which drops the focus.
-				outlineEl?.querySelector<HTMLElement>(`[data-scene-row="${sceneId}"]`)?.focus();
-			};
-		};
+			query === '' && neighbourSpot(sceneGroups(), sceneId, direction)
+				? () => moveByOne(sceneId, direction)
+				: null;
 		onOpenRowMenu(event, {
 			kind: 'scene',
 			id: sceneId,
