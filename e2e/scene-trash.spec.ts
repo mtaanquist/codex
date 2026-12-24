@@ -32,6 +32,20 @@ test('scene trash and chapter tools', async ({ page }) => {
 	await page.getByTitle('Save chapter name').click();
 	await expect(page.locator('.chapter-name')).toHaveText('Act One');
 
+	// In a short window the menu and its flyout move up instead of falling off.
+	const size = page.viewportSize()!;
+	const row = page.locator('.chapter-row').first();
+	const rowBox = (await row.boundingBox())!;
+	await page.setViewportSize({ width: size.width, height: Math.max(420, rowBox.y + 60) });
+	const lowMenu = await openRowMenu(page, row);
+	await expect(lowMenu.getByRole('menuitem', { name: 'Delete chapter' })).toBeInViewport({
+		ratio: 1
+	});
+	await lowMenu.getByRole('menuitem', { name: 'Chapter type' }).hover();
+	await expect(lowMenu.getByRole('menuitemradio').last()).toBeInViewport({ ratio: 1 });
+	await page.keyboard.press('Escape');
+	await page.setViewportSize(size);
+
 	// A second chapter, made a prologue from the menu: untitled, it shows its
 	// role, and survives a reload.
 	await page.getByRole('button', { name: 'New chapter' }).click();

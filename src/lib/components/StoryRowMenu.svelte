@@ -76,6 +76,12 @@
 	let width = $state(0);
 	let height = $state(0);
 
+	// A flyout opened low moves up by as much as it would fall off the window.
+	function fitSubmenu(node: HTMLElement) {
+		const over = node.getBoundingClientRect().bottom + 8 - window.innerHeight;
+		if (over > 0) node.style.marginTop = `${-over}px`;
+	}
+
 	// Management forms refresh in place rather than reloading the page; the menu
 	// closes once the action lands. The two confirm-guarded forms (delete chapter,
 	// delete forever) keep the plain submit, where a reload is fine.
@@ -165,7 +171,7 @@
 					<Icon name="chevron" size={12} />
 				</button>
 				{#if subOpen === 'assistant'}
-					<div class="row-submenu popover" role="menu">
+					<div use:fitSubmenu class="row-submenu popover" role="menu">
 						<button
 							class="menu-item"
 							type="button"
@@ -208,7 +214,7 @@
 				<Icon name="chevron" size={12} />
 			</button>
 			{#if subOpen === 'role'}
-				<div class="row-submenu popover" role="menu" aria-label="Chapter type">
+				<div use:fitSubmenu class="row-submenu popover" role="menu" aria-label="Chapter type">
 					{#each roleChoices as choice (choice.value)}
 						{@const current = (target.role ?? '') === choice.value}
 						<form method="POST" action="?/setChapterRole" use:enhance={closeAfter}>
@@ -307,7 +313,7 @@
 					<Icon name="chevron" size={12} />
 				</button>
 				{#if subOpen === 'assistant'}
-					<div class="row-submenu popover" role="menu">
+					<div use:fitSubmenu class="row-submenu popover" role="menu">
 						<button
 							class="menu-item"
 							type="button"
