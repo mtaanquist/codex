@@ -607,6 +607,18 @@ describe('parseDocumentInWorker', () => {
 		);
 	});
 
+	it('counts what is not scene text too', async () => {
+		const story = (fields: string) =>
+			zip({ 'halden/story.md': `---\n${fields}---\n`, 'halden/unfiled/01-loose.md': 'A thought.' });
+		for (const fields of [
+			`title: "${'a'.repeat(500_000)}"\n`,
+			`tags:\n${'  - "a"\n'.repeat(10_000)}`
+		])
+			await expect(parseDocumentInWorker(story(fields), 'halden.zip')).rejects.toThrow(
+				/too large to read/
+			);
+	});
+
 	it('stops a slow conversion at the time limit without holding up the server', async () => {
 		// Tens of seconds of Turndown: its time grows with the square of the
 		// siblings under one element.

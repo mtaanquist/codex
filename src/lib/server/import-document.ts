@@ -75,10 +75,21 @@ export async function parseUpload(bytes: Uint8Array, filename: string): Promise<
 			'This file has a scene or note longer than Codex can save (2 million characters). Split it into smaller ones, then import it again.'
 		);
 	}
-	if (texts.reduce((sum, text) => sum + text.length, 0) > MAX_MARKDOWN_CHARS) {
+	if (
+		textSize({ ...plan, assets: [] }) > MAX_MARKDOWN_CHARS ||
+		textSize({ ...plan.story, descriptionMd: '' }) > MAX_STORY_FIELD_CHARS
+	) {
 		throw new DocumentImportError(TOO_LARGE);
 	}
 	return plan;
+}
+
+// The text in a plan or a part of it, each piece counted as a little more than its
+// length, so a long list of short ones adds up too.
+function textSize(value: unknown): number {
+	if (typeof value === 'string') return value.length + 50;
+	if (!value || typeof value !== 'object') return 0;
+	return Object.values(value).reduce<number>((sum, part) => sum + textSize(part), 0);
 }
 
 export async function parseDocument(bytes: Uint8Array, filename: string): Promise<ImportPlan> {
@@ -200,6 +211,8 @@ const MAX_NESTING_DEPTH = 64;
 // Markdown one document may produce, in characters: as much as the largest
 // file Codex accepts, far beyond any real manuscript.
 const MAX_MARKDOWN_CHARS = MAX_INPUT_BYTES;
+// Title, author, labels and settings of a story together, all short fields.
+const MAX_STORY_FIELD_CHARS = 500_000;
 
 const NESTED_TOO_DEEPLY =
 	'This file has formatting nested too deeply to import. Try saving it again from another program.';
