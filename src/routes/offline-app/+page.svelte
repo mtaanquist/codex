@@ -189,6 +189,17 @@
 			() => false
 		);
 
+	// Once per page in this tab: one whose load fails comes straight back here.
+	function firstTry(from: string): boolean {
+		try {
+			if (sessionStorage.getItem('codex:offline-tried') === from) return false;
+			sessionStorage.setItem('codex:offline-tried', from);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	// Back online: hand over to the page this one stands for, with a full load.
 	// Its editor restores the unsaved copy and the layout sends the outbox, as
 	// on any page. Stays while a reply or a chapter name is half written, so it is not lost.
@@ -241,9 +252,16 @@
 		const online = () => void back();
 		window.addEventListener('online', online);
 		// No online event when the network stayed up and the server came back.
-		const timer = setInterval(() => navigator.onLine && void back(), 30_000);
+		const retry = () => navigator.onLine && void back();
+		const timer = setInterval(retry, 30_000);
+		// Nor when it came back while this page was still loading: with only the
+		// notice of a page that needs a connection here, try again soon.
+		const soon = setTimeout(() => {
+			if (at.from && !leaving && navigator.onLine && firstTry(at.from)) void back();
+		}, 2000);
 		return () => {
 			window.removeEventListener('online', online);
+			clearTimeout(soon);
 			clearInterval(timer);
 		};
 	});

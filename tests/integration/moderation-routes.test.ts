@@ -11,7 +11,7 @@ import {
 	users
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, waitForLock } from './test-db';
 
 // The moderation pages called through their real actions and loads (Admin >
 // Published, Admin > Reports and the moderator's view of one edition), and a
@@ -747,7 +747,7 @@ describe('a dismissal racing a takedown of the same report', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await dismissing).toMatchObject({ status: 400 });
@@ -785,7 +785,7 @@ describe('a dismissal racing a takedown of the same report', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await takingDown).toMatchObject({
@@ -831,7 +831,7 @@ describe('a dismissal racing a takedown of the same report', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await removing).toMatchObject({
@@ -864,7 +864,7 @@ describe('a dismissal racing a takedown of the same report', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await dismissing).toBe(true);
@@ -1130,7 +1130,7 @@ describe('an account deletion racing a takedown of the same story', () => {
 					return value;
 				}
 			);
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			// The takedown holds neither the story row nor any edition row, so
 			// the deletion can go on to hide the editions without a deadlock.
@@ -1167,7 +1167,7 @@ describe('a publish racing a takedown of the same story', () => {
 				settled = true;
 				return value;
 			});
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await publishing).toMatchObject({ ok: false });
@@ -1208,7 +1208,7 @@ describe('a publish racing a takedown of the same story', () => {
 					return value;
 				}
 			);
-			await new Promise((resolve) => setTimeout(resolve, 200));
+			await waitForLock(pool);
 			expect(settled).toBe(false);
 			await client.query('commit');
 			expect(await takingDown).toMatchObject({

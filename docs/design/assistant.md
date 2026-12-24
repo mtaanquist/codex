@@ -631,7 +631,8 @@ So: an admin setting (`app_settings`) for the egress policy, one of
 - `block-private` (default; safe for hosted) - resolve the endpoint host and
   refuse private, loopback, link-local, and unique-local addresses
   (including IPv4 targets embedded in IPv6: mapped, NAT64, 6to4) and other
-  reserved IPv6 ranges (Teredo, documentation, discard),
+  reserved ranges (IPv4 benchmarking and documentation; IPv6 Teredo,
+  documentation, discard),
 - `allowlist` - only hosts on an operator-curated whitelist are reachable
   (the middle ground for a hosted operator who wants to permit a known set),
 - `open` - no restriction (the self-host flip).
@@ -2181,8 +2182,9 @@ also records the scope the run was over (the same key the queue holds one
 unfinished job per: the mode, the target and, for a copyedit, the categories
 it checks), so a run that stopped at the spend cap is picked up by the
 next run over that scope even though it arrives with a new job id; only the
-newest run over the scope is looked at, it is adopted only if it was capped
-(or was itself a continuation of a capped run that threw or was cancelled
+newest run over the scope is looked at, it is adopted only if it was capped or
+gave up after `MAX_FAILURES_IN_A_ROW` failed scenes
+(or was itself a continuation of such a run that threw or was cancelled
 before it finished), and it starts again with the whole ceiling, minus the
 scenes whose pass failed and those edited since their pass read them, which
 are reviewed again. A failure to read or adopt the earlier run fails the

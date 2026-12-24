@@ -104,7 +104,7 @@ import { purgeRefusedEdits } from '../lib/server/refused-edits.ts';
 import { purgeSyncRecords } from '../lib/server/sync-changes.ts';
 import { remapPendingMarkers } from '../lib/server/markers.ts';
 import { purgeExternalAccess } from '../lib/server/mcp/oauth.ts';
-import { insertNotifications } from '../lib/server/notify-core.ts';
+import { insertNotifications, purgeNotifications } from '../lib/server/notify-core.ts';
 import { storyIsLive } from '../lib/server/universe-scope.ts';
 import { chapterOrdinal, ordinalOf } from '../lib/server/chapter-sql.ts';
 import { chapterInSentence } from '../lib/chapter-role.ts';
@@ -892,12 +892,19 @@ export function createHandlers(deps: WorkerDeps) {
 					title = `The Assistant is turned off, so it stopped summarising "${story.title}"${after}. Switch it back on in your settings, then run it again.`;
 				} else if (written === 0 && result.failed > 0) {
 					title = `The Assistant could not summarise "${story.title}". Check the endpoint in your settings.`;
+				} else if (result.stoppedFailing) {
+					title = `The Assistant stopped summarising "${story.title}"${after}, because ${MAX_FAILURES_IN_A_ROW} in a row failed. Check the endpoint in your settings, then run it again.`;
+				} else if (written === 0 && result.unusable) {
+					title = `The Assistant wrote no new summary in "${story.title}".`;
 				} else if (written === 0 && result.changed) {
 					title = `"${story.title}" changed while the Assistant was summarising it, so nothing was saved. Run it again to bring the summaries up to date.`;
 				} else if (written === 0) {
 					title = `The Assistant found nothing to summarise in "${story.title}".`;
 				} else {
 					title = `The Assistant updated ${written} ${written === 1 ? 'summary' : 'summaries'} in "${story.title}".`;
+				}
+				if (result.unusable) {
+					title += ` ${result.unusable} ${result.unusable === 1 ? 'summary' : 'summaries'} came back empty or cut off, so nothing was kept of ${result.unusable === 1 ? 'it' : 'them'}. Raise Longest reply for Background work in its Tune window under Account, Assistant, then run it again.`;
 				}
 				if (result.aborted) {
 					title = `The Assistant stopped summarising "${story.title}" before it finished, after ${written} ${written === 1 ? 'summary' : 'summaries'}.`;
@@ -916,12 +923,14 @@ export function createHandlers(deps: WorkerDeps) {
 					chapters: result.chapters,
 					failed: result.failed,
 					...(result.changed ? { changed: result.changed } : {}),
+					...(result.unusable ? { unusable: result.unusable } : {}),
+					...(result.stoppedFailing ? { stoppedFailing: true } : {}),
 					...(result.noModel ? { noModel: true } : {}),
 					...(result.disabled ? { disabled: true } : {})
 				});
 				// Settled as failed, as an enrich pass that stops the same way is: a
 				// retry would be refused again.
-				if (result.noModel || result.disabled) {
+				if (result.noModel || result.disabled || result.stoppedFailing) {
 					await boss.complete(job.name, job, { failed: true });
 				}
 			}
@@ -1211,6 +1220,9 @@ export function createHandlers(deps: WorkerDeps) {
 			// So do refused edits past their REFUSED_EDIT_DAYS.
 			const refused = await purgeRefusedEdits(db);
 			if (refused > 0) logEvent('info', 'purge.refused_edits', { removed: refused });
+			// And read notifications past their NOTIFICATION_DAYS.
+			const notices = await purgeNotifications(db);
+			if (notices > 0) logEvent('info', 'purge.notifications', { removed: notices });
 			// And offline sync's deletions and op answers past their SYNC_KEEP_DAYS.
 			const sync = await purgeSyncRecords(db);
 			if (sync > 0) logEvent('info', 'purge.sync_records', { removed: sync });

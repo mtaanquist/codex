@@ -15,6 +15,7 @@ import {
 	UNSAVED_STORE,
 	type LocalCopy
 } from './local-copies';
+import { isSceneText, parseTarget } from './copy-target';
 import { keepSavedScene, signedOut, type SavedScene } from './offline-copy';
 import { SAVE_TIMEOUT_MS, saveTimeoutMs } from './autosave';
 import { newSaveSource, type SaveOrder } from './save-order';
@@ -103,9 +104,7 @@ export function newId(): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// A scene's text, from its Write pane ("scene:<id>") or the review centre ("review:<id>").
-const SCENE_TEXT = /^(scene|review):(.+)$/;
-const sceneOf = (copy: SceneCopy) => copy.target.replace(SCENE_TEXT, '$2');
+const sceneOf = (copy: SceneCopy) => parseTarget(copy.target)!.id;
 const notice = (message: string, text?: string): Notice => ({
 	id: newId(),
 	at: Date.now(),
@@ -452,32 +451,28 @@ const RECORD_NOTICE = {
 		`${named} could not be saved just now: it, its category, or the story or universe it is in may be in the trash. Your changes are kept on this device: open it once it is back to save them.`
 };
 
-// The editor and item a note or entry copy's target names: "note:<id>", or
-// "<characters|places|lore>:<id>:<story id, or none at universe scope>".
-const RECORD = /^(?:note:([^:]+)|(characters|places|lore):([^:]+):([^:]*))$/;
-
 // The save a note's or entry's editor would make of the copy's fields.
 function recordSave(copy: RecordCopy): {
 	url: string;
 	text: string;
 	body: Record<string, unknown>;
 } {
-	const [, noteId, endpoint, entityId, storyId] = RECORD.exec(copy.target) ?? [];
-	if (noteId) {
+	const { kind, id, storyId } = parseTarget(copy.target)!;
+	if (kind === 'note') {
 		const fields = copy.data as NoteFields;
 		return {
-			url: `/api/notes/${noteId}`,
+			url: `/api/notes/${id}`,
 			text: noteFieldsText(fields),
 			body: { title: fields.title, bodyMd: fields.bodyMd }
 		};
 	}
 	const fields = copy.data as EntityFields;
 	return {
-		url: `/api/${endpoint}/${entityId}`,
+		url: `/api/${kind}/${id}`,
 		text: entityFieldsText(fields),
 		body: {
 			name: fields.name,
-			[endpoint === 'lore' ? 'keywords' : 'aliases']: fields.tags,
+			[kind === 'lore' ? 'keywords' : 'aliases']: fields.tags,
 			summaryMd: fields.summaryMd,
 			bodyMd: fields.bodyMd,
 			details: fields.details,
@@ -769,7 +764,7 @@ export async function recordTargets(
 ): Promise<string[]> {
 	return (await unsaved(account)).flatMap((value) => {
 		const { target, source } = value as { target?: unknown; source?: unknown };
-		if (typeof target !== 'string' || SCENE_TEXT.test(target)) return [];
+		if (typeof target !== 'string' || isSceneText(parseTarget(target))) return [];
 		return typeof source === 'string' && live.has(lockName(source, target)) ? [] : [target];
 	});
 }
@@ -812,7 +807,7 @@ export const idbOutbox: OutboxStore = {
 	copies: async (account) =>
 		(await unsaved(account)).flatMap((value) => {
 			const target = (value as { target?: unknown }).target;
-			if (typeof target !== 'string' || !SCENE_TEXT.test(target)) return [];
+			if (typeof target !== 'string' || !isSceneText(parseTarget(target))) return [];
 			const copy = parseLocalCopy<SceneFields>(value, account, target);
 			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
 		}),
@@ -820,7 +815,9 @@ export const idbOutbox: OutboxStore = {
 	records: async (account) =>
 		(await unsaved(account)).flatMap((value) => {
 			const target = (value as { target?: unknown }).target;
-			if (typeof target !== 'string' || !RECORD.test(target)) return [];
+			const of = parseTarget(target);
+			// A held version waits for its editor.
+			if (typeof target !== 'string' || !of || isSceneText(of) || of.held) return [];
 			const copy = parseLocalCopy<NoteFields | EntityFields>(value, account, target);
 			return copy && typeof copy.data.bodyMd === 'string' ? [copy] : [];
 		}),

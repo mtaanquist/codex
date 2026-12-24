@@ -10,7 +10,7 @@ import {
 	scenes,
 	stories
 } from './db/schema.ts';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import type { EntityKind } from '../entity-snapshot.ts';
 import { listEntityRelationships } from './relationships.ts';
 import { storyAssistantOn } from './universe-scope.ts';
 import { storyReadingOrder } from './series.ts';

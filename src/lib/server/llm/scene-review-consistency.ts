@@ -34,7 +34,7 @@ import { modelContextWindow, resolveLlmConfig } from './config.ts';
 import { SpendCapError, type SpendMeter } from './spend.ts';
 import { logEvent } from '../log.ts';
 import type { ChatMessage } from './providers/types.ts';
-import { storyIsLive } from '../universe-scope.ts';
+import { assistantReadable, storyIsLive } from '../universe-scope.ts';
 import {
 	RELATED_FRAME_TOKENS,
 	MIN_RELATED_TOKENS,
@@ -159,6 +159,18 @@ async function surveyChunk(
 	);
 }
 
+// The scenes that may still be sent. The gateway refuses a muted story's own
+// requests; a universe pass speaks for many stories, so it is asked here.
+async function stillReadable(
+	db: Database,
+	scope: ConsistencyScope,
+	list: SurveyScene[]
+): Promise<SurveyScene[]> {
+	if (!('universeId' in scope)) return list;
+	const readable = await assistantReadable(db, [...new Set(list.map((scene) => scene.storyId!))]);
+	return list.filter((scene) => readable.has(scene.storyId!));
+}
+
 // The shared body of every consistency pass, in two stages: survey the scene
 // summaries for candidate contradictions (no tools, one request per chunk of
 // the listing), then confirm each candidate against the full text of the scenes
@@ -212,7 +224,7 @@ export async function runConsistencyPass(
 	const chunks = splitSurveyChunks(opts.scenes, budgetTokens);
 	const candidates: ContinuityCandidate[] = [];
 	let spendCapped = false;
-	for (const [i, chunk] of chunks.entries()) {
+	for (const [i, listed] of chunks.entries()) {
 		opts.signal?.throwIfAborted();
 		// Between chunks, like between candidates below: the survey has staged
 		// nothing yet, so stopping here loses only the chunks not yet listed.
@@ -220,6 +232,8 @@ export async function runConsistencyPass(
 			spendCapped = true;
 			break;
 		}
+		const chunk = await stillReadable(db, opts.scope, listed);
+		if (!chunk.length) continue;
 		try {
 			candidates.push(
 				...(await surveyChunk(
@@ -284,6 +298,9 @@ export async function runConsistencyPass(
 				});
 			}
 			if (!involved.length) continue;
+			// The claim itself tells of every scene it names, so one that may no
+			// longer be read drops the candidate.
+			if ((await stillReadable(db, opts.scope, involved)).length < involved.length) continue;
 			// One embeddings request per candidate, at most MAX_CANDIDATES a pass.
 			// The scene bodies are cut to the survey budget, so the passages get what
 			// is left of it after the block's framing, at most their usual share, and

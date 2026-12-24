@@ -3,7 +3,7 @@
 // #lib/server. The server modules that produce these shapes import the types
 // from here.
 
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import type { EntityKind } from '#lib/entity-snapshot';
 
 // A note row in the sidebar list (notes.ts).
 export type NoteListItem = {

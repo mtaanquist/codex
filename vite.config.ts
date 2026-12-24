@@ -15,7 +15,8 @@ const serialFiles = [
 	'tests/integration/oidc-link.test.ts',
 	'src/lib/import-markdown.test.ts',
 	'src/lib/server/import-ao3.test.ts',
-	'src/lib/server/import-document.test.ts'
+	'src/lib/server/import-document.test.ts',
+	'src/lib/server/import-odt.test.ts'
 ];
 
 export default defineConfig({
@@ -24,7 +25,14 @@ export default defineConfig({
 			compilerOptions: {
 				// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
 				runes: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true,
+				// Svelte 5.62 calls these three deprecated; they work until Svelte 6.
+				// shortcut: not migrated, move to attachments, class objects and
+				// declaration tags before Svelte 6.
+				warningFilter: ({ code }) =>
+					!['action_deprecated', 'class_directive_deprecated', 'const_tag_deprecated'].includes(
+						code
+					)
 			},
 			adapter: adapter(),
 			// The cross-site form check runs in hooks.server.ts instead, where the

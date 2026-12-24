@@ -19,8 +19,9 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { refreshAll } from '$app/navigation';
 	import { entityColor } from '#lib/entity-color';
-	import { post } from '#lib/api';
-	import type { EntityKind } from './EntityEditor.svelte';
+	import { del, post } from '#lib/api';
+	import { flashActivity } from '#lib/activity.svelte';
+	import type { EntityKind } from '#lib/entity-snapshot';
 
 	// The typed relationships block: the existing rows and the add form.
 	// Relationships are added and removed one at a time, not part of the
@@ -100,8 +101,9 @@
 	}
 
 	async function removeRelationship(relationshipId: string) {
-		const response = await fetch(`/api/relationships/${relationshipId}`, { method: 'DELETE' });
-		if (response.ok) await refreshAll();
+		const result = await del(`/api/relationships/${relationshipId}`, 'Try again in a moment.');
+		if (result.ok) await refreshAll();
+		else flashActivity('failed', 'The relationship was not removed', result.message);
 	}
 </script>
 

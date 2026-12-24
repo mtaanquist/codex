@@ -10,8 +10,13 @@ import {
 } from './entity-lookups.ts';
 import { recordEntityRevision } from './revisions.ts';
 import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
-import { MAX_DETAILS, type EntityDetail } from '#lib/entity-snapshot';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import {
+	MAX_DETAIL_LABEL,
+	MAX_DETAIL_VALUE,
+	MAX_DETAILS,
+	type EntityDetail,
+	type EntityKind
+} from '#lib/entity-snapshot';
 
 // The Assistant's staged enrichments for an entity: a new alias, a quick detail,
 // or a drafted summary. Nothing here touches an entity until the writer accepts;
@@ -188,8 +193,9 @@ export async function stageEntitySuggestions(
 			aliasSet.add(lower(value));
 			toInsert.push({ field: 'alias', label: null, value });
 		} else if (p.field === 'detail') {
-			const label = p.label.trim();
-			const value = p.value.trim();
+			// As long as a save keeps, so the writer sees all of what they accept.
+			const label = p.label.trim().slice(0, MAX_DETAIL_LABEL);
+			const value = p.value.trim().slice(0, MAX_DETAIL_VALUE);
 			if (!label || !value || labelSet.has(lower(label))) continue;
 			if (rejectedDetails.has(detailKey(label, value))) continue;
 			labelSet.add(lower(label));
@@ -289,6 +295,13 @@ export async function decideEntitySuggestion(
 				reason: 'This entry already has a summary, so the suggestion was not added.'
 			};
 		}
+		if (error instanceof DetailsFull) {
+			return {
+				ok: false,
+				code: 'conflict',
+				reason: `This entry already has ${MAX_DETAILS} details, the most it can hold. Remove one, then accept the suggestion again.`
+			};
+		}
 		return { ok: false, code: 'conflict', reason: 'That suggestion could not be applied.' };
 	}
 
@@ -302,6 +315,7 @@ export async function decideEntitySuggestion(
 // their own since, and accepting must never replace it.
 class SummaryTaken extends Error {}
 class AlreadyDecided extends Error {}
+class DetailsFull extends Error {}
 
 // Apply one field to the entity inside a transaction, returning its universe.
 // Throws if the entity is not the user's (rolls the transaction back).
@@ -328,10 +342,8 @@ async function applyToEntity(
 		set.summaryMd = s.value;
 	} else if (s.field === 'detail') {
 		// A detail with no label would be dropped by the editor's next save.
-		set.details = [...entity.details, { label: s.label?.trim() || 'Detail', value: s.value }].slice(
-			0,
-			MAX_DETAILS
-		);
+		if (entity.details.length >= MAX_DETAILS) throw new DetailsFull();
+		set.details = [...entity.details, { label: s.label?.trim() || 'Detail', value: s.value }];
 	} else {
 		const aliases = entity.aliases.includes(s.value)
 			? entity.aliases

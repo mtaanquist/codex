@@ -1,4 +1,3 @@
-import { sql } from 'drizzle-orm';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
@@ -7,6 +6,7 @@ import { isUuid } from '#lib/slug';
 import { effectiveAssetConfig } from '#lib/server/assets';
 import { galleryOf } from '#lib/server/entity-gallery';
 import { storyStatus } from '#lib/dashboard';
+import { storyProgress } from '#lib/server/insights';
 import { ownedUniverse } from '#lib/server/universe-access';
 import { planActions } from '#lib/server/plan-actions';
 import { createStoryInUniverse } from '#lib/server/story-create';
@@ -35,9 +35,8 @@ import { listPendingForEntity, type EntitySuggestion } from '#lib/server/entity-
 import { planArc } from '#lib/server/llm/arc-summary';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listUniverseNotes } from '#lib/server/notes';
-import type { EntityKind } from '#lib/components/EntityEditor.svelte';
+import type { EntityKind } from '#lib/entity-snapshot';
 import { formText } from '#lib/server/validation';
-import { storyReadingOrder } from '#lib/server/series';
 
 type StoryBoardRow = {
 	id: string;
@@ -51,48 +50,16 @@ type StoryBoardRow = {
 // The no-selection centre panel: each story in a lane for its derived
 // status, the same derivation as the library's pill.
 async function loadStoryBoard(universeId: string): Promise<StoryBoardRow[]> {
-	const result = await db.execute(sql`
-		select st.id, st.slug, st.title,
-			count(s.id)::int as scene_count,
-			coalesce(sum(s.word_count), 0)::int as words,
-			count(s.id) filter (where s.status = 'outline')::int as outline,
-			count(s.id) filter (where s.status = 'draft')::int as draft,
-			count(s.id) filter (where s.status = 'revised')::int as revised,
-			count(s.id) filter (where s.status = 'final')::int as final
-		from stories st
-		left join scenes s on s.story_id = st.id and s.deleted_at is null
-		where st.universe_id = ${universeId} and st.deleted_at is null
-		group by st.id
-		order by ${storyReadingOrder('st')}
-	`);
-	return result.rows.map((row) => {
-		const r = row as {
-			id: string;
-			slug: string;
-			title: string;
-			scene_count: number;
-			words: number;
-			outline: number;
-			draft: number;
-			revised: number;
-			final: number;
-		};
-		return {
-			id: r.id,
-			slug: r.slug,
-			title: r.title,
-			words: r.words,
-			sceneCount: r.scene_count,
-			status: storyStatus({
-				sceneCount: r.scene_count,
-				words: r.words,
-				outline: r.outline,
-				draft: r.draft,
-				revised: r.revised,
-				final: r.final
-			})
-		};
-	});
+	return (await storyProgress(db, universeId)).map(
+		({ id, slug, title, words, sceneCount, status }) => ({
+			id,
+			slug,
+			title,
+			words,
+			sceneCount,
+			status: storyStatus({ sceneCount, words, ...status })
+		})
+	);
 }
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {

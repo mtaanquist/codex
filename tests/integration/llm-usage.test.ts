@@ -5,7 +5,7 @@ import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import { users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+import { ensureTestDatabase, TEST_DATABASE_URL, waitForLock } from './test-db';
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'llm-usage-test-secret';
 
@@ -411,7 +411,6 @@ describe('recordAssistantUsage and the connection profile', () => {
 		try {
 			await other.query('begin');
 			await other.query(`delete from connection_profiles where id = $1`, [profileId]);
-			const { rows: me } = await other.query('select pg_backend_pid() as pid');
 			const recording = recordAssistantUsage(db, {
 				userId,
 				role: 'embeddings',
@@ -420,18 +419,8 @@ describe('recordAssistantUsage and the connection profile', () => {
 				usage: { promptTokens: 10, completionTokens: 0 }
 			});
 			// The foreign key check waits on the delete, then fails once it commits.
-			let blocked = false;
-			for (let i = 0; i < 200 && !blocked; i++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					 where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
-					[me[0].pid]
-				);
-				blocked = rows[0].n > 0;
-				if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-			}
+			await waitForLock(pool);
 			await other.query('commit');
-			expect(blocked).toBe(true);
 			await recording;
 		} finally {
 			other.release();

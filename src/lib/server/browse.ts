@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { publicationReports, publications, stories, tags } from './db/schema.ts';
-import { pattern } from './search.ts';
+import { likePattern } from './sql-like.ts';
 import { tagsForStories, type ListKind, type TagKind } from './tags.ts';
 import { storyCoverColor } from '../entity-color.ts';
 import { authorName } from '../author-name.ts';
@@ -271,7 +271,7 @@ export async function browseStories(
 
 	const conditions: SQL[] = [listedInBrowseCondition, ...filtered];
 	if (query.q) {
-		const like = pattern(query.q);
+		const like = likePattern(query.q);
 		conditions.push(sql`(
 			p.title ilike ${like} or p.author ilike ${like} or p.description_md ilike ${like}
 			or ${shownName} ilike ${like}
@@ -378,7 +378,7 @@ export async function browseAuthors(db: Database, query: BrowseQuery, filters: B
 	if (!query.q) return [];
 	const filtered = filterConditions(query, filters);
 	if (!filtered) return [];
-	const like = pattern(query.q);
+	const like = likePattern(query.q);
 	const result = await db.execute(sql`
 		select p.handle, u.pen_name, u.display_name, count(distinct p.story_id)::int as stories
 		from publications p

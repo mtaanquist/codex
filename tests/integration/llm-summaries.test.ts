@@ -7,7 +7,11 @@ import * as schema from '../../src/lib/server/db/schema';
 import { chapters, scenes, stories, universes } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import type { GatewayDeps } from '../../src/lib/server/llm/gateway';
-import type { HttpRequest, Provider } from '../../src/lib/server/llm/providers/types';
+import type {
+	HttpRequest,
+	Provider,
+	ProviderResponse
+} from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { seedUser } from './seed';
 import { saveAccountLlmConfig } from './llm-seed';
@@ -34,6 +38,8 @@ let prompts: string[] = [];
 let duringCall: ((call: number) => Promise<void>) | null = null;
 // Set to have the stub answer a chapter summary request with nothing.
 let emptyChapters = false;
+// Stands in for a scene summary's reply when set.
+let sceneReply: Partial<ProviderResponse> | null = null;
 const stubProvider: Provider = {
 	async *chatStream() {
 		yield { type: 'done' };
@@ -45,7 +51,8 @@ const stubProvider: Provider = {
 		if (emptyChapters && prompts.at(-1)!.includes('Summarise the chapter')) {
 			return { content: '', toolCalls: [] };
 		}
-		return { content: `SUMMARY-${calls}`, toolCalls: [] };
+		const reply = { content: `SUMMARY-${calls}`, toolCalls: [] };
+		return prompts.at(-1)!.includes('Summarise the chapter') ? reply : { ...reply, ...sceneReply };
 	},
 	async listModels() {
 		return [];
@@ -77,6 +84,7 @@ beforeEach(async () => {
 	prompts = [];
 	duringCall = null;
 	emptyChapters = false;
+	sceneReply = null;
 	await pool.query('truncate table scenes, chapters, stories, universes, users cascade');
 	const owner = await seedUser(db, { email: 'o@example.com', displayName: 'Olwen' });
 	ownerId = owner.id;
@@ -247,6 +255,35 @@ describe('summariseStory', () => {
 		expect(await run()).toMatchObject({ chapters: 0 });
 		expect(chapterCalls()).toBe(3);
 	});
+
+	it.each([
+		['cut off', { content: 'Alice goes to the', finishReason: 'length' as const }],
+		['empty', { content: '' }]
+	])(
+		'keeps no scene summary that came back %s, and asks again only for new text (#2797)',
+		async (_, reply) => {
+			sceneReply = reply;
+			const sceneCalls = () => prompts.filter((p) => p.includes('by the gate at dawn')).length;
+			const run = () => summariseStory(db, { userId: ownerId, storyId }, deps);
+			const { updatedAt } = await readScene(sceneAId);
+			expect(await run()).toMatchObject({ scenes: 0, failed: 0, unusable: 1 });
+			expect(await run()).toMatchObject({ scenes: 0, unusable: 1 });
+			expect(sceneCalls()).toBe(1);
+			expect(await readScene(sceneAId)).toMatchObject({
+				summaryMd: null,
+				summaryGeneratedAt: null,
+				updatedAt
+			});
+
+			sceneReply = null;
+			await db
+				.update(scenes)
+				.set({ bodyMd: 'Alice met Bram by the gate at dawn. He was late.' })
+				.where(eq(scenes.id, sceneAId));
+			expect(await run()).toMatchObject({ scenes: 1 });
+			expect(sceneCalls()).toBe(2);
+		}
+	);
 
 	it('asks again for an empty chapter summary once the summary length changes, and not after', async () => {
 		emptyChapters = true;
@@ -731,6 +768,31 @@ describe('summary pass stops and reports', () => {
 		};
 		const result = await summariseStory(db, { userId: ownerId, storyId }, deps);
 		expect(result).toMatchObject({ scenes: 0, failed: 0, changed: 1 });
+	});
+
+	it('stops after three summaries in a row fail (#2798)', async () => {
+		for (let i = 0; i < 3; i++) {
+			await db.insert(scenes).values({ storyId, globalPosition: 50 + i, bodyMd: `More ${i}.` });
+		}
+		duringCall = async () => {
+			throw new Error('Endpoint returned 401: no');
+		};
+		const result = await summariseStory(db, { userId: ownerId, storyId }, deps);
+		expect(result).toMatchObject({ scenes: 0, chapters: 0, failed: 3, stoppedFailing: true });
+		expect(calls).toBe(3);
+	});
+
+	it('goes on past scenes the model declines, since the endpoint answers', async () => {
+		for (let i = 0; i < 3; i++) {
+			await db.insert(scenes).values({ storyId, globalPosition: 50 + i, bodyMd: `More ${i}.` });
+		}
+		duringCall = async (call) => {
+			sceneReply = call <= 3 ? { finishReason: 'refusal' } : null;
+		};
+		const result = await summariseStory(db, { userId: ownerId, storyId }, deps);
+		expect(result.failed).toBe(3);
+		expect(result.scenes).toBeGreaterThan(0);
+		expect(result.stoppedFailing).toBeUndefined();
 	});
 
 	it('stops at once when no model is chosen', async () => {

@@ -3,6 +3,7 @@ import { gotoReady } from './navigate';
 import { pickFromLibraryMenu } from './library';
 import { addEntity } from './plan';
 import { confirmPrompt } from './confirm';
+import { savedWith } from './saves';
 
 // The universe settings page: contents tiles, the category manager, the
 // history panel, the export download, and the trash round trip.
@@ -53,12 +54,7 @@ test('universe settings: contents, categories, history, export, and the trash', 
 	await gotoReady(page, `/universes/settle-${stamp}/plan`);
 	await addEntity(page, 'Add character', 'Histor');
 	await expect(page.locator('.ent-row', { hasText: 'Histor' })).toBeVisible();
-	const entitySave = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/characters/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const entitySave = savedWith(page, '/api/characters/', 'Keeper of the record.');
 	await page
 		.getByPlaceholder('One or two lines. Shown when a mention is hovered.')
 		.fill('Keeper of the record.');
@@ -70,7 +66,9 @@ test('universe settings: contents, categories, history, export, and the trash', 
 	await expect(entry.locator('.pill')).toHaveText('Character');
 	await page.getByRole('button', { name: 'Checkpoints only' }).click();
 	await expect(page.locator('.revision-entry', { hasText: 'Histor' })).toHaveCount(0);
+	await expect(page).toHaveURL(/filter=checkpoints/);
 	await page.getByRole('button', { name: 'All', exact: true }).click();
+	await expect(entry).toBeVisible();
 
 	// Export: prepare the archive (built in the worker), then download it.
 	const exportUrl = `/universes/settle-${stamp}/export`;

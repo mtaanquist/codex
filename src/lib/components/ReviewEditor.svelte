@@ -11,6 +11,7 @@
 	import EditorToolbar from './EditorToolbar.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
+	import { SceneConflictFlow } from '#lib/scene-conflict.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
 	import {
 		changeTo,
@@ -31,7 +32,7 @@
 		setReviewMarksOn,
 		type ReviewMarksHandle
 	} from '#lib/editor-review-marks';
-	import { createAutosave, PAGE_HIDE_WAIT_MS, type NotSent, type SaveStatus } from '#lib/autosave';
+	import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from '#lib/autosave';
 	import {
 		createSceneSaver,
 		MAX_BASE_HASHES,
@@ -39,8 +40,7 @@
 		SCENE_IN_TRASH_NOTICE,
 		SceneGoneError,
 		SceneInTrashError,
-		watchStoredScene,
-		type SceneConflict
+		watchStoredScene
 	} from '#lib/scene-saver';
 	import FormStatus from './FormStatus.svelte';
 	import { textHash } from '#lib/text-hash';
@@ -150,10 +150,24 @@
 	}
 	settle(appliedBody);
 
-	// Set when a save was refused because the scene changed elsewhere.
-	let conflict = $state<SceneConflict | null>(null);
-	// Set when edits typed since a refusal could not be sent (offline).
-	let notSent = $state<NotSent>(false);
+	// A save refused because the scene changed elsewhere, and what to do about
+	// it. The title is not edited here, so it never counts as changed.
+	const flow = new SceneConflictFlow(() => ({
+		saver,
+		autosave,
+		shown: () => {
+			if (!view) return null;
+			const bodyMd = view.state.doc.toString();
+			return { bodyMd, title: '', bodyEdited: saver.bodyEdited(bodyMd), titleEdited: false };
+		},
+		show: ({ bodyMd }, stored) => {
+			if (!view || bodyMd === undefined) return;
+			if (stored) settle(bodyMd);
+			showNewerText(view, bodyMd, historyCompartment);
+		},
+		paused: () => paused,
+		schedule: autosave.schedule
+	}));
 	// Set when a save was refused because the scene is in the trash.
 	let inTrash = $state(false);
 	// Set when a save found the scene deleted for good: nothing keeps the text.
@@ -162,11 +176,7 @@
 	const saver = createSceneSaver(
 		scene.id,
 		scene.bodyMd,
-		(next) => {
-			conflict = next;
-			// A held version predates the merge or split too (#2706).
-			if (next?.partial) kept = null;
-		},
+		flow.report,
 		undefined,
 		// The offline copy follows what landed (offline-copy.ts).
 		(fields) => void keepSavedScene(page.data.user?.id, scene.id, fields).catch(() => {})
@@ -194,7 +204,7 @@
 		local,
 		debounceMs: SAVE_DEBOUNCE_MS,
 		// Each save would only be refused again until the writer chooses.
-		held: () => conflict !== null,
+		held: () => flow.conflict !== null,
 		onStatus: (status) => onStatus(status),
 		save: async ({ keepalive }) => {
 			if (!view) return;
@@ -262,88 +272,17 @@
 		local.drop(copy);
 	}
 
-	// The writer's own text, held after they loaded the newer version.
-	let kept = $state<string | null>(null);
-
-	// Swap in the newer text. The edits made here are held, to put back; the
-	// server kept them when it refused them (refused-edits, shown in History).
-	let settling = false;
-	async function loadNewer() {
-		if (!view || !conflict || paused || settling) return;
-		settling = true;
-		try {
-			// Edits typed since the refusal go out first: refused, the server
-			// keeps them with this window's other refused versions (shown in
-			// History). If they could not be sent, nothing is loaded.
-			const delivered = await autosave.settle();
-			// No conflict left: those edits were taken, so nothing loads.
-			if (!view || !conflict) {
-				notSent = false;
-				return;
-			}
-			if (paused) return;
-			notSent = delivered ? false : autosave.notSentReason();
-			if (!delivered) return;
-			// A second conflict must not replace the writer's own version with
-			// the newer one shown since. Part of the scene is not held to put
-			// back: its copy waits on the story's list to copy from.
-			if (!conflict.partial) {
-				kept ??= view.state.doc.toString();
-				saver.holdCopies();
-			}
-			const newer = conflict.bodyMd;
-			saver.adopt(newer);
-			settle(newer);
-			// Undo history goes with it (see showNewerText), or undo would bring the
-			// replaced version back and save it.
-			showNewerText(view, newer, historyCompartment);
-			// What is shown now is what the server holds: nothing to save.
-			autosave.discard();
-		} finally {
-			settling = false;
-		}
-	}
-
-	// The held text replaces the newer one, which stays in History. Words
-	// typed since Load newer version go out first, or they would be replaced unsent.
-	async function putBack() {
-		if (!view || kept === null || paused || settling) return;
-		settling = true;
-		try {
-			const delivered = await autosave.settle();
-			// A save refused again shows its own conflict; the held version waits.
-			if (!view || kept === null || paused || conflict) return;
-			notSent = delivered ? false : autosave.notSentReason();
-			if (!delivered) return;
-			const mine = kept;
-			kept = null;
-			showNewerText(view, mine, historyCompartment);
-			saver.keepMine();
-			autosave.schedule();
-			void autosave.flush();
-		} finally {
-			settling = false;
-		}
-	}
-
 	function keepMine() {
-		if (!conflict || conflict.partial || paused) return;
-		notSent = false;
-		heldBodies.add(textHash(conflict.bodyMd));
-		saver.keepMine(conflict.bodyMd);
-		void autosave.flush();
+		// A reload that reads the newer text is not a change to take any more.
+		if (flow.conflict) heldBodies.add(textHash(flow.conflict.bodyMd));
+		flow.keepMine();
 	}
 	// True while the doc is being replaced with the server's text.
 	let syncingFromServer = false;
 	const scheduleSave = () => {
 		if (!syncingFromServer) autosave.schedule();
 	};
-	guardConflictLeaving(
-		'scene',
-		() => (conflict ? 'conflict' : kept !== null ? 'kept' : null),
-		autosave,
-		{ local }
-	);
+	guardConflictLeaving('scene', flow.holding, autosave, { local });
 
 	// Same contract as SceneEditor's, so the page can land pending saves before
 	// an action that reads the stored text.
@@ -393,7 +332,7 @@
 	// is apart from it (changeOverTyping), and otherwise the save check reports
 	// the difference.
 	function foldOverTyping(accepted: { bodyMd: string; baseHash: string } | null): boolean {
-		if (!view || !accepted || conflict) return false;
+		if (!view || !accepted || flow.conflict) return false;
 		// The text the server changed: the last one this editor settled on, or
 		// one it sent in a save that landed before the server's answer came.
 		const base =
@@ -420,7 +359,7 @@
 		if (ids.some((id) => !suggestions.some((s) => s.id === id))) return;
 		// Nothing typed here is waiting to be saved, so the editor showed the
 		// text the server changed.
-		const wasClean = !autosave.hasUnsaved() && !conflict;
+		const wasClean = !autosave.hasUnsaved() && !flow.conflict;
 		let applied = true;
 		for (const id of ids) {
 			const suggestion = suggestions.find((s) => s.id === id);
@@ -458,7 +397,7 @@
 				!(
 					ids.length === 1 &&
 					accepted &&
-					!conflict &&
+					!flow.conflict &&
 					textHash(appliedBody) === accepted.baseHash &&
 					insertionFits(appliedBody, view.state.doc.toString(), accepted.bodyMd, from, insert)
 				)
@@ -789,22 +728,19 @@
 
 	<div class="editor-scroll review-scroll">
 		<div class="review-doc" bind:this={docEl}>
-			{#if conflict}
+			{#if flow.conflict}
 				<ConflictBanner
-					onLoadNewer={loadNewer}
+					onLoadNewer={flow.loadNewer}
 					onKeepMine={keepMine}
-					partial={conflict.partial}
-					{notSent}
+					partial={flow.conflict.partial}
+					notSent={flow.notSent}
 					{paused}
 				/>
-			{:else if kept !== null}
+			{:else if flow.kept}
 				<ConflictBanner
-					onPutBack={putBack}
-					{notSent}
-					onDismiss={() => {
-						kept = null;
-						saver.releaseHeld();
-					}}
+					onPutBack={flow.putBack}
+					notSent={flow.notSent}
+					onDismiss={flow.dismiss}
 					{paused}
 				/>
 			{/if}

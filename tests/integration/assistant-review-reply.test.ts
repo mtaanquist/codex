@@ -50,6 +50,7 @@ const {
 	updateAssistantSuggestion
 } = await import('../../src/lib/server/review');
 const { complete } = await import('../../src/lib/server/llm/gateway');
+const { ReplyCutOffError, ReplyRefusedError } = await import('../../src/lib/server/llm/gateway');
 const { SpendCapError } = await import('../../src/lib/server/llm/spend');
 const { reviewReplyToolNames } = await import('../../src/lib/server/llm/prompts/review-reply');
 const { answerReviewThread, checkReviewReplyTarget, prepareReviewReply } =
@@ -134,8 +135,8 @@ async function assistantSuggestion(): Promise<string> {
 describe('ensureSuggestionThread', () => {
 	it('creates the discussion thread once and finds it after', async () => {
 		const suggestionId = await assistantSuggestion();
-		const first = await ensureSuggestionThread(db, { storyId, suggestionId });
-		const second = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const first = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
+		const second = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		expect(first).toMatchObject({ ok: true });
 		expect(second).toEqual(first);
 		const [thread] = await db
@@ -144,6 +145,17 @@ describe('ensureSuggestionThread', () => {
 			.where(eq(reviewThreads.suggestionId, suggestionId));
 		expect(thread.sceneId).toBe(sceneId);
 		expect(thread.anchorStart).toBeNull();
+	});
+
+	it('makes no thread for a reply that is refused', async () => {
+		const suggestionId = await assistantSuggestion();
+		expect(await ensureSuggestionThread(db, { storyId, suggestionId, body: ' ' })).toEqual({
+			ok: false,
+			reason: 'Write a comment first.'
+		});
+		expect(
+			await db.select().from(reviewThreads).where(eq(reviewThreads.suggestionId, suggestionId))
+		).toEqual([]);
 	});
 
 	it('refuses a suggestion from another story', async () => {
@@ -156,13 +168,17 @@ describe('ensureSuggestionThread', () => {
 				title: 'Other'
 			})
 			.returning({ id: stories.id });
-		const result = await ensureSuggestionThread(db, { storyId: other.id, suggestionId });
+		const result = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId: other.id,
+			suggestionId
+		});
 		expect(result).toMatchObject({ ok: false });
 	});
 
 	it('rides along on listThreads with its suggestion id', async () => {
 		const suggestionId = await assistantSuggestion();
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const ensured = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!ensured.ok) throw new Error('thread not created');
 		await addComment(db, {
 			storyId,
@@ -199,7 +215,11 @@ describe('retracting a suggestion with a discussion', () => {
 			replacement: 'sleepy'
 		});
 		if (!made.ok) throw new Error(made.reason);
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId: made.suggestionId });
+		const ensured = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId,
+			suggestionId: made.suggestionId
+		});
 		if (!ensured.ok) throw new Error('thread not created');
 		await addComment(db, {
 			storyId,
@@ -222,7 +242,11 @@ describe('retracting a suggestion with a discussion', () => {
 			replacement: 'dozy'
 		});
 		if (!again.ok) throw new Error(again.reason);
-		const thread2 = await ensureSuggestionThread(db, { storyId, suggestionId: again.suggestionId });
+		const thread2 = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId,
+			suggestionId: again.suggestionId
+		});
 		if (!thread2.ok) throw new Error('thread not created');
 		await addComment(db, {
 			storyId,
@@ -306,7 +330,7 @@ describe('scoped review-reply tools through the gateway', () => {
 	it('reply_in_thread posts into the scoped thread as the Assistant', async () => {
 		await configure();
 		const suggestionId = await assistantSuggestion();
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const ensured = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!ensured.ok) throw new Error('thread not created');
 		const provider = scriptedProvider([
 			{
@@ -669,7 +693,7 @@ describe('prepareReviewReply', () => {
 
 	it("states the story's language and house style when the reply may revise a suggestion", async () => {
 		const suggestionId = await assistantSuggestion();
-		const thread = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const thread = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!thread.ok) throw new Error(thread.reason);
 		await addComment(db, {
 			storyId,
@@ -812,7 +836,7 @@ describe('discussing one edit of a pattern note', () => {
 	// The writer's question under an edit, in the edit's own discussion
 	// thread, as the guided pass's Discuss posts it. Returns the thread.
 	async function ask(suggestionId: string, body: string): Promise<string> {
-		const thread = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const thread = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!thread.ok) throw new Error(thread.reason);
 		const asked = await addComment(db, {
 			storyId,
@@ -1346,7 +1370,7 @@ describe("answering on the Assistant's own standalone edit", () => {
 	// comment is its first; no Assistant comment is seeded.
 	async function askOnCard(body: string) {
 		const suggestionId = await assistantSuggestion();
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const ensured = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!ensured.ok) throw new Error(ensured.reason);
 		const asked = await addComment(db, {
 			storyId,
@@ -1817,7 +1841,7 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 	it('refuses a new edit over the pending edit under discussion, and keeps others unlinked', async () => {
 		await configure();
 		const suggestionId = await assistantSuggestion();
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const ensured = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!ensured.ok) throw new Error(ensured.reason);
 		await addComment(db, {
 			storyId,
@@ -1955,7 +1979,7 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		await configure();
 		// The discussion under a standalone edit: there is no note to check.
 		const suggestionId = await assistantSuggestion();
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId });
+		const ensured = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 		if (!ensured.ok) throw new Error(ensured.reason);
 		const threadId = ensured.threadId;
 		await addComment(db, {
@@ -2089,10 +2113,14 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		expect(turn.toolScope?.maxEdits).toBeUndefined();
 	});
 
-	it('announces staged edits when the spend cap stops the answer', async () => {
+	it.each([
+		['the spend cap stops the answer', new SpendCapError()],
+		['the answer is cut off twice', new ReplyCutOffError('cut off')],
+		['the model declines to finish', new ReplyRefusedError()]
+	])('announces staged edits when %s', async (_, failure) => {
 		await configure();
 		const { threadId } = await noteWithRequest();
-		expect(await answer(threadId, stagesThenFails('lazy', 'idle', new SpendCapError()))).toEqual({
+		expect(await answer(threadId, stagesThenFails('lazy', 'idle', failure))).toEqual({
 			outcome: 'replied'
 		});
 		const bodies = (
@@ -2189,7 +2217,11 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 				.set({ resolvedAt: new Date() })
 				.where(eq(reviewThreads.id, note.threadId));
 		}
-		const ensured = await ensureSuggestionThread(db, { storyId, suggestionId: made.suggestionId });
+		const ensured = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId,
+			suggestionId: made.suggestionId
+		});
 		if (!ensured.ok) throw new Error(ensured.reason);
 		await addComment(db, {
 			storyId,

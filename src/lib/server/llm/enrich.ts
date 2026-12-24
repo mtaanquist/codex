@@ -1,10 +1,11 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { errorFields, logEvent } from '../log.ts';
 import {
 	AssistantDisabledError,
 	completeDetailed,
+	endpointAnswered,
 	NoModelError,
 	ReplyCutOffError,
 	type GatewayDeps
@@ -37,7 +38,7 @@ import {
 	resolveOwnedEntity,
 	type EntityType
 } from '../entity-lookups.ts';
-import { inLiveUniverse, storyAssistantOn } from '../universe-scope.ts';
+import { assistantReadable, inLiveUniverse, storyAssistantOn } from '../universe-scope.ts';
 import {
 	stageEntitySuggestions,
 	summarySuggestionClosed,
@@ -60,7 +61,7 @@ export type EnrichScope = { storyId: string } | { universeId: string };
 const MAX_APPEARANCES = 16;
 const MAX_ENRICH_TOKENS = 700;
 // Failed reads in a row after which the pass stops rather than keep calling an
-// endpoint that is down. A cut-off reply is not counted: the endpoint answered.
+// endpoint that is down. One the endpoint answered (see endpointAnswered) is not counted.
 export const MAX_FAILURES_IN_A_ROW = 3;
 const CUT_OFF_ADVICE =
 	'The suggestions were cut off at the reply limit. Raise Longest reply for Background work in its Tune window under Account, Assistant.';
@@ -248,11 +249,7 @@ async function stillReadable(
 ): Promise<ExcerptScene[][]> {
 	if (!('universeId' in scope)) return parts;
 	const ids = [...new Set(parts.flat().map((scene) => scene.storyId))];
-	const open = await db
-		.select({ id: stories.id })
-		.from(stories)
-		.where(and(inArray(stories.id, ids), isNull(stories.deletedAt), storyAssistantOn()));
-	const readable = new Set(open.map((row) => row.id));
+	const readable = await assistantReadable(db, ids);
 	return parts.map((part) => part.filter((scene) => readable.has(scene.storyId)));
 }
 
@@ -887,7 +884,7 @@ export async function enrichUniverse(
 						);
 				}
 			} else {
-				failedInARow += 1;
+				failedInARow = endpointAnswered(err) ? 0 : failedInARow + 1;
 				// Only a stop with entities still to read; a pass that failed on its
 				// last entity finished anyway.
 				if (failedInARow >= MAX_FAILURES_IN_A_ROW && index < todo.length - 1) {

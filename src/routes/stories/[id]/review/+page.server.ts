@@ -29,7 +29,8 @@ import { storyPageSetup } from '#lib/server/page-setup';
 import { reviewMentionData } from '#lib/server/mention-entities';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '#lib/review-anchor';
 import { queueSceneMentions } from '#lib/server/jobs';
-import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
+import { muteActions } from '#lib/server/assistant-mute';
+import { assistantLayout } from '#lib/server/llm/config';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { notifySuggestionDiscussion, notifyThreadReviewers } from '#lib/server/notify';
 import { shownNameOf } from '#lib/server/shown-name';
@@ -195,9 +196,9 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
-		const thread = await ensureSuggestionThread(db, { storyId: story.id, suggestionId });
-		if (!thread.ok) return fail(400, { message: thread.reason });
 		const body = formText(data, 'body');
+		const thread = await ensureSuggestionThread(db, { storyId: story.id, suggestionId, body });
+		if (!thread.ok) return fail(400, { message: thread.reason });
 		const result = await addComment(db, {
 			storyId: story.id,
 			threadId: thread.threadId,
@@ -407,16 +408,5 @@ export const actions: Actions = {
 		await clearReviews(db, story.id, scope, seenBefore);
 		return { done: true };
 	},
-	// The Assistant tab's mute and un-mute, the same per-story override as the
-	// Write editor's; the gate re-renders on the returned scope.
-	muteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: false });
-		return { scope: 'assistant-mute' };
-	},
-	unmuteAssistant: async ({ params, locals }) => {
-		const { story } = await ownedStory(params.id, locals.user!.id);
-		await saveStoryLlmOverride(db, story.id, { enabled: null });
-		return { scope: 'assistant-mute' };
-	}
+	...muteActions
 };

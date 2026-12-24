@@ -54,11 +54,8 @@ import {
 } from '../../src/lib/server/series';
 import { saveEntity } from '../../src/lib/server/entity-save';
 import { decideEntityProposal } from '../../src/lib/server/proposals';
-import {
-	fillSceneFromDraft,
-	addDraftAsScene,
-	stageAppDraft
-} from '../../src/lib/server/scene-drafts';
+import { fillSceneFromDraft, addDraftAsScene } from '../../src/lib/server/scene-drafts';
+import { stageAppDraft } from '../../src/lib/server/app-drafts';
 import { decideEntitySuggestion } from '../../src/lib/server/entity-suggestions';
 import { mergeScenes, splitScene } from '../../src/lib/server/scene-split-merge';
 import type { Database } from '../../src/lib/server/auth';

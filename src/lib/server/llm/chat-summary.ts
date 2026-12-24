@@ -3,8 +3,9 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Database } from '../auth';
 import { assistantChatSummaries } from '../db/schema';
 import { estimateTokens } from './context/assemble';
-import { fitChatTurns, isForeignKeyViolation, type ChatScope } from './chat-history';
-import { complete, type GatewayDeps } from './gateway';
+import { fitChatTurns, type ChatScope } from './chat-history';
+import { isForeignKeyViolation } from '../db-errors.ts';
+import { completeDetailed, type GatewayDeps } from './gateway';
 import { buildChatSummaryMessage, chatSummarySystemMessage } from './prompts/chat-summary';
 import type { ChatMessage } from './providers/types';
 import { CHAT_WINDOW_TURNS } from '../../assistant-chat.ts';
@@ -62,7 +63,11 @@ export function coveredAnchor(turns: ChatMessage[], end: number): string | null 
 // break) that fits.
 export function clipToTokens(text: string, tokens: number): string {
 	if (estimateTokens(text) <= tokens) return text;
-	const cut = text.slice(0, tokens * 4);
+	return toWholeSentence(text.slice(0, tokens * 4));
+}
+
+// Text that stops partway, ended at its last sentence (or else word).
+function toWholeSentence(cut: string): string {
 	const sentence = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.\n'));
 	if (sentence > cut.length / 2) return cut.slice(0, sentence + 1);
 	const space = cut.lastIndexOf(' ');
@@ -191,27 +196,27 @@ export async function fitChatWithSummary(
 	let verbatim = plan.verbatim;
 	if (plan.refresh) {
 		try {
-			const reply = (
-				await complete(
-					db,
-					{
-						userId: opts.userId,
-						storyId: 'storyId' in opts.scope ? opts.scope.storyId : undefined,
-						universeId: 'universeId' in opts.scope ? opts.scope.universeId : undefined,
-						role: 'utility',
-						enableTools: false,
-						messages: [
-							{
-								role: 'user',
-								content: buildChatSummaryMessage(summary, plan.refresh.turns)
-							}
-						],
-						maxTokens: summaryBudgetTokens(opts.budgetTokens),
-						signal: opts.signal
-					},
-					deps
-				)
-			).trim();
+			const result = await completeDetailed(
+				db,
+				{
+					userId: opts.userId,
+					storyId: 'storyId' in opts.scope ? opts.scope.storyId : undefined,
+					universeId: 'universeId' in opts.scope ? opts.scope.universeId : undefined,
+					role: 'utility',
+					enableTools: false,
+					messages: [
+						{
+							role: 'user',
+							content: buildChatSummaryMessage(summary, plan.refresh.turns)
+						}
+					],
+					maxTokens: summaryBudgetTokens(opts.budgetTokens),
+					signal: opts.signal
+				},
+				deps
+			);
+			const content = result.content.trim();
+			const reply = result.cutOff ? toWholeSentence(content) : content;
 			// A model that thinks gets a larger reply cap than the summary's share,
 			// so a longer summary is cut to its share rather than crowding out turns.
 			const refreshed = clipToTokens(reply, summaryBudgetTokens(opts.budgetTokens));

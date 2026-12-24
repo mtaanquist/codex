@@ -10,6 +10,7 @@ import {
 	toggleInlineMark,
 	toggleQuoteChanges
 } from './editor-format';
+import { renderMarkdown } from './markdown';
 
 function state(doc: string, anchor: number, head = anchor) {
 	return EditorState.create({ doc, selection: EditorSelection.single(anchor, head) });
@@ -114,6 +115,79 @@ describe('setHeadingChanges', () => {
 	it('toggles off when every selected line is already at the level', () => {
 		const initial = state('## One\n## Two', 0, 13);
 		expect(applied(initial, setHeadingChanges(initial, 2)).doc.toString()).toBe('One\nTwo');
+	});
+});
+
+describe('formatting shows no marks as text', () => {
+	it('leaves the blank lines between paragraphs alone', () => {
+		const initial = state('One\n\nTwo', 0, 8);
+		const headed = applied(initial, setHeadingChanges(initial, 1));
+		expect(headed.doc.toString()).toBe('# One\n\n# Two');
+		expect(applied(headed, setHeadingChanges(headed, 1)).doc.toString()).toBe('One\n\nTwo');
+		expect(applied(initial, toggleBulletChanges(initial)).doc.toString()).toBe('- One\n\n- Two');
+	});
+
+	it('quotes paragraphs as one quote, and takes it off again', () => {
+		const initial = state('One\n\nTwo\n', 0, 9);
+		const quoted = applied(initial, toggleQuoteChanges(initial));
+		expect(quoted.doc.toString()).toBe('> One\n> \n> Two\n');
+		expect(renderMarkdown(quoted.doc.toString()).match(/<blockquote/g)).toHaveLength(1);
+		expect(applied(quoted, toggleQuoteChanges(quoted)).doc.toString()).toBe('One\n\nTwo\n');
+	});
+
+	it('centres and indents a scene break typed with spaces as a whole', () => {
+		for (const mark of ['* * *', '- - -']) {
+			const initial = state(mark, 0);
+			expect(applied(initial, setAlignmentChanges(initial, 'center')).doc.toString()).toBe(
+				`\\center ${mark}`
+			);
+			expect(applied(initial, setIndentChanges(initial, 1)).doc.toString()).toBe(
+				`\\indent ${mark}`
+			);
+		}
+	});
+
+	it('centres and indents the paragraph of a quote the caret is in', () => {
+		const quote = '> One\n> \n> Two';
+		const inTwo = state(quote, quote.length);
+		expect(applied(inTwo, setAlignmentChanges(inTwo, 'center')).doc.toString()).toBe(
+			'> One\n> \n> \\center Two'
+		);
+		expect(applied(inTwo, setIndentChanges(inTwo, 1)).doc.toString()).toBe(
+			'> One\n> \n> \\indent Two'
+		);
+	});
+
+	it('drops the paragraph markers a heading cannot carry', () => {
+		const initial = state('\\center \\indent Title', 0);
+		expect(applied(initial, setHeadingChanges(initial, 2)).doc.toString()).toBe('## Title');
+	});
+
+	it('aligns and indents a quote or a bullet inside its mark, and never a heading', () => {
+		const run = (doc: string, change: typeof setAlignmentChanges | null) => {
+			const initial = state(doc, 0);
+			const spec = change ? change(initial, 'center') : setIndentChanges(initial, 1);
+			return applied(initial, spec).doc.toString();
+		};
+		expect(run('> Title', setAlignmentChanges)).toBe('> \\center Title');
+		expect(run('- Title', null)).toBe('- \\indent Title');
+		expect(run('# Title', setAlignmentChanges)).toBe('# Title');
+		expect(run('# Title', null)).toBe('# Title');
+		// One centred before: a heading takes both marks off.
+		const old = state('\\center # Title', 0);
+		expect(applied(old, setHeadingChanges(old, 2)).doc.toString()).toBe('## Title');
+	});
+
+	it('keeps them in a quote or a bullet, which render them', () => {
+		const initial = state('\\center Title', 0);
+		for (const [toggle, prefix] of [
+			[toggleQuoteChanges, '> '],
+			[toggleBulletChanges, '- ']
+		] as const) {
+			const text = applied(initial, toggle(initial)).doc.toString();
+			expect(text).toBe(`${prefix}\\center Title`);
+			expect(renderMarkdown(text)).not.toContain('center Title');
+		}
 	});
 });
 

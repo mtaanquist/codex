@@ -37,7 +37,7 @@
 	{/if}
 	{#if entity.details && entity.details.length > 0}
 		<div class="pop-fields">
-			{#each entity.details.slice(0, QUICK_CARD_DETAILS) as detail (detail.label)}
+			{#each entity.details.slice(0, QUICK_CARD_DETAILS) as detail, i (i)}
 				<div class="pop-field">
 					<span class="pop-field-k">{detail.label}</span>
 					<span class="pop-field-v">{detail.value}</span>
@@ -47,7 +47,7 @@
 	{/if}
 	{#if entity.related && entity.related.length > 0}
 		<div class="pop-related">
-			{#each entity.related.slice(0, QUICK_CARD_RELATED) as other (other.name)}
+			{#each entity.related.slice(0, QUICK_CARD_RELATED) as other, i (i)}
 				<span class="chip">
 					<EntityBadge name={other.name} categoryColor={other.color} size="dot" />
 					{other.name}

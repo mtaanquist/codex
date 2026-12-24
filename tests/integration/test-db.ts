@@ -42,6 +42,23 @@ export async function ensureBuiltInRelationTypes(pool: pg.Pool) {
 	`);
 }
 
+// Waits until this many sessions of the test database are held up by a lock, so
+// a race test knows the other call has reached it. Ask from a connection that
+// is outside any transaction: inside one, pg_stat_activity stays as first read.
+// Gives up inside the default test limit, so the message shows.
+export async function waitForLock(pool: pg.Pool, sessions = 1): Promise<void> {
+	const deadline = Date.now() + 4000;
+	for (;;) {
+		const { rows } = await pool.query(
+			`select count(*)::int as n from pg_stat_activity
+			 where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`
+		);
+		if (rows[0].n >= sessions) return;
+		if (Date.now() > deadline) throw new Error('nothing waited for the lock');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
 // Create the throwaway test database if it is missing, so the suite runs
 // against any Postgres the environment provides without extra setup. Every
 // integration test file calls this in beforeAll. Workers create their own

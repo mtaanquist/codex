@@ -105,7 +105,7 @@ export class ReplyCutOffError extends Error {
 // The model declined to answer. The same request is declined again, so it is
 // reported rather than retried, and a review counts it as a failed scene.
 export class ReplyRefusedError extends Error {
-	constructor(message = 'The model declined to answer this request. Nothing was applied.') {
+	constructor(message = 'The model declined to answer this request.') {
 		super(message);
 		this.name = 'ReplyRefusedError';
 	}
@@ -117,8 +117,24 @@ const REFUSED_STREAM_MESSAGE = 'The model declined to answer this request.';
 // paused turn back resumes it. A turn still paused after this many resumes is
 // reported instead of returned half done.
 const MAX_PAUSE_RESUMES = 2;
-const PAUSED_MESSAGE =
-	'The reply stopped partway through a web search and could not be finished. Try again.';
+export class ReplyPausedError extends Error {
+	constructor() {
+		super('The reply stopped partway through a web search and could not be finished. Try again.');
+		this.name = 'ReplyPausedError';
+	}
+}
+
+// Whether the failure is about this one request: the endpoint is up and
+// answered, so a run may go on to its next item. A 400, 413 or 422 is one it
+// read and turned down (too long, filtered).
+export function endpointAnswered(err: unknown): boolean {
+	return (
+		err instanceof ReplyCutOffError ||
+		err instanceof ReplyRefusedError ||
+		err instanceof ReplyPausedError ||
+		(err instanceof Error && /^Endpoint returned (400|413|422)\b/.test(err.message))
+	);
+}
 
 // The absolute ceiling on tool calls in one run, whatever the request asks
 // for; a cross-scene pass over a long story is the case that needs the room.
@@ -957,16 +973,16 @@ async function agentLoop(
 			const tokens = retryTokens();
 			response = await round(tokens);
 			if (response.finishReason === 'length') {
-				throw new Error(
-					`The model's reply was cut off at the ${tokens} token limit, twice in a row. Nothing was applied. Raise the role's Longest reply in its Tune window under Account, Assistant.`
+				throw new ReplyCutOffError(
+					`The model's reply was cut off at the ${tokens} token limit, twice in a row. Raise the role's Longest reply in its Tune window under Account, Assistant.`
 				);
 			}
 		}
 		if (response.finishReason === 'refusal') throw new ReplyRefusedError();
 		if (response.finishReason === 'paused') {
 			pauses += 1;
-			if (pauses > MAX_PAUSE_RESUMES) throw new Error(PAUSED_MESSAGE);
-			if (req.mayResend && !req.mayResend()) throw new Error(PAUSED_MESSAGE);
+			if (pauses > MAX_PAUSE_RESUMES) throw new ReplyPausedError();
+			if (req.mayResend && !req.mayResend()) throw new ReplyPausedError();
 			pausedText += response.content;
 			push({ role: 'assistant', content: response.content, raw: response.raw });
 			continue;
@@ -987,6 +1003,7 @@ async function agentLoop(
 			raw: response.raw
 		});
 		for (const call of response.toolCalls) {
+			req.signal?.throwIfAborted();
 			calls += 1;
 			if (calls > p.toolBudget) overBudget = true;
 			const outcome: ToolOutcome =
@@ -1149,10 +1166,10 @@ export async function completeDetailed(
 		content += response.content;
 		if (response.finishReason === 'refusal') throw new ReplyRefusedError();
 		if (response.finishReason === 'paused') {
-			if (pauses >= MAX_PAUSE_RESUMES) throw new Error(PAUSED_MESSAGE);
+			if (pauses >= MAX_PAUSE_RESUMES) throw new ReplyPausedError();
 			// A resume is one more billed request, so the caller's ceiling is
 			// asked here as it is before a retry.
-			if (req.mayResend && !req.mayResend()) throw new Error(PAUSED_MESSAGE);
+			if (req.mayResend && !req.mayResend()) throw new ReplyPausedError();
 			messages.push({ role: 'assistant', content: response.content, raw: response.raw });
 			continue;
 		}

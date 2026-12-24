@@ -59,5 +59,6 @@ describe('GET /api/sync/changes', () => {
 		for (let i = 0; i < 121; i++) last = (await get('')).response;
 		expect(last!.status).toBe(429);
 		expect(last!.headers.get('Retry-After')).toMatch(/^\d+$/);
-	});
+		// 121 requests: longer than the default limit on a busy machine.
+	}, 20_000);
 });

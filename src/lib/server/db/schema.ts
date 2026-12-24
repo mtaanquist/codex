@@ -677,6 +677,9 @@ export const scenes = pgTable(
 		// this watermark; the summary write preserves updated_at so it does not
 		// look stale on the next run.
 		summaryGeneratedAt: timestamp('summary_generated_at', { withTimezone: true }),
+		// The summary request whose reply could not be kept (see unusableReplyMark),
+		// so it is not paid for again until the text, model or limit changes.
+		summaryUnusable: text('summary_unusable'),
 		// Updated on save.
 		wordCount: integer('word_count').notNull().default(0),
 		metadata: jsonb('metadata').notNull().default({}),
@@ -720,7 +723,6 @@ export const scenes = pgTable(
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([])
 	},
 	(table) => [
-		index('scenes_characters_present_gin').using('gin', table.charactersPresent),
 		// Trigram index for substring matches on prose; migration 0037
 		// creates the pg_trgm extension it needs.
 		index('scenes_body_trgm_idx').using('gin', table.bodyMd.op('gin_trgm_ops')),
@@ -2386,6 +2388,8 @@ export type ReviewFailure = {
 	sceneId?: string;
 	sceneTitle?: string | null;
 	message: string;
+	// A continued run asks again, and reports it anew if it fails again.
+	retried?: boolean;
 };
 
 // How far a background review has got, written as it advances so the modal can
@@ -2452,6 +2456,9 @@ export type ReviewRunState = {
 	spentEstimated?: boolean;
 	// Set when the request held back could alone cost more than the whole cap.
 	overCap?: boolean;
+	// Set when the run gave up after several scenes in a row failed. The next run
+	// over the scope carries on from it, as from a capped one.
+	stoppedFailing?: boolean;
 	// Set when the run started from an earlier capped run's progress, so its
 	// completed list includes that run's scenes (see adoptCappedRun).
 	carriedForward?: boolean;

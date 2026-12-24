@@ -24,7 +24,7 @@ import {
 } from '../../review.ts';
 import { toLf } from '#lib/line-endings';
 import { PROPOSAL_KIND_LABEL, stageEntityProposal, stageSplitProposal } from '../../proposals.ts';
-import { stageAppDraft } from '../../scene-drafts.ts';
+import { stageAppDraft } from '../../app-drafts.ts';
 import { APP_DIFF_BUDGET } from '../../mcp/constants.ts';
 import { isUuid } from '#lib/slug';
 import { paragraphWindow } from '#lib/paragraphs';

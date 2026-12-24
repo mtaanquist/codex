@@ -622,6 +622,7 @@ describe('decide_suggestion', () => {
 		const { noteId, pass, keys } = await opened();
 		const [first] = pass.edits;
 		const thread = await ensureSuggestionThread(db, {
+			body: 'A reply.',
 			storyId: alice.storyId,
 			suggestionId: first.id
 		});

@@ -318,7 +318,26 @@ export async function savedChunkHashes(
 	return new Set((await savedChunkIds(db, sceneId, hashes)).keys());
 }
 
-// The same, each with the service's request id for continuity while it is
+// The hashes saved for each of these scenes, whatever the voice, without
+// request ids.
+export async function savedHashesByScene(
+	db: Database,
+	sceneIds: string[]
+): Promise<Map<string, Map<string, null>>> {
+	const byScene = new Map<string, Map<string, null>>();
+	if (sceneIds.length === 0) return byScene;
+	const rows = await db
+		.select({ sceneId: sceneAudioChunks.sceneId, hash: sceneAudioChunks.hash })
+		.from(sceneAudioChunks)
+		.where(inArray(sceneAudioChunks.sceneId, sceneIds));
+	for (const row of rows) {
+		const hashes = byScene.get(row.sceneId) ?? new Map<string, null>();
+		byScene.set(row.sceneId, hashes.set(row.hash, null));
+	}
+	return byScene;
+}
+
+// Those of the hashes saved for the scene, each with the service's request id for continuity while it is
 // fresh enough to pass on (see CONTINUITY_ID_MAX_AGE_MS), else null.
 export async function savedChunkIds(
 	db: Database,

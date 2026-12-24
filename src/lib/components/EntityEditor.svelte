@@ -1,7 +1,3 @@
-<script lang="ts" module>
-	export type EntityKind = 'character' | 'place' | 'lore';
-</script>
-
 <script lang="ts">
 	import type { ResolvedPathname } from '$app/types';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -10,6 +6,7 @@
 	import { Compartment, EditorState } from '@codemirror/state';
 	import { proseExtensions, showNewerText } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
+	import FormStatus from './FormStatus.svelte';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
 	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
 	import EntityRelationships, {
@@ -29,10 +26,18 @@
 		shownDetails,
 		type EntityFields
 	} from '#lib/record-fields';
+	import {
+		MAX_DETAIL_LABEL,
+		MAX_DETAIL_VALUE,
+		MAX_DETAILS,
+		type EntityKind
+	} from '#lib/entity-snapshot';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { SaveStatus } from '#lib/autosave';
+	import { post, put } from '#lib/api';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
 	import { renderReplyMarkdown } from '#lib/markdown';
@@ -176,6 +181,8 @@
 	);
 	let enriching = $state(false);
 	let enrichNote = $state('');
+	// Why a suggestion could not be decided.
+	let suggestNote = $state('');
 
 	// What a read would send, from the server's count. The scenes read is the
 	// button's own; the whole book is offered only when it fits the model.
@@ -292,10 +299,11 @@
 	let accepting: Promise<void> | null = null;
 
 	async function decideSuggestion(s: AssistantSuggestion, decision: 'accept' | 'reject') {
+		suggestNote = '';
 		if (decision === 'reject') {
-			const response = await postDecision(s, decision);
-			if (response.ok) suggestions = suggestions.filter((p) => p.id !== s.id);
-			else enrichNote = 'Could not update that suggestion.';
+			const response = await postDecision(s, decision).catch(() => null);
+			if (response?.ok) suggestions = suggestions.filter((p) => p.id !== s.id);
+			else suggestNote = 'Could not update that suggestion.';
 			return;
 		}
 		// The server would apply it to the other window's version while the
@@ -325,7 +333,9 @@
 	async function acceptSuggestion(s: AssistantSuggestion) {
 		const response = await postDecision(s, 'accept').catch(() => null);
 		if (!response?.ok) {
-			enrichNote = 'Could not update that suggestion.';
+			suggestNote = response
+				? await apiErrorMessage(response, 'Could not update that suggestion.')
+				: 'Could not update that suggestion.';
 			return;
 		}
 		applyLocally(s);
@@ -472,12 +482,13 @@
 	}
 
 	async function setMembership(member: boolean) {
-		const response = await fetch(`/api/stories/${storyId}/members`, {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ kind, entityId, member })
-		});
-		if (response.ok) await refreshAll();
+		const result = await put(
+			`/api/stories/${storyId}/members`,
+			{ kind, entityId, member },
+			'Try again in a moment.'
+		);
+		if (result.ok) await refreshAll();
+		else flashActivity('failed', 'That was not changed', result.message);
 	}
 
 	// Rename propagation: once a rename settles (a save lands and no edit
@@ -514,13 +525,17 @@
 		if (!renameOffer || renameBusy) return;
 		renameBusy = true;
 		try {
-			const response = await fetch(`/api/universes/${universeRef}/prose-replace`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ find: renameOffer.from, replace: name.trim() })
-			});
-			if (!response.ok) return;
-			const { tooLong } = (await response.json()) as { tooLong: { title: string | null }[] };
+			const result = await post<{ tooLong: { title: string | null }[] }>(
+				`/api/universes/${universeRef}/prose-replace`,
+				{ find: renameOffer.from, replace: name.trim() },
+				// A lost answer may hide a replace that went through.
+				'Look at the text before you try again.'
+			);
+			if (!result.ok) {
+				flashActivity('failed', 'The old name may not have been replaced', result.message);
+				return;
+			}
+			const { tooLong } = result;
 			renameNote =
 				tooLong.length === 0
 					? ''
@@ -562,6 +577,9 @@
 		editingDetail = index >= 0 ? index : null;
 	}
 
+	// Saves keep no more than this many.
+	const detailsFull = $derived(details.length >= MAX_DETAILS);
+
 	function addDetail() {
 		details.push({ label: '', value: '' });
 		editingDetail = details.length - 1;
@@ -577,7 +595,8 @@
 			event.preventDefault();
 			// Save & add another; a blank row just closes instead of piling up.
 			const current = editingDetail === null ? null : details[editingDetail];
-			if (!current || (!current.label.trim() && !current.value.trim())) closeDetails();
+			if (!current || (!current.label.trim() && !current.value.trim()) || detailsFull)
+				closeDetails();
 			else addDetail();
 		} else if (event.key === 'Escape') {
 			event.preventDefault();
@@ -758,6 +777,7 @@
 			class="detail-title-input"
 			type="text"
 			placeholder="Name"
+			aria-label="Name"
 			autocomplete="off"
 			maxlength={MAX_TITLE}
 			bind:value={name}
@@ -838,6 +858,7 @@
 					Drawn from where this entry appears in your prose. Accept to add it.
 				{/if}
 			</p>
+			<FormStatus live error={suggestNote} />
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
@@ -929,6 +950,7 @@
 		class="area-input"
 		rows="2"
 		placeholder="One or two lines. Shown when a mention is hovered."
+		aria-label="Summary"
 		bind:value={summary}
 		autocomplete="off"
 		oninput={scheduleSave}></textarea>
@@ -949,6 +971,7 @@
 							class="detail-k"
 							type="text"
 							placeholder="Label"
+							maxlength={MAX_DETAIL_LABEL}
 							bind:value={detail.label}
 							oninput={scheduleSave}
 							onkeydown={onDetailKeydown}
@@ -960,6 +983,7 @@
 								class="detail-v"
 								type="text"
 								placeholder="Value"
+								maxlength={MAX_DETAIL_VALUE}
 								bind:value={detail.value}
 								oninput={scheduleSave}
 								onkeydown={onDetailKeydown}
@@ -993,8 +1017,16 @@
 	{/if}
 	{#if editingDetail !== null}
 		<p class="details-foot">
-			<kbd>&#9166;</kbd> save & add another <span class="sep">&middot;</span>
+			{#if !detailsFull}
+				<kbd>&#9166;</kbd> save & add another <span class="sep">&middot;</span>
+			{/if}
 			<kbd>esc</kbd> done
+		</p>
+	{:else if detailsFull}
+		<p class="field-hint">
+			An entry holds at most {MAX_DETAILS} details.{details.length > MAX_DETAILS
+				? ' The last one here is not saved.'
+				: ''}
 		</p>
 	{:else}
 		<button type="button" class="chip dashed detail-add-chip" onclick={addDetail}>
@@ -1068,6 +1100,7 @@
 			class="area-input"
 			rows="3"
 			placeholder="Notes that apply only to this story."
+			aria-label="In this book"
 			bind:value={notes}
 			autocomplete="off"
 			oninput={scheduleSave}></textarea>

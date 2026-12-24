@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { savedWith } from './saves';
 
 // The live markdown surface: rich is the default, so syntax marks hide
 // away from the cursor while the stored prose stays markdown; switching
@@ -39,12 +40,7 @@ test('rich editing: toolbar formats, marks hide by default, override shows them'
 	// The bold edit must reach the server before navigating away: the status
 	// text still reads "Saved just now" from the first save, so wait for the
 	// debounced PUT itself.
-	const boldSave = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const boldSave = savedWith(page, '/api/scenes/', '**The gate held fast.**');
 	await page.getByRole('button', { name: 'Bold (Ctrl+B)' }).click();
 	await expect(page.locator('.cm-content')).toContainText('**The gate held fast.**');
 	await boldSave;

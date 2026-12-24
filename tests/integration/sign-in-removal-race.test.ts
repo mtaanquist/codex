@@ -13,7 +13,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { hashPassword } from '../../src/lib/server/password';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, waitForLock } from './test-db';
 import { startFakeProvider, type FakeProvider } from './fake-oidc-provider';
 
 // Removing a passkey or disconnecting a provider signs out every other
@@ -108,25 +108,11 @@ async function removeDuring<T>(
 	try {
 		await client.query('begin');
 		await client.query('select id from users where id = $1 for update', [userId]);
-		let settled = false;
 		const pending = signIn().then(
 			(value) => ({ value }),
 			(error: unknown) => ({ error })
 		);
-		void pending.finally(() => (settled = true));
-		const deadline = Date.now() + 4000;
-		for (;;) {
-			// From another connection: inside a transaction pg_stat_activity
-			// keeps showing its first snapshot.
-			const { rows } = await pool.query(
-				`select count(*)::int as n from pg_stat_activity
-				 where datname = current_database() and wait_event_type = 'Lock'`
-			);
-			if (rows[0].n > 0) break;
-			if (settled || Date.now() > deadline)
-				throw new Error('the sign-in never waited on the removal');
-			await new Promise((resolve) => setTimeout(resolve, 10));
-		}
+		await waitForLock(pool);
 		await client.query(remove, params);
 		await client.query('commit');
 		return await pending;

@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
 import { embeddingIndexes, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, waitForLock } from './test-db';
 import { seedEmbeddings } from './seed';
 
 // The Assistant model and endpoint forms, called as the real account actions
@@ -135,20 +135,9 @@ async function whileRowLocked<T>(update: string, save: () => Promise<T>): Promis
 	try {
 		await other.query('begin');
 		await other.query(update, [userId]);
-		const { rows } = await other.query('select pg_backend_pid() as pid');
 		const saving = save();
-		let blocked = false;
-		for (let i = 0; i < 200 && !blocked; i++) {
-			const waiting = await pool.query(
-				`select count(*)::int as n from pg_stat_activity
-				 where datname = current_database() and $1 = any(pg_blocking_pids(pid))`,
-				[rows[0].pid]
-			);
-			blocked = waiting.rows[0].n > 0;
-			if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-		}
+		await waitForLock(pool);
 		await other.query('commit');
-		expect(blocked).toBe(true);
 		return await saving;
 	} finally {
 		other.release();

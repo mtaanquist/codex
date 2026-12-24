@@ -1753,6 +1753,27 @@ describe('anthropicProvider review follow-ups', () => {
 		expect(events[0]).toEqual({ type: 'token', text: 'Hello' });
 	});
 
+	it('joins an event split over hundreds of lines, with or without its blank line', async () => {
+		const delta = {
+			type: 'content_block_delta',
+			index: 0,
+			delta: { type: 'text_delta', text: 'Hello' },
+			extra: Array.from({ length: 300 }, (_, i) => ({ i }))
+		};
+		const split = JSON.stringify(delta, null, 1)
+			.split('\n')
+			.map((line) => `data: ${line}\n`)
+			.join('');
+		for (const frames of [
+			[start, `${split}\n`, ...end('end_turn')],
+			[start, split]
+		]) {
+			const http: HttpRequest = async () => sseResponse(frames);
+			const events = await drain(anthropicProvider.chatStream(req, conn, http));
+			expect(events[0]).toEqual({ type: 'token', text: 'Hello' });
+		}
+	});
+
 	it('reads a stream sent without an event-stream content type (#1085)', async () => {
 		for (const type of ['', 'text/plain; charset=utf-8', 'application/octet-stream']) {
 			const frames = [

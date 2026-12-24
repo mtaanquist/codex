@@ -5,6 +5,7 @@ import { chapters, scenes, stories } from '../db/schema.ts';
 import {
 	AssistantDisabledError,
 	completeDetailed,
+	endpointAnswered,
 	NoModelError,
 	type GatewayDeps
 } from './gateway.ts';
@@ -15,7 +16,8 @@ import { SpendCapError, spentFields, type SpendMeter } from './spend.ts';
 import { jobSpendMeter } from './job-spend.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { resolveLlmConfig, roleReplySettings } from './config.ts';
-import { unusableReplyMark } from './request-hash.ts';
+import { requestHash, unusableReplyMark } from './request-hash.ts';
+import { MAX_FAILURES_IN_A_ROW } from './enrich.ts';
 import { storyIsLive } from '../universe-scope.ts';
 import { summaryIsCurrent, type SceneSummarySource } from '../summary-currency.ts';
 import {
@@ -28,7 +30,8 @@ import {
 // without touching updated_at. A scene summary is stamped with the updated_at it was
 // written from and lands only if the row is unchanged (summary-currency.ts). A chapter
 // summary stores the fingerprint of its request (summary_input) and is stale once that
-// differs (chapter-summary-request.ts); an empty reply is stored as unusableReplyMark.
+// differs (chapter-summary-request.ts). An empty or cut-off reply is not kept: its request
+// is stored as unusableReplyMark, on either row.
 
 // A detailed summary (the writer's summary length) runs to a paragraph.
 const MAX_SUMMARY_TOKENS = { short: 200, detailed: 500 };
@@ -53,10 +56,15 @@ export type SummaryResult = {
 	// Summaries written but not saved because the row changed while the model
 	// was writing; the next run looks at them again.
 	changed?: number;
+	// Summaries left as they were because the reply came back empty or cut off,
+	// in this run or in an earlier one with the same request.
+	unusable?: number;
 	// Set when the pass stopped because no model is chosen, or the Assistant
 	// is turned off: every later call would be refused the same way.
 	noModel?: boolean;
 	disabled?: boolean;
+	// Set when the pass gave up after MAX_FAILURES_IN_A_ROW failed summaries.
+	stoppedFailing?: boolean;
 };
 
 function blank(value: string | null): boolean {
@@ -76,6 +84,7 @@ export function needsSummary(opts: {
 	return opts.changedSince;
 }
 
+// The summary, or null when the reply came back empty or cut off.
 async function generate(
 	db: Database,
 	opts: {
@@ -87,7 +96,7 @@ async function generate(
 		signal?: AbortSignal;
 	},
 	deps: GatewayDeps
-): Promise<string> {
+): Promise<string | null> {
 	const result = await completeDetailed(
 		db,
 		{
@@ -102,7 +111,7 @@ async function generate(
 		},
 		deps
 	);
-	return result.content.trim();
+	return result.cutOff ? null : result.content.trim() || null;
 }
 
 // Draft and refresh the summaries for a whole story's scenes, then its chapters
@@ -131,8 +140,11 @@ export async function summariseStory(
 	let failed = 0;
 	let capped = false;
 	let changed = 0;
+	let unusable = 0;
 	let noModel = false;
 	let disabled = false;
+	let failedInARow = 0;
+	let stoppedFailing = false;
 	// The gate refusal and the spend cap end the pass; anything else is one
 	// item's failure.
 	const stopsPass = (err: unknown): boolean => {
@@ -142,8 +154,21 @@ export async function summariseStory(
 		else return false;
 		return true;
 	};
+	// An endpoint that is down fails every item, so a few in a row end the pass.
+	const givesUp = (err: unknown): boolean => {
+		failed += 1;
+		failedInARow = endpointAnswered(err) ? 0 : failedInARow + 1;
+		return failedInARow >= MAX_FAILURES_IN_A_ROW;
+	};
 	const language = await storyLanguage(db, storyId, userId);
 	const length = (await storyAssistantPreferences(db, storyId, userId)).summaryLength ?? 'short';
+	// The model and settings the requests go out on, resolved when first needed.
+	let settings: string | undefined;
+	const replySettings = async () =>
+		(settings ??= roleReplySettings(
+			(await resolveLlmConfig(db, userId, storyId)).config,
+			'utility'
+		));
 	const sceneRows = await db
 		.select({
 			id: scenes.id,
@@ -151,6 +176,7 @@ export async function summariseStory(
 			bodyMd: scenes.bodyMd,
 			summaryMd: scenes.summaryMd,
 			summaryGeneratedAt: scenes.summaryGeneratedAt,
+			summaryUnusable: scenes.summaryUnusable,
 			updatedAt: scenes.updatedAt,
 			// As text, so the write below compares to the microsecond.
 			updatedAtText: sql<string>`${scenes.updatedAt}::text`,
@@ -204,25 +230,27 @@ export async function summariseStory(
 		) {
 			continue;
 		}
+		const messages: ChatMessage[] = [
+			{
+				role: 'user',
+				content: buildSceneSummaryMessage(scene.title, scene.bodyMd, language, length)
+			}
+		];
 		try {
-			const text = await generate(
-				db,
-				{
-					userId,
-					storyId,
-					messages: [
-						{
-							role: 'user',
-							content: buildSceneSummaryMessage(scene.title, scene.bodyMd, language, length)
-						}
-					],
-					length,
-					meter,
-					signal
-				},
-				deps
-			);
-			if (!text) continue;
+			const mark = unusableReplyMark(requestHash(messages), await replySettings());
+			if (scene.summaryUnusable === mark) {
+				unusable += 1;
+				continue;
+			}
+			const text = await generate(db, { userId, storyId, messages, length, meter, signal }, deps);
+			failedInARow = 0;
+			if (!text) {
+				unusable += 1;
+				// Raw SQL so updated_at's $onUpdate does not fire. The mark names the
+				// text it was sent for, so it does nothing for one edited meanwhile.
+				await db.execute(sql`update scenes set summary_unusable = ${mark} where id = ${scene.id}`);
+				continue;
+			}
 			// Raw SQL so updated_at's $onUpdate does not fire. A scene edited, or
 			// given a summary, since it was read keeps what it has; the next run
 			// looks at it again. The chapter's summary and the arcs that read this
@@ -245,7 +273,10 @@ export async function summariseStory(
 		} catch (err) {
 			if (stopsPass(err)) break;
 			logEvent('error', 'summaries.scene_failed', { sceneId: scene.id, ...errorFields(err) });
-			failed += 1;
+			if (givesUp(err)) {
+				stoppedFailing = true;
+				break;
+			}
 		}
 	}
 
@@ -294,16 +325,7 @@ export async function summariseStory(
 		}
 	}
 
-	// The model and settings the chapter requests go out on, resolved when
-	// first needed.
-	let settings: string | undefined;
-	const replySettings = async () =>
-		(settings ??= roleReplySettings(
-			(await resolveLlmConfig(db, userId, storyId)).config,
-			'utility'
-		));
-
-	for (const chapter of noModel || disabled ? [] : chapterRows) {
+	for (const chapter of noModel || disabled || stoppedFailing ? [] : chapterRows) {
 		if (signal?.aborted) break;
 		if (meter.capReached) {
 			capped = true;
@@ -333,24 +355,28 @@ export async function summariseStory(
 		) {
 			continue;
 		}
-		// The same request came back empty on the same model and settings. The
-		// fingerprint leaves out the length, so the mark names it.
-		const emptyMark = unusableReplyMark(
-			request.input,
-			length === 'short' ? await replySettings() : `${await replySettings()}|${length}`
-		);
-		if (chapter.summaryInput === emptyMark) continue;
 		try {
+			// The fingerprint leaves out the length, so the mark names it.
+			const mark = unusableReplyMark(
+				request.input,
+				length === 'short' ? await replySettings() : `${await replySettings()}|${length}`
+			);
+			if (chapter.summaryInput === mark) {
+				unusable += 1;
+				continue;
+			}
 			const text = await generate(
 				db,
 				{ userId, storyId, messages: request.messages, length, meter, signal },
 				deps
 			);
+			failedInARow = 0;
 			if (!text) {
+				unusable += 1;
 				// Kept from being sent again as it is (see unusableReplyMark). The
 				// summary is left as it was, under the same checks as a write.
 				await db.execute(sql`
-					update chapters set summary_input = ${emptyMark}
+					update chapters set summary_input = ${mark}
 					where id = ${chapter.id}
 						and summary_md is not distinct from ${chapter.summaryMd}
 						and summary_generated_at is not distinct from ${chapter.generatedAtText}::timestamptz
@@ -374,7 +400,11 @@ export async function summariseStory(
 		} catch (err) {
 			if (stopsPass(err)) break;
 			logEvent('error', 'summaries.chapter_failed', { chapterId: chapter.id, ...errorFields(err) });
-			failed += 1;
+			// Only a stop with chapters still to go.
+			if (givesUp(err) && chapter !== chapterRows.at(-1)) {
+				stoppedFailing = true;
+				break;
+			}
 		}
 	}
 
@@ -386,8 +416,10 @@ export async function summariseStory(
 		...(signal?.aborted ? { aborted: true } : {}),
 		...(capped ? { capped: true, ...spentFields(meter) } : {}),
 		...(changed ? { changed } : {}),
+		...(unusable ? { unusable } : {}),
 		...(noModel ? { noModel: true } : {}),
 		...(disabled ? { disabled: true } : {}),
+		...(stoppedFailing ? { stoppedFailing: true } : {}),
 		...(ownMeter && meter.notApplied ? { capNotApplied: meter.notAppliedMessage } : {})
 	};
 }

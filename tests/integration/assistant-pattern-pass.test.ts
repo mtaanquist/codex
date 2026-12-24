@@ -517,6 +517,32 @@ describe('the chapter pattern pass', () => {
 		for (const messages of reviews) expect(asked(messages)).toContain('Pattern note (Sighing)');
 	});
 
+	it('stops asking for fixes after three in a row fail, and still reviews the scenes (#2798)', async () => {
+		for (let i = 0; i < 2; i++) {
+			const [{ chapterId }] = await db.select({ chapterId: scenes.chapterId }).from(scenes);
+			const [scene] = await db
+				.insert(scenes)
+				.values({ storyId, chapterId, globalPosition: 5 + i, bodyMd: 'Ana sighed.' })
+				.returning({ id: scenes.id });
+			sceneIds.push(scene.id);
+		}
+		const { provider, seen } = patternProvider(
+			(messages) => {
+				if (isApply(messages)) throw new Error('Endpoint returned 401: no');
+			},
+			{ surveyIds: () => sceneIds }
+		);
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, patterns: 'chapter' },
+			{ provider }
+		);
+		expect(seen.filter(isApply)).toHaveLength(3);
+		expect(result).toMatchObject({ reviewed: 5, total: 5 });
+		expect(result.stoppedFailing).toBeUndefined();
+		expect(result.failures.at(-1)?.message).toContain('search for repeated habits stopped');
+	});
+
 	it('asks for fixes against the scene as it reads now, and skips one deleted since', async () => {
 		// The writer edits one scene and deletes another while the survey runs.
 		const { provider, seen } = patternProvider(async (messages) => {
@@ -1026,6 +1052,58 @@ describe('the whole-book pattern pass', () => {
 		expect(surveys.filter((t) => !whole(t))).toHaveLength(2);
 		expect(await patternNotes()).toHaveLength(1);
 		expect(result.failures.some((f) => f.message.includes('repeated habits'))).toBe(false);
+	});
+
+	it('searches the book when a run that found the endpoint down is carried on', async () => {
+		await addSecondChapter();
+		// Whether the book goes in one request (then falls back) or by chapter.
+		for (const window of [1_000_000, 20_000]) {
+			if (window === 20_000) {
+				await pool.query('truncate table assistant_review_runs, review_threads cascade');
+				await pool.query(`update scenes set body_md = body_md || repeat(' And so on.', 1300)`);
+			}
+			await windowOf(window);
+			const run = (jobId: string, provider: Provider) =>
+				reviewStoryScenes(db, { userId, storyId, patterns: 'book', jobId }, { provider });
+			const down: Provider = {
+				...bookProvider().provider,
+				async respond() {
+					throw new Error('Endpoint returned 401: no');
+				}
+			};
+			expect(await run(`down-${window}`, down)).toMatchObject({ stoppedFailing: true });
+			const { provider } = bookProvider();
+			const carried = await run(`up-${window}`, provider);
+			expect(carried).toMatchObject({ reviewed: 5, failures: [] });
+			expect(await patternNotes()).toHaveLength(1);
+			const saved = await loadReviewRun(db, `up-${window}`);
+			expect(saved?.patterns).toMatchObject([{ surveyed: true }]);
+		}
+	});
+
+	it('searches the chapters an outage kept back, and drops the failures it made good', async () => {
+		await addSecondChapter();
+		await windowOf(20_000);
+		await pool.query(`update scenes set body_md = body_md || repeat(' And so on.', 1300)`);
+		const run = (jobId: string, provider: Provider) =>
+			reviewStoryScenes(db, { userId, storyId, patterns: 'book', jobId }, { provider });
+		// The first chapter is searched, then the endpoint goes down.
+		const first = bookProvider();
+		let calls = 0;
+		const goingDown: Provider = {
+			...first.provider,
+			async respond(...args) {
+				if (isBookSurvey(args[0].messages) && calls++ === 0) return first.provider.respond(...args);
+				throw new Error('Endpoint returned 401: no');
+			}
+		};
+		expect(await run('goes-down', goingDown)).toMatchObject({ stoppedFailing: true, reviewed: 0 });
+		const up = bookProvider();
+		expect(await run('carried', up.provider)).toMatchObject({ reviewed: 5, failures: [] });
+		// Only the three parts not searched yet are.
+		expect(first.seen.filter(isBookSurvey)).toHaveLength(1);
+		expect(up.seen.filter(isBookSurvey)).toHaveLength(3);
+		expect(await patternNotes()).toHaveLength(1);
 	});
 
 	it('records a chapter whose survey fails and carries on with the next', async () => {

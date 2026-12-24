@@ -8,11 +8,13 @@ import {
 	egressAdvice,
 	endpointIsPrivate,
 	egressHttpRequest,
+	MAX_REPLY_BYTES,
 	EgressDeniedError,
 	EgressTimeoutError,
 	type AddressClass,
 	type EgressPolicy
 } from './egress';
+import { EndpointReplyError } from './providers/types';
 
 describe('classifyAddress', () => {
 	const cases: [string, AddressClass][] = [
@@ -24,6 +26,15 @@ describe('classifyAddress', () => {
 		['172.32.0.1', 'public'],
 		['192.168.0.1', 'private'],
 		['100.64.0.1', 'private'],
+		['192.0.0.8', 'private'],
+		['192.0.1.1', 'public'],
+		['198.17.255.255', 'public'],
+		['198.18.0.1', 'private'],
+		['198.19.255.255', 'private'],
+		['198.20.0.1', 'public'],
+		['192.0.2.1', 'invalid'],
+		['198.51.100.7', 'invalid'],
+		['203.0.113.9', 'invalid'],
 		['169.254.10.20', 'link-local'],
 		['224.0.0.1', 'invalid'],
 		['8.8.8.8', 'public'],
@@ -140,6 +151,51 @@ describe('egressHttpRequest', () => {
 			await expect(
 				http(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', headers: {} })
 			).rejects.toBeInstanceOf(EgressTimeoutError);
+		} finally {
+			server.closeAllConnections();
+			server.close();
+		}
+	});
+
+	it('stops reading a reply past the size limit, buffered or streamed', async () => {
+		const piece = Buffer.alloc(1024 * 1024, 'a');
+		let closed = 0;
+		const server = createServer((_req, res) => {
+			res.writeHead(200, { 'content-type': 'text/event-stream' });
+			res.on('close', () => (closed += 1));
+			const send = () => {
+				while (!res.destroyed && res.write(piece));
+				if (!res.destroyed) res.once('drain', send);
+			};
+			send();
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const { port } = server.address() as AddressInfo;
+		try {
+			const http = egressHttpRequest({ policy: 'open', allowlist: [] });
+			const get = () => http(`http://127.0.0.1:${port}/`, { method: 'GET', headers: {} });
+			await expect((await get()).text()).rejects.toBeInstanceOf(EndpointReplyError);
+			let read = 0;
+			await expect(
+				(async () => {
+					for await (const chunk of (await get()).body) read += chunk.length;
+				})()
+			).rejects.toBeInstanceOf(EndpointReplyError);
+			expect(read).toBeLessThanOrEqual(MAX_REPLY_BYTES);
+			await expect.poll(() => closed).toBe(2);
+
+			// Audio may run longer, but an answer read as text never does.
+			const audio = egressHttpRequest({ policy: 'open', allowlist: [] }, 5000, Infinity);
+			const url = `http://127.0.0.1:${port}/`;
+			await expect(
+				(await audio(url, { method: 'GET', headers: {} })).text()
+			).rejects.toBeInstanceOf(EndpointReplyError);
+			read = 0;
+			for await (const chunk of (await audio(url, { method: 'GET', headers: {} })).body) {
+				read += chunk.length;
+				if (read > MAX_REPLY_BYTES) break;
+			}
+			expect(read).toBeGreaterThan(MAX_REPLY_BYTES);
 		} finally {
 			server.closeAllConnections();
 			server.close();

@@ -1,4 +1,9 @@
-import { EditorSelection, type EditorState, type TransactionSpec } from '@codemirror/state';
+import {
+	EditorSelection,
+	type EditorState,
+	type Line,
+	type TransactionSpec
+} from '@codemirror/state';
 import { keymap, type Command, type EditorView } from '@codemirror/view';
 import { alignmentMarker, alignmentOf, type Alignment } from './alignment';
 import { indentMarker, indentOf, MAX_INDENT } from './indent';
@@ -67,20 +72,36 @@ export function toggleInlineMark(state: EditorState, mark: string): TransactionS
 	};
 }
 
+// The lines the main selection touches. A blank line counts only on its own:
+// among others it is the gap between paragraphs, and takes no prefix, except
+// (`gaps`) in a quote, where the prefix is what joins the paragraphs.
+function selectedLines(state: EditorState, gaps = false): Line[] {
+	const { from, to } = state.selection.main;
+	const first = state.doc.lineAt(from).number;
+	const last = state.doc.lineAt(to).number;
+	const lines: Line[] = [];
+	for (let number = first; number <= last; number++) {
+		const line = state.doc.line(number);
+		if (first === last || gaps || line.text.trim() !== '') lines.push(line);
+	}
+	if (gaps && first !== last) {
+		const written = (line: Line) => line.text.trim() !== '';
+		return lines.slice(lines.findIndex(written), lines.findLastIndex(written) + 1);
+	}
+	return lines;
+}
+
 // Swaps the prefix of every line the main selection touches: `transform` gives
 // how much comes off the start and what goes there. Only the prefix changes,
 // so a to-do marker in the line keeps its place. Returns null when no line
 // changes.
 function mapSelectedLines(
 	state: EditorState,
-	transform: (text: string) => { cut: number; insert: string }
+	transform: (text: string) => { cut: number; insert: string },
+	gaps = false
 ): TransactionSpec | null {
-	const { from, to } = state.selection.main;
 	const changes: { from: number; to: number; insert: string }[] = [];
-	const first = state.doc.lineAt(from).number;
-	const last = state.doc.lineAt(to).number;
-	for (let number = first; number <= last; number++) {
-		const line = state.doc.line(number);
+	for (const line of selectedLines(state, gaps)) {
 		const { cut, insert } = transform(line.text);
 		if (line.text.slice(0, cut) !== insert) {
 			changes.push({ from: line.from, to: line.from + cut, insert });
@@ -93,21 +114,32 @@ function mapSelectedLines(
 
 const HEADING = /^#{1,6}\s+/;
 
+// What a new heading replaces: the old one, and the alignment and indent
+// markers, which only a paragraph can carry (a heading would show them as text).
+function headingCut(text: string): number {
+	const markers = (from: number) => {
+		const align = alignmentOf(text.slice(from))?.markerLength ?? 0;
+		return from + align + (indentOf(text.slice(from + align))?.markerLength ?? 0);
+	};
+	const before = markers(0);
+	return markers(before + (HEADING.exec(text.slice(before))?.[0].length ?? 0));
+}
+
+// Where a line's alignment and indent markers go: after its quote and bullet
+// marks. A scene break typed "* * *" is not three bullets. Null for a heading,
+// which cannot carry them.
+function markerOffset(text: string): number | null {
+	const offset = /^(?:>\s?|(?!([-*])(?:\s*\1){2,}\s*$)[-*]\s+)*/.exec(text)![0].length;
+	return HEADING.test(text.slice(offset)) ? null : offset;
+}
+
 // Sets the selected lines to the given heading level; if every line is
 // already at that level, removes the heading instead (a toggle).
 export function setHeadingChanges(state: EditorState, level: 1 | 2 | 3): TransactionSpec | null {
 	const prefix = '#'.repeat(level) + ' ';
-	const { from, to } = state.selection.main;
-	const first = state.doc.lineAt(from).number;
-	const last = state.doc.lineAt(to).number;
-	let allAtLevel = true;
-	for (let number = first; number <= last; number++) {
-		if (!state.doc.line(number).text.startsWith(prefix)) allAtLevel = false;
-	}
+	const allAtLevel = selectedLines(state).every((line) => line.text.startsWith(prefix));
 	return mapSelectedLines(state, (text) =>
-		allAtLevel
-			? { cut: prefix.length, insert: '' }
-			: { cut: HEADING.exec(text)?.[0].length ?? 0, insert: prefix }
+		allAtLevel ? { cut: prefix.length, insert: '' } : { cut: headingCut(text), insert: prefix }
 	);
 }
 
@@ -117,32 +149,34 @@ export function setHeadingChanges(state: EditorState, level: 1 | 2 | 3): Transac
 function toggleLinePrefix(
 	state: EditorState,
 	matcher: RegExp,
-	prefix: string
+	prefix: string,
+	gaps = false
 ): TransactionSpec | null {
-	const { from, to } = state.selection.main;
-	const first = state.doc.lineAt(from).number;
-	const last = state.doc.lineAt(to).number;
-	let allPrefixed = true;
-	for (let number = first; number <= last; number++) {
-		if (!matcher.test(state.doc.line(number).text)) allPrefixed = false;
-	}
-	return mapSelectedLines(state, (text) => {
-		if (allPrefixed) return { cut: matcher.exec(text)![0].length, insert: '' };
-		return { cut: 0, insert: matcher.test(text) ? '' : prefix };
-	});
+	const allPrefixed = selectedLines(state, gaps).every((line) => matcher.test(line.text));
+	return mapSelectedLines(
+		state,
+		(text) => {
+			if (allPrefixed) return { cut: matcher.exec(text)![0].length, insert: '' };
+			return { cut: 0, insert: matcher.test(text) ? '' : prefix };
+		},
+		gaps
+	);
 }
 
 export function toggleQuoteChanges(state: EditorState): TransactionSpec | null {
-	return toggleLinePrefix(state, /^>\s?/, '> ');
+	return toggleLinePrefix(state, /^>\s?/, '> ', true);
 }
 
 export function toggleBulletChanges(state: EditorState): TransactionSpec | null {
 	return toggleLinePrefix(state, /^[-*]\s+/, '- ');
 }
 
+// The gap between two paragraphs: a blank line, also inside a quote.
+const isGap = (line: Line) => /^[>\s]*$/.test(line.text);
+
 // Sets the alignment of every paragraph the selection touches by writing
 // (or clearing, for left) the \center / \right / \justify marker at each
-// paragraph's start. A paragraph is the lines between blank lines.
+// paragraph's start. A paragraph is the lines between gaps.
 export function setAlignmentChanges(state: EditorState, align: Alignment): TransactionSpec | null {
 	const doc = state.doc;
 	const range = state.selection.main;
@@ -150,23 +184,26 @@ export function setAlignmentChanges(state: EditorState, align: Alignment): Trans
 
 	// Walk back from the selection to the start of its first paragraph.
 	let n = doc.lineAt(range.from).number;
-	while (n > 1 && doc.line(n).text.trim() !== '' && doc.line(n - 1).text.trim() !== '') n--;
+	while (n > 1 && !isGap(doc.line(n)) && !isGap(doc.line(n - 1))) n--;
 
 	const lastSelected = doc.lineAt(range.to).number;
 	const changes: { from: number; to: number; insert: string }[] = [];
 	let atParagraphStart = true;
 	for (; n <= doc.lines && n <= lastSelected; n++) {
 		const line = doc.line(n);
-		if (line.text.trim() === '') {
+		if (isGap(line)) {
 			atParagraphStart = true;
 			continue;
 		}
 		if (!atParagraphStart) continue;
 		atParagraphStart = false;
-		const found = alignmentOf(line.text);
+		const offset = markerOffset(line.text);
+		if (offset === null) continue;
+		const found = alignmentOf(line.text.slice(offset));
 		const current = found?.align ?? 'left';
 		if (current === align) continue;
-		changes.push({ from: line.from, to: line.from + (found?.markerLength ?? 0), insert: marker });
+		const from = line.from + offset;
+		changes.push({ from, to: from + (found?.markerLength ?? 0), insert: marker });
 	}
 	if (changes.length === 0) return null;
 	return { changes };
@@ -179,19 +216,21 @@ export function setIndentChanges(state: EditorState, delta: number): Transaction
 	const doc = state.doc;
 	const range = state.selection.main;
 	let n = doc.lineAt(range.from).number;
-	while (n > 1 && doc.line(n).text.trim() !== '' && doc.line(n - 1).text.trim() !== '') n--;
+	while (n > 1 && !isGap(doc.line(n)) && !isGap(doc.line(n - 1))) n--;
 	const lastSelected = doc.lineAt(range.to).number;
 	const changes: { from: number; to: number; insert: string }[] = [];
 	let atParagraphStart = true;
 	for (; n <= doc.lines && n <= lastSelected; n++) {
 		const line = doc.line(n);
-		if (line.text.trim() === '') {
+		if (isGap(line)) {
 			atParagraphStart = true;
 			continue;
 		}
 		if (!atParagraphStart) continue;
 		atParagraphStart = false;
-		const offset = alignmentOf(line.text)?.markerLength ?? 0;
+		const start = markerOffset(line.text);
+		if (start === null) continue;
+		const offset = start + (alignmentOf(line.text.slice(start))?.markerLength ?? 0);
 		const found = indentOf(line.text.slice(offset));
 		const current = found?.level ?? 0;
 		const next = Math.min(Math.max(current + delta, 0), MAX_INDENT);

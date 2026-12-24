@@ -16,7 +16,7 @@ import {
 	warningListFingerprint
 } from '../../src/lib/assistant-preferences';
 import { NO_LANGUAGE } from '../../src/lib/writing-languages';
-import { ensureTestDatabase } from './test-db';
+import { ensureTestDatabase, waitForLock } from './test-db';
 
 // The Assistant preferences on a universe and a story, saved through the
 // settings forms and read back the way the Assistant's prompts read them.
@@ -569,6 +569,7 @@ describe('the assistant preferences', () => {
 			} as never)) as { assistantPreferencesShown: boolean; assistantModels: unknown };
 			const universe = (await universePage.load({
 				params: { id: 'ardenfall' },
+				url: new URL('http://localhost/universes/ardenfall'),
 				locals: { user, session: null }
 			} as never)) as { assistantPreferencesShown: boolean; assistantModels: unknown };
 			return [story, universe];
@@ -589,6 +590,7 @@ describe('the assistant preferences', () => {
 		await expect(
 			universePage.load({
 				params: { id: 'ardenfall', section: 'preferences' },
+				url: new URL('http://localhost/universes/ardenfall/preferences'),
 				locals: { user, session: null }
 			} as never)
 		).rejects.toMatchObject({ status: 404 });
@@ -602,6 +604,7 @@ describe('the assistant preferences', () => {
 		await expect(
 			universePage.load({
 				params: { id: 'ardenfall', section: 'preferences' },
+				url: new URL('http://localhost/universes/ardenfall/preferences'),
 				locals: { user, session: null }
 			} as never)
 		).resolves.toMatchObject({ assistantPreferencesShown: true });
@@ -934,24 +937,13 @@ describe('content limits across merges, renames and removals', () => {
 		const holder = await pool.connect();
 		try {
 			await holder.query('begin');
-			const { rows: me } = await holder.query('select pg_backend_pid() as pid');
 			await holder.query('select id from tags where id = $1 for update', [await tagId('bruising')]);
 			let done = false;
 			const undo = unmergeTag(db, 'warning', await tagId('blood')).then((result) => {
 				done = true;
 				return result;
 			});
-			let blocked = false;
-			for (let tries = 0; tries < 200 && !blocked && !done; tries++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					where $1 = any(pg_blocking_pids(pid))`,
-					[me[0].pid]
-				);
-				blocked = rows[0].n >= 1;
-				if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-			expect(blocked).toBe(true);
+			await waitForLock(pool);
 			expect(done).toBe(false);
 			await holder.query(
 				"update tags set slug = 'bruises', name = 'Bruises' where slug = 'bruising'"
@@ -1000,15 +992,8 @@ describe('content limits across merges, renames and removals', () => {
 				{ storyId },
 				{ changes: { 'warning:gore': 'avoid' }, notes: undefined, warningList: list }
 			);
-			for (let tries = 0; tries < 200; tries++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0`
-				);
-				// Both are waiting: the rename on the row, the save on its share lock.
-				if (rows[0].n >= 2) break;
-				await new Promise((resolve) => setTimeout(resolve, 10));
-			}
+			// Both are waiting: the rename on the row, the save on its share lock.
+			await waitForLock(pool, 2);
 			await holder.query('commit');
 			expect(await rename).toEqual({ ok: true });
 			const result = await save;
@@ -1036,7 +1021,6 @@ describe('content limits across merges, renames and removals', () => {
 		const holder = await pool.connect();
 		try {
 			await holder.query('begin');
-			const { rows: me } = await holder.query('select pg_backend_pid() as pid');
 			await holder.query('select id from tags where id = $1 for update', [await tagId('gore')]);
 			await holder.query(
 				"update tags set slug = 'graphic-gore', name = 'Graphic gore' where slug = 'gore'"
@@ -1045,27 +1029,13 @@ describe('content limits across merges, renames and removals', () => {
 				`update universes set assistant_preferences = '{"warning:graphic-gore": "avoid"}'::jsonb where id = $1`,
 				[universeId]
 			);
-			let done = false;
 			const save = savePreferences(
 				db,
 				user.id,
 				{ storyId },
 				{ changes: { 'warning:violence': 'write' }, notes: undefined, warningList: list }
-			).then((result) => {
-				done = true;
-				return result;
-			});
-			let blocked = false;
-			for (let tries = 0; tries < 200 && !blocked && !done; tries++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					where $1 = any(pg_blocking_pids(pid))`,
-					[me[0].pid]
-				);
-				blocked = rows[0].n >= 1;
-				if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-			expect(blocked).toBe(true);
+			);
+			await waitForLock(pool);
 			await holder.query('commit');
 			// The list the page showed is gone, so the writer is told to reload.
 			expect(await save).toBe('outdated');
@@ -1213,24 +1183,13 @@ describe('content limits across merges, renames and removals', () => {
 		const holder = await pool.connect();
 		try {
 			await holder.query('begin');
-			const { rows: me } = await holder.query('select pg_backend_pid() as pid');
 			await holder.query('select id from tags where id = $1 for share', [await tagId('gore')]);
 			let done = false;
 			const undo = unmergeTag(db, 'warning', await tagId('blood')).then((result) => {
 				done = true;
 				return result;
 			});
-			let blocked = false;
-			for (let tries = 0; tries < 200 && !blocked; tries++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					where $1 = any(pg_blocking_pids(pid))`,
-					[me[0].pid]
-				);
-				blocked = rows[0].n >= 1;
-				if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-			expect(blocked).toBe(true);
+			await waitForLock(pool);
 			expect(done).toBe(false);
 			await holder.query('commit');
 			expect(await undo).toBe(true);
@@ -1250,7 +1209,6 @@ describe('content limits across merges, renames and removals', () => {
 		const holder = await pool.connect();
 		try {
 			await holder.query('begin');
-			const { rows: me } = await holder.query('select pg_backend_pid() as pid');
 			await holder.query('select id from tags where id = any($1) order by id for update', [
 				[mergedId, survivorId]
 			]);
@@ -1278,17 +1236,7 @@ describe('content limits across merges, renames and removals', () => {
 					client.release();
 				}
 			});
-			let blocked = false;
-			for (let tries = 0; tries < 200 && !blocked; tries++) {
-				const { rows } = await pool.query(
-					`select count(*)::int as n from pg_stat_activity
-					where $1 = any(pg_blocking_pids(pid))`,
-					[me[0].pid]
-				);
-				blocked = rows[0].n >= 2;
-				if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
-			}
-			expect(blocked).toBe(true);
+			await waitForLock(pool, 2);
 			await holder.query('commit');
 			await expect(Promise.all([save, undo])).resolves.toEqual(['outdated', undefined]);
 		} finally {

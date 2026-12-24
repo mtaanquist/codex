@@ -23,6 +23,7 @@ import {
 	reconcileMentions
 } from '../../src/lib/server/mentions';
 import { setSceneStatus } from '../../src/lib/server/scene-status';
+import { MAX_DETAILS } from '../../src/lib/entity-snapshot';
 import { trashScene } from '../../src/lib/server/scene-lifecycle';
 import { applySceneOrder } from '../../src/lib/server/scene-order';
 import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
@@ -158,6 +159,17 @@ describe('stageEntitySuggestions', () => {
 		expect(fields.some((f) => f.startsWith('summary'))).toBe(false);
 	});
 
+	it('cuts a detail to what a save keeps', async () => {
+		const [staged] = await stageEntitySuggestions(db, {
+			ownerId,
+			kind: 'character',
+			entityId: await makeCharacter(),
+			proposals: [{ field: 'detail', label: 'l'.repeat(100), value: 'v'.repeat(600) }]
+		});
+		expect(staged.label).toHaveLength(80);
+		expect(staged.value).toHaveLength(400);
+	});
+
 	it('does not stage again what the writer rejected', async () => {
 		const id = await makeCharacter();
 		const first = await stageEntitySuggestions(db, {
@@ -205,6 +217,25 @@ describe('stageEntitySuggestions', () => {
 });
 
 describe('decideEntitySuggestion', () => {
+	it('keeps a detail pending when the entry already holds the most details', async () => {
+		const id = await makeCharacter();
+		const full = Array.from({ length: MAX_DETAILS }, (_, i) => ({ label: `D${i}`, value: 'x' }));
+		await db.update(schema.characters).set({ details: full }).where(eq(schema.characters.id, id));
+		const [s] = await stageEntitySuggestions(db, {
+			ownerId,
+			kind: 'character',
+			entityId: id,
+			proposals: [{ field: 'detail', label: 'Eyes', value: 'grey' }]
+		});
+		expect(await decideEntitySuggestion(db, ownerId, s.id, 'accept')).toMatchObject({
+			ok: false,
+			code: 'conflict',
+			reason: expect.stringContaining('already has 50 details')
+		});
+		expect((await readChar(id)).details).toEqual(full);
+		expect(await listPendingForEntity(db, ownerId, 'character', id)).toHaveLength(1);
+	});
+
 	it('accepting an alias adds it to the entity and clears the suggestion', async () => {
 		const id = await makeCharacter();
 		const [s] = await stageEntitySuggestions(db, {
@@ -378,9 +409,11 @@ describe('decideEntitySuggestion', () => {
 			entityId: id,
 			proposals: [{ field: 'alias', value: 'The Grey' }]
 		});
-		const result = await decideEntitySuggestion(db, strangerId, s.id, 'accept');
-		expect(result.ok).toBe(false);
+		for (const decision of ['accept', 'reject'] as const) {
+			expect((await decideEntitySuggestion(db, strangerId, s.id, decision)).ok).toBe(false);
+		}
 		expect((await readChar(id)).aliases).not.toContain('The Grey');
+		expect(await listPendingForEntity(db, ownerId, 'character', id)).toHaveLength(1);
 	});
 });
 

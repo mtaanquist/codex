@@ -3,6 +3,7 @@ import { gotoReady } from './navigate';
 import { seedStory, seedUniverse } from './library';
 import { addEntity } from './plan';
 import { confirmPrompt } from './confirm';
+import { savedWith } from './saves';
 
 // An entry's "In this book" notes belong to one story. A link from one story's
 // Plan page to the same entry in another story's must not carry them over.
@@ -32,7 +33,7 @@ test("the same entry opened in another story shows that story's own notes", asyn
 	await expect(notes).toHaveValue('');
 
 	// Left before the pause that saves: the words still go to the story they were typed in.
-	const saved = page.waitForResponse((response) => response.request().method() === 'PUT');
+	const saved = savedWith(page, '/api/', 'Beta notes on Yuri.');
 	await notes.fill('Beta notes on Yuri.');
 	await open(first.slug);
 	await saved;
@@ -85,7 +86,7 @@ test('moving from a character to a lore entry at once keeps the aliases', async 
 	await page.getByRole('textbox', { name: 'Add alias' }).press('Enter');
 	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
 
-	const saved = page.waitForResponse((response) => response.request().method() === 'PUT');
+	const saved = savedWith(page, '/api/', 'Limps.');
 	await page.getByPlaceholder('Notes that apply only to this story.').fill('Limps.');
 	await page.locator('.ent-row', { hasText: 'The Treaty' }).click();
 	await expect(page.getByRole('button', { name: 'Add keyword' })).toBeVisible();

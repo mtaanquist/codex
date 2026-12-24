@@ -384,6 +384,70 @@ describe('reviewUniverseContinuity', () => {
 		expect(survey).not.toContain(`${OUT_OF_DATE_SCENE_SUMMARY_NOTE} Summary of Road.`);
 	});
 
+	it('stops sending a story muted or trashed after the pass began', async () => {
+		const [aId, bId, cId] = [
+			await seedStory('First Light', ['Gate'], 1),
+			await seedStory('Second Dawn', ['Harbour'], 2),
+			await seedStory('Third Dusk', ['Tower', 'Well'], 3)
+		];
+		const rows = await db.select({ id: scenes.id, storyId: scenes.storyId }).from(scenes);
+		const of = (storyId: string) => rows.filter((r) => r.storyId === storyId).map((r) => r.id);
+		const { provider, seen } = scriptedProvider([
+			{
+				content: candidates([
+					{ sceneIds: [...of(aId), ...of(cId)], claim: 'Muted claim.' },
+					{ sceneIds: [...of(bId), ...of(cId)], claim: 'Trashed claim.' },
+					{ sceneIds: of(cId), claim: 'Open claim.' }
+				])
+			},
+			{ content: 'Nothing to add.' }
+		]);
+		const respond = provider.respond;
+		provider.respond = async (...args) => {
+			const reply = await respond(...args);
+			if (seen.length === 1) {
+				await db
+					.update(stories)
+					.set({ llmConfig: { enabled: false } })
+					.where(eq(stories.id, aId));
+				await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, bId));
+			}
+			return reply;
+		};
+		await reviewUniverseContinuity(db, { userId, universeId }, { provider });
+		expect(seen).toHaveLength(2);
+		expect(userText(seen[1])).toContain('Open claim.');
+	});
+
+	it('drops a muted story from the survey requests still to be sent', async () => {
+		await saveAccountLlmConfig(db, userId, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			apiKey: 'sk',
+			models: { reviewer: 'review-model' },
+			toolCallBudget: 8,
+			modelContextManual: { 'review-model': 2000 }
+		});
+		const filler = 'x'.repeat(3000);
+		await seedStory('First Light', ['Gate'], 1, filler);
+		const mutedId = await seedStory('Second Dawn', ['Harbour'], 2, filler);
+		const { provider, seen } = recordingProvider();
+		const respond = provider.respond;
+		provider.respond = async (...args) => {
+			await db
+				.update(stories)
+				.set({ llmConfig: { enabled: false } })
+				.where(eq(stories.id, mutedId));
+			return respond(...args);
+		};
+		await reviewUniverseContinuity(db, { userId, universeId }, { provider });
+		expect(seen).toHaveLength(1);
+		expect(userText(seen[0])).toContain('part 1 of');
+		expect(userText(seen[0])).not.toContain('Harbour');
+	});
+
 	it('stages a thread on the owning story even when launched at the universe', async () => {
 		// Two stories; the contradiction is anchored on a scene in the first.
 		const firstId = await seedStory('First Light', ['Gate', 'Road'], 1);

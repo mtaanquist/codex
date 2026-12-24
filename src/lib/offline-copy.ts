@@ -7,6 +7,7 @@ import {
 	ROWS_STORE,
 	UNSAVED_STORE
 } from './local-copies';
+import { isSceneText, parseTarget } from './copy-target';
 import { APP_SHELL_CACHE } from './offline-shell';
 
 // The offline copy of every story the signed-in writer owns (#2053, #2054):
@@ -225,15 +226,13 @@ function unsavedOf(account: string, kind: SyncKind, id: string): IDBKeyRange | n
 
 /** The row a note's or entry's unsaved copy is of, from its target. */
 export function copyRow(target: string): [SyncKind, string] | null {
-	const note = /^note:([^:]+)(?::held)?$/.exec(target);
-	if (note) return ['notes', note[1]];
-	const entry = /^(characters|places|lore):([^:]+):/.exec(target);
-	return entry ? [entry[1] as SyncKind, entry[2]] : null;
+	const of = parseTarget(target);
+	if (!of || of.kind === 'scene' || of.kind === 'review') return null;
+	return [of.kind === 'note' ? 'notes' : of.kind, of.id];
 }
 
 /** The story an entry's unsaved copy was opened in, from its target. */
-export const entryCopyStory = (target: string) =>
-	/^(?:characters|places|lore):[^:]+:([^:]+)(?::held)?$/.exec(target)?.[1] ?? null;
+export const entryCopyStory = (target: string) => parseTarget(target)?.storyId ?? null;
 
 /** For "Changed elsewhere": an entry or note deleted for good while this
  * device held unsaved changes to it, with their words. */
@@ -256,7 +255,7 @@ export function goneEntryNotice(copy: {
 	const label =
 		typeof name === 'string' && name.trim()
 			? `“${name.trim()}”`
-			: copy.target.startsWith('note:')
+			: parseTarget(copy.target)?.kind === 'note'
 				? 'A note'
 				: 'An entry';
 	const text = [name, summaryMd, ...lines, bodyMd, storyNotesMd]
@@ -454,8 +453,9 @@ export function waitingScenes(copies: unknown[]): Set<string> {
 	const keys = new Set<string>();
 	for (const copy of copies) {
 		const { account, target } = (copy ?? {}) as { account?: unknown; target?: unknown };
-		const scene = typeof target === 'string' && /^(?:scene|review):(.+)$/.exec(target);
-		if (typeof account === 'string' && scene) keys.add(rowKey([account, 'scenes', scene[1]]));
+		const of = parseTarget(target);
+		if (typeof account === 'string' && of && isSceneText(of))
+			keys.add(rowKey([account, 'scenes', of.id]));
 	}
 	return keys;
 }

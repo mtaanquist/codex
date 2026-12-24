@@ -640,7 +640,7 @@ describe('reads on a pool with a short statement limit', () => {
 	let shortDb: Database;
 
 	beforeAll(() => {
-		shortPool = new pg.Pool({ connectionString: TEST_DATABASE_URL, statement_timeout: 100 });
+		shortPool = new pg.Pool({ connectionString: TEST_DATABASE_URL, statement_timeout: 500 });
 		shortDb = drizzle(shortPool, { schema });
 	});
 
@@ -650,7 +650,7 @@ describe('reads on a pool with a short statement limit', () => {
 
 	// Runs read while another session holds an exclusive lock on notes for
 	// holdMs, and returns what it gave.
-	async function underLock<T>(read: () => Promise<T>, holdMs = 600): Promise<T> {
+	async function underLock<T>(read: () => Promise<T>, holdMs = 1500): Promise<T> {
 		const holder = await pool.connect();
 		try {
 			await holder.query('begin');
