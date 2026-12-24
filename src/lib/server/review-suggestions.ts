@@ -1485,6 +1485,8 @@ export async function decideSuggestion(
 			if (seen !== undefined && suggestionStamp(current.replacement) !== seen) {
 				return { ok: false, reason: SUGGESTION_CHANGED };
 			}
+			// One stored before replacements took plain newlines only.
+			current.replacement = toLf(current.replacement);
 			if (override !== undefined && !override.trim() && current.replacement !== '') {
 				return { ok: false, reason: 'Write the wording to use, or skip this change.' };
 			}
