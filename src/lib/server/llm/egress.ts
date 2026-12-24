@@ -6,7 +6,12 @@ import type { Database } from '../auth.ts';
 import { appSettings } from '../db/schema.ts';
 import { sql } from 'drizzle-orm';
 import { readSetting } from '../settings.ts';
-import type { HttpRequest, HttpRequestInit, HttpResponse } from './providers/types.ts';
+import {
+	EndpointReplyError,
+	type HttpRequest,
+	type HttpRequestInit,
+	type HttpResponse
+} from './providers/types.ts';
 
 // The SSRF guard. Because the writer's key is held server-side, the app server
 // (not the browser) makes the outbound completion call to whatever endpoint the
@@ -342,6 +347,19 @@ async function collect(stream: AsyncIterable<Uint8Array>): Promise<string> {
 	return Buffer.concat(chunks).toString('utf8');
 }
 
+// The most a reply may hold, as for saved audio: everything that reads one keeps
+// it in memory, and only silence ends a reply that never stops.
+export const MAX_REPLY_BYTES = 32 * 1024 * 1024;
+
+async function* limited(body: AsyncIterable<Uint8Array>, maxBytes: number) {
+	let size = 0;
+	for await (const chunk of body) {
+		size += chunk.length;
+		if (size > maxBytes) throw new EndpointReplyError('The endpoint sent too long a reply.');
+		yield chunk;
+	}
+}
+
 // How long an endpoint may go silent, while connecting, before the first byte,
 // or between chunks, before the request is dropped. Generous, because a local
 // model can think for minutes before it answers a long prompt.
@@ -358,7 +376,8 @@ function doRequest(
 	url: string,
 	init: HttpRequestInit,
 	policy: EgressPolicy,
-	idleTimeoutMs: number
+	idleTimeoutMs: number,
+	maxBytes: number
 ): Promise<HttpResponse> {
 	let parsed: URL;
 	try {
@@ -406,12 +425,12 @@ function doRequest(
 					if (typeof v === 'string') headers[k] = v;
 					else if (Array.isArray(v)) headers[k] = v.join(', ');
 				}
-				const body = res as unknown as AsyncIterable<Uint8Array>;
+				const raw = res as unknown as AsyncIterable<Uint8Array>;
 				resolve({
 					status: res.statusCode ?? 0,
 					headers,
-					body,
-					text: () => collect(body)
+					body: limited(raw, maxBytes),
+					text: () => collect(limited(raw, MAX_REPLY_BYTES))
 				});
 			}
 		);
@@ -428,7 +447,10 @@ function doRequest(
 // resolved policy; every call it makes is validated.
 export function egressHttpRequest(
 	policy: EgressPolicy,
-	idleTimeoutMs: number = EGRESS_IDLE_TIMEOUT_MS
+	idleTimeoutMs: number = EGRESS_IDLE_TIMEOUT_MS,
+	// The most a body read piece by piece may hold; one read as text always
+	// stops at MAX_REPLY_BYTES.
+	maxBytes: number = MAX_REPLY_BYTES
 ): HttpRequest {
-	return (url, init) => doRequest(url, init, policy, idleTimeoutMs);
+	return (url, init) => doRequest(url, init, policy, idleTimeoutMs, maxBytes);
 }
