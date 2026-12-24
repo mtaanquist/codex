@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import {
+	DeleteObjectCommand,
+	GetObjectCommand,
+	HeadObjectCommand,
+	PutObjectCommand
+} from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import type { Database } from './auth.ts';
 import { errorFields, logEvent } from './log.ts';
@@ -164,7 +169,10 @@ export async function getObjectOrNull(
 	}
 }
 
-export function s3AssetStore(config: AssetConfig): AssetObjectStore {
+// A store that can also say whether an object is there, without reading it.
+export type CheckableStore = AssetObjectStore & { has(key: string): Promise<boolean> };
+
+export function s3AssetStore(config: AssetConfig): CheckableStore {
 	const client = sharedS3Client(config);
 	return {
 		async put(key, body, contentType) {
@@ -200,6 +208,15 @@ export function s3AssetStore(config: AssetConfig): AssetObjectStore {
 			}
 			if (!object.Body) throw new Error(`empty object: ${key}`);
 			return object.Body as Readable;
+		},
+		async has(key) {
+			try {
+				await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }));
+				return true;
+			} catch (error) {
+				if (isMissingObject(error)) return false;
+				throw error;
+			}
 		},
 		async remove(key) {
 			await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));

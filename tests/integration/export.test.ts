@@ -24,7 +24,7 @@ import {
 	type ExportStory
 } from '../../src/lib/server/export';
 import { buildEpub } from '../../src/lib/server/epub';
-import type { AssetObjectStore } from '../../src/lib/server/assets';
+import type { CheckableStore } from '../../src/lib/server/assets';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
 import { zipBytes } from '../../src/lib/server/zip-stream';
@@ -250,15 +250,43 @@ describe('bucketAssetLoader ownership', () => {
 
 		// A store that would happily serve any key; ownership must be enforced
 		// before it is ever reached.
-		const store: AssetObjectStore = {
+		const store: CheckableStore = {
 			put: async () => {},
 			upload: async () => {},
 			remove: async () => {},
-			get: async () => Readable.from([PNG])
+			get: async () => Readable.from([PNG]),
+			has: async (key) => key !== 'gone'
 		};
 
 		const load = bucketAssetLoader(db, ownerId, store);
 		const loaded = await load([own.id, foreign.id]);
 		expect(loaded.map((a) => a.id)).toEqual([own.id]);
+	});
+
+	it('leaves out an image the bucket no longer has, and says so in the archive', async () => {
+		const image = { ownerId, kind: 'inline' as const, contentType: 'image/png', byteSize: 1 };
+		const [kept, gone] = await db
+			.insert(assets)
+			.values([
+				{ ...image, filename: 'kept.png', storageKey: 'kept' },
+				{ ...image, filename: 'gone.png', storageKey: 'gone' }
+			])
+			.returning();
+		const store = {
+			get: async () => Readable.from([PNG]),
+			has: async (key: string) => key !== 'gone'
+		};
+		const body = `![a](/assets/${kept.id}) ![b](/assets/${gone.id})`;
+		const archive = await buildStoryZip(
+			{ ...story, descriptionMd: body },
+			await gatherStory(db, story),
+			bucketAssetLoader(db, ownerId, store as never)
+		);
+		const files = unzipSync(await zipBytes(archive.entries));
+		const names = Object.keys(files);
+		expect(names.some((name) => name.endsWith(`${kept.id}.png`))).toBe(true);
+		const note = names.find((name) => name.endsWith('missing-images.txt'))!;
+		expect(strFromU8(files[note])).toContain(gone.id);
+		expect(strFromU8(files[note])).not.toContain(kept.id);
 	});
 });

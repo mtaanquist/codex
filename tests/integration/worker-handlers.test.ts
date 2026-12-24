@@ -30,7 +30,7 @@ import {
 	assetMigrationSource,
 	saveAssetStorage,
 	type AssetConfig,
-	type AssetObjectStore
+	type CheckableStore
 } from '../../src/lib/server/assets';
 import { buildReviewerDigest } from '../../src/lib/server/notification-digest';
 import { reserveToken, revokeTokens } from '../../src/lib/server/tokens';
@@ -1695,7 +1695,7 @@ describe('asset migration', () => {
 		for (const [name, objects] of Object.entries(seed)) {
 			buckets.set(name, new Map(Object.entries(objects).map(([k, v]) => [k, Buffer.from(v)])));
 		}
-		const store = (config: AssetConfig): AssetObjectStore => {
+		const store = (config: AssetConfig): CheckableStore => {
 			if (!buckets.has(config.bucket)) buckets.set(config.bucket, new Map());
 			const objects = buckets.get(config.bucket)!;
 			return {
@@ -1711,6 +1711,9 @@ describe('asset migration', () => {
 					const body = objects.get(key);
 					if (!body) throw new Error(`missing object: ${key}`);
 					return ReadableStream.from(body);
+				},
+				async has(key) {
+					return objects.has(key);
 				},
 				async remove(key) {
 					objects.delete(key);
