@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { withDb } from './database';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
@@ -34,6 +35,15 @@ test('entity card: open from a mention, then back to the tabs', async ({ page })
 	const mention = page.locator('.cm-content .ref-word', { hasText: 'Veylan' });
 	await expect(mention).toBeVisible();
 
+	// Two details may carry the same label; the card still has to open.
+	await withDb((pool) =>
+		pool.query(
+			`update characters set details = '[{"label":"Job","value":"Smith"},{"label":"Job","value":"Spy"}]'
+			 where name = 'Veylan' and universe_id = (select id from universes where name = $1)`,
+			[universeName]
+		)
+	);
+
 	// Hover the mention and open its full details: the card takes over the
 	// right column.
 	await mention.hover();
@@ -48,6 +58,7 @@ test('entity card: open from a mention, then back to the tabs', async ({ page })
 	const card = page.locator('.inspector');
 	await expect(card).toBeVisible();
 	await expect(card.locator('.insp-name')).toHaveText('Veylan');
+	await expect(card.locator('.insp-field')).toHaveText([/Job\s*Smith/, /Job\s*Spy/]);
 	await expect(card.locator('.insp-open')).toBeVisible();
 	// The tabs are replaced while the card is open.
 	await expect(page.locator('.right-head .seg')).toHaveCount(0);
