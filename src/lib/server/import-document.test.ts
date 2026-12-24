@@ -370,6 +370,28 @@ describe('parseDocument (epub)', () => {
 		expect(plan.chapters[0].scenes[0].bodyMd).toBe('Once upon a time.');
 	});
 
+	it('reads chapters by their declared type and says which parts it left out', async () => {
+		const files = unzipSync(
+			buildEpub([
+				{ name: 'a.xhtml', xhtml: '<h1>One</h1><p>First.</p>' },
+				{ name: 'b.xhtml', xhtml: '<h1>Two</h1><p>Second.</p>' },
+				{ name: 'gone.xhtml', xhtml: '<h1>Three</h1><p>Third.</p>' }
+			])
+		);
+		const opf = Object.keys(files).find((name) => name.endsWith('.opf'))!;
+		files[opf] = strToU8(
+			strFromU8(files[opf])
+				.replace('b.xhtml', 'b.xml')
+				.replace(/<(\/?)(item|itemref)\b/g, '<$1opf:$2')
+		);
+		files['OEBPS/b.xml'] = files['OEBPS/b.xhtml'];
+		delete files['OEBPS/b.xhtml'];
+		delete files['OEBPS/gone.xhtml'];
+		const plan = await parseDocument(zip(files), 'book.epub');
+		expect(plan.chapters.map((c) => c.title)).toEqual(['One', 'Two']);
+		expect(plan.problems).toEqual([expect.stringContaining('gone.xhtml')]);
+	});
+
 	it('leaves out the contents page of an EPUB that Codex wrote', async () => {
 		const { entries } = await buildCodexEpub(
 			{

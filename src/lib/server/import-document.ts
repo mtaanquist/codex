@@ -524,17 +524,22 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 	const opf = strFromU8(entries[opfPath]);
 	const opfDir = posixDirname(opfPath);
 
-	const manifest = new Map<string, string>();
-	for (const tag of opf.match(/<item\b[^>]*\/?>/g) ?? []) {
+	// The element names may carry a namespace prefix (<opf:item>).
+	const manifest = new Map<string, { href: string; isText: boolean; nav: boolean }>();
+	for (const tag of opf.match(/<(?:[\w.-]+:)?item\b[^>]*\/?>/g) ?? []) {
 		const id = attr(tag, 'id');
 		const href = attr(tag, 'href');
 		// The navigation document is the contents page, not prose, even when the
 		// spine lists it.
 		const nav = (attr(tag, 'properties') ?? '').split(/\s+/).includes('nav');
-		if (id && href && !nav) manifest.set(id, href);
+		// By the declared type first: a chapter may be named anything.
+		const isText =
+			/html|x-oeb1-document/i.test(attr(tag, 'media-type') ?? '') ||
+			/\.x?html?$/i.test(decodePath(href ?? ''));
+		if (id && href) manifest.set(id, { href, isText, nav });
 	}
 	const spine: string[] = [];
-	for (const tag of opf.match(/<itemref\b[^>]*\/?>/g) ?? []) {
+	for (const tag of opf.match(/<(?:[\w.-]+:)?itemref\b[^>]*\/?>/g) ?? []) {
 		const idref = attr(tag, 'idref');
 		if (idref) spine.push(idref);
 	}
@@ -542,23 +547,39 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 	const assets: ImportedAsset[] = [];
 	const assetPaths = new Map<string, string>();
 	const bodies: string[] = [];
+	const leftOut: string[] = [];
 	for (const idref of spine) {
-		const href = manifest.get(idref);
-		if (!href) continue;
-		const path = posixResolve(opfDir, decodePath(href));
-		const data = entries[path];
-		if (!data || !/\.x?html?$/i.test(path)) continue;
+		const item = manifest.get(idref);
+		if (item?.nav) continue;
+		const path = item && posixResolve(opfDir, decodePath(item.href));
+		const data = path && entries[path];
+		if (!data || !item.isText) {
+			leftOut.push(item?.href ?? idref);
+			continue;
+		}
 		if (data.length > MAX_SPINE_FILE_BYTES) throw new DocumentImportError(SECTION_TOO_LARGE);
 		const rewritten = rewriteEpubImages(strFromU8(data), path, entries, assets, assetPaths);
 		bodies.push(closeSelfClosedTags(extractBody(rewritten)));
 	}
+
+	const withLeftOut = (plan: ImportPlan) => {
+		if (leftOut.length > 0) {
+			const names = leftOut.slice(0, 5).map((name) => name.slice(0, 100));
+			if (leftOut.length > names.length) names.push(`and ${leftOut.length - names.length} more`);
+			plan.problems.push(
+				`Parts of the book that are missing from the file or are not text were left out: ${names.join(', ')}.`
+			);
+		}
+		return plan;
+	};
 
 	const title = tagText(opf, 'dc:title') ?? fileStem(filename);
 	const author = tagText(opf, 'dc:creator');
 
 	if (tagText(opf, 'dc:publisher') === 'Archive of Our Own') {
 		const work = parseAo3Bodies(bodies);
-		if (work && work.chapters.length > 0) return buildAo3Plan(title, author, work, assets);
+		if (work && work.chapters.length > 0)
+			return withLeftOut(buildAo3Plan(title, author, work, assets));
 	}
 
 	const files: { title: string | null; blocks: DocBlock[] }[] = [];
@@ -578,14 +599,14 @@ async function parseEpub(bytes: Uint8Array, filename: string): Promise<ImportPla
 	// most reflowable EPUBs follow.
 	const combined = detectStructure(files.flatMap((file) => file.blocks));
 	if (combined.chapters.length > 1 || files.length <= 1) {
-		return buildPlan(title, author, combined.chapters, assets, combined.problems);
+		return withLeftOut(buildPlan(title, author, combined.chapters, assets, combined.problems));
 	}
 
 	const chapters = files.map((file) => ({
 		title: file.title,
 		scenes: detectStructure(file.blocks).chapters.flatMap((chapter) => chapter.scenes)
 	}));
-	return buildPlan(title, author, chapters, assets, []);
+	return withLeftOut(buildPlan(title, author, chapters, assets, []));
 }
 
 // An AO3 download maps onto Codex's own fields: the summary becomes the
