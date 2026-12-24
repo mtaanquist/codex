@@ -88,7 +88,7 @@ seed.
 | `APP_SECRET`        | recommended      | unset                   | Encrypts secrets at rest (SMTP password, two-factor secrets) and signs two-factor, passkey and sign-in provider challenges. Use a long random value and keep it stable; changing it makes stored secrets unreadable and breaks two-factor until re-enrolled. Without it, two-factor, passkeys and sign-in through a provider are unavailable and the panel cannot store an SMTP password.                           |
 | `APP_PORT`          | no               | `3000`                  | Host port the app publishes. The container always listens on 3000.                                                                                                                                                                                                                                                                                                                                                  |
 | `APP_BIND`          | no               | `127.0.0.1`             | Host address the app port is published on. Loopback lets only a proxy on the same host reach it. Change it only for a proxy on another machine, to an address that proxy alone can reach. Never publish the app port to the internet while `ADDRESS_HEADER` is set.                                                                                                                                                 |
-| `BODY_SIZE_LIMIT`   | no               | `15M`                   | Upload cap for the Node adapter. Images are capped at 10 MB regardless.                                                                                                                                                                                                                                                                                                                                             |
+| `BODY_SIZE_LIMIT`   | no               | `15M`                   | Upload cap for the Node adapter. Images are capped at 10 MB and imported Word, OpenDocument and EPUB files at 25 MB regardless.                                                                                                                                                                                                                                                                                     |
 | `WORKER_MEM_LIMIT`  | no               | `2g`                    | Memory cap for the worker container, which renders PDF exports. Raise it if PDF exports of long stories fail.                                                                                                                                                                                                                                                                                                       |
 | `APP_MEM_LIMIT`     | no               | `4g`                    | Memory cap for the app container. Lower it on a small server; large manuscript imports then get less room.                                                                                                                                                                                                                                                                                                          |
 
@@ -270,6 +270,9 @@ server {
     ssl_certificate     /etc/letsencrypt/live/codex.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/codex.example.com/privkey.pem;
 
+    # nginx refuses anything over 1 MB by default. Match BODY_SIZE_LIMIT.
+    client_max_body_size 15m;
+
     location / {
         proxy_pass http://127.0.0.1:3000;
         proxy_set_header Host $host;
@@ -317,7 +320,7 @@ What a deployment needs for it to work:
   and the address shown to the user are all built from it.
 - The proxy must pass these paths through to the app unchanged, with the
   `Authorization` header: `/api/mcp`, `/oauth/*` and `/.well-known/oauth-*`.
-  The bundled Caddy and the nginx and Traefik examples below already do.
+  The bundled Caddy and the nginx and Traefik examples above already do.
 - Requests to `/api/mcp` are short and each gets a complete answer; no
   long-lived connection or sticky routing is needed.
 
@@ -643,7 +646,8 @@ With the `BACKUP_S3_*` variables set, the worker dumps the database on the
 `BACKUP_CRON` schedule (hourly by default, in UTC). A dump that is identical to
 the last one is not re-uploaded. Retention is tiered: every dump from the last
 `BACKUP_KEEP_RECENT_HOURS` hours, then the newest per day back `BACKUP_KEEP_DAYS`
-days. The admin sees recent runs and a "Back up now" button on the library page.
+days. The admin sees recent runs and a "Back up now"
+button in Site admin, Backups.
 
 To take one immediately from the command line:
 
