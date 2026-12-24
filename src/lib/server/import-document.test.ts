@@ -182,6 +182,19 @@ describe('parseDocument (docx)', () => {
 		}
 	);
 
+	it('passes on what the converter left out, but not style warnings', async () => {
+		const plan = await parseDocument(
+			buildDocx(
+				'<w:p><w:pPr><w:pStyle w:val="Odd"/></w:pPr><w:r><w:t>Kept.</w:t></w:r><w:r><w:pict><v:imagedata/></w:pict></w:r></w:p>'
+			),
+			'warn.docx'
+		);
+		expect(plan.problems).toEqual([
+			expect.stringContaining('single scene'),
+			expect.stringMatching(/^Some of the Word document may be missing: .*imagedata\.$/)
+		]);
+	});
+
 	it('ignores a style map stored inside the document', async () => {
 		const files = unzipSync(buildDocx(paragraph('Kept.')));
 		files['mammoth/style-map'] = strToU8('p => !');
@@ -627,6 +640,18 @@ describe('parseDocumentInWorker', () => {
 		await expect(parseDocumentInWorker(story('a'.repeat(2_000_001)), 'halden.zip')).rejects.toThrow(
 			/longer than Codex can save/
 		);
+	});
+
+	it('takes characters the database or an EPUB cannot hold out of the text', async () => {
+		const plan = await parseDocumentInWorker(
+			zip({
+				'story.md': '---\ntitle: "A\u0000sh"\n---\n',
+				'unfiled/01-s.md': 'One\u0000 two\u000b\tthree \u{1f600}.\n'
+			}),
+			'story.zip'
+		);
+		expect(plan.story.title).toBe('Ash');
+		expect(plan.unfiled[0].bodyMd).toBe('One two\tthree \u{1f600}.');
 	});
 
 	it('counts what is not scene text too', async () => {

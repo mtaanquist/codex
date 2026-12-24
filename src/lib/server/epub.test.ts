@@ -98,3 +98,19 @@ describe('buildEpub with chapter roles', () => {
 		expect(file('nav.xhtml')).toContain('<a epub:type="bodymatter" href="ch2.xhtml">');
 	});
 });
+
+describe('buildEpub text and language', () => {
+	it('names the language and leaves out characters XML forbids', async () => {
+		const content = {
+			chapters: [{ id: 'c', title: 'O\u0001ne' }],
+			scenes: [{ chapterId: 'c', title: null, bodyMd: 'Be\u000bfore.' }]
+		} as StoryContent;
+		const { entries } = await buildEpub(story, content, async () => [], null, undefined, 'da');
+		const files = unzipSync(await zipBytes(entries));
+		expect(strFromU8(files['OEBPS/content.opf'])).toContain('<dc:language>da</dc:language>');
+		const chapter = strFromU8(files['OEBPS/ch1.xhtml']);
+		expect(chapter).toContain('xml:lang="da"');
+		expect(chapter).toContain('<h1>One</h1>');
+		expect(chapter).toContain('Before.');
+	});
+});

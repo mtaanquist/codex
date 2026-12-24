@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { chapterLabels } from '#lib/chapter-role';
+	import { effectiveLanguage } from '#lib/writing-languages';
 	import { resolve } from '$app/paths';
 	import { renderMarkdown } from '#lib/markdown';
 	import { fontFamilyCss, lineHeightCss, pageRuleCss } from '#lib/page-setup';
@@ -76,6 +77,7 @@
 		     light theme so its white and its ink are still tokens. -->
 		<div
 			class="print-page"
+			lang={effectiveLanguage(data.story.language, data.universe.language)}
 			class:spaced={setup.paragraphStyle === 'spaced'}
 			style={pageVars}
 			data-theme="light"

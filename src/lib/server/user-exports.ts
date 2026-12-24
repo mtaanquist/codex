@@ -20,6 +20,7 @@ import {
 } from './export.ts';
 import { buildEpub } from './epub.ts';
 import { reviewLoader } from './export-reviews.ts';
+import { effectiveLanguage } from '../writing-languages.ts';
 import { storyPageSetup } from './page-setup.ts';
 import { storySeriesPlace } from './series.ts';
 import { uploadZip, type ZipArchive } from './zip-stream.ts';
@@ -193,11 +194,13 @@ export async function runUserExport(
 			if (!universe) throw new Error('universe not found');
 			built = await buildUniverseExport(db, universe, loadAssets);
 		} else {
-			const [story] = await db
-				.select()
+			const [found] = await db
+				.select({ story: stories, universeLanguage: universes.language })
 				.from(stories)
+				.innerJoin(universes, eq(stories.universeId, universes.id))
 				.where(and(eq(stories.id, row.targetId!), eq(stories.ownerId, row.ownerId)));
-			if (!story) throw new Error('story not found');
+			if (!found) throw new Error('story not found');
+			const { story, universeLanguage } = found;
 			const content = await gatherStory(db, story);
 			built =
 				row.format === 'epub'
@@ -206,7 +209,8 @@ export async function runUserExport(
 							content,
 							loadAssets,
 							story.coverAssetId,
-							await storyPageSetup(db, story.id)
+							await storyPageSetup(db, story.id),
+							effectiveLanguage(story.language, universeLanguage) ?? undefined
 						)
 					: await buildStoryZip(
 							story,

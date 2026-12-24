@@ -4,6 +4,8 @@ import { isSceneStatus, type SceneStatus } from './scene-status';
 import { UUID_BODY } from './slug';
 import { isCalendarDay } from './calendar-day';
 import { normalisePageSetup, type PageSetup } from './page-setup';
+import { stripControlCharacters } from './control-characters';
+import { shortList } from './import-document-structure';
 import { toLf } from './line-endings';
 import { normaliseLanguage, type WritingLanguage } from './writing-languages';
 import {
@@ -402,13 +404,21 @@ export function parseStoryZip(bytes: Uint8Array): ImportPlan {
 	if (skippedDrafts || rootDrafts) {
 		problems.push('The saved drafts in this archive were not imported, only the working draft.');
 	}
+	const others = Object.keys(entries).filter(
+		(path) => path !== storyPath && /(^|\/)stories\/[^/]+\/story\.md$/.test(path)
+	);
+	if (others.length > 0) {
+		problems.push(
+			`This archive holds ${others.length + 1} stories and only one is imported. The others stay out: ${shortList(others.map((path) => path.split('/').at(-2)!))}.`
+		);
+	}
 	// The account export's review threads anchor to text; they are not recreated.
 	if (`${root}reviews.md` in entries) {
 		problems.push('The review comments in this archive were not imported.');
 	}
 	// An archive edited on Windows may carry \r\n line breaks; the editor and
 	// the front matter parser count a line break as one \n.
-	const read = (path: string) => toLf(strFromU8(entries[path]));
+	const read = (path: string) => stripControlCharacters(toLf(strFromU8(entries[path])));
 
 	const storyDoc = parseFrontMatter(read(storyPath));
 	const story: ImportPlan['story'] = {
