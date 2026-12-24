@@ -24,7 +24,7 @@ import { gatherStory } from '#lib/server/export';
 import { reviewMentionData } from '#lib/server/mention-entities';
 import { createAnchorMapper, WRITER_DIFF_BUDGET } from '#lib/review-anchor';
 import { shownNameOf } from '#lib/server/shown-name';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { notifyReviewActivity } from '#lib/server/notify';
 import { formText } from '#lib/server/validation';
 
@@ -131,7 +131,10 @@ export const actions: Actions = {
 	join: async ({ params, request, cookies, getClientAddress }) => {
 		const resolved = await invitationByToken(db, params.token);
 		if (resolved.status !== 'ok') return fail(403, { message: 'This link no longer works.' });
-		if (!rateLimit(`review:join:ip:${getClientAddress()}`, JOIN_IP_LIMIT, JOIN_WINDOW_MS).allowed) {
+		if (
+			!rateLimit(`review:join:ip:${addressKey(getClientAddress())}`, JOIN_IP_LIMIT, JOIN_WINDOW_MS)
+				.allowed
+		) {
 			return fail(429, { message: 'Slow down a moment, then try again.' });
 		}
 		const data = await request.formData();

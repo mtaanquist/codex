@@ -697,6 +697,20 @@ describe('scheduleAccountDeletion and cancel', () => {
 		expect(await cancelAccountDeletion(db, token)).toBe(false);
 	});
 
+	it('is not scheduled when the cancel link cannot be made', async () => {
+		const userId = await makeUser('stuck@example.com');
+		await pool.query(
+			`alter table auth_tokens add constraint no_cancel check (kind <> 'deletion_cancel') not valid`
+		);
+		try {
+			await expect(scheduleAccountDeletion(db, userId)).rejects.toThrow();
+		} finally {
+			await pool.query('alter table auth_tokens drop constraint no_cancel');
+		}
+		const [user] = await db.select().from(users).where(eq(users.id, userId));
+		expect(user.deletionScheduledAt).toBeNull();
+	});
+
 	it('cancelling a deletion never lifts an admin-imposed suspension', async () => {
 		const userId = await makeUser('abuser@example.com');
 		const token = await sentToken(db, await scheduleAccountDeletion(db, userId));

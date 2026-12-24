@@ -3,7 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { publicEdition } from '#lib/server/publish';
 import { createReport } from '#lib/server/reports';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { formText } from '#lib/server/validation';
 import { isReportReason, MAX_REPORT_COMMENT } from '#lib/report-reasons';
 
@@ -54,7 +54,10 @@ export const actions: Actions = {
 				message: `Keep the comment to ${MAX_REPORT_COMMENT} characters.`
 			});
 		}
-		if (!rateLimit(`report:ip:${getClientAddress()}`, REPORTS_PER_HOUR, 3600 * 1000).allowed) {
+		if (
+			!rateLimit(`report:ip:${addressKey(getClientAddress())}`, REPORTS_PER_HOUR, 3600 * 1000)
+				.allowed
+		) {
 			return fail(429, {
 				reason,
 				comment,
