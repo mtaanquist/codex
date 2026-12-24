@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -8,6 +8,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import { sessions, users } from '../../src/lib/server/db/schema';
 import { requestPasswordReset, resetPassword } from '../../src/lib/server/password-reset';
 import { confirmEmailChange, startEmailChange } from '../../src/lib/server/account';
+import { requestSignInLink } from '../../src/lib/server/sign-in-link';
 import { armToken, issueToken, peekToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { hashPassword as hashFor, verifyPassword } from '../../src/lib/server/password';
@@ -53,6 +54,34 @@ async function sentReset(): Promise<string> {
 }
 
 describe('requestPasswordReset', () => {
+	// Confirming an email change locks the account and then ends its links. A
+	// request that locks them the other way round deadlocks with it.
+	it.each([
+		['password_reset', requestPasswordReset],
+		['sign_in', requestSignInLink]
+	] as const)('locks the account before its %s links', async (kind, request) => {
+		await request(db, 'reset@example.com');
+		const other = await pool.connect();
+		try {
+			await other.query('begin');
+			await other.query('select 1 from users where id = $1 for update', [userId]);
+			const waiting = request(db, 'reset@example.com');
+			await vi.waitFor(async () => {
+				const { rowCount } = await pool.query(
+					'select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+					[(other as unknown as { processID: number }).processID]
+				);
+				expect(rowCount).toBe(1);
+			}, 5000);
+			// Refused at once when the waiting request already holds the link's row.
+			await other.query('select 1 from auth_tokens where kind = $1 for update nowait', [kind]);
+			await other.query('commit');
+			expect(await waiting).toBeTruthy();
+		} finally {
+			other.release(true);
+		}
+	});
+
 	it('reserves a token for a known address, regardless of case or padding', async () => {
 		const tokenId = await requestPasswordReset(db, '  Reset@Example.com ');
 		expect(tokenId).toBeTruthy();

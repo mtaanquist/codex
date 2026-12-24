@@ -1,7 +1,14 @@
 import { eq } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { users } from './db/schema.ts';
-import { consumeToken, NO_USER, peekToken, reserveToken, revokeTokens } from './tokens.ts';
+import {
+	consumeToken,
+	lockAccount,
+	NO_USER,
+	peekToken,
+	reserveToken,
+	revokeTokens
+} from './tokens.ts';
 
 // Short, because the link signs in on its own: it stands in for the password.
 export const SIGN_IN_LINK_TTL_MINUTES = 15;
@@ -36,6 +43,7 @@ export async function requestSignInLink(db: Database, email: string): Promise<st
 	// The same transaction whether or not the address is registered, as for a
 	// password reset. Revoking earlier links first keeps only the newest live.
 	return await db.transaction(async (tx) => {
+		await lockAccount(tx, user?.id ?? NO_USER);
 		await revokeTokens(tx, user?.id ?? NO_USER, 'sign_in');
 		return user && maySignIn(user)
 			? reserveToken(tx, user.id, 'sign_in', SIGN_IN_LINK_TTL_MINUTES)

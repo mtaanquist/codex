@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
-import { authTokens } from './db/schema.ts';
+import { authTokens, users } from './db/schema.ts';
 
 export type TokenKind =
 	'email_verify' | 'password_reset' | 'deletion_cancel' | 'email_change' | 'sign_in' | 'oidc_link';
@@ -99,6 +99,13 @@ export async function peekToken(
 			)
 		);
 	return row?.userId ?? null;
+}
+
+// Taken before an account's tokens, as every change to it does: in one order, two
+// at once wait instead of deadlocking, and an email change's link only ever
+// confirms the address it was made for.
+export async function lockAccount(tx: Database, userId: string): Promise<void> {
+	await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update');
 }
 
 // Revokes every outstanding token of one kind for a user, e.g. a pending
