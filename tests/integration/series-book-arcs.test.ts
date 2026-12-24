@@ -61,6 +61,8 @@ const ARC_TO_ONE = 'Mira leaves home.';
 const prompts: string[] = [];
 // Prompts the stub declines, as a model refusing would.
 let refuses: ((prompt: string) => boolean) | null = null;
+// Prompts the endpoint turns down as too long.
+let tooLong: ((prompt: string) => boolean) | null = null;
 const stubProvider: Provider = {
 	async *chatStream() {
 		yield { type: 'done' };
@@ -68,6 +70,7 @@ const stubProvider: Provider = {
 	async respond(req) {
 		const prompt = JSON.stringify(req.messages);
 		prompts.push(prompt);
+		if (tooLong?.(prompt)) throw new Error('Endpoint returned 400: Too long');
 		return {
 			content: prompt.includes('Book Three')
 				? UNIVERSE_ARC
@@ -126,6 +129,7 @@ beforeEach(async () => {
 	resetRateLimits();
 	prompts.length = 0;
 	refuses = null;
+	tooLong = null;
 	sceneOf = {};
 	const [user] = await db
 		.insert(users)
@@ -398,6 +402,11 @@ describe('the arc job', () => {
 		refuses = null;
 		expect(await writeArcs()).toEqual({ outcome: 'written' });
 		expect(Object.keys(await bookArcs())).toHaveLength(2);
+	});
+
+	it('leaves out a book whose request is too long for the model', async () => {
+		tooLong = (prompt) => !prompt.includes('Book Three');
+		expect(await writeArcs()).toEqual({ outcome: 'written', skippedBooks: 2 });
 	});
 
 	it('keeps a per-book arc written at the detailed length current', async () => {
