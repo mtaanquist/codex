@@ -6,8 +6,7 @@ import {
 	matchTotpStep,
 	normaliseRecoveryCode,
 	otpauthUri,
-	totpCode,
-	verifyTotp
+	totpCode
 } from './totp';
 
 // RFC 6238 reference secret ("12345678901234567890" in base32) and its
@@ -29,24 +28,6 @@ describe('totpCode', () => {
 	});
 });
 
-describe('verifyTotp', () => {
-	const atMs = 1111111111 * 1000;
-
-	it('accepts the current code and rejects a wrong one', () => {
-		expect(verifyTotp(RFC_SECRET, '050471', { atMs })).toBe(true);
-		expect(verifyTotp(RFC_SECRET, '000000', { atMs })).toBe(false);
-		expect(verifyTotp(RFC_SECRET, 'abc', { atMs })).toBe(false);
-		expect(verifyTotp(RFC_SECRET, '05047', { atMs })).toBe(false);
-	});
-
-	it('tolerates one step of drift but no more', () => {
-		const previous = totpCode(RFC_SECRET, atMs - 30_000);
-		const tooOld = totpCode(RFC_SECRET, atMs - 90_000);
-		expect(verifyTotp(RFC_SECRET, previous, { atMs })).toBe(true);
-		expect(verifyTotp(RFC_SECRET, tooOld, { atMs })).toBe(false);
-	});
-});
-
 describe('matchTotpStep', () => {
 	const atMs = 1111111111 * 1000;
 	const step = Math.floor(atMs / 1000 / 30);
@@ -60,6 +41,8 @@ describe('matchTotpStep', () => {
 	it('returns null for a wrong or malformed code', () => {
 		expect(matchTotpStep(RFC_SECRET, '000000', { atMs })).toBeNull();
 		expect(matchTotpStep(RFC_SECRET, 'abc', { atMs })).toBeNull();
+		expect(matchTotpStep(RFC_SECRET, '05047', { atMs })).toBeNull();
+		expect(matchTotpStep(RFC_SECRET, totpCode(RFC_SECRET, atMs - 90_000), { atMs })).toBeNull();
 	});
 });
 
@@ -68,7 +51,7 @@ describe('generateSecret', () => {
 		const secret = generateSecret();
 		expect(secret).toMatch(/^[A-Z2-7]+$/);
 		const now = Date.now();
-		expect(verifyTotp(secret, totpCode(secret, now), { atMs: now })).toBe(true);
+		expect(matchTotpStep(secret, totpCode(secret, now), { atMs: now })).not.toBeNull();
 	});
 });
 

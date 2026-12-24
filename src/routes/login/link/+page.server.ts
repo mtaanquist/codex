@@ -5,7 +5,7 @@ import { publicOrigin } from '#lib/server/origin';
 import { queueEmail } from '#lib/server/jobs';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
-import { continueSignIn } from '#lib/server/sign-in';
+import { continueSignIn, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from '#lib/server/sign-in';
 import {
 	peekSignInLink,
 	redeemSignInLink,
@@ -20,10 +20,6 @@ import { formEmail, formText } from '#lib/server/validation';
 const SEND_LIMIT = 5;
 const SEND_IP_LIMIT = 20;
 const SEND_WINDOW_MS = 15 * 60 * 1000;
-// Using a link draws on the same per-IP budget as the password step in
-// ../+page.server.ts: both are sign-in attempts.
-const LOGIN_IP_LIMIT = 50;
-const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 
 const INVALID =
 	'This sign-in link is not valid. It may have expired or already been used. Ask for a new one below.';

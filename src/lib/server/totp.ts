@@ -96,16 +96,6 @@ export function matchTotpStep(
 	return matched;
 }
 
-// Whether a submitted code is valid now. Thin wrapper over matchTotpStep for
-// callers that do not need replay protection (enrolment confirmation).
-export function verifyTotp(
-	secret: string,
-	token: string,
-	options: { window?: number; atMs?: number } = {}
-): boolean {
-	return matchTotpStep(secret, token, options) !== null;
-}
-
 // The otpauth:// URI an authenticator imports from a QR code. Label and issuer
 // are percent-encoded so an email address or a space cannot break the URI.
 export function otpauthUri(secret: string, account: string, issuer: string): string {

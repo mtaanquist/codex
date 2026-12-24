@@ -7,7 +7,7 @@ import { MIN_PASSWORD } from '../../src/lib/password';
 import * as schema from '../../src/lib/server/db/schema';
 import { sessions, users } from '../../src/lib/server/db/schema';
 import { requestPasswordReset, resetPassword } from '../../src/lib/server/password-reset';
-import { confirmEmailChange, requestEmailChange } from '../../src/lib/server/account';
+import { confirmEmailChange, startEmailChange } from '../../src/lib/server/account';
 import { armToken, issueToken, peekToken } from '../../src/lib/server/tokens';
 import { sentToken } from './token-helpers';
 import { hashPassword as hashFor, verifyPassword } from '../../src/lib/server/password';
@@ -143,7 +143,7 @@ describe('password recovery ends an in-flight email change', () => {
 			.update(users)
 			.set({ passwordHash: await hashFor('correct horse') })
 			.where(eq(users.id, userId));
-		const change = await requestEmailChange(db, userId, 'correct horse', 'attacker@evil.example');
+		const change = await startEmailChange(db, userId, 'attacker@evil.example');
 		expect(change.ok).toBe(true);
 		if (!change.ok) return;
 		const changeToken = await sentToken(db, change.tokenId);

@@ -41,8 +41,8 @@ const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const {
 	beginEnrollment,
+	checkSignInCode,
 	confirmEnrollment,
-	verifyUserTotp,
 	TOTP_CODE_LIMIT,
 	TOTP_CODE_WINDOW_MS,
 	TOTP_LOCK_THRESHOLD,
@@ -248,7 +248,7 @@ describe('a two-factor account', () => {
 		const secret = await withTwoFactor(userId);
 		const { jar } = await signIn();
 		const code = totpCode(secret);
-		expect(await verifyUserTotp(db, userId, code)).toBe(true);
+		expect(await checkSignInCode(db, userId, code)).toEqual({ status: 'right' });
 		expect(await submit(jar, { password: PASSWORD, code })).toMatchObject({ status: 400 });
 		expect(await identities()).toHaveLength(0);
 	});

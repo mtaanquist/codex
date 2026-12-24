@@ -194,11 +194,16 @@ describe('an email too long to be real', () => {
 
 describe('two-factor step', () => {
 	it('signs in with a valid code and spends the challenge', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const jar = await passwordStep();
 		const res = await submitCode(jar, totpCode(secret, Date.now() + 30_000));
 		expect(res.location).toBe('/');
 		expect(jar.get('session')).toBeTruthy();
 		expect(jar.get(TOTP_CHALLENGE_COOKIE)).toBeUndefined();
+		expect(log.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual(
+			expect.objectContaining({ event: 'login.ok', via: 'totp', userId })
+		);
+		log.mockRestore();
 	});
 
 	it('refuses the 11th code attempt for one account, even from fresh addresses', async () => {

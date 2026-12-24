@@ -96,6 +96,17 @@ export async function continueSignIn(
 		? await createSessionIfMethodRemains(db, userId, method, meta)
 		: await createSession(db, userId, meta);
 	if (!session) return null;
+	return startSession(cookies, userId, session, via);
+}
+
+// Hands the browser its new session, logs the sign-in, and returns where to go
+// next: a page that was waiting on it, or home.
+export function startSession(
+	cookies: Cookies,
+	userId: string,
+	session: { token: string; expiresAt: Date },
+	via: 'password' | 'link' | 'oidc' | 'totp' | 'recovery_code' | 'passkey'
+): string {
 	logEvent('info', 'login.ok', { userId, via });
 	cookies.set(SESSION_COOKIE, session.token, {
 		path: '/',
