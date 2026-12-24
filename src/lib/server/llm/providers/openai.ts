@@ -331,7 +331,10 @@ async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator<Stream
 	let over = false;
 	let failed = false;
 	for await (const chunk of body) {
-		buffer += decoder.decode(chunk, { stream: true });
+		const piece = decoder.decode(chunk, { stream: true });
+		buffer += piece;
+		// Searching all of a long unfinished line again for every piece adds up.
+		if (!piece.includes('\n')) continue;
 		let newline: number;
 		while (!over && (newline = buffer.indexOf('\n')) !== -1) {
 			const raw = buffer.slice(0, newline);

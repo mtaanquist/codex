@@ -174,6 +174,19 @@ describe('egressHttpRequest', () => {
 			).rejects.toBeInstanceOf(EndpointReplyError);
 			expect(read).toBeLessThanOrEqual(MAX_REPLY_BYTES);
 			await expect.poll(() => closed).toBe(2);
+
+			// Audio may run longer, but an answer read as text never does.
+			const audio = egressHttpRequest({ policy: 'open', allowlist: [] }, 5000, Infinity);
+			const url = `http://127.0.0.1:${port}/`;
+			await expect(
+				(await audio(url, { method: 'GET', headers: {} })).text()
+			).rejects.toBeInstanceOf(EndpointReplyError);
+			read = 0;
+			for await (const chunk of (await audio(url, { method: 'GET', headers: {} })).body) {
+				read += chunk.length;
+				if (read > MAX_REPLY_BYTES) break;
+			}
+			expect(read).toBeGreaterThan(MAX_REPLY_BYTES);
 		} finally {
 			server.closeAllConnections();
 			server.close();

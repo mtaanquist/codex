@@ -481,6 +481,10 @@ function parseJson(text: string): unknown {
 	}
 }
 
+// An event split over more lines than this is parsed once, at its end: joining
+// it again for every line would take ever longer.
+const EAGER_LINES = 100;
+
 // The parsed JSON of each event of a server-sent event stream. An event's
 // "data:" lines join with a newline, as the format says, so a proxy that splits
 // one payload over several lines still parses. The data is also tried as each
@@ -494,24 +498,29 @@ async function* sseFrames(body: AsyncIterable<Uint8Array>): AsyncGenerator<unkno
 		const text = raw.replace(/\r$/, '');
 		if (!text) {
 			// The blank line ends the event; whatever did not parse is dropped.
+			const json = data.length > EAGER_LINES ? parseJson(data.join('\n')) : undefined;
 			data = [];
+			if (json !== undefined) yield json;
 			return;
 		}
 		if (!text.startsWith('data:')) return;
 		const part = text.slice(5).replace(/^ /, '');
 		data.push(part);
-		const joined = data.join('\n').trim();
-		if (!joined) return;
 		// A line that parses alone after leftovers that never did (an endpoint
 		// with no blank lines that also sent a non-JSON line) starts afresh.
-		const json = parseJson(joined) ?? (data.length > 1 ? parseJson(part) : undefined);
+		const json =
+			(data.length <= EAGER_LINES ? parseJson(data.join('\n')) : undefined) ??
+			(data.length > 1 ? parseJson(part) : undefined);
 		if (json !== undefined) {
 			data = [];
 			yield json;
 		}
 	}
 	for await (const chunk of body) {
-		buffer += decoder.decode(chunk, { stream: true });
+		const piece = decoder.decode(chunk, { stream: true });
+		buffer += piece;
+		// Searching all of a long unfinished line again for every piece adds up.
+		if (!piece.includes('\n')) continue;
 		let newline: number;
 		while ((newline = buffer.indexOf('\n')) !== -1) {
 			const raw = buffer.slice(0, newline);
@@ -521,6 +530,7 @@ async function* sseFrames(body: AsyncIterable<Uint8Array>): AsyncGenerator<unkno
 	}
 	// A last line the endpoint did not end with a newline.
 	yield* line(buffer + decoder.decode());
+	yield* line('');
 }
 
 // Parse an Anthropic streaming response: "data: {json}" frames whose JSON

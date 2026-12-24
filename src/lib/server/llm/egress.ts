@@ -376,7 +376,8 @@ function doRequest(
 	url: string,
 	init: HttpRequestInit,
 	policy: EgressPolicy,
-	idleTimeoutMs: number
+	idleTimeoutMs: number,
+	maxBytes: number
 ): Promise<HttpResponse> {
 	let parsed: URL;
 	try {
@@ -424,12 +425,12 @@ function doRequest(
 					if (typeof v === 'string') headers[k] = v;
 					else if (Array.isArray(v)) headers[k] = v.join(', ');
 				}
-				const body = limited(res as unknown as AsyncIterable<Uint8Array>, MAX_REPLY_BYTES);
+				const raw = res as unknown as AsyncIterable<Uint8Array>;
 				resolve({
 					status: res.statusCode ?? 0,
 					headers,
-					body,
-					text: () => collect(body)
+					body: limited(raw, maxBytes),
+					text: () => collect(limited(raw, MAX_REPLY_BYTES))
 				});
 			}
 		);
@@ -446,7 +447,10 @@ function doRequest(
 // resolved policy; every call it makes is validated.
 export function egressHttpRequest(
 	policy: EgressPolicy,
-	idleTimeoutMs: number = EGRESS_IDLE_TIMEOUT_MS
+	idleTimeoutMs: number = EGRESS_IDLE_TIMEOUT_MS,
+	// The most a body read piece by piece may hold; one read as text always
+	// stops at MAX_REPLY_BYTES.
+	maxBytes: number = MAX_REPLY_BYTES
 ): HttpRequest {
-	return (url, init) => doRequest(url, init, policy, idleTimeoutMs);
+	return (url, init) => doRequest(url, init, policy, idleTimeoutMs, maxBytes);
 }
