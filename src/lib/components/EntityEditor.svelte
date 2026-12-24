@@ -1006,7 +1006,11 @@
 			<kbd>esc</kbd> done
 		</p>
 	{:else if detailsFull}
-		<p class="field-hint">An entry holds at most {MAX_DETAILS} details.</p>
+		<p class="field-hint">
+			An entry holds at most {MAX_DETAILS} details.{details.length > MAX_DETAILS
+				? ' The last one here is not saved.'
+				: ''}
+		</p>
 	{:else}
 		<button type="button" class="chip dashed detail-add-chip" onclick={addDetail}>
 			+ Add detail
