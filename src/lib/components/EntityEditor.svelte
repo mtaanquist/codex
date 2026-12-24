@@ -30,6 +30,7 @@
 		shownDetails,
 		type EntityFields
 	} from '#lib/record-fields';
+	import { MAX_DETAIL_LABEL, MAX_DETAIL_VALUE, MAX_DETAILS } from '#lib/entity-snapshot';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
@@ -568,6 +569,9 @@
 		editingDetail = index >= 0 ? index : null;
 	}
 
+	// Saves keep no more than this many.
+	const detailsFull = $derived(details.length >= MAX_DETAILS);
+
 	function addDetail() {
 		details.push({ label: '', value: '' });
 		editingDetail = details.length - 1;
@@ -583,7 +587,8 @@
 			event.preventDefault();
 			// Save & add another; a blank row just closes instead of piling up.
 			const current = editingDetail === null ? null : details[editingDetail];
-			if (!current || (!current.label.trim() && !current.value.trim())) closeDetails();
+			if (!current || (!current.label.trim() && !current.value.trim()) || detailsFull)
+				closeDetails();
 			else addDetail();
 		} else if (event.key === 'Escape') {
 			event.preventDefault();
@@ -956,6 +961,7 @@
 							class="detail-k"
 							type="text"
 							placeholder="Label"
+							maxlength={MAX_DETAIL_LABEL}
 							bind:value={detail.label}
 							oninput={scheduleSave}
 							onkeydown={onDetailKeydown}
@@ -967,6 +973,7 @@
 								class="detail-v"
 								type="text"
 								placeholder="Value"
+								maxlength={MAX_DETAIL_VALUE}
 								bind:value={detail.value}
 								oninput={scheduleSave}
 								onkeydown={onDetailKeydown}
@@ -1000,8 +1007,16 @@
 	{/if}
 	{#if editingDetail !== null}
 		<p class="details-foot">
-			<kbd>&#9166;</kbd> save & add another <span class="sep">&middot;</span>
+			{#if !detailsFull}
+				<kbd>&#9166;</kbd> save & add another <span class="sep">&middot;</span>
+			{/if}
 			<kbd>esc</kbd> done
+		</p>
+	{:else if detailsFull}
+		<p class="field-hint">
+			An entry holds at most {MAX_DETAILS} details.{details.length > MAX_DETAILS
+				? ' The last one here is not saved.'
+				: ''}
 		</p>
 	{:else}
 		<button type="button" class="chip dashed detail-add-chip" onclick={addDetail}>

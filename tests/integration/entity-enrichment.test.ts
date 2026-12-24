@@ -159,6 +159,17 @@ describe('stageEntitySuggestions', () => {
 		expect(fields.some((f) => f.startsWith('summary'))).toBe(false);
 	});
 
+	it('cuts a detail to what a save keeps', async () => {
+		const [staged] = await stageEntitySuggestions(db, {
+			ownerId,
+			kind: 'character',
+			entityId: await makeCharacter(),
+			proposals: [{ field: 'detail', label: 'l'.repeat(100), value: 'v'.repeat(600) }]
+		});
+		expect(staged.label).toHaveLength(80);
+		expect(staged.value).toHaveLength(400);
+	});
+
 	it('does not stage again what the writer rejected', async () => {
 		const id = await makeCharacter();
 		const first = await stageEntitySuggestions(db, {

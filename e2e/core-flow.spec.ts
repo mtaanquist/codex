@@ -253,6 +253,9 @@ async function journey({ page, browser }: { page: Page; browser: Browser }) {
 		(r) => r.url().includes('/api/characters/') && r.request().method() === 'PUT' && r.ok()
 	);
 	await page.getByRole('button', { name: '+ Add detail' }).click();
+	// Saves cut longer ones, so the fields stop there.
+	await expect(page.getByLabel('Detail label')).toHaveAttribute('maxlength', '80');
+	await expect(page.getByLabel('Detail value')).toHaveAttribute('maxlength', '400');
 	await page.getByLabel('Detail label').fill('Age');
 	await page.getByLabel('Detail value').fill('32');
 	await page.getByLabel('Detail value').press('Enter');
