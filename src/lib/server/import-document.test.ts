@@ -594,7 +594,17 @@ describe('parseDocumentInWorker', () => {
 	it('passes a refusal back as a plain import error', async () => {
 		const outcome = parseDocumentInWorker(new Uint8Array([1, 2, 3]), 'notes.txt');
 		await expect(outcome).rejects.toBeInstanceOf(DocumentImportError);
-		await expect(outcome).rejects.toThrow(/can import Word/);
+		await expect(outcome).rejects.toThrow(/not a zip archive/);
+	});
+
+	it('reads a Codex export, and refuses a scene too long to save', async () => {
+		const story = (body: string) =>
+			zip({ 'halden/story.md': 'About it.', 'halden/unfiled/01-loose.md': body });
+		const plan = await parseDocumentInWorker(story('A thought.'), 'halden.zip');
+		expect(plan.unfiled[0].bodyMd).toBe('A thought.');
+		await expect(parseDocumentInWorker(story('a'.repeat(2_000_001)), 'halden.zip')).rejects.toThrow(
+			/longer than Codex can save/
+		);
 	});
 
 	it('stops a slow conversion at the time limit without holding up the server', async () => {
