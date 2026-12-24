@@ -214,6 +214,7 @@
 		// A second move sends the whole order, so it waits for the first to show.
 		if (!spot || moving) return;
 		moving = true;
+		const fromButton = document.activeElement?.classList.contains('row-more');
 		try {
 			await moveScene(sceneId, spot);
 		} finally {
@@ -225,7 +226,11 @@
 		// on to type elsewhere, a chapter's name included, keeps theirs.
 		const active = document.activeElement;
 		if (active && active !== document.body) return;
-		outlineEl?.querySelector<HTMLElement>(`[data-scene-row="${sceneId}"]`)?.focus();
+		outlineEl
+			?.querySelector<HTMLElement>(
+				`[data-scene-row="${sceneId}"]${fromButton ? ' + .row-more' : ''}`
+			)
+			?.focus();
 	}
 
 	// The row menu with Move up and Move down, the way to reorder without a mouse.
@@ -270,15 +275,16 @@
 
 <!-- Safari on iOS sends no contextmenu event for a long press, so the row menu
      needs a button of its own. -->
-{#snippet rowMenuButton(label: string, id: string, open: (event: MouseEvent) => void)}
+{#snippet rowMenuButton(name: string, id: string, open: (event: MouseEvent) => void)}
 	<button
 		class="icon-btn sm row-more"
 		type="button"
-		title={label}
-		aria-label={label}
+		title="Menu"
+		aria-label="Menu for {name}"
 		aria-haspopup="menu"
 		aria-expanded={menuFor === id}
 		onclick={open}
+		oncontextmenu={open}
 	>
 		<Icon name="more" size={14} />
 	</button>
@@ -290,7 +296,13 @@
 	index: number,
 	draggable: boolean
 )}
-	<div class="row-wrap">
+	<!-- The drop is taken here, so that it also lands on the menu button. -->
+	<div
+		class="row-wrap"
+		role="presentation"
+		ondragover={canManage ? (e) => overScene(e, chapterId, index) : undefined}
+		ondrop={canManage ? commitDrop : undefined}
+	>
 		{#if onSelectScene}
 			<button
 				class="scene-row"
@@ -307,8 +319,6 @@
 							e.dataTransfer?.setData('text/plain', scene.id);
 						}
 					: undefined}
-				ondragover={canManage ? (e) => overScene(e, chapterId, index) : undefined}
-				ondrop={canManage ? commitDrop : undefined}
 				ondragend={canManage ? endDrag : undefined}
 			>
 				<span class="scene-status st-{scene.status ?? 'draft'}" title={scene.status ?? 'draft'}
@@ -331,8 +341,6 @@
 					draggingSceneId = scene.id;
 					e.dataTransfer?.setData('text/plain', scene.id);
 				}}
-				ondragover={(e) => overScene(e, chapterId, index)}
-				ondrop={commitDrop}
 				ondragend={endDrag}
 			>
 				<span class="scene-status st-{scene.status ?? 'draft'}" title={scene.status ?? 'draft'}
@@ -342,7 +350,9 @@
 			</a>
 		{/if}
 		{#if canManage}
-			{@render rowMenuButton('Scene menu', scene.id, (e) => openSceneMenu(e, scene.id))}
+			{@render rowMenuButton(scene.title ?? 'Untitled scene', scene.id, (e) =>
+				openSceneMenu(e, scene.id)
+			)}
 		{/if}
 	</div>
 {/snippet}
@@ -470,7 +480,12 @@
 							</button>
 						</form>
 					{:else}
-						<div class="row-wrap">
+						<div
+							class="row-wrap"
+							role="presentation"
+							ondragover={(e) => overChapterHeader(e, chapter.id)}
+							ondrop={commitDrop}
+						>
 							<button
 								class="chapter-row"
 								class:scene-target={dropTarget?.chapterId === chapter.id &&
@@ -483,15 +498,13 @@
 										? collapsed.delete(chapter.id)
 										: collapsed.add(chapter.id)}
 								oncontextmenu={canManage ? (e) => openChapterMenu(e, index) : undefined}
-								ondragover={(e) => overChapterHeader(e, chapter.id)}
-								ondrop={commitDrop}
 							>
 								<span class="tw" class:open><Icon name="chevron" size={12} /></span>
 								<span class="chapter-name">{chapterLabel(chapter, numbers[index])}</span>
 								<span class="chapter-meta">{list.length}</span>
 							</button>
 							{#if canManage}
-								{@render rowMenuButton('Chapter menu', chapter.id, (e) =>
+								{@render rowMenuButton(chapterLabel(chapter, numbers[index]), chapter.id, (e) =>
 									openChapterMenu(e, index)
 								)}
 							{/if}

@@ -897,7 +897,7 @@
 
 	function openRowMenu(event: MouseEvent, target: RowMenuTarget) {
 		rowMenuTrigger = event.currentTarget as HTMLElement;
-		rowMenu = rowMenuAt(event, target);
+		rowMenu = rowMenuAt(event, target, rowMenu);
 	}
 
 	function closeRowMenu(refocus = false) {

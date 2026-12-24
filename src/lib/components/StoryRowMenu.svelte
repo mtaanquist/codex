@@ -11,18 +11,32 @@
 				moveUp: (() => void) | null;
 				moveDown: (() => void) | null;
 		  };
-	export type RowMenuState = { x: number; y: number; target: RowMenuTarget };
+	export type RowMenuState = {
+		x: number;
+		y: number;
+		target: RowMenuTarget;
+		// The row's menu button, when that opened it.
+		trigger: HTMLElement | null;
+	};
 
 	// Where a row's context menu opens. A keyboard-invoked context menu
 	// (Shift+F10) reports (0,0); it is anchored to the row instead of dropped in
-	// the corner.
-	export function rowMenuAt(event: MouseEvent, target: RowMenuTarget): RowMenuState {
+	// the corner. The button's menu goes below it, to leave it free to close it.
+	// Null when the button of the open menu is pressed again, which closes it.
+	export function rowMenuAt(
+		event: MouseEvent,
+		target: RowMenuTarget,
+		open: RowMenuState | null
+	): RowMenuState | null {
 		event.preventDefault();
-		if (event.clientX === 0 && event.clientY === 0) {
-			const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-			return { x: rect.left, y: rect.bottom, target };
+		const from = event.currentTarget as HTMLElement;
+		const trigger = event.type === 'click' ? from : null;
+		if (trigger && trigger === open?.trigger) return null;
+		if (trigger || (event.clientX === 0 && event.clientY === 0)) {
+			const rect = from.getBoundingClientRect();
+			return { x: rect.left, y: rect.bottom, target, trigger };
 		}
-		return { x: event.clientX, y: event.clientY, target };
+		return { x: event.clientX, y: event.clientY, target, trigger };
 	}
 </script>
 
@@ -133,7 +147,7 @@
 <div
 	class="row-menu popover"
 	role="menu"
-	use:dismiss={{ close: () => onClose(), refocus: () => onClose(true) }}
+	use:dismiss={{ trigger: menu.trigger, close: () => onClose(), refocus: () => onClose(true) }}
 	use:menuKeys={{ close: () => onClose(), refocus: () => onClose(true) }}
 	bind:offsetWidth={width}
 	bind:offsetHeight={height}

@@ -136,16 +136,20 @@ test.describe('on a phone', () => {
 		await page.getByRole('button', { name: 'Scenes', exact: true }).tap();
 		const menu = page.locator('.row-menu');
 
-		await page.getByRole('button', { name: 'Chapter menu' }).tap();
+		await page.getByRole('button', { name: 'Menu for Chapter 1' }).tap();
 		await menu.getByRole('menuitem', { name: 'Chapter type' }).tap();
 		const prologue = menu.getByRole('menuitemradio', { name: 'Prologue' });
 		await expect(prologue).toBeInViewport({ ratio: 1 });
 		await prologue.tap();
 		await expect(page.locator('.chapter-name')).toHaveText('Prologue');
 
-		const scene = page.getByRole('button', { name: 'Scene menu' });
+		const scene = page.getByRole('button', { name: 'Menu for Untitled scene' });
 		await scene.tap();
 		await expect(scene).toHaveAttribute('aria-expanded', 'true');
+		// A second tap closes it.
+		await scene.tap();
+		await expect(menu).toHaveCount(0);
+		await scene.tap();
 		await menu.getByRole('menuitem', { name: 'Duplicate scene' }).tap();
 		await expect(page.locator('.scene-row')).toHaveCount(2);
 	});
