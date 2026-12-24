@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Readable } from 'node:stream';
@@ -7,6 +7,7 @@ import * as schema from '../../src/lib/server/db/schema';
 import {
 	backupKey,
 	latestBackupKey,
+	failInterruptedBackups,
 	listRecentBackupRuns,
 	restoreBackupConfig,
 	restoreDumpFile,
@@ -163,6 +164,38 @@ describe('runBackup', () => {
 		});
 		expect(changed).toMatchObject({ ok: true, skipped: false });
 		expect(objects.size).toBe(sizeBefore + 1);
+	});
+
+	const fake = {
+		config,
+		databaseUrl: TEST_DATABASE_URL,
+		dumpCommand: ['printf', 'fake-dump-bytes'],
+		hashCommand: (scratch: string) => ['cat', scratch]
+	};
+
+	it('uploads an unchanged dump to a bucket that does not hold it', async () => {
+		await runBackup(db, 'manual', { ...fake, store: memoryStore().store });
+		const { store, objects } = memoryStore();
+		expect(await runBackup(db, 'scheduled', { ...fake, store })).toMatchObject({ skipped: false });
+		expect(objects.size).toBe(1);
+	});
+
+	it('stays a good backup when removing old ones fails', async () => {
+		const { store } = memoryStore();
+		vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+		const list = () => Promise.reject(new Error('list refused'));
+		const result = await runBackup(db, 'manual', { ...fake, store: { ...store, list } });
+		expect(result).toMatchObject({ ok: true, skipped: false });
+		expect((await listRecentBackupRuns(db, 1))[0].status).toBe('ok');
+	});
+
+	it('marks a run cut off with its worker as failed', async () => {
+		await db.insert(schema.backupRuns).values({ trigger: 'scheduled', status: 'running' });
+		await failInterruptedBackups(db);
+		expect((await listRecentBackupRuns(db, 1))[0]).toMatchObject({
+			status: 'failed',
+			error: 'The backup was interrupted.'
+		});
 	});
 
 	it('records a failure and uploads nothing', async () => {

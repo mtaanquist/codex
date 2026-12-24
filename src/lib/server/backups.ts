@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { desc, eq, inArray, isNotNull, and, sql } from 'drizzle-orm';
+import { desc, eq, isNotNull, and, sql } from 'drizzle-orm';
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import type { Database } from './auth.ts';
 import { backupRuns } from './db/schema.ts';
+import { errorFields, logEvent } from './log.ts';
 import { makeS3Client } from './s3-client.ts';
 import {
 	effectiveS3,
@@ -420,14 +421,18 @@ export async function runBackup(
 		// unchanged-hour skip below actually fires (see hashDump).
 		const contentHash = await hashDump(scratch, options.hashCommand);
 
-		// Same bytes as the last run: record the cadence, upload nothing.
+		// Same bytes as the last upload, and that is still in the bucket (which may
+		// have been changed or emptied since): record the cadence, upload nothing.
 		const [previous] = await db
-			.select({ contentHash: backupRuns.contentHash })
+			.select({ contentHash: backupRuns.contentHash, objectKey: backupRuns.objectKey })
 			.from(backupRuns)
-			.where(and(inArray(backupRuns.status, ['ok', 'skipped']), isNotNull(backupRuns.contentHash)))
+			.where(and(eq(backupRuns.status, 'ok'), isNotNull(backupRuns.objectKey)))
 			.orderBy(desc(backupRuns.startedAt))
 			.limit(1);
-		if (previous?.contentHash === contentHash) {
+		if (
+			previous?.contentHash === contentHash &&
+			(await store.list()).includes(previous.objectKey!)
+		) {
 			await db
 				.update(backupRuns)
 				.set({ status: 'skipped', sizeBytes, contentHash, finishedAt: sql`now()` })
@@ -443,10 +448,15 @@ export async function runBackup(
 			.where(eq(backupRuns.id, run.id));
 
 		// Tiered pruning; the dump that just landed is inside the recent
-		// window by definition.
-		const keys = await store.list();
-		for (const old of selectPrunable(keys, now, config.keepRecentHours, config.keepDays)) {
-			await store.remove(old);
+		// window by definition. It is safe by now, so a failure here is only logged:
+		// the next upload prunes again.
+		try {
+			const keys = await store.list();
+			for (const old of selectPrunable(keys, now, config.keepRecentHours, config.keepDays)) {
+				await store.remove(old);
+			}
+		} catch (error) {
+			logEvent('error', 'backup.prune_failed', errorFields(error));
 		}
 		return { ok: true, key, skipped: false };
 	} catch (error) {
@@ -462,6 +472,15 @@ export async function runBackup(
 	} finally {
 		await rm(scratch, { force: true });
 	}
+}
+
+// Run at worker start: a run still marked running then was cut off with the
+// worker that ran it. One that is finishing after all sets its own status.
+export async function failInterruptedBackups(db: Database): Promise<void> {
+	await db
+		.update(backupRuns)
+		.set({ status: 'failed', error: 'The backup was interrupted.', finishedAt: sql`now()` })
+		.where(eq(backupRuns.status, 'running'));
 }
 
 export async function listRecentBackupRuns(db: Database, limit = 10) {

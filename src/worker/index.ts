@@ -35,7 +35,11 @@ import {
 import { createPool } from '../lib/server/db/pool.ts';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../lib/server/db/schema.ts';
-import { backupConfig, effectiveBackupConfig } from '../lib/server/backups.ts';
+import {
+	backupConfig,
+	effectiveBackupConfig,
+	failInterruptedBackups
+} from '../lib/server/backups.ts';
 import { createHandlers } from './handlers.ts';
 import { registerSchedules } from './schedules.ts';
 import { retireLegacyQueues } from './legacy-queues.ts';
@@ -155,6 +159,10 @@ if (backups) {
 } else {
 	await boss.unschedule(BACKUP_QUEUE);
 }
+
+await failInterruptedBackups(db).catch((error) =>
+	logEvent('warn', 'backup.interrupted_failed', errorFields(error))
+);
 
 logEvent('info', 'worker.started');
 
