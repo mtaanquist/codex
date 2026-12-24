@@ -194,6 +194,8 @@ export async function assistantReviewJobs(
 				title = `The review of "${story.title}" was stopped before it finished.`;
 			} else if (result.reviewed === 0 && result.failed > 0) {
 				title = `The Assistant could not review "${story.title}": ${problem}`;
+			} else if (result.total === 0) {
+				title = `There is no text to review in ${chapterId ? 'that chapter of ' : ''}"${story.title}" yet.`;
 			} else if (result.notes === 0) {
 				title = `The Assistant reviewed "${story.title}" and had no notes to add.`;
 			} else {

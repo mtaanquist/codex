@@ -14,6 +14,7 @@ import type { ChatMessage, Provider } from '../../src/lib/server/llm/providers/t
 import { seedUser } from './seed';
 import { saveAccountLlmConfig } from './llm-seed';
 
+const { estimateStoryReview } = await import('../../src/lib/server/llm/estimate');
 const { reviewStoryScenes, TURNED_DOWN_CAP } =
 	await import('../../src/lib/server/llm/scene-review');
 const {
@@ -137,6 +138,18 @@ describe('review failures (#528)', () => {
 		expect(result.failures).toHaveLength(1);
 		expect(result.failures[0].sceneTitle).toBe('Scene 2');
 		expect(result.failures[0].message).toBe('The endpoint refused the request.');
+	});
+
+	it('leaves scenes with no text out of the run and its estimate (#2799)', async () => {
+		const storyId = await seedStory(2);
+		await db
+			.insert(scenes)
+			.values({ storyId, globalPosition: 3, title: 'Scene 3', bodyMd: ' \n\u00a0\n ' });
+		const { provider: p, seen } = provider();
+		const result = await reviewStoryScenes(db, { userId, storyId }, { provider: p });
+		expect(result).toMatchObject({ reviewed: 2, total: 2 });
+		expect(seen.some((messages) => reviewing(messages, 'Scene 3'))).toBe(false);
+		expect((await estimateStoryReview(db, { userId, storyId })).scenes).toBe(2);
 	});
 
 	it('records a pass that was cut short even though it did not throw', async () => {
