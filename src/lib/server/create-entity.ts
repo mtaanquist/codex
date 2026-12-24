@@ -1,6 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm';
-import type { ActionFailure } from './action-result';
-import type { Database } from './auth';
+import type { ActionFailure } from './action-result.ts';
+import type { Database } from './auth.ts';
 import {
 	characters,
 	characterStoryMemberships,
@@ -8,63 +8,69 @@ import {
 	loreEntries,
 	places,
 	placeStoryMemberships
-} from './db/schema';
-import type { EntityType } from './entity-lookups';
-import { titleTooLong } from '../record-fields';
+} from './db/schema.ts';
+import type { EntityType } from './entity-lookups.ts';
+import { titleTooLong } from '../record-fields.ts';
 
-type Scope = { universeId: string; ownerId: string; storyId: string };
+type Scope = { universeId: string; ownerId: string; storyId?: string };
 
 /**
- * Creates an entity by name alone, for the editor's create-from-selection
- * popover. Mirrors the Plan sidebar's create actions: a character or place
- * created while working in a story is declared a member of it; a lore entry
- * files under the chosen category, or the universe's first when none is
- * named. The caller owns the access check on the scope.
+ * Creates an entity by name: the Plan sidebars, the editor's
+ * create-from-selection popover, the story import and an accepted proposal. A
+ * character or place created while working in a story is declared a member of
+ * it; a lore entry files under the chosen category, or the universe's first
+ * when none is named. The caller owns the access check on the scope.
  */
 export async function createStoryEntity(
 	db: Database,
 	scope: Scope,
 	type: EntityType,
 	rawName: string,
-	categoryId?: string
+	opts: { categoryId?: string; summaryMd?: string } = {}
 ): Promise<{ ok: true; id: string } | ActionFailure> {
 	const name = rawName.replace(/\s+/g, ' ').trim();
 	if (!name) return { ok: false, code: 'invalid', reason: 'The selection is empty.' };
 	if (titleTooLong(name)) {
 		return { ok: false, code: 'invalid', reason: 'That selection is too long for a name.' };
 	}
+	const { categoryId, summaryMd } = opts;
+	const { universeId, ownerId, storyId } = scope;
+	const base = { universeId, ownerId, summaryMd };
 	if (type === 'character') {
-		const [character] = await db
-			.insert(characters)
-			.values({ universeId: scope.universeId, ownerId: scope.ownerId, name })
-			.returning({ id: characters.id });
-		await db
-			.insert(characterStoryMemberships)
-			.values({ characterId: character.id, storyId: scope.storyId });
-		return { ok: true, id: character.id };
+		const id = await db.transaction(async (tx) => {
+			const [character] = await tx
+				.insert(characters)
+				.values({ ...base, name })
+				.returning({ id: characters.id });
+			if (storyId) {
+				await tx.insert(characterStoryMemberships).values({ characterId: character.id, storyId });
+			}
+			return character.id;
+		});
+		return { ok: true, id };
 	}
 	if (type === 'place') {
-		const [place] = await db
-			.insert(places)
-			.values({ universeId: scope.universeId, ownerId: scope.ownerId, name })
-			.returning({ id: places.id });
-		await db.insert(placeStoryMemberships).values({ placeId: place.id, storyId: scope.storyId });
-		return { ok: true, id: place.id };
+		const id = await db.transaction(async (tx) => {
+			const [place] = await tx
+				.insert(places)
+				.values({ ...base, name })
+				.returning({ id: places.id });
+			if (storyId) await tx.insert(placeStoryMemberships).values({ placeId: place.id, storyId });
+			return place.id;
+		});
+		return { ok: true, id };
 	}
 	const [category] = categoryId
 		? await db
 				.select({ id: entityCategories.id })
 				.from(entityCategories)
 				.where(
-					and(
-						eq(entityCategories.id, categoryId),
-						eq(entityCategories.universeId, scope.universeId)
-					)
+					and(eq(entityCategories.id, categoryId), eq(entityCategories.universeId, universeId))
 				)
 		: await db
 				.select({ id: entityCategories.id })
 				.from(entityCategories)
-				.where(eq(entityCategories.universeId, scope.universeId))
+				.where(eq(entityCategories.universeId, universeId))
 				.orderBy(asc(entityCategories.sortOrder))
 				.limit(1);
 	if (!category) {
@@ -73,14 +79,13 @@ export async function createStoryEntity(
 			code: categoryId ? 'not_found' : 'invalid',
 			reason: categoryId
 				? 'That category does not exist.'
-				: 'The universe has no lore category yet.'
+				: 'Add a lore category to this universe first.'
 		};
 	}
 	const [entry] = await db
 		.insert(loreEntries)
 		.values({
-			universeId: scope.universeId,
-			ownerId: scope.ownerId,
+			...base,
 			categoryId: category.id,
 			title: name
 		})
