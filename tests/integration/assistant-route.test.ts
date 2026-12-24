@@ -17,6 +17,7 @@ import type { Provider, StreamEvent } from '../../src/lib/server/llm/providers/t
 import { ensureTestDatabase } from './test-db';
 import { MAX_REWRITE_CHARS } from '../../src/lib/assistant-slash';
 import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
+import { seedStory, seedUser } from './seed';
 
 // The shared assistant endpoint wrapper: the SSE pump persists a reply only
 // when the turn ends cleanly, and the gates refuse a muted story or a muted
@@ -1353,6 +1354,8 @@ describe('the context picker', () => {
 	it("refuses a story that is not a story, or not the writer's", async () => {
 		await expectStatus(getContext('storyId=nope'), 404);
 		await expectStatus(getContext('storyId=11111111-1111-4111-8111-111111111111'), 404);
+		const theirs = await seedStory(db, (await seedUser(db)).id);
+		await expectStatus(getContext(`storyId=${theirs.id}`), 404);
 	});
 
 	it('refuses while the Assistant is off', async () => {

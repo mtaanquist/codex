@@ -2,6 +2,8 @@
 	import { page } from '$app/state';
 	import { MIN_PASSWORD } from '#lib/password';
 	import { refreshAll } from '$app/navigation';
+	import { copyText } from '#lib/copy-text';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { formatDate, formatDateTime } from '#lib/format';
 	import ExportPanel from '#lib/components/ExportPanel.svelte';
 	import FormStatus from '#lib/components/FormStatus.svelte';
@@ -130,8 +132,8 @@
 		otpInputs()[Math.min(text.length, 5)]?.focus();
 	}
 
-	function copyText(text: string) {
-		navigator.clipboard?.writeText(text).catch(() => {});
+	async function copy(text: string) {
+		if (await copyText(text)) flashActivity('done', 'Copied');
 	}
 	function downloadCodes(codes: string[]) {
 		const blob = new Blob([codes.join('\n') + '\n'], { type: 'text/plain' });
@@ -400,7 +402,7 @@
 								</p>
 								<div class="copy-field">
 									<input id="totp-secret" type="text" value={data.totpSetup.secret} readonly />
-									<button type="button" onclick={() => copyText(data.totpSetup?.secret ?? '')}>
+									<button type="button" onclick={() => copy(data.totpSetup?.secret ?? '')}>
 										Copy
 									</button>
 								</div>
@@ -488,7 +490,7 @@
 					<button
 						type="button"
 						class="btn btn-secondary btn-sm"
-						onclick={() => copyText(codes.join('\n'))}
+						onclick={() => copy(codes.join('\n'))}
 					>
 						Copy all
 					</button>

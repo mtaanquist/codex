@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { addEntity } from './plan';
+import { savedWith } from './saves';
 
 // The story import round trip: write a story, download its export zip, and
 // import the zip back through the library's import modal preview flow.
@@ -39,12 +40,7 @@ test('story import: preview and import a story export zip', async ({ page }) => 
 
 	await gotoReady(page, `/stories/${storySlug}/plan`);
 	await addEntity(page, 'Add character', 'Bram');
-	const noteSave = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/characters/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const noteSave = savedWith(page, '/api/characters/', 'Keeps the gate.');
 	await page.getByPlaceholder('Notes that apply only to this story.').fill('Keeps the gate.');
 	await noteSave;
 

@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import type { PageData, ActionData } from './$types';
 	import { formatDate, formatDateTime, relativeShort } from '#lib/format';
+	import { copyText } from '#lib/copy-text';
 	import { now } from '#lib/now.svelte';
 	import AdminUserActions from './AdminUserActions.svelte';
 	import { authorInitials } from '#lib/review-ui';
@@ -50,14 +51,13 @@
 
 	// Briefly marks a row after its sign-up link is copied.
 	let copiedInviteId = $state<string | null>(null);
-	function copyInviteLink(code: PageData['inviteCodes'][number]) {
+	async function copyInviteLink(code: PageData['inviteCodes'][number]) {
 		const link = `${location.origin}/signup?code=${encodeURIComponent(code.code)}`;
-		navigator.clipboard.writeText(link).then(() => {
-			copiedInviteId = code.id;
-			setTimeout(() => {
-				if (copiedInviteId === code.id) copiedInviteId = null;
-			}, 1500);
-		});
+		if (!(await copyText(link))) return;
+		copiedInviteId = code.id;
+		setTimeout(() => {
+			if (copiedInviteId === code.id) copiedInviteId = null;
+		}, 1500);
 	}
 
 	const pending = $derived(data.users.filter((u) => !u.approvedAt && u.role !== 'admin'));

@@ -124,7 +124,11 @@ async function seed() {
 	const pending = await suggestion('quick');
 	const rejected = await suggestion('lazy');
 	for (const id of [pending, rejected]) {
-		const discussion = await ensureSuggestionThread(db, { storyId, suggestionId: id });
+		const discussion = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId,
+			suggestionId: id
+		});
 		if (!discussion.ok) throw new Error(discussion.reason);
 		await addComment(db, {
 			storyId,
@@ -261,6 +265,7 @@ describe('clearReviews', () => {
 		if (!edit.ok) throw new Error(edit.reason);
 		await decideSuggestion(db, authorId, storyId, edit.suggestionId, false);
 		const discussion = await ensureSuggestionThread(db, {
+			body: 'A reply.',
 			storyId,
 			suggestionId: edit.suggestionId
 		});
@@ -361,7 +366,11 @@ describe('deleteSuggestion', () => {
 	// them the other way round could deadlock against it.
 	it('locks the suggestion before its discussion thread', async () => {
 		const id = await suggestion('quick');
-		const discussion = await ensureSuggestionThread(db, { storyId, suggestionId: id });
+		const discussion = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId,
+			suggestionId: id
+		});
 		if (!discussion.ok) throw new Error(discussion.reason);
 		const clearing = await pool.connect();
 		try {

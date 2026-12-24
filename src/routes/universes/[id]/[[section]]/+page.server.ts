@@ -4,7 +4,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { ownedUniverse } from '#lib/server/universe-access';
 import { saveUniverseDetails } from '#lib/server/universe-details';
-import { universeTimeline, universeRevisionCount } from '#lib/server/revisions';
+import { TIMELINE_FILTERS, universeTimeline, universeRevisionCount } from '#lib/server/revisions';
 import { listCategories, saveCategories, universeContents } from '#lib/server/categories';
 import { trashUniverse, UNIVERSE_TRASH_DAYS } from '#lib/server/universe-lifecycle';
 import type { ImportPlan } from '#lib/import-markdown';
@@ -146,6 +146,8 @@ async function planFromUpload(userId: string, data: FormData) {
 	}
 }
 
+const TIMELINE_ROWS = 100;
+
 export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// Details rests on /universes/<slug> itself; the other sections have
 	// their own page.
@@ -167,11 +169,13 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	// A page reached by id moves to its slug address, where its links and a
 	// rename's redirect expect it to be (#1691).
 	if (params.id !== slugAddress(universe)) redirect(303, withRef(url, slugAddress(universe)));
+	const wanted = url.searchParams.get('filter');
+	const historyFilter = TIMELINE_FILTERS.find((filter) => filter === wanted) ?? 'all';
 	const [contents, categories, timeline, revisionCount, assistant, searchIndexShown] =
 		await Promise.all([
 			universeContents(db, universe.id),
 			listCategories(db, universe.id),
-			universeTimeline(db, universe.id, 100),
+			universeTimeline(db, universe.id, TIMELINE_ROWS, historyFilter),
 			universeRevisionCount(db, universe.id),
 			assistantLayout(db, locals.user!.id),
 			// Only Details shows it.
@@ -210,6 +214,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		// The known setting the universe is linked to, if any.
 		fandom: await universeFandom(db, universe.id),
 		timeline,
+		historyFilter,
+		timelineCut: timeline.length === TIMELINE_ROWS,
 		revisionCount,
 		trashDays: UNIVERSE_TRASH_DAYS,
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,

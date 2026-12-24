@@ -770,14 +770,16 @@ type TimelineSource = { type: RevisionEntityType; entities: SQL };
 // The newest `limit` revisions across a set of entities, newest first. Each
 // source yields entity_id, entity_name, story_title and story_slug; a lateral
 // limit per entity walks the timeline index, so the cost is bounded by
-// entities times `limit` rather than by the whole history. Rows with the same
+// entities times `limit` rather than by the whole history (a filter on the
+// reason can read an entity's whole history). Rows with the same
 // timestamp keep the order of `sources` (the order the per-type lists were
 // merged in before), then the id, so the listing is stable. The entries a story
 // was imported with are left out: one import would fill the whole list.
 async function recentRevisions(
 	db: Database,
 	sources: TimelineSource[],
-	limit: number
+	limit: number,
+	only: SQL = sql``
 ): Promise<TimelineRow[]> {
 	const parts = sources.map(
 		({ type, entities }, ord) => sql`
@@ -788,7 +790,7 @@ async function recentRevisions(
 				select rv.id, rv.reason, rv.label, rv.created_at
 				from revisions rv
 				where rv.entity_type = ${type} and rv.entity_id = e.entity_id
-					and rv.reason is distinct from 'import'
+					and rv.reason is distinct from 'import' ${only}
 				order by rv.created_at desc, rv.id desc
 				limit ${limit}
 			) r`
@@ -845,12 +847,17 @@ export async function storyTimeline(
 	);
 }
 
+export const TIMELINE_FILTERS = ['all', 'checkpoints', 'week', 'world'] as const;
+export type TimelineFilter = (typeof TIMELINE_FILTERS)[number];
+
 // Recent changes across a universe's scenes and entities, for its settings
-// page.
+// page. The filter is applied before the limit, so an old checkpoint is found
+// under any number of autosaves.
 export async function universeTimeline(
 	db: Database,
 	universeId: string,
-	limit = 50
+	limit = 50,
+	filter: TimelineFilter = 'all'
 ): Promise<TimelineRow[]> {
 	const entity = (type: EntityType) => {
 		const table = entityTable(type);
@@ -866,7 +873,7 @@ export async function universeTimeline(
 		db,
 		[
 			{
-				type: 'scene',
+				type: 'scene' as const,
 				entities: sql`
 					select s.id as entity_id, s.title as entity_name,
 						st.title as story_title, st.slug as story_slug
@@ -875,8 +882,13 @@ export async function universeTimeline(
 						and s.deleted_at is null`
 			},
 			...ENTITY_TYPES.map(entity)
-		],
-		limit
+		].filter((source) => filter !== 'world' || source.type !== 'scene'),
+		limit,
+		filter === 'checkpoints'
+			? sql`and rv.reason = 'checkpoint'`
+			: filter === 'week'
+				? sql`and rv.created_at > now() - interval '7 days'`
+				: undefined
 	);
 }
 

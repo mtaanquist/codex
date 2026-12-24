@@ -234,6 +234,7 @@ describe('destroyScene', () => {
 		});
 		if (!edit.ok) throw new Error(edit.reason);
 		const discussion = await ensureSuggestionThread(db, {
+			body: 'A reply.',
 			storyId,
 			suggestionId: edit.suggestionId
 		});

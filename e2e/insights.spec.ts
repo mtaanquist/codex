@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { addEntity } from './plan';
+import { savedWith } from './saves';
 
 // The universe Insights view: progress stats and the world heatmap render
 // from a fresh universe's first words.
@@ -27,12 +28,7 @@ test('insights: words written show up in progress and the heatmap', async ({ pag
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.locator('.cm-content').click();
-	const save = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const save = savedWith(page, '/api/scenes/', 'Five words went down today.');
 	await page.keyboard.type('Five words went down today.');
 	await save;
 

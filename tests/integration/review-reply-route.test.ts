@@ -133,7 +133,7 @@ beforeEach(async () => {
 
 // The writer's question under an edit, in its discussion thread.
 async function askAbout(suggestionId: string, body: string): Promise<string> {
-	const thread = await ensureSuggestionThread(db, { storyId, suggestionId });
+	const thread = await ensureSuggestionThread(db, { body: 'A reply.', storyId, suggestionId });
 	if (!thread.ok) throw new Error(thread.reason);
 	const asked = await addComment(db, {
 		storyId,
@@ -248,7 +248,11 @@ describe('POST /api/assistant/review-reply', () => {
 			replacement: 'russet'
 		});
 		if (!own.ok) throw new Error(own.reason);
-		const thread = await ensureSuggestionThread(db, { storyId, suggestionId: own.suggestionId });
+		const thread = await ensureSuggestionThread(db, {
+			body: 'A reply.',
+			storyId,
+			suggestionId: own.suggestionId
+		});
 		if (!thread.ok) throw new Error(thread.reason);
 		await addComment(db, {
 			storyId,

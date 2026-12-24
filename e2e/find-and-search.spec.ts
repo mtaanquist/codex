@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { savedWith } from './saves';
 
 // Item 2 of the capability review: find/replace inside the editor, and
 // body-text search from the command palette.
@@ -22,12 +23,7 @@ test('find in the editor and search the prose from the palette', async ({ page }
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await expect(page).toHaveURL(/scene=/);
 	await page.locator('.cm-content').click();
-	const save = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const save = savedWith(page, '/api/scenes/', `needle${stamp} near the well.`);
 	await page.keyboard.type(`The haystack hid a needle${stamp} near the well.`);
 	await save;
 
@@ -36,12 +32,7 @@ test('find in the editor and search the prose from the palette', async ({ page }
 	await page.keyboard.press('ControlOrMeta+f');
 	const panel = page.locator('.cm-panel.cm-search');
 	await expect(panel).toBeVisible();
-	const resave = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const resave = savedWith(page, '/api/scenes/', `pin${stamp}`);
 	await panel.getByRole('textbox', { name: 'Find', exact: true }).fill(`needle${stamp}`);
 	await panel.getByRole('textbox', { name: 'Replace', exact: true }).fill(`pin${stamp}`);
 	await panel.getByText('replace all', { exact: true }).click();

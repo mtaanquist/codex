@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { savedWith } from './saves';
 
 // The editor's right-click selection menu: create an entity from the
 // selected text without leaving the page, and quick-format the selection.
@@ -37,14 +38,17 @@ test('selection menu: create a character from a selection, then bold it', async 
 	await expect(page).toHaveURL(/scene=/);
 	await expect(page.locator('.cm-content .ref-word', { hasText: 'Veylan' })).toBeVisible();
 
+	// Autocomplete offers it at once too.
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' Vey');
+	await expect(page.locator('.cm-tooltip-autocomplete li', { hasText: 'Veylan' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+
 	// Quick formatting from the same menu: bold the selection.
 	await page.keyboard.press('ControlOrMeta+a');
-	const boldSave = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const boldSave = savedWith(page, '/api/scenes/', '**Veylan**');
 	await page.locator('.cm-content').click({ button: 'right' });
 	await page.getByRole('menuitem', { name: 'Bold (Ctrl+B)' }).click();
 	await expect(page.locator('.cm-content')).toContainText('**Veylan**');

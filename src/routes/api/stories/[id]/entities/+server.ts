@@ -32,7 +32,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		{ universeId: universe.id, ownerId: locals.user!.id, storyId: story.id },
 		payload.type as (typeof TYPES)[number],
 		payload.name,
-		typeof payload.categoryId === 'string' ? payload.categoryId : undefined
+		{ categoryId: typeof payload.categoryId === 'string' ? payload.categoryId : undefined }
 	);
 	if (!result.ok) throwActionError(result);
 	await queueUniverseMentions(universe.id);

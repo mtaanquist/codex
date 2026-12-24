@@ -10,7 +10,12 @@ import {
 } from './entity-lookups.ts';
 import { recordEntityRevision } from './revisions.ts';
 import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
-import { MAX_DETAILS, type EntityDetail } from '#lib/entity-snapshot';
+import {
+	MAX_DETAIL_LABEL,
+	MAX_DETAIL_VALUE,
+	MAX_DETAILS,
+	type EntityDetail
+} from '#lib/entity-snapshot';
 import type { EntityKind } from '#lib/components/EntityEditor.svelte';
 
 // The Assistant's staged enrichments for an entity: a new alias, a quick detail,
@@ -188,8 +193,9 @@ export async function stageEntitySuggestions(
 			aliasSet.add(lower(value));
 			toInsert.push({ field: 'alias', label: null, value });
 		} else if (p.field === 'detail') {
-			const label = p.label.trim();
-			const value = p.value.trim();
+			// As long as a save keeps, so the writer sees all of what they accept.
+			const label = p.label.trim().slice(0, MAX_DETAIL_LABEL);
+			const value = p.value.trim().slice(0, MAX_DETAIL_VALUE);
 			if (!label || !value || labelSet.has(lower(label))) continue;
 			if (rejectedDetails.has(detailKey(label, value))) continue;
 			labelSet.add(lower(label));

@@ -5,7 +5,7 @@
 	import type { SubmitFunction } from '$app/forms';
 	import NewMenu from '#lib/components/NewMenu.svelte';
 	import { bookLabel, movedOrder } from '#lib/series';
-	import { beforeNavigate, invalidateAll, refreshAll } from '$app/navigation';
+	import { beforeNavigate, goto, invalidateAll, refreshAll } from '$app/navigation';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
 	import { DetailsForm } from '#lib/details-form.svelte';
@@ -38,6 +38,8 @@
 	import ScopeModels from '#lib/components/ScopeModels.svelte';
 	import ScopeVoice from '#lib/components/ScopeVoice.svelte';
 	import UniverseSuggestions from '#lib/components/UniverseSuggestions.svelte';
+	import { post } from '#lib/api';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { dayKey, formatLongDate, formatNumber, formatTime } from '#lib/format';
 	import type { ActionData, PageData } from './$types';
 
@@ -311,14 +313,23 @@
 		};
 	}
 
-	// The history filters work over the loaded rows.
-	let historyFilter = $state<'all' | 'checkpoints' | 'week' | 'world'>('all');
 	const FILTERS = [
 		{ id: 'all', label: 'All' },
 		{ id: 'checkpoints', label: 'Checkpoints only' },
 		{ id: 'week', label: 'Last 7 days' },
 		{ id: 'world', label: 'Worldbuilding only' }
 	] as const;
+
+	function showHistory(filter: (typeof FILTERS)[number]['id']) {
+		const path = resolve('/universes/[id]/[[section]]', {
+			id: page.params.id!,
+			section: 'history'
+		});
+		void goto(filter === 'all' ? path : withQuery(path, { filter }), {
+			replace: true,
+			reset: false
+		});
+	}
 
 	const KIND_LABELS: Record<string, string> = {
 		scene: 'Scene',
@@ -327,24 +338,13 @@
 		lore_entry: 'Lore'
 	};
 
-	const filteredTimeline = $derived(
-		data.timeline.filter((row) => {
-			if (historyFilter === 'checkpoints') return row.reason === 'checkpoint';
-			if (historyFilter === 'world') return row.entityType !== 'scene';
-			if (historyFilter === 'week') {
-				return row.createdAt.getTime() > Date.now() - 7 * 86_400_000;
-			}
-			return true;
-		})
-	);
-
 	// Rows grouped under Today / Yesterday / the day's date.
 	const timelineGroups = $derived.by(() => {
 		const groups: { label: string; rows: typeof data.timeline }[] = [];
 		const timeZone = page.data.timeZone;
 		const today = dayKey(new Date(), timeZone);
 		const yesterday = dayKey(new Date(Date.now() - 86_400_000), timeZone);
-		for (const row of filteredTimeline) {
+		for (const row of data.timeline) {
 			const day = dayKey(row.createdAt, timeZone);
 			const label =
 				day === today
@@ -386,12 +386,13 @@
 	async function restoreRow(row: (typeof data.timeline)[number]) {
 		restoring = row.id;
 		try {
-			const response = await fetch(`/api/revisions/${row.id}/restore`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entityType: row.entityType, entityId: row.entityId })
-			});
-			if (response.ok) await refreshAll();
+			const result = await post(
+				`/api/revisions/${row.id}/restore`,
+				{ entityType: row.entityType, entityId: row.entityId },
+				'Look at the text before you try again.'
+			);
+			if (result.ok) await refreshAll();
+			else flashActivity('failed', 'That version may not have been restored', result.message);
 		} finally {
 			restoring = null;
 		}
@@ -1141,18 +1142,23 @@
 					{#each FILTERS as filter (filter.id)}
 						<button
 							class="seg-btn"
-							class:active={historyFilter === filter.id}
+							class:active={data.historyFilter === filter.id}
+							aria-pressed={data.historyFilter === filter.id}
 							type="button"
-							onclick={() => (historyFilter = filter.id)}
+							onclick={() => showHistory(filter.id)}
 						>
 							{filter.label}
 						</button>
 					{/each}
 				</div>
 			</div>
-			{#if filteredTimeline.length === 0}
+			{#if data.timeline.length === 0}
 				<div class="empty-state tight">
-					<p class="empty-state-text">Nothing recorded yet. Changes appear here as you work.</p>
+					<p class="empty-state-text">
+						{data.historyFilter === 'all'
+							? 'Nothing recorded yet. Changes appear here as you work.'
+							: 'No change matches this filter.'}
+					</p>
 				</div>
 			{:else}
 				<div class="revision-panel">
@@ -1201,6 +1207,7 @@
 						{/each}
 					{/each}
 					<div class="revision-footer">
+						{#if data.timelineCut}The latest {data.timeline.length} are shown.{/if}
 						{formatNumber(data.revisionCount)} revisions across this universe
 					</div>
 				</div>

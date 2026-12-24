@@ -3,6 +3,7 @@ import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 import { openRowMenu } from './context-menu';
 import { confirmPrompt } from './confirm';
+import { savedWith } from './saves';
 
 // Find and replace across a chapter (#1302): every match is listed before
 // anything changes, an unticked match stays, and the change survives a reload
@@ -10,12 +11,7 @@ import { confirmPrompt } from './confirm';
 
 async function typeScene(page: Page, text: string) {
 	await page.locator('.cm-content').click();
-	const save = page.waitForResponse(
-		(response) =>
-			response.url().includes('/api/scenes/') &&
-			response.request().method() === 'PUT' &&
-			response.ok()
-	);
+	const save = savedWith(page, '/api/scenes/', text);
 	await page.keyboard.type(text);
 	await save;
 }

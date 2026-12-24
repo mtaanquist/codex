@@ -1077,7 +1077,11 @@ const OPS: Op[] = [
 		prepare: seedPassEdits,
 		run: async (db) => {
 			const thread = ok(
-				await ensureSuggestionThread(db, { storyId: S.story, suggestionId: S.followUpA })
+				await ensureSuggestionThread(db, {
+					body: 'A reply.',
+					storyId: S.story,
+					suggestionId: S.followUpA
+				})
 			) as { threadId: string };
 			return ok(
 				await addComment(db, {

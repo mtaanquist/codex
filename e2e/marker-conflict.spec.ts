@@ -1,21 +1,19 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { newStory } from './library';
+import { savedWith } from './saves';
 
 // Ctrl/Cmd+Alt+M while the scene was changed in another window: the server
 // holds text this editor has not seen, so a marker would count into the wrong
 // words. Nothing is marked until the writer picks a version.
 
-const saved = (page: Page) =>
-	page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+const saved = (page: Page, text: string) => savedWith(page, '/api/scenes/', text);
 
 test('a marker is not made while the scene was changed in another window', async ({ page }) => {
 	test.slow();
 	await newStory(page, `Ferry ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	let landed = saved(page);
+	let landed = saved(page, 'The ferry left at dawn.');
 	await editor.click();
 	await page.keyboard.type('The ferry left at dawn.');
 	await landed;
@@ -24,7 +22,7 @@ test('a marker is not made while the scene was changed in another window', async
 	await gotoReady(other, page.url());
 	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
 	await expect(otherEditor).toContainText('The ferry left at dawn.');
-	landed = saved(other);
+	landed = saved(other, 'Rain. ');
 	await otherEditor.click();
 	await other.keyboard.press('ControlOrMeta+Home');
 	await other.keyboard.type('Rain. ');
@@ -74,7 +72,7 @@ test('a marker made over text changed in another window loads the newer text', a
 	test.slow();
 	await newStory(page, `Ford ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	const landed = saved(page);
+	const landed = saved(page, 'The ford ran high.');
 	await editor.click();
 	await page.keyboard.type('The ford ran high.');
 	await landed;
@@ -83,7 +81,7 @@ test('a marker made over text changed in another window loads the newer text', a
 	await gotoReady(other, page.url());
 	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
 	await expect(otherEditor).toContainText('The ford ran high.');
-	const otherLanded = saved(other);
+	const otherLanded = saved(other, 'Snow. ');
 	await otherEditor.click();
 	await other.keyboard.press('ControlOrMeta+Home');
 	await other.keyboard.type('Snow. ');
@@ -134,7 +132,7 @@ async function changeElsewhere(page: Page, before: string, after: string) {
 	await gotoReady(other, page.url());
 	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
 	await expect(otherEditor).toHaveText(before);
-	const otherLanded = saved(other);
+	const otherLanded = saved(other, after);
 	await otherEditor.click();
 	await other.keyboard.press('ControlOrMeta+A');
 	await other.keyboard.type(after);
@@ -146,12 +144,12 @@ test('undo after the newer text loads keeps the other window words', async ({ pa
 	test.slow();
 	await newStory(page, `Shoal ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	let landed = saved(page);
+	let landed = saved(page, 'The cat sat on the old mat today.');
 	await editor.click();
 	await page.keyboard.type('The cat sat on the old mat today.');
 	await landed;
 	// Delete "old ", which is then saved too.
-	landed = saved(page);
+	landed = saved(page, 'The cat sat on the mat today.');
 	for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowLeft');
 	for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
 	await landed;
@@ -207,7 +205,7 @@ test('undo after Load newer version keeps the other window words', async ({ page
 	test.slow();
 	await newStory(page, `Reef ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	const landed = saved(page);
+	const landed = saved(page, 'The cat sat on the old mat today.');
 	await editor.click();
 	await page.keyboard.type('The cat sat on the old mat today.');
 	await landed;
@@ -246,7 +244,7 @@ test('keeping this version clears the marker message', async ({ page }) => {
 	test.slow();
 	await newStory(page, `Weir ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	let landed = saved(page);
+	let landed = saved(page, 'The weir held.');
 	await editor.click();
 	await page.keyboard.type('The weir held.');
 	await landed;
@@ -255,7 +253,7 @@ test('keeping this version clears the marker message', async ({ page }) => {
 	await gotoReady(other, page.url());
 	const otherEditor = other.getByRole('textbox', { name: 'Scene text' });
 	await expect(otherEditor).toContainText('The weir held.');
-	landed = saved(other);
+	landed = saved(other, 'Mist. ');
 	await otherEditor.click();
 	await other.keyboard.press('ControlOrMeta+Home');
 	await other.keyboard.type('Mist. ');
@@ -285,7 +283,7 @@ test('a mark answered after the newer text loads keeps the right message', async
 	test.slow();
 	await newStory(page, `Delta ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	const landed = saved(page);
+	const landed = saved(page, 'The tide came in.');
 	await editor.click();
 	await page.keyboard.type('The tide came in.');
 	await landed;
@@ -326,7 +324,7 @@ test('a marker made in another window shows on its words once unsaved edits save
 	test.slow();
 	await newStory(page, `Quay ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	const landed = saved(page);
+	const landed = saved(page, 'The ferry left at dawn.');
 	await editor.click();
 	await page.keyboard.type('The ferry left at dawn.');
 	await landed;
@@ -369,7 +367,7 @@ test('a marker made in another window shows on its words once unsaved edits save
 	await expect(page.locator('.cm-content .ref-word', { hasText: 'dawn' })).toBeVisible();
 	await expect(page.locator('.todo-marker')).toHaveCount(0);
 
-	const stored = saved(page);
+	const stored = saved(page, 'A ferry left at dawn.');
 	release();
 	await stored;
 	await expect(page.locator('.todo-marker')).toHaveText(['ferry']);
@@ -396,7 +394,7 @@ test('marking during an upload over changed text says to wait for the image', as
 	test.slow();
 	await newStory(page, `Sound ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	let landed = saved(page);
+	let landed = saved(page, 'The bell rang.');
 	await editor.click();
 	await page.keyboard.type('The bell rang.');
 	await landed;
@@ -406,7 +404,7 @@ test('marking during an upload over changed text says to wait for the image', as
 		await held;
 		await route.fulfill({ json: { path: '/assets/bell.png' } });
 	});
-	landed = saved(page);
+	landed = saved(page, 'The bell rang.');
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.press('Enter');
 	await pasteImage(page, 'bell.png');
@@ -429,7 +427,7 @@ test('the lost-image notice stops suggesting Undo once newer text loads', async 
 	test.slow();
 	await newStory(page, `Bay ${Date.now()}`);
 	const editor = page.getByRole('textbox', { name: 'Scene text' });
-	let landed = saved(page);
+	let landed = saved(page, 'The gull flew.');
 	await editor.click();
 	await page.keyboard.type('The gull flew.');
 	await landed;
@@ -444,7 +442,7 @@ test('the lost-image notice stops suggesting Undo once newer text loads', async 
 	await pasteImage(page, 'gull.png');
 	await expect(editor).toContainText('Uploading gull.png');
 	// Remove the "Uploading" line, then let the upload finish.
-	landed = saved(page);
+	landed = saved(page, 'The gull flew.');
 	await page.keyboard.press('ControlOrMeta+Home');
 	await page.keyboard.press('End');
 	await page.keyboard.press('ControlOrMeta+Shift+End');

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { copyText } from '#lib/copy-text';
 	import FormStatus from '#lib/components/FormStatus.svelte';
 	import type { ActionData, PageData } from './$types';
 
@@ -14,14 +15,13 @@
 
 	// Briefly marks a row after its sign-up link is copied.
 	let copiedId = $state<string | null>(null);
-	function copyLink(code: PageData['myInvites'][number]) {
+	async function copyLink(code: PageData['myInvites'][number]) {
 		const link = `${data.origin}/signup?code=${encodeURIComponent(code.code)}`;
-		navigator.clipboard.writeText(link).then(() => {
-			copiedId = code.id;
-			setTimeout(() => {
-				if (copiedId === code.id) copiedId = null;
-			}, 1500);
-		});
+		if (!(await copyText(link))) return;
+		copiedId = code.id;
+		setTimeout(() => {
+			if (copiedId === code.id) copiedId = null;
+		}, 1500);
 	}
 </script>
 

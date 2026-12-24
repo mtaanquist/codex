@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
+import { savedWith } from './saves';
 
 // On a narrow window (a small laptop window, or 200% zoom) the story editor
 // shows one pane at a time, picked from a tab bar under the top bar (#737).
@@ -72,9 +73,7 @@ test('the story editor shows one pane at a time on narrow windows', async ({ pag
 	}
 
 	// The editor still saves at phone width.
-	const save = page.waitForResponse(
-		(r) => r.url().includes('/api/scenes/') && r.request().method() === 'PUT' && r.ok()
-	);
+	const save = savedWith(page, '/api/scenes/', 'Written on a narrow window.');
 	await editor.click();
 	await page.keyboard.type('Written on a narrow window.');
 	await save;

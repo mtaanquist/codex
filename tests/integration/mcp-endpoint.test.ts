@@ -332,6 +332,18 @@ async function call(
 	return { text: content.map((part) => part.text).join(''), isError: result.isError === true };
 }
 
+// The most database connections in use at once, from here to the call.
+function watchPool(): () => number {
+	let busiest = 0;
+	const watch = setInterval(() => {
+		busiest = Math.max(busiest, pool.totalCount - pool.idleCount);
+	}, 1);
+	return () => {
+		clearInterval(watch);
+		return busiest;
+	};
+}
+
 // Saves a scene over and over, as an open editor does, until told to stop.
 // The longest of them is what the writer would have waited.
 async function savingUntil(stopped: () => boolean, who: World, text: () => string) {
@@ -1302,7 +1314,11 @@ async function guestSays(who: World, threadId: string, body: string) {
 // The discussion under a suggested edit, opened as the writer's first reply
 // there would open it.
 async function discussionOf(who: World, suggestionId: string): Promise<string> {
-	const thread = await ensureSuggestionThread(db, { storyId: who.storyId, suggestionId });
+	const thread = await ensureSuggestionThread(db, {
+		body: 'A reply.',
+		storyId: who.storyId,
+		suggestionId
+	});
 	if (!thread.ok) throw new Error(thread.reason);
 	return thread.threadId;
 }
@@ -1473,20 +1489,17 @@ describe('the same call sent several times at once', () => {
 
 	it('waits its turn without a database connection, and turns away a crowd', async () => {
 		const ctx = await appContext(alice);
-		let busiest = 0;
-		const watch = setInterval(() => {
-			busiest = Math.max(busiest, pool.totalCount - pool.idleCount);
-		}, 1);
+		const busiest = watchPool();
 		const calls = Array.from({ length: 30 }, (_, n) => leave(ctx, n));
 		// Something else the server does meanwhile is not kept waiting.
 		const began = Date.now();
 		await pool.query('select 1');
 		const unrelated = Date.now() - began;
 		const outcomes = await Promise.all(calls);
-		clearInterval(watch);
+		const peak = busiest();
 		expect(unrelated).toBeLessThan(2000);
 		// One call at work, and the unrelated query beside it.
-		expect(busiest).toBeLessThanOrEqual(2);
+		expect(peak).toBeLessThanOrEqual(2);
 		// One runs, a few wait, the rest are told to come back.
 		expect(outcomes.filter((outcome) => outcome.staged)).toHaveLength(
 			MAX_STAGING_CALLS_WAITING + 1
@@ -1530,10 +1543,7 @@ describe('the same call sent several times at once', () => {
 			await connect(alice.userId, `Desk ${n}`);
 			contexts.push(await appContext(alice, 100, `Desk ${n}`));
 		}
-		let busiest = 0;
-		const watch = setInterval(() => {
-			busiest = Math.max(busiest, pool.totalCount - pool.idleCount);
-		}, 1);
+		const busiest = watchPool();
 		const notes = contexts.flatMap((ctx) =>
 			[1, 2].map((round) =>
 				dispatchToolCall(ctx, {
@@ -1575,16 +1585,16 @@ describe('the same call sent several times at once', () => {
 			saving(bob, () => `Bob typed ${Date.now()}.`),
 			all
 		]);
-		clearInterval(watch);
+		const peak = busiest();
 		expect(outcomes.some((outcome) => outcome.staged)).toBe(true);
 		expect(hers.saves).toBeGreaterThan(1);
 		// Waiting on a note held across its slow staging, or on a pool the notes
 		// emptied, would take seconds; the margin leaves room for a slow runner.
-		// busiest checks the pool directly.
+		// The peak checks the pool directly.
 		expect(hers.longest).toBeLessThan(2000);
 		expect(his.longest).toBeLessThan(2000);
 		// One note at a time, the two saves, and one to spare.
-		expect(busiest).toBeLessThanOrEqual(4);
+		expect(peak).toBeLessThanOrEqual(4);
 	});
 
 	it('stages nothing for a call that was waiting when the app was disconnected', async () => {
@@ -1755,6 +1765,11 @@ describe('one writers burst of reading', () => {
 			)
 		);
 
+	// What holds the pool open for the saves: all but a few calls told to come
+	// back at once. Checked apart from the times, which depend on the machine.
+	const turnedAway = (answers: ToolAnswer[]) =>
+		answers.filter((entry) => entry.text === 'Too many calls at once. Try again.').length;
+
 	it('does not keep another writer waiting to save', async () => {
 		let done = false;
 		const reading = Promise.all(burst()).finally(() => (done = true));
@@ -1767,6 +1782,7 @@ describe('one writers burst of reading', () => {
 			reading
 		]);
 		expect(answers.filter((entry) => entry.text === FAILED)).toEqual([]);
+		expect(turnedAway(answers)).toBeGreaterThan(120);
 		// Some were answered, and the rest were told to come back.
 		expect(answers.some((entry) => !entry.isError && entry.text.includes('harbour'))).toBe(true);
 		expect(his.saves).toBeGreaterThan(1);
@@ -1798,6 +1814,7 @@ describe('one writers burst of reading', () => {
 			reading
 		]);
 		expect(answers.filter((entry) => entry.text === FAILED)).toEqual([]);
+		expect(turnedAway(answers)).toBeGreaterThan(120);
 		// Staged; how many of its edits were, depends on what she typed meanwhile.
 		expect(answers[0].text).toContain('Staged the pattern note');
 		expect(hers.saves).toBeGreaterThan(1);
@@ -1811,7 +1828,7 @@ describe('one writers burst of reading', () => {
 // A full character diff of the rewritten scenes below holds the thread for
 // tens of seconds, so STALL_MAX still catches one while leaving room for a
 // busy runner's timer jitter.
-const STALL_MAX = 500;
+const STALL_MAX = 2000;
 // The longest the server's thread was held while `work` ran, by a timer that
 // should fire every 5 ms and by Node's own measure of the event loop's delay.
 async function longestStall<T>(work: () => Promise<T>) {

@@ -124,7 +124,9 @@ export function richModeExtension(): Extension {
 					update.docChanged ||
 					update.selectionSet ||
 					update.viewportChanged ||
-					update.focusChanged
+					update.focusChanged ||
+					// The parser got further down a long scene.
+					syntaxTree(update.state) !== syntaxTree(update.startState)
 				) {
 					this.decorations = compute(update.view);
 				}

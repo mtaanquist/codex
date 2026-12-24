@@ -673,6 +673,7 @@ as your personal defaults.
 
 What reaches you, and where: the bell in the top bar, email, both, or neither,
 for each kind of event. Emails arrive batched, so a busy hour sends one message.
+A notification you have read is deleted once it is 90 days old.
 
 ## Connected apps
 
