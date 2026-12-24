@@ -445,7 +445,7 @@ export async function checkSignInCode(
 	return { status: 'wrong', lockedNow, warnNow, challengeSpent };
 }
 
-// A password reset kills the live challenge, so someone mid-way through a
+// A new password kills the live challenge, so someone mid-way through a
 // sign-in with the old password is cut off. The miss window is left alone.
 export async function endTotpChallenge(db: Database, userId: string): Promise<void> {
 	await db

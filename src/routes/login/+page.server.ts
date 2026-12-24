@@ -62,17 +62,24 @@ export const actions: Actions = {
 		}
 
 		const result = await verifyCredentials(db, email, password);
-		if (result.status === 'invalid') {
+		const wrong = () => {
 			logEvent('info', 'login.failed', { email });
 			return fail(400, { email, message: 'Wrong email or password.' });
-		}
+		};
+		if (result.status === 'invalid') return wrong();
 		if (result.status !== 'ok') {
 			return fail(403, { email, message: ACCOUNT_GATE_MESSAGES[result.status] });
 		}
 
-		redirect(
-			303,
-			await continueSignIn(db, result.user.id, { request, cookies, getClientAddress }, 'password')
+		const next = await continueSignIn(
+			db,
+			result.user.id,
+			{ request, cookies, getClientAddress },
+			'password',
+			{ passwordHash: result.passwordHash! }
 		);
+		// The password was changed while this request ran.
+		if (!next) return wrong();
+		redirect(303, next);
 	}
 };

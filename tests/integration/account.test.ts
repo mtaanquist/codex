@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, isNull } from 'drizzle-orm';
 import pg from 'pg';
 import { MIN_PASSWORD } from '../../src/lib/password';
 import * as schema from '../../src/lib/server/db/schema';
-import { sessions, users } from '../../src/lib/server/db/schema';
+import { sessions, users, userTotp } from '../../src/lib/server/db/schema';
 import {
 	changePassword,
 	claimHandle,
@@ -13,6 +13,7 @@ import {
 	enableOwnPublishing,
 	listSessions,
 	requestEmailChange,
+	setAccountPassword,
 	revokeOtherSessions,
 	revokeOwnSession,
 	saveIdentity,
@@ -21,10 +22,13 @@ import {
 	verifyAccountPassword
 } from '../../src/lib/server/account';
 import { armToken } from '../../src/lib/server/tokens';
+import { consumeTotpChallenge, issueTotpChallenge } from '../../src/lib/server/two-factor';
 import { sentToken } from './token-helpers';
 import { hashPassword, verifyPassword } from '../../src/lib/server/password';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'account-test-secret';
 
 let pool: pg.Pool;
 let db: Database;
@@ -227,6 +231,13 @@ describe('changePassword', () => {
 		expect(live).not.toContain(other);
 	});
 
+	it('ends a sign-in waiting for its two-factor code', async () => {
+		await db.insert(userTotp).values({ userId, secret: 'x', confirmedAt: new Date() });
+		const challenge = await issueTotpChallenge(db, userId);
+		await setAccountPassword(db, userId, await newSession(), 'a-new-password');
+		expect(await consumeTotpChallenge(db, challenge)).toBeNull();
+	});
+
 	it('rejects a wrong current password and a too-short new one', async () => {
 		const current = await newSession();
 		expect((await changePassword(db, userId, current, 'wrong', 'a-new-password')).ok).toBe(false);
@@ -320,6 +331,39 @@ describe('email change', () => {
 		expect((await confirmEmailChange(db, await sentToken(db, second.tokenId))).ok).toBe(true);
 		[row] = await db.select().from(users).where(eq(users.id, userId));
 		expect(row.email).toBe('second@example.com');
+	});
+
+	it('waits for a newer change under way, and then refuses the older link', async () => {
+		const first = await requestEmailChange(db, userId, 'current-password', 'first@example.com');
+		if (!first.ok) throw new Error('unreachable');
+		const firstLink = await sentToken(db, first.tokenId);
+
+		const newer = await pool.connect();
+		try {
+			const { rows } = await newer.query('select pg_backend_pid() as pid');
+			await newer.query('begin');
+			await newer.query('select 1 from users where id = $1 for no key update', [userId]);
+			const confirming = confirmEmailChange(db, firstLink);
+			await vi.waitFor(async () => {
+				const blocked = await pool.query(
+					'select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+					[rows[0].pid]
+				);
+				expect(blocked.rowCount).toBe(1);
+			});
+			await newer.query('update auth_tokens set consumed_at = now() where id = $1', [
+				first.tokenId
+			]);
+			await newer.query("update users set pending_email = 'second@example.com' where id = $1", [
+				userId
+			]);
+			await newer.query('commit');
+			expect((await confirming).ok).toBe(false);
+		} finally {
+			newer.release();
+		}
+		const [row] = await db.select().from(users).where(eq(users.id, userId));
+		expect(row).toMatchObject({ email: 'acct@example.com', pendingEmail: 'second@example.com' });
 	});
 
 	it('refuses an unknown confirmation token', async () => {

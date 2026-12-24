@@ -64,12 +64,15 @@ export async function lockSignInMethods(
 	return await readSignInMethods(tx, userId, settings, true);
 }
 
-// The provider identity or passkey a sign-in used: the identity by its stored
-// issuer and subject, the passkey by the credential id the authenticator sent.
+// The way in a sign-in used: the provider identity by its stored issuer and
+// subject, the passkey by the credential id the authenticator sent, the password
+// by the hash it matched.
 export type SignInMethodUsed =
-	{ identity: { issuer: string; subject: string } } | { passkeyCredentialId: string };
+	| { identity: { issuer: string; subject: string } }
+	| { passkeyCredentialId: string }
+	| { passwordHash: string };
 
-// Whether the identity or passkey a sign-in used is still on the account,
+// Whether the identity, passkey or password a sign-in used is still the account's,
 // read with the users row locked first, in the same order as
 // lockSignInMethods. A removal holds that lock until it commits, so a sign-in
 // that found the method before the removal sees it gone here and makes no
@@ -82,11 +85,12 @@ export async function lockedMethodRemains(
 	method: SignInMethodUsed
 ): Promise<boolean> {
 	const [user] = await tx
-		.select({ id: users.id })
+		.select({ passwordHash: users.passwordHash })
 		.from(users)
 		.where(eq(users.id, userId))
 		.for('no key update');
 	if (!user) return false;
+	if ('passwordHash' in method) return user.passwordHash === method.passwordHash;
 	const rows =
 		'identity' in method
 			? await tx

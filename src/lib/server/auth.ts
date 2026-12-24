@@ -36,7 +36,8 @@ export async function verifyCredentials(
 	db: Database,
 	email: string,
 	password: string
-): Promise<CredentialResult> {
+	// The hash the password matched, for createSessionIfMethodRemains.
+): Promise<CredentialResult & { passwordHash?: string | null }> {
 	const [user] = await db.select().from(users).where(eq(users.email, email));
 	if (!user) {
 		await verifyPassword(DUMMY_HASH, password);
@@ -45,7 +46,7 @@ export async function verifyCredentials(
 	if (!(await verifyPassword(user.passwordHash, password))) {
 		return { status: 'invalid' };
 	}
-	return gateAccount(user);
+	return { ...gateAccount(user), passwordHash: user.passwordHash };
 }
 
 // The account gates every first factor applies once the factor itself has
