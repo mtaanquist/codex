@@ -66,25 +66,32 @@ function getBoss(): Promise<PgBoss> {
 	starting ??= (async () => {
 		const boss = new PgBoss(DATABASE_URL ?? 'postgres://codex:codex@localhost:5432/codex');
 		boss.on('error', (error) => logEvent('error', 'pgboss.error', errorFields(error)));
-		await boss.start();
-		await boss.createQueue(MENTIONS_SCENE_QUEUE);
-		await boss.createQueue(MENTIONS_UNIVERSE_QUEUE);
-		await boss.createQueue(BACKUP_QUEUE);
-		await boss.createQueue(EMAIL_QUEUE);
-		await boss.createQueue(EMAIL_DEAD_LETTER_QUEUE);
-		await boss.createQueue(EXPORT_ARTIFACTS_QUEUE);
-		await boss.createQueue(USER_EXPORT_QUEUE);
-		await boss.createQueue(MIGRATE_ASSETS_QUEUE);
-		await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
-		await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
-		await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
-		return boss;
+		try {
+			await boss.start();
+			await boss.createQueue(MENTIONS_SCENE_QUEUE);
+			await boss.createQueue(MENTIONS_UNIVERSE_QUEUE);
+			await boss.createQueue(BACKUP_QUEUE);
+			await boss.createQueue(EMAIL_QUEUE);
+			await boss.createQueue(EMAIL_DEAD_LETTER_QUEUE);
+			await boss.createQueue(EXPORT_ARTIFACTS_QUEUE);
+			await boss.createQueue(USER_EXPORT_QUEUE);
+			await boss.createQueue(MIGRATE_ASSETS_QUEUE);
+			await boss.createQueue(NOTIFICATION_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+			await boss.createQueue(REVIEWER_DIGEST_QUEUE, DIGEST_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_REVIEW_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_SUMMARIES_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_ENRICH_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_DRAFT_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(ASSISTANT_REPLY_QUEUE, ASSISTANT_REPLY_QUEUE_OPTIONS);
+			await boss.createQueue(EMBEDDINGS_INDEX_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			await boss.createQueue(NARRATION_QUEUE, ASSISTANT_QUEUE_OPTIONS);
+			return boss;
+		} catch (error) {
+			// The next job tries again: a database that was away once is not away for good.
+			starting = null;
+			await boss.stop({ graceful: false }).catch(() => {});
+			throw error;
+		}
 	})();
 	return starting;
 }
