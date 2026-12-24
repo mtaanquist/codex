@@ -38,6 +38,8 @@
 	import ScopeModels from '#lib/components/ScopeModels.svelte';
 	import ScopeVoice from '#lib/components/ScopeVoice.svelte';
 	import UniverseSuggestions from '#lib/components/UniverseSuggestions.svelte';
+	import { post } from '#lib/api';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { dayKey, formatLongDate, formatNumber, formatTime } from '#lib/format';
 	import type { ActionData, PageData } from './$types';
 
@@ -384,12 +386,13 @@
 	async function restoreRow(row: (typeof data.timeline)[number]) {
 		restoring = row.id;
 		try {
-			const response = await fetch(`/api/revisions/${row.id}/restore`, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entityType: row.entityType, entityId: row.entityId })
-			});
-			if (response.ok) await refreshAll();
+			const result = await post(
+				`/api/revisions/${row.id}/restore`,
+				{ entityType: row.entityType, entityId: row.entityId },
+				'Look at the text before you try again.'
+			);
+			if (result.ok) await refreshAll();
+			else flashActivity('failed', 'That version may not have been restored', result.message);
 		} finally {
 			restoring = null;
 		}

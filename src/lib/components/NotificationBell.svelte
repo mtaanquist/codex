@@ -15,17 +15,19 @@
 	let open = $state(false);
 	let button = $state<HTMLButtonElement>();
 	let loaded = $state(false);
+	let failed = $state(false);
 
 	async function load() {
+		failed = false;
 		try {
 			const response = await fetch('/api/notifications');
-			if (!response.ok) return;
+			if (!response.ok) throw new Error(`notifications: ${response.status}`);
 			const data = (await response.json()) as { unread: number; items: NotificationItem[] };
 			unread = data.unread;
 			items = data.items;
 			loaded = true;
 		} catch {
-			/* the bell just stays empty */
+			failed = true;
 		}
 	}
 
@@ -98,7 +100,13 @@
 			</div>
 			{#if items.length === 0}
 				<div class="empty-state tight">
-					<p class="empty-state-text">{loaded ? 'Nothing yet.' : 'Loading...'}</p>
+					<p class="empty-state-text">
+						{failed
+							? 'Your notifications could not be loaded. Open this again to retry.'
+							: loaded
+								? 'Nothing yet.'
+								: 'Loading...'}
+					</p>
 				</div>
 			{:else}
 				<ul class="topbar-pop-list">

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { apiErrorMessage } from '#lib/format';
 	import type { EditorView } from '@codemirror/view';
 	import Icon from './Icon.svelte';
 
@@ -83,7 +84,7 @@
 				signal: controller.signal
 			});
 			if (!response.ok) {
-				error = 'The Assistant could not draft that. Check your endpoint in account settings.';
+				error = await apiErrorMessage(response, 'The Assistant could not draft that.');
 				return;
 			}
 			const data = (await response.json()) as { text?: string; cutOff?: boolean };
