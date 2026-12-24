@@ -492,17 +492,6 @@
 					<button type="button" class="btn btn-ghost btn-sm" onclick={() => downloadCodes(codes)}>
 						Download .txt
 					</button>
-					<form
-						method="POST"
-						action="?/regenerateRecovery"
-						class="tfa-guard"
-						style="margin-left:auto;"
-					>
-						<ReauthField {reauth} inline />
-						<button type="submit" class="btn btn-ghost btn-sm" disabled={reauth.locked}>
-							Regenerate
-						</button>
-					</form>
 				</div>
 			</div>
 		{/if}

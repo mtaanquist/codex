@@ -1,17 +1,19 @@
 // Review invitations and reviewer access: the invite links an owner shares,
 // and the reviewer cookie that a visitor through one is known by.
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { reviewInvitations, reviewers, stories } from './db/schema.ts';
 import { hashToken } from './tokens.ts';
-import { storyIsLive } from './universe-scope.ts';
+import { invitationIsOpen, storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { EMAIL_RE } from './signup.ts';
 
 const REVIEWER_COOKIE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-export const REVIEWER_COOKIE = 'reviewer';
+// One cookie per story, so joining a second review keeps the first identity. The
+// id is hashed because it is the address of an unlisted story's public page.
+export const reviewerCookie = (storyId: string) => `reviewer-${hashToken(storyId).slice(0, 16)}`;
 
 export async function createReviewInvitation(
 	db: Database,
@@ -180,8 +182,7 @@ export async function reviewerAccess(db: Database, reviewerId: string, storyId: 
 				eq(reviewers.id, reviewerId),
 				eq(reviewInvitations.storyId, storyId),
 				storyIsLive(),
-				isNull(reviewInvitations.revokedAt),
-				or(isNull(reviewInvitations.expiresAt), gt(reviewInvitations.expiresAt, sql`now()`))
+				invitationIsOpen()
 			)
 		);
 	if (!row) return null;

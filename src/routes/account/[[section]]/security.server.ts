@@ -27,7 +27,8 @@ import {
 	isTotpLocked,
 	regenerateRecoveryCodes,
 	TOTP_CODE_LIMIT,
-	TOTP_CODE_WINDOW_MS
+	TOTP_CODE_WINDOW_MS,
+	TOTP_LOCKED_MESSAGE
 } from '#lib/server/two-factor';
 import { removePasskey } from '#lib/server/passkeys';
 import {
@@ -63,8 +64,6 @@ import {
 	setMcpAccountEnabled
 } from '#lib/server/mcp/settings';
 
-const CODES_LOCKED =
-	'Too many wrong codes. Code entry is paused for this account for up to 24 hours.';
 const NEEDS_PASSWORD_TO_DISCONNECT = 'Set a password first, then you can disconnect this.';
 
 type ReauthEvent = {
@@ -143,12 +142,24 @@ async function confirmIdentity(
 
 	const code = formText(data, 'code').replace(/\s+/g, '');
 	if (!code) {
-		return fail(400, { scope, message: 'Enter the current code from your authenticator app.' });
+		return fail(400, {
+			scope,
+			message: recovery
+				? 'Enter the current code from your authenticator app, or a recovery code.'
+				: 'Enter the current code from your authenticator app.'
+		});
 	}
+	const codesLocked = () =>
+		fail(429, {
+			scope,
+			message: recovery
+				? TOTP_LOCKED_MESSAGE
+				: 'Too many wrong codes. Code entry is paused for this account for up to 24 hours.'
+		});
 	const useRecovery = recovery && !/^\d{6}$/.test(code);
 	// Recovery codes cannot be guessed, so as at sign-in they pass both limits.
 	if (!useRecovery) {
-		if (await isTotpLocked(db, userId)) return fail(429, { scope, message: CODES_LOCKED });
+		if (await isTotpLocked(db, userId)) return codesLocked();
 		if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
 			return fail(429, {
 				scope,
@@ -158,7 +169,7 @@ async function confirmIdentity(
 	}
 	const result = await checkSignInCode(db, userId, code, { recovery: useRecovery });
 	if (result.status === 'right') return null;
-	if (result.status === 'locked') return fail(429, { scope, message: CODES_LOCKED });
+	if (result.status === 'locked') return codesLocked();
 	if (result.status === 'wrong') {
 		logEvent('info', 'totp.failed', { userId, recovery: useRecovery, via: 'account' });
 		if (result.lockedNow || result.warnNow) {
@@ -168,11 +179,11 @@ async function confirmIdentity(
 			});
 			await emailWrongCodes(userId, result.lockedNow);
 		}
-		if (result.lockedNow) return fail(429, { scope, message: CODES_LOCKED });
+		if (result.lockedNow) return codesLocked();
 	}
 	return fail(400, {
 		scope,
-		message: useRecovery
+		message: recovery
 			? 'That code is not right. Enter the six digits from your authenticator app, or a recovery code you have not used.'
 			: 'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
 	});

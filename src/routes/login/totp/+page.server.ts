@@ -1,4 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { createSession, SESSION_COOKIE } from '#lib/server/auth';
@@ -15,6 +16,7 @@ import {
 	TOTP_LOCKED_NOW_MESSAGE
 } from '#lib/server/two-factor';
 import { emailWrongCodes } from '#lib/server/oidc-email';
+import { users } from '#lib/server/db/schema';
 import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
@@ -101,16 +103,18 @@ export const actions: Actions = {
 
 		// Spend the challenge now the code is accepted: a stale or replayed cookie
 		// whose nonce no longer matches is refused even with a valid code.
-		if (!(await consumeTotpChallenge(db, cookies.get(TOTP_CHALLENGE_COOKIE)))) {
-			cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
-			redirect(303, '/login');
-		}
-
-		const session = await createSession(db, userId, {
-			userAgent: request.headers.get('user-agent'),
-			ip: getClientAddress()
+		// The account lock comes first, as a password change takes it: the change then
+		// either ended the challenge or signs this session out.
+		const session = await db.transaction(async (tx) => {
+			await tx.select().from(users).where(eq(users.id, userId)).for('no key update');
+			if (!(await consumeTotpChallenge(tx, cookies.get(TOTP_CHALLENGE_COOKIE)))) return null;
+			return await createSession(tx, userId, {
+				userAgent: request.headers.get('user-agent'),
+				ip: getClientAddress()
+			});
 		});
 		cookies.delete(TOTP_CHALLENGE_COOKIE, { path: '/' });
+		if (!session) redirect(303, '/login');
 		cookies.set(SESSION_COOKIE, session.token, {
 			path: '/',
 			httpOnly: true,
