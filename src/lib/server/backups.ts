@@ -432,7 +432,7 @@ export async function runBackup(
 		if (
 			previous?.contentHash === contentHash &&
 			// A key that may not list still backs up: uploaded when it cannot tell.
-			(await store.list().catch(() => [])).includes(previous.objectKey!)
+			(await store.list().catch((): string[] => [])).includes(previous.objectKey!)
 		) {
 			await db
 				.update(backupRuns)
