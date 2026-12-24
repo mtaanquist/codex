@@ -162,9 +162,10 @@ describe('buildAccountExport', () => {
 			.insert(relationTypes)
 			.values({
 				universeId: universe.id,
-				ownerId,
+				key: 'envies',
 				forwardLabel: 'envies',
-				reverseLabel: 'envied by'
+				fromType: 'character',
+				toType: 'character'
 			})
 			.returning();
 		await db.insert(entityRelationships).values({
