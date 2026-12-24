@@ -117,8 +117,12 @@ const REFUSED_STREAM_MESSAGE = 'The model declined to answer this request.';
 // paused turn back resumes it. A turn still paused after this many resumes is
 // reported instead of returned half done.
 const MAX_PAUSE_RESUMES = 2;
-const PAUSED_MESSAGE =
-	'The reply stopped partway through a web search and could not be finished. Try again.';
+export class ReplyPausedError extends Error {
+	constructor() {
+		super('The reply stopped partway through a web search and could not be finished. Try again.');
+		this.name = 'ReplyPausedError';
+	}
+}
 
 // The absolute ceiling on tool calls in one run, whatever the request asks
 // for; a cross-scene pass over a long story is the case that needs the room.
@@ -957,7 +961,7 @@ async function agentLoop(
 			const tokens = retryTokens();
 			response = await round(tokens);
 			if (response.finishReason === 'length') {
-				throw new Error(
+				throw new ReplyCutOffError(
 					`The model's reply was cut off at the ${tokens} token limit, twice in a row. Nothing was applied. Raise the role's Longest reply in its Tune window under Account, Assistant.`
 				);
 			}
@@ -965,8 +969,8 @@ async function agentLoop(
 		if (response.finishReason === 'refusal') throw new ReplyRefusedError();
 		if (response.finishReason === 'paused') {
 			pauses += 1;
-			if (pauses > MAX_PAUSE_RESUMES) throw new Error(PAUSED_MESSAGE);
-			if (req.mayResend && !req.mayResend()) throw new Error(PAUSED_MESSAGE);
+			if (pauses > MAX_PAUSE_RESUMES) throw new ReplyPausedError();
+			if (req.mayResend && !req.mayResend()) throw new ReplyPausedError();
 			pausedText += response.content;
 			push({ role: 'assistant', content: response.content, raw: response.raw });
 			continue;
@@ -1149,10 +1153,10 @@ export async function completeDetailed(
 		content += response.content;
 		if (response.finishReason === 'refusal') throw new ReplyRefusedError();
 		if (response.finishReason === 'paused') {
-			if (pauses >= MAX_PAUSE_RESUMES) throw new Error(PAUSED_MESSAGE);
+			if (pauses >= MAX_PAUSE_RESUMES) throw new ReplyPausedError();
 			// A resume is one more billed request, so the caller's ceiling is
 			// asked here as it is before a retry.
-			if (req.mayResend && !req.mayResend()) throw new Error(PAUSED_MESSAGE);
+			if (req.mayResend && !req.mayResend()) throw new ReplyPausedError();
 			messages.push({ role: 'assistant', content: response.content, raw: response.raw });
 			continue;
 		}

@@ -277,6 +277,24 @@ describe('assistantSseResponse', () => {
 		expect(await listChat(db, userId, chatId)).toEqual([]);
 	});
 
+	it.each([
+		['length' as const, /cut off at the \d+ token limit, twice in a row/],
+		['refusal' as const, /declined to answer/],
+		['paused' as const, /stopped partway through a web search/],
+		[401, /^Endpoint returned 401: Bad key$/]
+	])('tells the writer why a turn with tools ended: %s', async (reason, message) => {
+		providerSlot.current = {
+			...streamingProvider(async function* () {}),
+			async respond() {
+				if (typeof reason === 'number') throw new Error(`Endpoint returned ${reason}: Bad key`);
+				return { content: '', toolCalls: [], finishReason: reason };
+			}
+		};
+		const request = new Request('http://localhost/api/assistant/chat', { method: 'POST' });
+		const frames = parseFrames(await sse(request, true).text());
+		expect(frames.at(-1)).toEqual({ type: 'error', message: expect.stringMatching(message) });
+	});
+
 	it('tells the writer which host the egress guard refused and what to ask the admin', async () => {
 		await saveAccountLlmConfig(db, userId, {
 			enabled: true,
