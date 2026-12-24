@@ -808,7 +808,11 @@ export function createHandlers(deps: WorkerDeps) {
 				services.s3AssetStore(target)
 			);
 			await recordAssetMigrationResult(db, { finishedAt: new Date().toISOString(), ...result });
-			if (result.failed === 0) await clearAssetMigrationSource(db);
+			// Changed again meanwhile: the storage waiting now is another one.
+			const waiting = await assetMigrationSource(db);
+			if (result.failed === 0 && waiting && sameStorage(waiting, source)) {
+				await clearAssetMigrationSource(db);
+			}
 			logEvent(result.failed > 0 ? 'warn' : 'info', 'assets.migration', {
 				copied: result.copied,
 				failed: result.failed

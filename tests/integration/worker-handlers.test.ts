@@ -1772,6 +1772,29 @@ describe('asset migration', () => {
 		expect(buckets.get('bucket-b')?.size).toBe(2);
 	});
 
+	it('keeps a source stashed by another change during the copy', async () => {
+		await stashMove();
+		const { store } = memoryBuckets({
+			'bucket-a': { 'codex-assets/one': 'one', 'codex-assets/two': 'two' }
+		});
+		const { handlers } = harness({
+			s3AssetStore: (config: AssetConfig) => ({
+				...store(config),
+				async upload() {
+					await pool.query(
+						`update app_settings set value = jsonb_set(value, '{bucket}', '"bucket-b"')
+							where key = 'asset-storage-migration'`
+					);
+				}
+			})
+		});
+
+		await handlers.migrateAssets();
+
+		expect(await assetMigrationResult(db)).toMatchObject({ copied: 2, failed: 0 });
+		expect(await assetMigrationSource(db)).toMatchObject({ bucket: 'bucket-b' });
+	});
+
 	it('clears the stashed source once everything copied', async () => {
 		await stashMove();
 		const { buckets, store } = memoryBuckets({
