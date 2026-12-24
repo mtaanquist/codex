@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
+import { authorName } from '#lib/author-name';
 import { db } from '#lib/server/db';
 import {
 	ownProfilePreview,
@@ -36,5 +37,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		}
 	}
 	if (!identity && !own) error(404, 'Not found');
-	return { handle, shelf, profile, identity, preview };
+	// Only the name readers see: the page data must not carry the account's own
+	// name beside a pen name.
+	return { handle, shelf, profile, author: authorName(identity), preview };
 };

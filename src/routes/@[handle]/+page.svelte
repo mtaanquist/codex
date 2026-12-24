@@ -5,7 +5,7 @@
 	import ReaderFooter from '#lib/components/ReaderFooter.svelte';
 	import ShelfGrid from '#lib/components/ShelfGrid.svelte';
 	import { pageCrumb } from '#lib/chrome';
-	import { authorInitials, authorName } from '#lib/author-name';
+	import { authorInitials } from '#lib/author-name';
 	import { formatNumber } from '#lib/format';
 	import type { PageData } from './$types';
 
@@ -18,7 +18,7 @@
 	const profile = $derived(data.profile);
 	// The chrome names the author; the handle is the address, so it stays in the
 	// URL and in the header line under the name.
-	const author = $derived(authorName(data.identity));
+	const author = $derived(data.author);
 	const shelfHref = $derived(resolve('/@[handle]', { handle: data.handle }));
 
 	// Only http(s) addresses become live links; anything else (a bare handle,

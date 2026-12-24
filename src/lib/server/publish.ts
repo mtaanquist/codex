@@ -360,8 +360,6 @@ function shelfRows(
 export async function publicProfile(db: Database, handle: string) {
 	const [row] = await db
 		.select({
-			displayName: users.displayName,
-			penName: users.penName,
 			bioMd: users.bioMd,
 			links: users.links,
 			commissionsOpen: users.commissionsOpen,
@@ -379,8 +377,6 @@ export async function publicProfile(db: Database, handle: string) {
 export async function ownProfilePreview(db: Database, userId: string, handle: string) {
 	const [row] = await db
 		.select({
-			displayName: users.displayName,
-			penName: users.penName,
 			bioMd: users.bioMd,
 			links: users.links,
 			commissionsOpen: users.commissionsOpen,

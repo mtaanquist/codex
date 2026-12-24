@@ -32,6 +32,7 @@ import { queueSceneMentions } from '#lib/server/jobs';
 import { assistantLayout, saveStoryLlmOverride } from '#lib/server/llm/config';
 import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { notifySuggestionDiscussion, notifyThreadReviewers } from '#lib/server/notify';
+import { shownNameOf } from '#lib/server/shown-name';
 import { teaser } from '#lib/notifications';
 import { listTrashedScenes } from '#lib/server/scene-lifecycle';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
@@ -178,7 +179,7 @@ export const actions: Actions = {
 		// Reviewers in the thread hear back; their review link is the way in,
 		// so the notification informs without navigating.
 		await notifyThreadReviewers(db, threadId, {
-			title: `${locals.user!.displayName} replied to your comment on "${story.title}"`,
+			title: `${await shownNameOf(db, locals.user!.id)} replied to your comment on "${story.title}"`,
 			detail: teaser(formText(data, 'body')),
 			threadId,
 			commentId: result.commentId
@@ -210,7 +211,7 @@ export const actions: Actions = {
 			db,
 			{ suggestionId, threadId: thread.threadId },
 			{
-				title: `${locals.user!.displayName} replied on your suggested edit on "${story.title}"`,
+				title: `${await shownNameOf(db, locals.user!.id)} replied on your suggested edit on "${story.title}"`,
 				detail: teaser(body),
 				threadId: thread.threadId,
 				commentId: result.commentId
