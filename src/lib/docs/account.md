@@ -60,7 +60,8 @@ to hide or show the list; Codex remembers your choice in this browser.
 Set your display name and, if you like, a separate pen name to show on your
 public pages and to the people who review your stories. With a pen name set,
 they see it on your comments and in the emails about your replies, and your
-display name stays inside your account. If you write in a language that is not the one you grew up
+display name stays inside your account. Authors whose stories you review see
+your pen name too, and a new one also shows on reviews you already joined. If you write in a language that is not the one you grew up
 speaking, set "Native language" to the language you grew up speaking. For a story whose language is set to
 another language, the Assistant then also looks for habits carried over from
 your native language, such as idioms translated word for word, false friends,

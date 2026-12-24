@@ -31,7 +31,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createReviewInvitation, ensureReviewer, issueReviewerToken } =
 	await import('../../src/lib/server/review');
-const { saveIdentity } = await import('../../src/lib/server/account');
+const { saveIdentity, setPenNameIfUnset } = await import('../../src/lib/server/account');
 const page = await import('../../src/routes/review/[token]/+page.server');
 
 const BODY = 'The quick brown fox jumps over the lazy dog.';
@@ -146,6 +146,11 @@ describe('a signed-in reviewer', () => {
 		const migration = readFileSync('drizzle/0171_reviewers-shown-name.sql', 'utf8');
 		await pool.query(migration);
 		expect(await names()).toEqual(['A. Vane', 'Robin']);
+
+		// The pen name picked when first publishing.
+		await db.update(users).set({ penName: null }).where(eq(users.id, authorId));
+		await setPenNameIfUnset(db, authorId, 'Vane');
+		expect(await names()).toEqual(['Robin', 'Vane']);
 	});
 });
 
