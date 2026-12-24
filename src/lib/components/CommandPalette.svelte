@@ -5,8 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
-	import { deserialize } from '$app/forms';
-	import type { ActionResult } from '@sveltejs/kit';
+	import { deserialize, type ActionResult } from '$app/forms';
 	import { flashActivity } from '#lib/activity.svelte';
 	import { closePalette, openPalette, palette } from '#lib/palette.svelte';
 	import { modal } from '#lib/modal';
