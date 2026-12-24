@@ -282,6 +282,8 @@ describe('email change', () => {
 
 	it('rejects an invalid address', async () => {
 		expect((await startEmailChange(db, userId, 'nope')).ok).toBe(false);
+		const long = `${'a'.repeat(300)}@example.com`;
+		expect((await startEmailChange(db, userId, long)).ok).toBe(false);
 		const [row] = await db.select().from(users).where(eq(users.id, userId));
 		expect(row.pendingEmail).toBeNull();
 	});
