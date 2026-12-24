@@ -416,6 +416,9 @@ export function parseStoryZip(bytes: Uint8Array): ImportPlan {
 	if (`${root}reviews.md` in entries) {
 		problems.push('The review comments in this archive were not imported.');
 	}
+	if (`${root}relationships.md` in entries) {
+		problems.push('The relationships in this archive were not imported.');
+	}
 	// An archive edited on Windows may carry \r\n line breaks; the editor and
 	// the front matter parser count a line break as one \n.
 	const read = (path: string) => stripControlCharacters(toLf(strFromU8(entries[path])));

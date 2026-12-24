@@ -1214,7 +1214,7 @@
 				<h2 class="admin-block-title">Export universe</h2>
 				<p class="admin-block-sub">
 					This universe and its stories as they are now, in a single archive. History, the trash,
-					review comments and Assistant chats are not in it.
+					review comments, drafts that wait for your answer and Assistant chats are not in it.
 				</p>
 			</div>
 			<p class="danger-row-body">

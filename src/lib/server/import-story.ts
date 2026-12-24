@@ -20,6 +20,7 @@ import {
 import { entityNameColumn, entityTable, type EntityType } from './entity-lookups';
 import { uniqueSlug } from './slugs';
 import { isUniqueViolation } from './db-errors';
+import { rewriteAssetReferences } from '../markdown';
 import { wordCount } from '../word-count';
 import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
@@ -346,6 +347,9 @@ export async function runImport(
 		}
 		const rewrite = (body: string) =>
 			rewriteBundledAssetLinks(body, (id) => assetLinks.get(id) ?? null);
+		// Front matter keeps the app's own links rather than bundled ones.
+		const rewriteFront = (text: string) =>
+			rewriteAssetReferences(text, (id) => assetLinks.get(id) ?? `/assets/${id}`);
 
 		const { resolutions, problems: noteProblems } = await resolveNotes(db, universe.id, plan.notes);
 		problems.push(...noteProblems);
@@ -472,7 +476,7 @@ export async function runImport(
 							title: scene.title,
 							bodyMd,
 							status: scene.status ?? 'draft',
-							summaryMd: scene.summaryMd ?? null,
+							summaryMd: scene.summaryMd ? rewriteFront(scene.summaryMd) : null,
 							// Before any text, so the Assistant's summary counts as out of date and
 							// the next summary pass rewrites it.
 							summaryGeneratedAt: scene.summaryByAssistant ? new Date(0) : null,
@@ -483,14 +487,19 @@ export async function runImport(
 					await recordFirstText(tx, 'scene', row.id, bodyMd);
 					if (scene.markers) {
 						await tx.insert(sceneMarkers).values(
-							scene.markers.map((marker) => ({
-								sceneId: row.id,
-								ownerId: universe.ownerId,
-								kind: marker.kind,
-								bodyMd: marker.note,
-								resolvedAt: marker.resolved ? sql`now()` : null,
-								...markerAnchor(bodyMd, marker)
-							}))
+							scene.markers.map((marker) => {
+								const text = rewriteFront(marker.text);
+								const anchor = markerAnchor(bodyMd, { ...marker, text });
+								return {
+									sceneId: row.id,
+									ownerId: universe.ownerId,
+									kind: marker.kind,
+									// A marker with neither a note nor a place would say nothing.
+									bodyMd: marker.note ?? (anchor.anchorStart === null ? text : null),
+									resolvedAt: marker.resolved ? sql`now()` : null,
+									...anchor
+								};
+							})
 						);
 					}
 					if (scene.pov || scene.location || scene.present) named.push({ id: row.id, scene });
