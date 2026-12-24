@@ -324,9 +324,8 @@
 			section: 'history'
 		});
 		void goto(filter === 'all' ? path : withQuery(path, { filter }), {
-			replaceState: true,
-			noScroll: true,
-			keepFocus: true
+			replace: true,
+			reset: false
 		});
 	}
 
