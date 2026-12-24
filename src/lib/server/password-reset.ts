@@ -4,7 +4,6 @@ import { storePassword } from './account';
 import { users } from './db/schema';
 import { hashPassword } from './password';
 import { consumeToken, NO_USER, reserveToken, revokeTokens } from './tokens';
-import { endTotpChallenge } from './two-factor';
 import { MIN_PASSWORD } from '#lib/password';
 
 const RESET_TTL_MINUTES = 60;
@@ -52,7 +51,6 @@ export async function resetPassword(
 		// signed in. Sibling reset links die with this one, so a second link
 		// cannot reset the password again after recovery.
 		await storePassword(tx, userId, passwordHash, null);
-		await endTotpChallenge(tx, userId);
 	});
 	return { ok: true, userId };
 }

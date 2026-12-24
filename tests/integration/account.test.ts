@@ -5,7 +5,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import pg from 'pg';
 import { MIN_PASSWORD } from '../../src/lib/password';
 import * as schema from '../../src/lib/server/db/schema';
-import { sessions, users } from '../../src/lib/server/db/schema';
+import { sessions, users, userTotp } from '../../src/lib/server/db/schema';
 import {
 	changePassword,
 	claimHandle,
@@ -13,6 +13,7 @@ import {
 	enableOwnPublishing,
 	listSessions,
 	requestEmailChange,
+	setAccountPassword,
 	revokeOtherSessions,
 	revokeOwnSession,
 	saveIdentity,
@@ -21,10 +22,13 @@ import {
 	verifyAccountPassword
 } from '../../src/lib/server/account';
 import { armToken } from '../../src/lib/server/tokens';
+import { consumeTotpChallenge, issueTotpChallenge } from '../../src/lib/server/two-factor';
 import { sentToken } from './token-helpers';
 import { hashPassword, verifyPassword } from '../../src/lib/server/password';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
+
+process.env.APP_SECRET = process.env.APP_SECRET || 'account-test-secret';
 
 let pool: pg.Pool;
 let db: Database;
@@ -225,6 +229,13 @@ describe('changePassword', () => {
 		const live = (await liveSessions()).map((s) => s.id);
 		expect(live).toContain(current);
 		expect(live).not.toContain(other);
+	});
+
+	it('ends a sign-in waiting for its two-factor code', async () => {
+		await db.insert(userTotp).values({ userId, secret: 'x', confirmedAt: new Date() });
+		const challenge = await issueTotpChallenge(db, userId);
+		await setAccountPassword(db, userId, await newSession(), 'a-new-password');
+		expect(await consumeTotpChallenge(db, challenge)).toBeNull();
 	});
 
 	it('rejects a wrong current password and a too-short new one', async () => {
