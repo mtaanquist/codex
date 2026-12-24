@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from './db';
 import { users } from './db/schema';
-import { securityChangeEmail, type EmailMessage } from './email';
+import { securityChangeEmail, totpLockedEmail, totpWarningEmail, type EmailMessage } from './email';
 import { queueEmail } from './jobs';
 import { errorFields, logEvent } from './log';
 import { effectiveSmtp } from './settings';
@@ -31,4 +31,10 @@ export async function emailSecurityChange(
 	detail?: string
 ): Promise<void> {
 	await emailAccountOwner(userId, (to) => securityChangeEmail(to, change, detail));
+}
+
+// Tells the owner about wrong two-factor codes on their account, when a miss
+// locked code entry or reached the warning (see checkSignInCode).
+export async function emailWrongCodes(userId: string, lockedNow: boolean): Promise<void> {
+	await emailAccountOwner(userId, lockedNow ? totpLockedEmail : totpWarningEmail);
 }

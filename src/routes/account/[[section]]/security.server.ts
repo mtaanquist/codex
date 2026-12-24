@@ -19,12 +19,16 @@ import { queueEmail } from '#lib/server/jobs';
 import { secretsAvailable } from '#lib/server/crypto';
 import {
 	beginEnrollment,
+	checkSignInCode,
 	cancelPendingEnrollment,
 	confirmEnrollment,
 	disableTotp,
+	isTotpEnabled,
+	isTotpLocked,
 	regenerateRecoveryCodes,
-	totpStatus,
-	verifyUserTotp
+	TOTP_CODE_LIMIT,
+	TOTP_CODE_WINDOW_MS,
+	TOTP_LOCKED_MESSAGE
 } from '#lib/server/two-factor';
 import { removePasskey } from '#lib/server/passkeys';
 import {
@@ -35,7 +39,8 @@ import {
 } from '#lib/server/reauth';
 import { MIN_PASSWORD } from '#lib/password';
 import { NO_WAY_TO_CONFIRM } from '#lib/reauth';
-import { emailSecurityChange } from '#lib/server/oidc-email';
+import { emailSecurityChange, emailWrongCodes } from '#lib/server/oidc-email';
+import { rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import {
 	accountProvider,
@@ -118,25 +123,70 @@ async function reconfirm(
 }
 
 // Opening the account to outside programs (turning access on, making a
-// personal access token) hands out a credential that outlives the session, so
-// it asks who is there: the password or a fresh provider sign-in, and the
-// authenticator code when two-factor is on. Returns the failure to answer
-// with, or null to go on.
-async function confirmIdentity(event: ReauthEvent, data: FormData, scope: string) {
+// personal access token) hands out a credential that outlives the session, and
+// two-factor must not come off for someone who only has the password. So these
+// ask who is there: the password or a fresh provider sign-in, and the
+// authenticator code when two-factor is on, under the same limits as at sign-in.
+// With `recovery` a recovery code does too, for an owner who lost the app.
+// Returns the failure to answer with, or null to go on.
+async function confirmIdentity(
+	event: ReauthEvent,
+	data: FormData,
+	scope: string,
+	{ acknowledge, recovery = false }: { acknowledge?: boolean; recovery?: boolean } = {}
+) {
 	const userId = event.locals.user!.id;
-	const refused = await reconfirm(event, data, scope);
+	const refused = await reconfirm(event, data, scope, { acknowledge });
 	if (refused) return refused;
-	if ((await totpStatus(db, userId)).status === 'on') {
-		const code = formText(data, 'code').replace(/\s+/g, '');
-		if (!(await verifyUserTotp(db, userId, code))) {
-			return fail(400, {
+	if (!(await isTotpEnabled(db, userId))) return null;
+
+	const code = formText(data, 'code').replace(/\s+/g, '');
+	if (!code) {
+		return fail(400, {
+			scope,
+			message: recovery
+				? 'Enter the current code from your authenticator app, or a recovery code.'
+				: 'Enter the current code from your authenticator app.'
+		});
+	}
+	const codesLocked = () =>
+		fail(429, {
+			scope,
+			message: recovery
+				? TOTP_LOCKED_MESSAGE
+				: 'Too many wrong codes. Code entry is paused for this account for up to 24 hours.'
+		});
+	const useRecovery = recovery && !/^\d{6}$/.test(code);
+	// Recovery codes cannot be guessed, so as at sign-in they pass both limits.
+	if (!useRecovery) {
+		if (await isTotpLocked(db, userId)) return codesLocked();
+		if (!rateLimit(`totp:${userId}`, TOTP_CODE_LIMIT, TOTP_CODE_WINDOW_MS).allowed) {
+			return fail(429, {
 				scope,
-				message:
-					'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
+				message: 'Too many attempts. Wait a few minutes and try again.'
 			});
 		}
 	}
-	return null;
+	const result = await checkSignInCode(db, userId, code, { recovery: useRecovery });
+	if (result.status === 'right') return null;
+	if (result.status === 'locked') return codesLocked();
+	if (result.status === 'wrong') {
+		logEvent('info', 'totp.failed', { userId, recovery: useRecovery, via: 'account' });
+		if (result.lockedNow || result.warnNow) {
+			logEvent('warn', result.lockedNow ? 'totp.locked' : 'totp.warned', {
+				userId,
+				via: 'account'
+			});
+			await emailWrongCodes(userId, result.lockedNow);
+		}
+		if (result.lockedNow) return codesLocked();
+	}
+	return fail(400, {
+		scope,
+		message: recovery
+			? 'That code is not right. Enter the six digits from your authenticator app, or a recovery code you have not used.'
+			: 'That code is not right. Enter the current code from your authenticator app. Each code works once, so if you have just used this one, wait for the next.'
+	});
 }
 
 // The Security section: two-factor, passkeys, re-confirmation, sign-in
@@ -173,7 +223,10 @@ export const securityActions = {
 	},
 	disableTotp: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp', { acknowledge: true });
+		const refused = await confirmIdentity({ locals, cookies }, data, 'totp', {
+			acknowledge: true,
+			recovery: true
+		});
 		if (refused) return refused;
 		if (await disableTotp(db, locals.user!.id)) {
 			await emailSecurityChange(
@@ -185,7 +238,8 @@ export const securityActions = {
 	},
 	regenerateRecovery: async ({ request, locals, cookies }) => {
 		const data = await request.formData();
-		const refused = await reconfirm({ locals, cookies }, data, 'totp');
+		// Fresh recovery codes would turn two-factor off, so they need the same.
+		const refused = await confirmIdentity({ locals, cookies }, data, 'totp', { recovery: true });
 		if (refused) return refused;
 		const codes = await regenerateRecoveryCodes(db, locals.user!.id);
 		if (!codes) return fail(400, { scope: 'totp', message: 'Two-factor authentication is off.' });

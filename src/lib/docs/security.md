@@ -13,8 +13,10 @@ connect, and making a personal access token all ask you to confirm it is you
 first. Type your password into the form. If you sign in with an outside
 provider, you can confirm with it instead; see
 [Signing in with a provider](/docs/sign-in-provider). Connecting a provider
-always asks for your password, and your authenticator code if you use
-two-factor authentication.
+always asks for your password. If you use two-factor authentication, that,
+turning two-factor off, new recovery codes, letting apps connect and making a
+personal access token also ask for your authenticator code. Wrong codes count
+toward the same daily limit as at sign-in.
 
 ## Password and email
 
@@ -39,7 +41,8 @@ turn it on, select Set up, scan the QR code (or type the key) into your app,
 then enter a code and your password to confirm. You are shown a set of recovery
 codes once: save them somewhere safe, as each one signs you in if you lose the
 app. When it is on, you can regenerate the recovery codes or turn it off; both
-ask for your password first, and turning it off asks you to confirm once more
+ask for your password and a code first: the current one from your app, or a
+recovery code if you lost the app. Turning it off asks you to confirm once more
 (or to tick "I understand", if you confirmed with a sign-in provider).
 
 After your password at sign-in, you are asked for a code. If you have lost both
