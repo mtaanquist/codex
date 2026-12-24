@@ -3,7 +3,7 @@ import type { Database } from './auth.ts';
 import { stories, storyTags, tags, universes } from './db/schema.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { pageIndex } from './paging.ts';
-import { pattern } from './search.ts';
+import { likePattern } from './sql-like.ts';
 import { isUuid } from '../slug.ts';
 import { cleanTagName, MAX_FANDOMS, MAX_TAG_LENGTH, MAX_TAGS, tagSlug } from '../story-tags.ts';
 import { warningKey } from '../assistant-preferences.ts';
@@ -407,7 +407,7 @@ export async function listTagsForModeration(
 			) used)`
 		})
 		.from(tags)
-		.where(and(eq(tags.kind, kind), query ? ilike(tags.name, pattern(query)) : undefined))
+		.where(and(eq(tags.kind, kind), query ? ilike(tags.name, likePattern(query)) : undefined))
 		.orderBy(asc(tags.name))
 		.limit(PAGE_SIZE + 1)
 		.offset(page * PAGE_SIZE);
@@ -796,7 +796,7 @@ export async function suggestFandoms(
 	const rows = await db.execute(sql`
 		select id, name from tags
 		where kind = 'fandom' and removed_at is null and merged_into_id is null
-			and (name ilike ${pattern(q)} or word_similarity(${q}, name) > 0.4)
+			and (name ilike ${likePattern(q)} or word_similarity(${q}, name) > 0.4)
 		order by word_similarity(${q}, name) desc, name
 		limit 8
 	`);

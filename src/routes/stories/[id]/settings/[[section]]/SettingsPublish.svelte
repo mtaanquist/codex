@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { formatDateTime } from '#lib/format';
+	import { formatBytes, formatDateTime } from '#lib/format';
 	import { tick, untrack } from 'svelte';
 	import { enhance } from '#lib/enhance';
 	import { reloadKeepingTyped } from '#lib/autosave-form';
@@ -53,12 +53,6 @@
 		epub: 'EPUB',
 		pdf: 'PDF'
 	};
-
-	function formatBytes(bytes: number): string {
-		if (bytes < 1024) return `${bytes} B`;
-		if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-	}
 </script>
 
 <div class="admin-block-head">

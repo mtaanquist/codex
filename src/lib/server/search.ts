@@ -2,6 +2,7 @@ import type { SearchResult } from '#lib/wire-types';
 import { and, asc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { scenes, stories, universes } from './db/schema.ts';
+import { likePattern } from './sql-like.ts';
 import { storyAssistantOn } from './universe-scope.ts';
 import {
 	entityAliasColumn,
@@ -28,12 +29,6 @@ const PER_TYPE = 5;
 // palette's first keystrokes search names only.
 const MIN_PASSAGE_QUERY = 3;
 
-// % and _ are wildcards inside ILIKE patterns; a literal search means
-// escaping them.
-export function pattern(query: string): string {
-	return `%${query.replace(/[\\%_]/g, '\\$&')}%`;
-}
-
 export async function searchAll(
 	db: Database,
 	userId: string,
@@ -47,7 +42,7 @@ export async function searchAll(
 ): Promise<SearchResult[]> {
 	const trimmed = query.trim();
 	if (trimmed === '') return [];
-	const like = pattern(trimmed);
+	const like = likePattern(trimmed);
 	// Folded into every subquery's filter; undefined conditions are ignored by
 	// drizzle's and(), so an absent universe means no restriction.
 	const inUniverse = opts?.universeId ? eq(universes.id, opts.universeId) : undefined;

@@ -7,6 +7,7 @@ import {
 	users,
 	type AssistantChatMeta
 } from '../db/schema';
+import { isForeignKeyViolation } from '../db-errors.ts';
 import { ENTITY_TYPES, entityTable } from '../entity-lookups.ts';
 import {
 	readChatSettings,
@@ -480,13 +481,6 @@ export function mergeAdjacentTurns(turns: ChatMessage[]): ChatMessage[] {
 		} else merged.push(turn);
 	}
 	return merged;
-}
-
-export function isForeignKeyViolation(err: unknown): boolean {
-	for (let e = err as { code?: unknown; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
-		if (e.code === '23503') return true;
-	}
-	return false;
 }
 
 // A chat the request created that ended with no turns stored (a recap that

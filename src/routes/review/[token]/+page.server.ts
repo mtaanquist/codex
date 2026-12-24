@@ -53,7 +53,7 @@ async function currentReviewer(token: string, cookies: Cookies) {
 	if (resolved.status !== 'ok') return { resolved, access: null };
 	const reviewerId = readReviewerToken(
 		cookies.get(reviewerCookie(resolved.invitation.storyId)) ??
-			// Guests who joined before 5.0.5 hold the one shared cookie.
+			// Guests who joined before 5.0.4 hold the one shared cookie.
 			cookies.get('reviewer')
 	);
 	if (!reviewerId) return { resolved, access: null };
@@ -127,6 +127,31 @@ export const load: PageServerLoad = async ({ params, cookies, locals }) => {
 	};
 };
 
+// The opening of every action by a guest who has joined: the link works and the
+// guest may use it, within the rate limit when the action writes something new.
+async function actingGuest(
+	token: string,
+	cookies: Cookies,
+	{ suggests = false, limited = true } = {}
+) {
+	const { resolved, access } = await currentReviewer(token, cookies);
+	if (resolved.status !== 'ok' || !access) {
+		return { refused: fail(403, { message: 'This link no longer works.' }) };
+	}
+	// The link in the URL decides, as it does for the page: the cookie may
+	// come from an earlier invitation to the same story.
+	if (suggests && !resolved.invitation.canSuggest) {
+		return { refused: fail(403, { message: 'This review link is for comments only.' }) };
+	}
+	if (
+		limited &&
+		!rateLimit(`review:${access.reviewer.id}`, COMMENT_LIMIT, COMMENT_WINDOW_MS).allowed
+	) {
+		return { refused: fail(429, { message: 'Slow down a moment, then try again.' }) };
+	}
+	return { refused: null, storyId: resolved.invitation.storyId, reviewer: access.reviewer };
+}
+
 export const actions: Actions = {
 	join: async ({ params, request, cookies, getClientAddress }) => {
 		const resolved = await invitationByToken(db, params.token);
@@ -151,13 +176,8 @@ export const actions: Actions = {
 		return { joined: true };
 	},
 	comment: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies);
-		if (resolved.status !== 'ok' || !access) {
-			return fail(403, { message: 'This link no longer works.' });
-		}
-		if (!rateLimit(`review:${access.reviewer.id}`, COMMENT_LIMIT, COMMENT_WINDOW_MS).allowed) {
-			return fail(429, { message: 'Slow down a moment, then try again.' });
-		}
+		const guest = await actingGuest(params.token, cookies);
+		if (guest.refused) return guest.refused;
 		const data = await request.formData();
 		const start = Number(data.get('start'));
 		const end = Number(data.get('end'));
@@ -169,18 +189,18 @@ export const actions: Actions = {
 		if (!isUuid(sceneId)) return fail(400, { message: 'That scene does not exist.' });
 		const body = formText(data, 'body');
 		const result = await createThread(db, {
-			storyId: resolved.invitation.storyId,
+			storyId: guest.storyId,
 			sceneId,
 			anchor,
 			original: data.has('original') ? formText(data, 'original') : undefined,
-			author: { reviewerId: access.reviewer.id },
+			author: { reviewerId: guest.reviewer.id },
 			body
 		});
 		if (!result.ok) return fail(400, { message: result.reason });
 		await notifyReviewActivity(
 			db,
-			resolved.invitation.storyId,
-			access.reviewer.displayName,
+			guest.storyId,
+			guest.reviewer.displayName,
 			'commented',
 			{ threadId: result.threadId },
 			body
@@ -188,25 +208,15 @@ export const actions: Actions = {
 		return { commented: true };
 	},
 	suggest: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies);
-		if (resolved.status !== 'ok' || !access) {
-			return fail(403, { message: 'This link no longer works.' });
-		}
-		// The link in the URL decides, as it does for the page: the cookie may
-		// come from an earlier invitation to the same story.
-		if (!resolved.invitation.canSuggest) {
-			return fail(403, { message: 'This review link is for comments only.' });
-		}
-		if (!rateLimit(`review:${access.reviewer.id}`, COMMENT_LIMIT, COMMENT_WINDOW_MS).allowed) {
-			return fail(429, { message: 'Slow down a moment, then try again.' });
-		}
+		const guest = await actingGuest(params.token, cookies, { suggests: true });
+		if (guest.refused) return guest.refused;
 		const data = await request.formData();
 		const sceneId = formText(data, 'sceneId');
 		if (!isUuid(sceneId)) return fail(400, { message: 'That scene does not exist.' });
 		const result = await createSuggestion(db, {
-			storyId: resolved.invitation.storyId,
+			storyId: guest.storyId,
 			sceneId,
-			author: { reviewerId: access.reviewer.id },
+			author: { reviewerId: guest.reviewer.id },
 			range: { start: Number(data.get('start')), end: Number(data.get('end')) },
 			// The passage the writer selected, so a range that no longer holds it
 			// is refused rather than applied somewhere else.
@@ -214,38 +224,29 @@ export const actions: Actions = {
 			replacement: formText(data, 'replacement')
 		});
 		if (!result.ok) return fail(400, { message: result.reason });
-		await notifyReviewActivity(
-			db,
-			resolved.invitation.storyId,
-			access.reviewer.displayName,
-			'suggested an edit',
-			{ suggestionId: result.suggestionId }
-		);
+		await notifyReviewActivity(db, guest.storyId, guest.reviewer.displayName, 'suggested an edit', {
+			suggestionId: result.suggestionId
+		});
 		return { suggested: true };
 	},
 	reply: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies);
-		if (resolved.status !== 'ok' || !access) {
-			return fail(403, { message: 'This link no longer works.' });
-		}
-		if (!rateLimit(`review:${access.reviewer.id}`, COMMENT_LIMIT, COMMENT_WINDOW_MS).allowed) {
-			return fail(429, { message: 'Slow down a moment, then try again.' });
-		}
+		const guest = await actingGuest(params.token, cookies);
+		if (guest.refused) return guest.refused;
 		const data = await request.formData();
 		const threadId = formText(data, 'threadId');
 		if (!isUuid(threadId)) return fail(400, { message: 'That thread does not exist.' });
 		const body = formText(data, 'body');
 		const result = await addComment(db, {
-			storyId: resolved.invitation.storyId,
+			storyId: guest.storyId,
 			threadId,
-			author: { reviewerId: access.reviewer.id },
+			author: { reviewerId: guest.reviewer.id },
 			body
 		});
 		if (!result.ok) return fail(400, { message: result.reason });
 		await notifyReviewActivity(
 			db,
-			resolved.invitation.storyId,
-			access.reviewer.displayName,
+			guest.storyId,
+			guest.reviewer.displayName,
 			'replied',
 			{ threadId, commentId: result.commentId },
 			body
@@ -256,34 +257,29 @@ export const actions: Actions = {
 	// created on the first reply. Guests discuss here like in any thread; the
 	// Assistant only ever answers when the owner replies, never a guest.
 	replySuggestion: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies);
-		if (resolved.status !== 'ok' || !access) {
-			return fail(403, { message: 'This link no longer works.' });
-		}
-		if (!rateLimit(`review:${access.reviewer.id}`, COMMENT_LIMIT, COMMENT_WINDOW_MS).allowed) {
-			return fail(429, { message: 'Slow down a moment, then try again.' });
-		}
+		const guest = await actingGuest(params.token, cookies);
+		if (guest.refused) return guest.refused;
 		const data = await request.formData();
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
 		const body = formText(data, 'body');
 		const thread = await ensureSuggestionThread(db, {
-			storyId: resolved.invitation.storyId,
+			storyId: guest.storyId,
 			suggestionId,
 			body
 		});
 		if (!thread.ok) return fail(400, { message: thread.reason });
 		const result = await addComment(db, {
-			storyId: resolved.invitation.storyId,
+			storyId: guest.storyId,
 			threadId: thread.threadId,
-			author: { reviewerId: access.reviewer.id },
+			author: { reviewerId: guest.reviewer.id },
 			body
 		});
 		if (!result.ok) return fail(400, { message: result.reason });
 		await notifyReviewActivity(
 			db,
-			resolved.invitation.storyId,
-			access.reviewer.displayName,
+			guest.storyId,
+			guest.reviewer.displayName,
 			'replied',
 			{ threadId: thread.threadId, commentId: result.commentId },
 			body
@@ -292,17 +288,15 @@ export const actions: Actions = {
 	},
 	// A reviewer retracting a comment of their own.
 	deleteComment: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies);
-		if (resolved.status !== 'ok' || !access) {
-			return fail(403, { message: 'This link no longer works.' });
-		}
+		const guest = await actingGuest(params.token, cookies, { limited: false });
+		if (guest.refused) return guest.refused;
 		const data = await request.formData();
 		const commentId = formText(data, 'commentId');
 		if (!isUuid(commentId)) return fail(400, { message: 'That comment does not exist.' });
 		const result = await deleteComment(
 			db,
-			{ reviewerId: access.reviewer.id },
-			resolved.invitation.storyId,
+			{ reviewerId: guest.reviewer.id },
+			guest.storyId,
 			commentId
 		);
 		if (!result.ok) return fail(400, { message: result.reason });
@@ -310,17 +304,15 @@ export const actions: Actions = {
 	},
 	// A reviewer retracting a suggestion of their own while it is still pending.
 	deleteSuggestion: async ({ params, request, cookies }) => {
-		const { resolved, access } = await currentReviewer(params.token, cookies);
-		if (resolved.status !== 'ok' || !access) {
-			return fail(403, { message: 'This link no longer works.' });
-		}
+		const guest = await actingGuest(params.token, cookies, { limited: false });
+		if (guest.refused) return guest.refused;
 		const data = await request.formData();
 		const suggestionId = formText(data, 'suggestionId');
 		if (!isUuid(suggestionId)) return fail(400, { message: 'That suggestion does not exist.' });
 		const result = await deleteSuggestion(
 			db,
-			{ reviewerId: access.reviewer.id },
-			resolved.invitation.storyId,
+			{ reviewerId: guest.reviewer.id },
+			guest.storyId,
 			suggestionId
 		);
 		if (!result.ok) return fail(400, { message: result.reason });
