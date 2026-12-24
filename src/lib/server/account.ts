@@ -196,24 +196,6 @@ export async function enableOwnPublishing(
 	return { ok: true };
 }
 
-// Verifies the current password before setting a new one (see
-// setAccountPassword for what a new password ends).
-export async function changePassword(
-	db: Database,
-	userId: string,
-	currentSessionId: string,
-	currentPassword: string,
-	newPassword: string
-): Promise<AccountResult> {
-	if (newPassword.length < MIN_PASSWORD) {
-		return { ok: false, reason: `Use a password of at least ${MIN_PASSWORD} characters.` };
-	}
-	if (!(await verifyAccountPassword(db, userId, currentPassword))) {
-		return { ok: false, reason: 'That is not your current password.' };
-	}
-	return await setAccountPassword(db, userId, currentSessionId, newPassword);
-}
-
 // Sets the password, or a first one for an account that has none. Checks
 // nothing about who is asking: the caller must already have confirmed it (the
 // current password, or a fresh sign-in with the outside provider). Ends every
@@ -293,22 +275,6 @@ export async function accountHasPassword(db: Database, userId: string): Promise<
 
 export type EmailChangeResult =
 	{ ok: true; tokenId: string; newEmail: string } | { ok: false; reason: string };
-
-// Begins an email change after checking the password (see startEmailChange).
-export async function requestEmailChange(
-	db: Database,
-	userId: string,
-	currentPassword: string,
-	newEmail: string
-): Promise<EmailChangeResult> {
-	if (!EMAIL_RE.test(newEmail.trim().toLowerCase())) {
-		return { ok: false, reason: 'Enter a valid email address.' };
-	}
-	if (!(await verifyAccountPassword(db, userId, currentPassword))) {
-		return { ok: false, reason: 'That is not your current password.' };
-	}
-	return await startEmailChange(db, userId, newEmail);
-}
 
 // Begins an email change: checks the address is valid and new, records it as
 // pending, and returns a token id for the link sent to the new address. The

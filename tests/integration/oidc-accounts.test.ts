@@ -37,7 +37,7 @@ const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { saveSignupMode } = await import('#lib/server/settings');
 const oidc = await import('#lib/server/oidc');
 const { createSession, SESSION_COOKIE, verifyCredentials } = await import('#lib/server/auth');
-const { changePassword, verifyAccountPassword } = await import('#lib/server/account');
+const { verifyAccountPassword } = await import('#lib/server/account');
 const { requestPasswordReset, resetPassword } = await import('#lib/server/password-reset');
 const { requestSignInLink, redeemSignInLink } = await import('#lib/server/sign-in-link');
 const { REAUTH_GRANT_COOKIE, REAUTH_RESULT_COOKIE, reauthGrantExpiry, takeReauthError } =
@@ -397,14 +397,6 @@ describe('an account with no password', () => {
 		} as never)) as { status: number; data: { message: string } };
 		expect(result.status).toBe(400);
 		expect(result.data.message).toBe('Wrong email or password.');
-	});
-
-	it('cannot change a password it does not have', async () => {
-		const userId = await providerOnly();
-		const session = await createSession(db, userId);
-		const result = await changePassword(db, userId, session.id, '', 'a brand new password');
-		expect(result.ok).toBe(false);
-		expect((await userByEmail('nopass@example.com')).passwordHash).toBeNull();
 	});
 
 	it('can set a password through a reset email, which proves the inbox', async () => {

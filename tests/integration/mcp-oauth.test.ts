@@ -39,7 +39,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { hashPassword } = await import('#lib/server/password');
-const { changePassword } = await import('#lib/server/account');
+const { setAccountPassword } = await import('#lib/server/account');
 const { requestPasswordReset, resetPassword } = await import('#lib/server/password-reset');
 const { scheduleAccountDeletion } = await import('#lib/server/account-deletion');
 const { setUserSuspended } = await import('#lib/server/admin');
@@ -481,11 +481,10 @@ describe('disconnecting', () => {
 			.where(eq(users.id, alice));
 		const tokens = await connect(alice);
 		const bobs = await connect(bob);
-		const result = await changePassword(
+		const result = await setAccountPassword(
 			db,
 			alice,
 			'00000000-0000-4000-8000-000000000000',
-			'the old password',
 			'a brand new password'
 		);
 		expect(result.ok).toBe(true);
@@ -1908,11 +1907,10 @@ describe('personal access tokens', () => {
 			.where(eq(users.id, alice));
 		const { token } = await made(alice);
 		const bobs = await made(bob);
-		const result = await changePassword(
+		const result = await setAccountPassword(
 			db,
 			alice,
 			'00000000-0000-4000-8000-000000000000',
-			'the old password',
 			'a brand new password'
 		);
 		expect(result.ok).toBe(true);
