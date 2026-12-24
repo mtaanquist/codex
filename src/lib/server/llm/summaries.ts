@@ -5,6 +5,7 @@ import { chapters, scenes, stories } from '../db/schema.ts';
 import {
 	AssistantDisabledError,
 	completeDetailed,
+	endpointAnswered,
 	NoModelError,
 	type GatewayDeps
 } from './gateway.ts';
@@ -154,10 +155,10 @@ export async function summariseStory(
 		return true;
 	};
 	// An endpoint that is down fails every item, so a few in a row end the pass.
-	const givesUp = (): boolean => {
+	const givesUp = (err: unknown): boolean => {
 		failed += 1;
-		failedInARow += 1;
-		return (stoppedFailing = failedInARow >= MAX_FAILURES_IN_A_ROW);
+		failedInARow = endpointAnswered(err) ? 0 : failedInARow + 1;
+		return failedInARow >= MAX_FAILURES_IN_A_ROW;
 	};
 	const language = await storyLanguage(db, storyId, userId);
 	const length = (await storyAssistantPreferences(db, storyId, userId)).summaryLength ?? 'short';
@@ -272,7 +273,10 @@ export async function summariseStory(
 		} catch (err) {
 			if (stopsPass(err)) break;
 			logEvent('error', 'summaries.scene_failed', { sceneId: scene.id, ...errorFields(err) });
-			if (givesUp()) break;
+			if (givesUp(err)) {
+				stoppedFailing = true;
+				break;
+			}
 		}
 	}
 
@@ -396,7 +400,11 @@ export async function summariseStory(
 		} catch (err) {
 			if (stopsPass(err)) break;
 			logEvent('error', 'summaries.chapter_failed', { chapterId: chapter.id, ...errorFields(err) });
-			if (givesUp()) break;
+			// Only a stop with chapters still to go.
+			if (givesUp(err) && chapter !== chapterRows.at(-1)) {
+				stoppedFailing = true;
+				break;
+			}
 		}
 	}
 

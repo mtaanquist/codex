@@ -34,7 +34,12 @@ import {
 	type PatternScene,
 	type PriorNote
 } from './prompts/review.ts';
-import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
+import {
+	completeDetailed,
+	endpointAnswered,
+	notesStagedBefore,
+	type GatewayDeps
+} from './gateway.ts';
 import { BOOK_PATTERN_CAP, CHAPTER_PATTERN_CAP } from './prompts/review.ts';
 import { logEvent } from '../log.ts';
 import { chapterLabels } from '../../chapter-role.ts';
@@ -322,6 +327,16 @@ async function openPatternNames(db: Database, sceneIds: string[]): Promise<strin
 	return [...new Set(names)];
 }
 
+// Failed requests in a row across the pass, and whether they ended it. A reply
+// that was no use still came from an endpoint that is up.
+type Failing = { inARow: number; gaveUp: boolean };
+class UnreadableSurveyError extends Error {}
+function countFailure(failing: Failing, err: unknown): boolean {
+	const answered = endpointAnswered(err) || err instanceof UnreadableSurveyError;
+	failing.inARow = answered ? 0 : failing.inARow + 1;
+	return failing.inARow >= MAX_FAILURES_IN_A_ROW;
+}
+
 type Request = {
 	userId: string;
 	storyId: string;
@@ -355,7 +370,9 @@ async function surveyOnce(
 	const parsed = parsePatterns(first.content);
 	if (parsed) return parsed;
 	if (!askAgain)
-		throw new Error('The pattern search did not answer with the JSON it was asked for.');
+		throw new UnreadableSurveyError(
+			'The pattern search did not answer with the JSON it was asked for.'
+		);
 	if (req.meter?.capReached) throw new SpendCapError();
 	// The retry repeats the text in the same first message, so a provider that
 	// caches the prompt prefix reads it from cache rather than paying for it again.
@@ -373,7 +390,7 @@ async function surveyOnce(
 	);
 	const reparsed = parsePatterns(retry.content);
 	if (reparsed) return reparsed;
-	throw new Error(
+	throw new UnreadableSurveyError(
 		'The pattern search did not answer with the JSON it was asked for, twice in a row.'
 	);
 }
@@ -424,7 +441,7 @@ async function surveyPart(
 // falls back to the chapters. Returns null when the spend cap stopped it.
 async function surveyUnit(
 	db: Database,
-	req: Request & { budgetTokens: number; failing: { inARow: number } },
+	req: Request & { budgetTokens: number; failing: Failing },
 	unit: PatternUnit,
 	entry: PatternUnitState,
 	open: string[],
@@ -472,14 +489,15 @@ async function surveyUnit(
 					failures.push({
 						message: `The search for repeated habits skipped "${part[0]?.chapterTitle ?? 'a chapter'}": ${err instanceof Error ? err.message : String(err)}`
 					});
-					req.failing.inARow += 1;
+					if (countFailure(req.failing, err)) req.failing.gaveUp = true;
 				}
 				for (const scene of part) surveyed.add(scene.id);
 				partial.parts = index + 1;
 				partial.sceneIds = [...surveyed];
 				await save();
-				// What the chapters before turned up is still used.
-				if (req.failing.inARow >= MAX_FAILURES_IN_A_ROW) break;
+				// shortcut: what the chapters before turned up is still used, and the
+				// chapters left count as searched; keep them for the next run if writers miss them.
+				if (req.failing.gaveUp) break;
 			}
 			found = partial.found;
 		} else {
@@ -659,13 +677,13 @@ export async function runPatternPass(
 	const preferences =
 		opts.settings?.preferences ?? (await storyAssistantPreferences(db, opts.storyId, opts.userId));
 	// Shared by the surveys and the fixes: an endpoint that is down fails them all.
-	const failing = { inARow: 0 };
+	const failing: Failing = { inARow: 0, gaveUp: false };
 	const req = { ...opts, system, language, preferences, failing };
 	const save = () => opts.save({ notes, failures });
 	const bodyChars = opts.budgetTokens * 4;
 
 	units: for (const unit of opts.units) {
-		if (failing.inARow >= MAX_FAILURES_IN_A_ROW) break;
+		if (failing.gaveUp) break;
 		let entry = opts.state.find((s) => s.key === unit.key);
 		if (!entry) {
 			entry = { key: unit.key, surveyed: false, patterns: [] };
@@ -693,7 +711,7 @@ export async function runPatternPass(
 					message: `The search for repeated habits failed: ${err instanceof Error ? err.message : String(err)}`
 				});
 				entry.patterns = [];
-				failing.inARow += 1;
+				failing.gaveUp = countFailure(failing, err);
 			}
 			await save();
 		}
@@ -817,7 +835,7 @@ export async function runPatternPass(
 						sceneId,
 						message: `The fixes for "${pattern.name}" could not be suggested here: ${err instanceof Error ? err.message : String(err)}`
 					});
-					failing.inARow += 1;
+					if (countFailure(failing, err)) failing.gaveUp = true;
 				}
 				pattern.applied.push(sceneId);
 				await save();
@@ -840,7 +858,7 @@ export async function runPatternPass(
 			]);
 		}
 	}
-	if (failing.inARow >= MAX_FAILURES_IN_A_ROW) {
+	if (failing.gaveUp) {
 		failures.push({
 			message: `The search for repeated habits sent no more after ${MAX_FAILURES_IN_A_ROW} requests in a row failed.`
 		});

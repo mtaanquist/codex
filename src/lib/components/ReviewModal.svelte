@@ -98,6 +98,8 @@
 		failures?: { sceneTitle?: string | null; message: string }[];
 		// The run stopped because it reached the account's spend cap.
 		capped?: boolean;
+		// The run gave up because scene after scene failed.
+		stoppedFailing?: boolean;
 		spentUsd?: number | null;
 		spentEstimated?: boolean;
 		overCap?: boolean;
@@ -487,6 +489,14 @@
 									progress.overCap
 								)}
 								<HelpLink topic="account" label="usage and cost" />
+							</p>
+						{:else if progress.stoppedFailing}
+							<p class="rm-phase">
+								Stopped after {progress.reviewed ?? 0} of {progress.total ?? 0} scenes, because scene
+								after scene failed.
+							</p>
+							<p class="rm-note">
+								Check the endpoint in your settings, then run the review again to continue.
 							</p>
 						{:else if progress.state === 'done' || progress.phase === 'done'}
 							<p class="rm-phase">Review finished.</p>

@@ -1405,6 +1405,33 @@ describe('assistant review notices', () => {
 		);
 	});
 
+	it('says a run gave up on a failing endpoint, and how to go on', async () => {
+		const title = await reviewTitle(async () =>
+			reviewResult({
+				reviewed: 1,
+				failed: 3,
+				total: 6,
+				failures: [{ message: 'No answer.' }],
+				stoppedFailing: true
+			})
+		);
+		expect(title).toBe(
+			'The review of "Halden" stopped after 1 of 6 scenes, because 3 in a row failed. Check the endpoint in your settings, then run the review again to continue. 3 scenes failed: No answer.'
+		);
+	});
+
+	it('says summaries gave up on a failing endpoint, and settles the job as failed', async () => {
+		const { owner, story } = await seedStory();
+		const { handlers, completed } = harness({
+			summariseStory: async () => ({ scenes: 2, chapters: 0, failed: 3, stoppedFailing: true })
+		});
+		await handlers.assistantSummaries([job({ userId: owner.id, storyId: story.id })]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant stopped summarising "Halden", after 2 summaries, because 3 in a row failed. Check the endpoint in your settings, then run it again.'
+		]);
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true }]);
+	});
+
 	it('says an aborted run was stopped', async () => {
 		const title = await reviewTitle(async () => reviewResult({ reviewed: 1, aborted: true }));
 		expect(title).toBe('The review of "Halden" was stopped before it finished.');

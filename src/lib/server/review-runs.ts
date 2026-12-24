@@ -187,8 +187,8 @@ export async function loadReviewRun(
 	return row?.state ?? null;
 }
 
-// The work the newest run over this scope did, if it was capped, for a later run to
-// carry forward; a finished run is done, so a new review covers every scene again. A
+// The work the newest run over this scope did, if it was capped or gave up on a failing
+// endpoint, for a later run to carry forward; a finished run is done, so a new review covers every scene again. A
 // continuation saves its own row at once, so one that threw or was cancelled carries the
 // capped run's scenes plus its own. Counts carry over, the ceiling does not. A run under
 // other settings is not continued (one saved before settings were recorded still is).
@@ -289,11 +289,11 @@ async function newestRun(
 	return row ?? null;
 }
 
-// Capped, or a continuation of a capped run that stopped before it finished.
+// Capped, given up on a failing endpoint, or a continuation of such a run that stopped before it finished.
 // A run that finished cleanly, or a fresh run that never carried anything
 // forward, is not resumed.
 function resumable(state: ReviewRunState): boolean {
-	if (state.capped) return true;
+	if (state.capped || state.stoppedFailing) return true;
 	return !!state.carriedForward && (state.phase !== 'done' || !!state.aborted);
 }
 

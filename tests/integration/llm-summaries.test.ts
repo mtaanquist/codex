@@ -782,6 +782,19 @@ describe('summary pass stops and reports', () => {
 		expect(calls).toBe(3);
 	});
 
+	it('goes on past scenes the model declines, since the endpoint answers', async () => {
+		for (let i = 0; i < 3; i++) {
+			await db.insert(scenes).values({ storyId, globalPosition: 50 + i, bodyMd: `More ${i}.` });
+		}
+		duringCall = async (call) => {
+			sceneReply = call <= 3 ? { finishReason: 'refusal' } : null;
+		};
+		const result = await summariseStory(db, { userId: ownerId, storyId }, deps);
+		expect(result.failed).toBe(3);
+		expect(result.scenes).toBeGreaterThan(0);
+		expect(result.stoppedFailing).toBeUndefined();
+	});
+
 	it('stops at once when no model is chosen', async () => {
 		await saveAccountLlmConfig(db, ownerId, {
 			enabled: true,

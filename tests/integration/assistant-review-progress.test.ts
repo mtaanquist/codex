@@ -152,6 +152,23 @@ describe('review failures (#528)', () => {
 		expect(seen.some((messages) => reviewing(messages, 'Scene 5'))).toBe(false);
 	});
 
+	it('carries on from a run that gave up, without reviewing its scenes again', async () => {
+		const storyId = await seedStory(6);
+		const down = provider((messages) => {
+			if (!reviewing(messages, 'Scene 1')) throw new Error('Endpoint returned 400: no');
+		});
+		await reviewStoryScenes(db, { userId, storyId, jobId: 'down-1' }, { provider: down.provider });
+		const up = provider();
+		const result = await reviewStoryScenes(
+			db,
+			{ userId, storyId, jobId: 'down-2' },
+			{ provider: up.provider }
+		);
+		expect(up.seen.some((messages) => reviewing(messages, 'Scene 1'))).toBe(false);
+		expect(result).toMatchObject({ reviewed: 6, failed: 0, failures: [] });
+		expect(result.stoppedFailing).toBeUndefined();
+	});
+
 	it('goes on past failures that are not in a row', async () => {
 		const storyId = await seedStory(6);
 		const { provider: p } = provider((messages) => {

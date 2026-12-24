@@ -55,7 +55,12 @@ import {
 	type ReviewCategory
 } from '../../review-shape.ts';
 import { summaryIsCurrent } from '../summary-currency.ts';
-import { completeDetailed, notesStagedBefore, type GatewayDeps } from './gateway.ts';
+import {
+	completeDetailed,
+	endpointAnswered,
+	notesStagedBefore,
+	type GatewayDeps
+} from './gateway.ts';
 import { modelContextWindow, resolveLlmConfig, type ResolvedConfig } from './config.ts';
 import { CAP_NOT_APPLIED_MESSAGE, SpendCapError, spentFields, type SpendMeter } from './spend.ts';
 import { jobSpendMeter } from './job-spend.ts';
@@ -531,6 +536,7 @@ async function openRun(
 	// job picking up a capped run starts with the whole ceiling.
 	current.capped = false;
 	current.aborted = false;
+	delete current.stoppedFailing;
 	current.spentUsd = 0;
 	delete current.spentEstimated;
 	delete current.overCap;
@@ -767,7 +773,7 @@ export type StoryReviewResult = {
 };
 
 // A whole-story or single-chapter review of every live scene in scope that has text. A failing scene
-// is counted with its reason and the rest go on; the signal stops the loop as aborted.
+// is counted with its reason and the rest go on, until MAX_FAILURES_IN_A_ROW; the signal stops the loop as aborted.
 // With a jobId progress is recorded, so a retry skips scenes already handled unless its
 // settings key changed.
 export async function reviewStoryScenes(
@@ -1061,6 +1067,7 @@ export async function reviewStoryScenes(
 				}
 				failed += 1;
 				ended = 'failed';
+				failedInARow = endpointAnswered(err) ? 0 : failedInARow + 1;
 				failures.push({
 					sceneId: scene.id,
 					sceneTitle: scene.title,
@@ -1093,7 +1100,7 @@ export async function reviewStoryScenes(
 		run.state.notes = notes;
 		run.state.failures = failures;
 		await run.save();
-		failedInARow = ended === 'failed' ? failedInARow + 1 : 0;
+		if (ended !== 'failed') failedInARow = 0;
 		const left = targets.filter((target) => !done.has(target.id)).length;
 		if (failedInARow >= MAX_FAILURES_IN_A_ROW && left > 0) {
 			stoppedFailing = true;
@@ -1157,6 +1164,7 @@ export async function reviewStoryScenes(
 	run.state.notes = notes;
 	run.state.failures = failures;
 	if (aborted) run.state.aborted = true;
+	if (stoppedFailing) run.state.stoppedFailing = true;
 	if (capped) {
 		run.state.capped = true;
 		Object.assign(run.state, spentFields(meter));

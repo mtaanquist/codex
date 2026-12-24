@@ -124,6 +124,16 @@ export class ReplyPausedError extends Error {
 	}
 }
 
+// Whether the failure is about this one request: the endpoint is up and
+// answered, so a run may go on to its next item.
+export function endpointAnswered(err: unknown): boolean {
+	return (
+		err instanceof ReplyCutOffError ||
+		err instanceof ReplyRefusedError ||
+		err instanceof ReplyPausedError
+	);
+}
+
 // The absolute ceiling on tool calls in one run, whatever the request asks
 // for; a cross-scene pass over a long story is the case that needs the room.
 export const REQUEST_TOOL_BUDGET_CEILING = 200;
