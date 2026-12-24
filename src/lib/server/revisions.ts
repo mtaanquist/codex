@@ -770,7 +770,8 @@ type TimelineSource = { type: RevisionEntityType; entities: SQL };
 // The newest `limit` revisions across a set of entities, newest first. Each
 // source yields entity_id, entity_name, story_title and story_slug; a lateral
 // limit per entity walks the timeline index, so the cost is bounded by
-// entities times `limit` rather than by the whole history. Rows with the same
+// entities times `limit` rather than by the whole history (a filter on the
+// reason can read an entity's whole history). Rows with the same
 // timestamp keep the order of `sources` (the order the per-type lists were
 // merged in before), then the id, so the listing is stable. The entries a story
 // was imported with are left out: one import would fill the whole list.

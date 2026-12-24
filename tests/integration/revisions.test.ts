@@ -465,7 +465,7 @@ describe('universe timeline limits', () => {
 		const names = async (filter: TimelineFilter, limit = 3) =>
 			(await universeTimeline(db, universeId, limit, filter)).map((row) => row.entityName);
 		expect(await names('all')).not.toContain('Kept');
-		expect(await names('checkpoints', 50)).toContain('Kept');
+		expect(await names('checkpoints')).toContain('Kept');
 		expect(
 			(await universeTimeline(db, universeId, 50, 'checkpoints')).every(
 				(row) => row.reason === 'checkpoint'
