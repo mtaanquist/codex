@@ -50,6 +50,7 @@ const {
 	updateAssistantSuggestion
 } = await import('../../src/lib/server/review');
 const { complete } = await import('../../src/lib/server/llm/gateway');
+const { ReplyCutOffError, ReplyRefusedError } = await import('../../src/lib/server/llm/gateway');
 const { SpendCapError } = await import('../../src/lib/server/llm/spend');
 const { reviewReplyToolNames } = await import('../../src/lib/server/llm/prompts/review-reply');
 const { answerReviewThread, checkReviewReplyTarget, prepareReviewReply } =
@@ -2089,10 +2090,14 @@ describe('staging edits the writer asks for in a thread (#2402)', () => {
 		expect(turn.toolScope?.maxEdits).toBeUndefined();
 	});
 
-	it('announces staged edits when the spend cap stops the answer', async () => {
+	it.each([
+		['the spend cap stops the answer', new SpendCapError()],
+		['the answer is cut off twice', new ReplyCutOffError('cut off')],
+		['the model declines to finish', new ReplyRefusedError()]
+	])('announces staged edits when %s', async (_, failure) => {
 		await configure();
 		const { threadId } = await noteWithRequest();
-		expect(await answer(threadId, stagesThenFails('lazy', 'idle', new SpendCapError()))).toEqual({
+		expect(await answer(threadId, stagesThenFails('lazy', 'idle', failure))).toEqual({
 			outcome: 'replied'
 		});
 		const bodies = (

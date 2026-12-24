@@ -5,8 +5,14 @@ import { ownedUniverse } from '../universe-access';
 import { rateLimitAssistant } from '../write-guard';
 import { readJson } from '../validation';
 import { assistantLayout } from './config';
-import { AssistantDisabledError, ReplyCutOffError, stream } from './gateway';
-import { EgressDeniedError } from './egress';
+import {
+	AssistantDisabledError,
+	ReplyCutOffError,
+	ReplyPausedError,
+	ReplyRefusedError,
+	stream
+} from './gateway';
+import { EgressDeniedError, EgressTimeoutError } from './egress';
 import {
 	appendChat,
 	dropChatIfEmpty,
@@ -17,6 +23,7 @@ import {
 import { CHAT_MISSING, type ChatModelSettings } from '#lib/assistant-chat';
 import { isUuid } from '#lib/slug';
 import {
+	EndpointReplyError,
 	writerStopSignal,
 	type ChatMessage,
 	type SplitProposal,
@@ -76,11 +83,25 @@ export async function requireAssistantUniverse(userId: string, universeId: unkno
 	return universe;
 }
 
+// Whether a failure's own text is written for the writer. The endpoint's report
+// is included, as it is what a turn without tools already shows.
+function tellsTheWriter(err: unknown): err is Error {
+	return (
+		err instanceof AssistantDisabledError ||
+		err instanceof EgressDeniedError ||
+		err instanceof EgressTimeoutError ||
+		err instanceof EndpointReplyError ||
+		err instanceof ReplyCutOffError ||
+		err instanceof ReplyPausedError ||
+		err instanceof ReplyRefusedError ||
+		(err instanceof Error && /^Endpoint returned \d{3}/.test(err.message))
+	);
+}
+
 // The 403/502 split every synchronous assistant endpoint makes.
 export function throwAssistantError(err: unknown, fallback: string): never {
 	if (err instanceof AssistantDisabledError) error(403, err.message);
-	if (err instanceof ReplyCutOffError || err instanceof EgressDeniedError) error(502, err.message);
-	error(502, fallback);
+	error(502, tellsTheWriter(err) ? err.message : fallback);
 }
 
 // The chat a turn belongs to: the writer's chat named by payload.chatId in this
@@ -210,10 +231,7 @@ export function assistantSseResponse(options: {
 			} catch (err) {
 				// A client disconnect aborts the upstream fetch; nothing more to send.
 				if (!request.signal.aborted) {
-					const message =
-						err instanceof AssistantDisabledError || err instanceof EgressDeniedError
-							? err.message
-							: options.errorMessage;
+					const message = tellsTheWriter(err) ? err.message : options.errorMessage;
 					try {
 						controller.enqueue(frame({ type: 'error', message }));
 					} catch {
