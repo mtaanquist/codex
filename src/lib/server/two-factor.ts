@@ -104,6 +104,15 @@ export async function pendingEnrollment(
 	return { secret, otpauthUri: otpauthUri(secret, accountEmail, ISSUER) };
 }
 
+// Why there is no setup left to confirm. A double click answers with this one,
+// so it must say that two-factor is on and the codes shown to the first are lost.
+async function setupGone(db: Database, userId: string): Promise<{ ok: false; reason: string }> {
+	const reason = (await isTotpEnabled(db, userId))
+		? 'Two-factor authentication is on. If you did not see your recovery codes, make new ones and save them.'
+		: 'Start setup again.';
+	return { ok: false, reason };
+}
+
 // Confirms enrolment with a code from the app, turning two-factor on and
 // issuing the recovery codes (returned once, in the clear, to show the user).
 // One-shot: it only acts on an unconfirmed row, so a double-submit cannot
@@ -117,7 +126,7 @@ export async function confirmEnrollment(
 		.select()
 		.from(userTotp)
 		.where(and(eq(userTotp.userId, userId), isNull(userTotp.confirmedAt)));
-	if (!row) return { ok: false, reason: 'Start setup again.' };
+	if (!row) return setupGone(db, userId);
 	const step = matchTotpStep(decryptSecret(row.secret), code);
 	if (step === null) {
 		return { ok: false, reason: 'That code is not right. Check your app and try again.' };
@@ -145,7 +154,7 @@ export async function confirmEnrollment(
 			.values(recoveryCodes.map((c) => ({ userId, codeHash: hashRecoveryCode(c) })));
 		return true;
 	});
-	if (!confirmed) return { ok: false, reason: 'Start setup again.' };
+	if (!confirmed) return setupGone(db, userId);
 	return { ok: true, recoveryCodes };
 }
 

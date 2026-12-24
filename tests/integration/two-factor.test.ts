@@ -108,6 +108,10 @@ describe('enrolment submits at once', () => {
 		const results = await Promise.all([1, 2, 3].map(() => confirmEnrollment(db, userId, code)));
 		const won = results.filter((result) => result.ok);
 		expect(won).toHaveLength(1);
+		// A double click shows the last answer, which must not hide that it is on.
+		for (const lost of results) {
+			if (!lost.ok) expect(lost.reason).toContain('make new ones');
+		}
 		expect(await consumeRecoveryCode(db, userId, won[0].recoveryCodes[0])).toBe(true);
 	});
 
