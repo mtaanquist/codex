@@ -38,6 +38,7 @@ test('selection menu: create a character from a selection, then bold it', async 
 	await expect(page.locator('.cm-content .ref-word', { hasText: 'Veylan' })).toBeVisible();
 
 	// Autocomplete offers it at once too.
+	await page.locator('.cm-content').click();
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type(' Vey');
 	await expect(page.locator('.cm-tooltip-autocomplete li', { hasText: 'Veylan' })).toBeVisible();
