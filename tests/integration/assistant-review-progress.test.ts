@@ -143,7 +143,7 @@ describe('review failures (#528)', () => {
 	it('stops after three scenes in a row fail, and skips the cross-scene pass (#2798)', async () => {
 		const storyId = await seedStory(6);
 		const { provider: p, seen } = provider((messages) => {
-			if (!reviewing(messages, 'Scene 1')) throw new Error('Endpoint returned 400: no');
+			if (!reviewing(messages, 'Scene 1')) throw new Error('Endpoint returned 401: no');
 		});
 		const result = await reviewStoryScenes(db, { userId, storyId }, { provider: p });
 
@@ -155,7 +155,7 @@ describe('review failures (#528)', () => {
 	it('carries on from a run that gave up, without reviewing its scenes again', async () => {
 		const storyId = await seedStory(6);
 		const down = provider((messages) => {
-			if (!reviewing(messages, 'Scene 1')) throw new Error('Endpoint returned 400: no');
+			if (!reviewing(messages, 'Scene 1')) throw new Error('Endpoint returned 401: no');
 		});
 		await reviewStoryScenes(db, { userId, storyId, jobId: 'down-1' }, { provider: down.provider });
 		const up = provider();
@@ -173,7 +173,7 @@ describe('review failures (#528)', () => {
 		const storyId = await seedStory(6);
 		const { provider: p } = provider((messages) => {
 			if ([1, 2, 4, 5].some((n) => reviewing(messages, `Scene ${n}`)))
-				throw new Error('Endpoint returned 400: no');
+				throw new Error('Endpoint returned 401: no');
 		});
 		const result = await reviewStoryScenes(db, { userId, storyId }, { provider: p });
 		expect(result).toMatchObject({ reviewed: 2, failed: 4 });

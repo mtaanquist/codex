@@ -528,7 +528,7 @@ describe('the chapter pattern pass', () => {
 		}
 		const { provider, seen } = patternProvider(
 			(messages) => {
-				if (isApply(messages)) throw new Error('Endpoint returned 400: no');
+				if (isApply(messages)) throw new Error('Endpoint returned 401: no');
 			},
 			{ surveyIds: () => sceneIds }
 		);
@@ -538,9 +538,8 @@ describe('the chapter pattern pass', () => {
 			{ provider }
 		);
 		expect(seen.filter(isApply)).toHaveLength(3);
-		expect(result.failures.some((f) => f.message.includes('sent no more after 3'))).toBe(true);
-		// The scene reviews answered, so they all ran.
-		expect(result.reviewed).toBe(5);
+		expect(result).toMatchObject({ reviewed: 0, total: 5, stoppedFailing: true });
+		expect(result.failures.at(-1)?.message).toContain('looking for repeated habits');
 	});
 
 	it('asks for fixes against the scene as it reads now, and skips one deleted since', async () => {
@@ -1052,6 +1051,31 @@ describe('the whole-book pattern pass', () => {
 		expect(surveys.filter((t) => !whole(t))).toHaveLength(2);
 		expect(await patternNotes()).toHaveLength(1);
 		expect(result.failures.some((f) => f.message.includes('repeated habits'))).toBe(false);
+	});
+
+	it('searches the book when a run that found the endpoint down is carried on', async () => {
+		await addSecondChapter();
+		// Whether the book goes in one request (then falls back) or by chapter.
+		for (const window of [1_000_000, 20_000]) {
+			if (window === 20_000) {
+				await pool.query('truncate table assistant_review_runs, review_threads cascade');
+				await pool.query(`update scenes set body_md = body_md || repeat(' And so on.', 1300)`);
+			}
+			await windowOf(window);
+			const run = (jobId: string, provider: Provider) =>
+				reviewStoryScenes(db, { userId, storyId, patterns: 'book', jobId }, { provider });
+			const down: Provider = {
+				...bookProvider().provider,
+				async respond() {
+					throw new Error('Endpoint returned 401: no');
+				}
+			};
+			expect(await run(`down-${window}`, down)).toMatchObject({ stoppedFailing: true });
+			const { provider } = bookProvider();
+			const carried = await run(`up-${window}`, provider);
+			expect(carried).toMatchObject({ reviewed: 5, failures: [] });
+			expect(await patternNotes()).toHaveLength(1);
+		}
 	});
 
 	it('records a chapter whose survey fails and carries on with the next', async () => {

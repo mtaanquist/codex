@@ -775,7 +775,7 @@ describe('summary pass stops and reports', () => {
 			await db.insert(scenes).values({ storyId, globalPosition: 50 + i, bodyMd: `More ${i}.` });
 		}
 		duringCall = async () => {
-			throw new Error('Endpoint returned 400: no');
+			throw new Error('Endpoint returned 401: no');
 		};
 		const result = await summariseStory(db, { userId: ownerId, storyId }, deps);
 		expect(result).toMatchObject({ scenes: 0, chapters: 0, failed: 3, stoppedFailing: true });

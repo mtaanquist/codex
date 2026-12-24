@@ -878,6 +878,7 @@ export async function reviewStoryScenes(
 	// would break on its first check anyway, and this way the outcome is capped
 	// rather than a review that reports nothing.
 	let capped = summaries.capped;
+	let stoppedFailing = false;
 
 	// The pattern pass runs before the scene reviews when the review covers the
 	// prose, so its notes reach each scene review as already said.
@@ -938,6 +939,8 @@ export async function reviewStoryScenes(
 				notes += pass.notes;
 				failures.push(...pass.failures);
 				if (pass.capped) capped = true;
+				// The scenes go to the same model, so they would fail too.
+				if (pass.gaveUp) stoppedFailing = true;
 				scenePrior = pass.prior;
 			} catch (err) {
 				notes += saved.notes;
@@ -960,9 +963,8 @@ export async function reviewStoryScenes(
 	// rest of the run, the cross-scene pass included.
 	const relatedRun = newRelatedRun();
 	let failedInARow = 0;
-	let stoppedFailing = false;
 	sceneLoop: for (const scene of targets) {
-		if (aborted) break;
+		if (aborted || stoppedFailing) break;
 		if (opts.signal?.aborted) {
 			aborted = true;
 			break;
