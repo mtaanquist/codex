@@ -11,7 +11,7 @@ import type {
 	StreamEvent,
 	TokenUsage
 } from './types.ts';
-import { postStream, truncate, withBilledUsage } from './types.ts';
+import { EndpointReplyError, postStream, truncate, withBilledUsage } from './types.ts';
 
 // The OpenAI-compatible adapter. It speaks /v1/chat/completions, the de-facto
 // shape Ollama, vLLM, and most hosted APIs (OpenAI, DeepSeek, OpenRouter,
@@ -389,10 +389,14 @@ export const openaiProvider: Provider = {
 			const { message, code } = json.error;
 			const text = typeof message === 'string' && message ? truncate(message) : CLOSED_EARLY;
 			const status = Number(code);
-			throw withBilledUsage(
-				new Error(status >= 400 && status < 600 ? `Endpoint returned ${status}: ${text}` : text),
-				parseUsage(json.usage)
-			);
+			const failure =
+				status >= 400 && status < 600
+					? new Error(`Endpoint returned ${status}: ${text}`)
+					: // A named reason ("context_length_exceeded") comes back the same on a retry.
+						typeof code === 'string'
+						? new EndpointReplyError(text)
+						: new Error(text);
+			throw withBilledUsage(failure, parseUsage(json.usage));
 		}
 		// OpenRouter's mark for a reply that failed partway, billed all the same.
 		if (choice?.finish_reason === 'error') {

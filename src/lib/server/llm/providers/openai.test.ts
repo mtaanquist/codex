@@ -491,7 +491,12 @@ describe('openaiProvider.respond', () => {
 		expect(isTransientFailure(upstream)).toBe(true);
 		expect(billedUsage(upstream)).toEqual({ promptTokens: 10, completionTokens: 2 });
 		expect(isTransientFailure(await failure({ code: 400, message: 'Bad request' }))).toBe(false);
-		expect(String(await failure({ message: 'No code' }))).toContain('No code');
+		expect(isTransientFailure(await failure({ code: 'invalid_api_key', message: 'No' }))).toBe(
+			false
+		);
+		const unnamed = await failure({ message: 'No code' });
+		expect(String(unnamed)).toContain('No code');
+		expect(isTransientFailure(unnamed)).toBe(true);
 	});
 
 	it('flags a truncated tool call so the caller can refuse to run it', async () => {
