@@ -44,7 +44,7 @@ export function storyAssistantOn(): SQL {
 }
 
 /** Which of these stories the Assistant may still read. A long universe-wide
- * run asks again before each request, since a story may be muted or trashed
+ * run asks again before each part, since a story may be muted or trashed
  * after it began. */
 export async function assistantReadable(
 	db: Pick<Database, 'select'>,
