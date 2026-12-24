@@ -414,6 +414,7 @@
 				class="md-tool md-labelled"
 				class:is-active={coauthorActive}
 				type="button"
+				aria-pressed={coauthorActive}
 				title="Write a passage with the Assistant"
 				onclick={() => onCoauthor()}
 			>

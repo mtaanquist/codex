@@ -110,6 +110,7 @@
 
 	// The book switcher's menu, toggled from the sidebar header.
 	let storyMenuOpen = $state(false);
+	let storySwitch = $state<HTMLButtonElement>();
 
 	function chapterScenes(chapterId: string) {
 		return scenes.filter((scene) => scene.chapterId === chapterId);
@@ -277,13 +278,19 @@
 	{:else}
 		<div
 			class="outline-head"
-			use:dismiss={{ enabled: storyMenuOpen, close: () => (storyMenuOpen = false) }}
+			use:dismiss={{
+				enabled: storyMenuOpen,
+				close: () => (storyMenuOpen = false),
+				refocus: () => storySwitch?.focus()
+			}}
 		>
 			<!-- The book switcher: with more than one story in the
 				     universe, the header opens a menu to jump between them. -->
 			<button
+				bind:this={storySwitch}
 				class="story-switch"
 				type="button"
+				aria-expanded={storySiblings.length > 1 ? storyMenuOpen : undefined}
 				disabled={storySiblings.length < 2}
 				onclick={() => (storyMenuOpen = !storyMenuOpen)}
 			>
@@ -362,6 +369,7 @@
 								value={chapter.title ?? ''}
 								maxlength={MAX_TITLE}
 								placeholder={fallback}
+								aria-label="Chapter name"
 								autofocus
 								onkeydown={(e) => {
 									if (e.key === 'Escape') renamingChapterId = null;
@@ -378,6 +386,7 @@
 								dropTarget.index === list.length &&
 								!open}
 							type="button"
+							aria-expanded={open}
 							onclick={() =>
 								collapsed.has(chapter.id)
 									? collapsed.delete(chapter.id)
@@ -456,7 +465,12 @@
 		{/if}
 		{#if canManage && query === '' && trashedScenes.length > 0}
 			<div class="chapter trash">
-				<button class="chapter-row" type="button" onclick={() => (trashOpen = !trashOpen)}>
+				<button
+					class="chapter-row"
+					type="button"
+					aria-expanded={trashOpen}
+					onclick={() => (trashOpen = !trashOpen)}
+				>
 					<span class="tw" class:open={trashOpen}><Icon name="chevron" size={12} /></span>
 					<span class="chapter-name">Deleted scenes</span>
 					<span class="chapter-meta">{trashedScenes.length}</span>

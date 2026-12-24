@@ -72,6 +72,10 @@
 
 	const target = $derived(menu.target);
 
+	// Kept inside the window: opened low, the last items (Delete) fell off it.
+	let width = $state(0);
+	let height = $state(0);
+
 	// Management forms refresh in place rather than reloading the page; the menu
 	// closes once the action lands. The two confirm-guarded forms (delete chapter,
 	// delete forever) keep the plain submit, where a reload is fine.
@@ -105,7 +109,10 @@
 	role="menu"
 	use:dismiss={{ close: () => onClose(), refocus: () => onClose(true) }}
 	use:menuKeys={{ close: () => onClose(), refocus: () => onClose(true) }}
-	style="left: {menu.x}px; top: {menu.y}px;"
+	bind:offsetWidth={width}
+	bind:offsetHeight={height}
+	style:left="max(8px, min({menu.x}px, 100vw - {width + 8}px))"
+	style:top="max(8px, min({menu.y}px, 100dvh - {height + 8}px))"
 >
 	{#if target.kind === 'chapter'}
 		<button

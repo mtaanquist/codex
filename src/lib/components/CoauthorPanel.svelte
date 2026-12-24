@@ -147,6 +147,7 @@
 		bind:this={inputEl}
 		class="coauthor-brief"
 		rows="2"
+		aria-label="What the Assistant should write"
 		placeholder="What should the Assistant write? e.g. a tense paragraph where Alice spots the toll-keeper lying."
 		bind:value={instruction}
 		onkeydown={(e) => {
@@ -156,10 +157,14 @@
 			}
 		}}></textarea>
 	{#if error}
-		<p class="coauthor-error">{error}</p>
+		<p class="coauthor-error" role="alert">{error}</p>
 	{/if}
 	{#if result}
-		<textarea class="coauthor-result" rows="6" bind:value={result}></textarea>
+		<textarea
+			class="coauthor-result"
+			rows="6"
+			aria-label="The Assistant's draft"
+			bind:value={result}></textarea>
 		<div class="coauthor-actions">
 			<button class="btn btn-primary" type="button" disabled={paused} onclick={insert}>
 				Insert at cursor

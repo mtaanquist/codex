@@ -758,6 +758,7 @@
 			class="detail-title-input"
 			type="text"
 			placeholder="Name"
+			aria-label="Name"
 			autocomplete="off"
 			maxlength={MAX_TITLE}
 			bind:value={name}
@@ -929,6 +930,7 @@
 		class="area-input"
 		rows="2"
 		placeholder="One or two lines. Shown when a mention is hovered."
+		aria-label="Summary"
 		bind:value={summary}
 		autocomplete="off"
 		oninput={scheduleSave}></textarea>
@@ -1068,6 +1070,7 @@
 			class="area-input"
 			rows="3"
 			placeholder="Notes that apply only to this story."
+			aria-label="In this book"
 			bind:value={notes}
 			autocomplete="off"
 			oninput={scheduleSave}></textarea>

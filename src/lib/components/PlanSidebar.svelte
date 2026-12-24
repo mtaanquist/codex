@@ -299,6 +299,7 @@
 			<button
 				class="uni-toggle"
 				type="button"
+				aria-expanded={q !== '' || showUniverseCharacters}
 				onclick={() => (showUniverseCharacters = !showUniverseCharacters)}
 			>
 				<span class="tw" class:open={q !== '' || showUniverseCharacters}>
@@ -355,6 +356,7 @@
 			<button
 				class="uni-toggle"
 				type="button"
+				aria-expanded={q !== '' || showUniversePlaces}
 				onclick={() => (showUniversePlaces = !showUniversePlaces)}
 			>
 				<span class="tw" class:open={q !== '' || showUniversePlaces}>
