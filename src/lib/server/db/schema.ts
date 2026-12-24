@@ -677,6 +677,9 @@ export const scenes = pgTable(
 		// this watermark; the summary write preserves updated_at so it does not
 		// look stale on the next run.
 		summaryGeneratedAt: timestamp('summary_generated_at', { withTimezone: true }),
+		// The summary request whose reply could not be kept (see unusableReplyMark),
+		// so it is not paid for again until the text, model or limit changes.
+		summaryUnusable: text('summary_unusable'),
 		// Updated on save.
 		wordCount: integer('word_count').notNull().default(0),
 		metadata: jsonb('metadata').notNull().default({}),

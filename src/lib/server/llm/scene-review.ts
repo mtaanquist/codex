@@ -387,11 +387,12 @@ async function refreshSummaries(
 			return { refreshed: false, failures: [], capped: false };
 		}
 		const result = await summariseStory(db, opts, deps);
+		const missing = result.failed + (result.unusable ?? 0);
 		const failures: ReviewFailure[] =
-			result.failed > 0
+			missing > 0
 				? [
 						{
-							message: `${result.failed} summar${result.failed === 1 ? 'y' : 'ies'} could not be written before the review.`
+							message: `${missing} summar${missing === 1 ? 'y' : 'ies'} could not be written before the review.`
 						}
 					]
 				: [];

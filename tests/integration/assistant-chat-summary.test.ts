@@ -22,6 +22,7 @@ let prompts: string[] = [];
 let failing = false;
 // Set to have the stub return this summary instead of SUMMARY-n.
 let reply: string | null = null;
+let cutOff = false;
 const stubProvider: Provider = {
 	async *chatStream() {
 		yield { type: 'done' };
@@ -29,7 +30,11 @@ const stubProvider: Provider = {
 	async respond(req) {
 		if (failing) throw new Error('endpoint down');
 		prompts.push(req.messages[req.messages.length - 1].content);
-		return { content: reply ?? `SUMMARY-${prompts.length}`, toolCalls: [] };
+		return {
+			content: reply ?? `SUMMARY-${prompts.length}`,
+			toolCalls: [],
+			...(cutOff ? { finishReason: 'length' as const } : {})
+		};
 	},
 	async listModels() {
 		return [];
@@ -172,6 +177,24 @@ describe('fitChatWithSummary', () => {
 			expect(stored.endsWith('sentence.')).toBe(true);
 		} finally {
 			reply = null;
+		}
+	});
+
+	it('ends a summary cut off at the reply limit at its last whole sentence', async () => {
+		reply = 'Alice is the heir. Bram knows it. They leave for the';
+		cutOff = true;
+		try {
+			await fitChatWithSummary(
+				db,
+				{ userId, scope: { storyId }, chatId, turns: conversation(12), budgetTokens: 1000 },
+				deps
+			);
+			expect((await getChatSummary(db, userId, chatId))?.summary).toBe(
+				'Alice is the heir. Bram knows it.'
+			);
+		} finally {
+			reply = null;
+			cutOff = false;
 		}
 	});
 

@@ -1492,6 +1492,17 @@ describe('assistant review notices', () => {
 		]);
 	});
 
+	it('says how many summaries came back empty or cut off, and what to change', async () => {
+		const { owner, story } = await seedStory();
+		const { handlers } = harness({
+			summariseStory: async () => ({ scenes: 1, chapters: 0, failed: 0, unusable: 2 })
+		});
+		await handlers.assistantSummaries([job({ userId: owner.id, storyId: story.id })]);
+		expect(await titles(owner.id)).toEqual([
+			'The Assistant updated 1 summary in "Halden". 2 summaries came back empty or cut off, so nothing was kept of them. Raise Longest reply for Background work in its Tune window under Account, Assistant, then run it again.'
+		]);
+	});
+
 	it('says a summaries run was stopped (#1045)', async () => {
 		const { owner, story } = await seedStory();
 		const { handlers } = harness({
