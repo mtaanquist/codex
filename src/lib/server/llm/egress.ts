@@ -148,13 +148,19 @@ function classifyV4(ip: string): AddressClass {
 	if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
 		return 'invalid';
 	}
-	const [a, b] = octets;
+	const [a, b, c] = octets;
 	if (a === 0) return 'loopback'; // 0.0.0.0/8 "this host"
 	if (a === 127) return 'loopback'; // 127.0.0.0/8
 	if (a === 10) return 'private'; // 10.0.0.0/8
 	if (a === 172 && b >= 16 && b <= 31) return 'private'; // 172.16.0.0/12
 	if (a === 192 && b === 168) return 'private'; // 192.168.0.0/16
 	if (a === 100 && b >= 64 && b <= 127) return 'private'; // 100.64.0.0/10 (CGNAT)
+	if (a === 192 && b === 0 && c === 0) return 'private'; // 192.0.0.0/24 protocol assignments
+	if (a === 198 && (b === 18 || b === 19)) return 'private'; // 198.18.0.0/15 benchmarking
+	// 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 documentation
+	if (a === 192 && b === 0 && c === 2) return 'invalid';
+	if (a === 198 && b === 51 && c === 100) return 'invalid';
+	if (a === 203 && b === 0 && c === 113) return 'invalid';
 	if (a === 169 && b === 254) return 'link-local'; // 169.254.0.0/16
 	if (a >= 224) return 'invalid'; // multicast/reserved/broadcast - not a unicast target
 	return 'public';

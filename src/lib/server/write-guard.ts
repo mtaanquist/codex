@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { assistantLimit, lookupLimit, uploadLimit, writeLimit } from './rate-limit';
+import { assistantLimit, consentLimit, lookupLimit, uploadLimit, writeLimit } from './rate-limit';
 
 // Per-user throttles for the write paths, shared by the autosave endpoints
 // (scene, entity, note) and the asset upload. Both throw a 429 when the budget
@@ -29,6 +29,16 @@ export function rateLimitAssistant(userId: string): void {
 		error(
 			429,
 			`Too many Assistant requests in a short time. Try again in ${result.retryAfterSeconds}s.`
+		);
+	}
+}
+
+export function rateLimitConsent(userId: string): void {
+	const result = consentLimit(userId);
+	if (!result.allowed) {
+		error(
+			429,
+			`Too many requests for access in a short time. Try again in ${result.retryAfterSeconds}s.`
 		);
 	}
 }
