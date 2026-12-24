@@ -20,6 +20,7 @@ import {
 	MENTIONS_SCENE_QUEUE,
 	MENTIONS_UNIVERSE_QUEUE,
 	BACKUP_QUEUE,
+	BACKUP_SCHEDULE_OPTIONS,
 	EMAIL_QUEUE,
 	EMAIL_DEAD_LETTER_QUEUE,
 	EXPORT_ARTIFACTS_QUEUE,
@@ -39,6 +40,7 @@ import {
 	EMBEDDINGS_SAVE_DELAY_SECONDS,
 	embeddingsSendOptions,
 	JOB_HEARTBEAT_SECONDS,
+	LONG_JOB_OPTIONS,
 	NARRATION_QUEUE,
 	narrationSendOptions,
 	replyKey,
@@ -231,7 +233,7 @@ export async function queueExportArtifacts(publicationId: string): Promise<boole
 				singletonKey: publicationId,
 				singletonSeconds: 300,
 				singletonNextSlot: true,
-				heartbeatSeconds: JOB_HEARTBEAT_SECONDS
+				...LONG_JOB_OPTIONS
 			}
 		);
 		return id !== null;
@@ -255,7 +257,7 @@ export async function queueUserExport(exportId: string): Promise<boolean> {
 		const id = await boss.send(
 			USER_EXPORT_QUEUE,
 			{ exportId },
-			{ singletonKey: exportId, heartbeatSeconds: JOB_HEARTBEAT_SECONDS }
+			{ singletonKey: exportId, ...LONG_JOB_OPTIONS }
 		);
 		return id !== null;
 	} catch (error) {
@@ -781,7 +783,7 @@ export async function queueAssetMigration(): Promise<boolean> {
 		const id = await boss.send(
 			MIGRATE_ASSETS_QUEUE,
 			{},
-			{ singletonKey: 'migrate-assets', singletonSeconds: 30 }
+			{ singletonKey: 'migrate-assets', singletonSeconds: 30, ...LONG_JOB_OPTIONS }
 		);
 		return id !== null;
 	} catch (error) {
@@ -796,7 +798,8 @@ export async function queueAssetMigration(): Promise<boolean> {
 export async function applyBackupSchedule(cron: string | null): Promise<void> {
 	try {
 		const boss = await getBoss();
-		if (cron) await boss.schedule(BACKUP_QUEUE, cron, { trigger: 'scheduled' }, { tz: 'UTC' });
+		if (cron)
+			await boss.schedule(BACKUP_QUEUE, cron, { trigger: 'scheduled' }, BACKUP_SCHEDULE_OPTIONS);
 		else await boss.unschedule(BACKUP_QUEUE);
 	} catch (error) {
 		logEvent('error', 'backup.schedule_failed', { cron, ...errorFields(error) });
@@ -812,7 +815,7 @@ export async function queueBackup(): Promise<boolean> {
 		const id = await boss.send(
 			BACKUP_QUEUE,
 			{ trigger: 'manual' },
-			{ singletonKey: 'backup', singletonSeconds: 30 }
+			{ singletonKey: 'backup', singletonSeconds: 30, ...LONG_JOB_OPTIONS }
 		);
 		return id !== null;
 	} catch (error) {
