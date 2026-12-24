@@ -1780,7 +1780,7 @@ describe('asset migration', () => {
 		const { handlers } = harness({
 			s3AssetStore: (config: AssetConfig) => ({
 				...store(config),
-				async upload() {
+				async put() {
 					await pool.query(
 						`update app_settings set value = jsonb_set(value, '{bucket}', '"bucket-b"')
 							where key = 'asset-storage-migration'`
