@@ -6,6 +6,8 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { deserialize } from '$app/forms';
+	import type { ActionResult } from '@sveltejs/kit';
+	import { flashActivity } from '#lib/activity.svelte';
 	import { closePalette, openPalette, palette } from '#lib/palette.svelte';
 	import { modal } from '#lib/modal';
 	import { focusMode } from '#lib/focus-mode.svelte';
@@ -35,6 +37,9 @@
 	let results = $state<SearchResult[]>([]);
 	let selected = $state(0);
 	let inputEl = $state<HTMLInputElement>();
+	// The query the shown results are for, and whether the last search failed.
+	let resultsQuery = $state('');
+	let searchFailed = $state(false);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	// Bumped on every search; a stale in-flight fetch checks it and bails.
 	let searchSeq = 0;
@@ -81,14 +86,21 @@
 	function storyAction(storyRef: string, action: string): () => Promise<void> {
 		return async () => {
 			closePalette();
-			const response = await fetch(`/stories/${storyRef}?/${action}`, {
-				method: 'POST',
-				headers: { 'x-sveltekit-action': 'true' },
-				body: new FormData()
-			});
-			const result = deserialize(await response.text());
-			if (result.type === 'redirect') {
-				// eslint-disable-next-line svelte/no-navigation-without-resolve -- the action's own redirect
+			let result: ActionResult<Record<string, unknown>, { message?: string }>;
+			try {
+				const response = await fetch(`/stories/${storyRef}?/${action}`, {
+					method: 'POST',
+					headers: { 'x-sveltekit-action': 'true' },
+					body: new FormData()
+				});
+				result = deserialize(await response.text());
+			} catch {
+				result = { type: 'failure', status: 0 };
+			}
+			if (result.type === 'failure' || result.type === 'error') {
+				const message = result.type === 'error' ? result.error?.message : result.data?.message;
+				flashActivity('failed', 'That did not go through', message ?? 'Try again in a moment.');
+			} else if (result.type === 'redirect') {
 				await goto(result.location, { refreshAll: true });
 			} else {
 				await refreshAll();
@@ -404,6 +416,8 @@
 	]);
 
 	const items = $derived(mode === 'meaning' ? meaningItems : wordItems);
+	// The results still shown, if any, are those of an earlier query.
+	const searching = $derived(query.trim() !== resultsQuery);
 	// Enter searches by meaning until the shown results are for the query.
 	const meaningPending = $derived(
 		mode === 'meaning' && (query.trim() !== meaningQuery || meaningState !== 'done')
@@ -489,6 +503,8 @@
 		if (value === '') {
 			searchSeq++;
 			results = [];
+			resultsQuery = '';
+			searchFailed = false;
 			selected = 0;
 			return;
 		}
@@ -496,12 +512,13 @@
 			// A sequence guard: a slow response for an earlier query must not land
 			// after a faster one for a later query and replace newer results.
 			const seq = ++searchSeq;
-			// A network failure just leaves the previous results standing.
-			const response = await fetch(`/api/search?q=${encodeURIComponent(value)}`).catch(() => null);
-			if (!response || seq !== searchSeq || !response.ok) return;
-			const data = await response.json();
+			const data = await fetch(`/api/search?q=${encodeURIComponent(value)}`)
+				.then((response) => (response.ok ? response.json() : null))
+				.catch(() => null);
 			if (seq !== searchSeq) return;
-			results = data.results;
+			searchFailed = !data;
+			resultsQuery = value;
+			results = data?.results ?? [];
 			selected = 0;
 		}, 150);
 	}
@@ -525,7 +542,7 @@
 			event.preventDefault();
 			if (meaningPending) {
 				if (meaningState !== 'searching') void searchByMeaning();
-			} else {
+			} else if (mode === 'meaning' || selected < matchingCommands.length || !searching) {
 				void items[selected]?.run();
 			}
 		}
@@ -535,6 +552,8 @@
 		if (palette.open) {
 			query = '';
 			results = [];
+			resultsQuery = '';
+			searchFailed = false;
 			selected = 0;
 			mode = 'words';
 			stopMeaning();
@@ -660,9 +679,13 @@
 								: 'Describe what happens in the scene you are looking for, such as "someone lies to protect a friend", and press Enter.'}
 						</p>
 					</div>
+				{:else if mode === 'words' && searchFailed}
+					<div class="empty-state tight" role="alert">
+						<p class="empty-state-text">Could not search. Check your connection and try again.</p>
+					</div>
 				{:else if items.length === 0}
 					<div class="empty-state tight">
-						<p class="empty-state-text">Nothing matches.</p>
+						<p class="empty-state-text">{searching ? 'Searching...' : 'Nothing matches.'}</p>
 					</div>
 				{/if}
 			</div>

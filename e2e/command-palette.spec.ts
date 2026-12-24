@@ -158,3 +158,11 @@ test('command palette: keyboard focus stays inside and returns on close', async 
 	await expect(dialog).toHaveCount(0);
 	await expect(opener).toBeFocused();
 });
+
+test('command palette: says when a search failed', async ({ page }) => {
+	await gotoReady(page, '/');
+	await page.route('**/api/search?*', (route) => route.fulfill({ status: 500, json: {} }));
+	await page.keyboard.press('ControlOrMeta+k');
+	await page.getByLabel('Search everything').fill('zzz nothing is called this');
+	await expect(page.getByRole('alert').filter({ hasText: 'Could not search' })).toBeVisible();
+});
