@@ -5,8 +5,8 @@ import { isForeignKeyViolation } from '../db-errors.ts';
 import { inLiveUniverse } from '../universe-scope.ts';
 import {
 	completeDetailed,
+	endpointAnswered,
 	ReplyCutOffError,
-	ReplyRefusedError,
 	type GatewayDeps
 } from './gateway.ts';
 import { EndpointReplyError } from './providers/types.ts';
@@ -32,7 +32,7 @@ export type ArcResult = {
 	outcome: 'written' | 'empty' | 'missing' | 'capped';
 	spentUsd?: number;
 	// Books of a series whose per-book arc could not be written (the reply was
-	// declined, cut off or empty); the universe arc was written all the same.
+	// declined, too long, cut off or empty); the universe arc was written all the same.
 	skippedBooks?: number;
 };
 
@@ -200,12 +200,7 @@ export async function summariseCharacterArc(
 class EmptyArcError extends Error {}
 
 function isBookArcFailure(err: unknown): boolean {
-	return (
-		err instanceof ReplyRefusedError ||
-		err instanceof EndpointReplyError ||
-		err instanceof ReplyCutOffError ||
-		err instanceof EmptyArcError
-	);
+	return endpointAnswered(err) || err instanceof EndpointReplyError || err instanceof EmptyArcError;
 }
 
 // Stores a per-book arc with the fingerprint of the request it was written
