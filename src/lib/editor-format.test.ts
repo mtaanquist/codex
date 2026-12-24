@@ -124,8 +124,27 @@ describe('formatting shows no marks as text', () => {
 		const headed = applied(initial, setHeadingChanges(initial, 1));
 		expect(headed.doc.toString()).toBe('# One\n\n# Two');
 		expect(applied(headed, setHeadingChanges(headed, 1)).doc.toString()).toBe('One\n\nTwo');
-		expect(applied(initial, toggleQuoteChanges(initial)).doc.toString()).toBe('> One\n\n> Two');
 		expect(applied(initial, toggleBulletChanges(initial)).doc.toString()).toBe('- One\n\n- Two');
+	});
+
+	it('quotes paragraphs as one quote, and takes it off again', () => {
+		const initial = state('One\n\nTwo\n', 0, 9);
+		const quoted = applied(initial, toggleQuoteChanges(initial));
+		expect(quoted.doc.toString()).toBe('> One\n> \n> Two\n');
+		expect(renderMarkdown(quoted.doc.toString()).match(/<blockquote/g)).toHaveLength(1);
+		expect(applied(quoted, toggleQuoteChanges(quoted)).doc.toString()).toBe('One\n\nTwo\n');
+	});
+
+	it('centres and indents a scene break typed with spaces as a whole', () => {
+		for (const mark of ['* * *', '- - -']) {
+			const initial = state(mark, 0);
+			expect(applied(initial, setAlignmentChanges(initial, 'center')).doc.toString()).toBe(
+				`\\center ${mark}`
+			);
+			expect(applied(initial, setIndentChanges(initial, 1)).doc.toString()).toBe(
+				`\\indent ${mark}`
+			);
+		}
 	});
 
 	it('drops the paragraph markers a heading cannot carry', () => {
