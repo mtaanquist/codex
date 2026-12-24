@@ -1,6 +1,7 @@
 import { PgBoss } from 'pg-boss';
 import {
 	BACKUP_QUEUE,
+	BACKUP_SCHEDULE_OPTIONS,
 	EMAIL_QUEUE,
 	EMAIL_DEAD_LETTER_QUEUE,
 	EXPORT_ARTIFACTS_QUEUE,
@@ -146,7 +147,12 @@ const backups = await effectiveBackupConfig(db).catch((error) => {
 	return backupConfig();
 });
 if (backups) {
-	await boss.schedule(BACKUP_QUEUE, backups.cron, { trigger: 'scheduled' }, { tz: 'UTC' });
+	await boss.schedule(
+		BACKUP_QUEUE,
+		backups.cron,
+		{ trigger: 'scheduled' },
+		BACKUP_SCHEDULE_OPTIONS
+	);
 	logEvent('info', 'backup.scheduled', {
 		cron: backups.cron,
 		keepRecentHours: backups.keepRecentHours,
