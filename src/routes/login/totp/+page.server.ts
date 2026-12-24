@@ -17,7 +17,7 @@ import {
 } from '#lib/server/two-factor';
 import { emailWrongCodes } from '#lib/server/oidc-email';
 import { users } from '#lib/server/db/schema';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formText } from '#lib/server/validation';
 import { takeReturnTo } from '#lib/server/return-to';
@@ -58,7 +58,8 @@ export const actions: Actions = {
 				message: 'Too many attempts. Wait a few minutes and try again.'
 			});
 		};
-		if (!rateLimit(`totp:ip:${ip}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed) return tooMany();
+		if (!rateLimit(`totp:ip:${addressKey(ip)}`, TOTP_IP_LIMIT, TOTP_CODE_WINDOW_MS).allowed)
+			return tooMany();
 		// Recovery codes cannot be guessed and are the owner's way through a lock,
 		// so only six-digit codes spend the account's budget, and only when the
 		// lock lets them be tried; otherwise someone with the password could keep

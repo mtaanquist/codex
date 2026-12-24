@@ -16,7 +16,7 @@ import {
 	oidcNoticeMessage,
 	oidcSettings
 } from '#lib/server/oidc';
-import { rateLimit } from '#lib/server/rate-limit';
+import { addressKey, rateLimit } from '#lib/server/rate-limit';
 import { logEvent } from '#lib/server/log';
 import { formEmail, formText } from '#lib/server/validation';
 
@@ -51,7 +51,10 @@ export const actions: Actions = {
 				message: 'Too many sign-in attempts. Wait a few minutes and try again.'
 			});
 		};
-		if (!rateLimit(`login:ip:${getClientAddress()}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS).allowed) {
+		if (
+			!rateLimit(`login:ip:${addressKey(getClientAddress())}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS)
+				.allowed
+		) {
 			return tooMany();
 		}
 		if (!rateLimit(`login:${email}`, LOGIN_ACCOUNT_LIMIT, LOGIN_WINDOW_MS).allowed) {

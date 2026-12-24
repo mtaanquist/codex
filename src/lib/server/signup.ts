@@ -6,7 +6,7 @@ import { consumeToken } from './tokens.ts';
 import { redeemInviteCode } from './invites.ts';
 import type { SignupMode } from './settings.ts';
 import { isUniqueViolation } from './db-errors.ts';
-import { rateLimit } from './rate-limit.ts';
+import { addressKey, rateLimit } from './rate-limit.ts';
 import { MIN_PASSWORD } from '#lib/password';
 import { SIGNUP_NOTE_MAX } from '#lib/signup-note';
 
@@ -26,6 +26,8 @@ export const SIGNUPS_CLOSED = 'This Codex is not taking new accounts.';
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // The longest email address there can be (RFC 5321).
 export const MAX_EMAIL_LENGTH = 254;
+// A name shown wherever the author or a guest reviewer is rendered. Longer ones are cut.
+export const MAX_DISPLAY_NAME = 120;
 
 export const VERIFY_TTL_MINUTES = 60 * 24;
 // Per-address, so repeated sign-ups for one email cannot bomb it with
@@ -42,7 +44,7 @@ const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 // limits above. Each call counts as an attempt.
 export function signupAllowed(ip: string, email: string): boolean {
 	return (
-		rateLimit(`signup:ip:${ip}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS).allowed &&
+		rateLimit(`signup:ip:${addressKey(ip)}`, SIGNUP_IP_LIMIT, SIGNUP_WINDOW_MS).allowed &&
 		(!email || rateLimit(`signup:${email}`, SIGNUP_LIMIT, SIGNUP_WINDOW_MS).allowed)
 	);
 }
@@ -55,7 +57,7 @@ export function signupNotification(account: {
 	invited: boolean;
 	approved: boolean;
 }) {
-	const name = account.displayName.trim();
+	const name = account.displayName.trim().slice(0, MAX_DISPLAY_NAME);
 	return {
 		title: account.invited
 			? `${name} joined with an invite code`
@@ -81,7 +83,7 @@ export async function registerUser(
 ): Promise<RegisterResult> {
 	if (mode === 'none') return { ok: false, reason: SIGNUPS_CLOSED };
 	const email = input.email.trim().toLowerCase();
-	const displayName = input.displayName.trim();
+	const displayName = input.displayName.trim().slice(0, MAX_DISPLAY_NAME);
 	if (email.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
 		return { ok: false, reason: 'Enter a valid email address.' };
 	}
