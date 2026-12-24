@@ -10,7 +10,7 @@ Each link is its own invitation. If you want feedback from three people, make th
 
 ## What the reviewer sees
 
-The link opens the story in a review workspace: the chapter and scene outline on the left, the scene to read in the middle, and the comment threads on the right. The reviewer gives a name (or, if they have an account here and are signed in, their own name is used), then reads and comments:
+The link opens the story in a review workspace: the chapter and scene outline on the left, the scene to read in the middle, and the comment threads on the right. The reviewer gives a name (or, if they have an account here and are signed in, the name others see them by is used: their pen name, or their display name if they have none), then reads and comments:
 
 - Selecting a passage brings up a small toolbar to comment on exactly those words.
 - The "On the whole scene" button at the top of the Comments panel comments on the scene as a whole.

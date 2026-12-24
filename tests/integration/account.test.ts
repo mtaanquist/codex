@@ -7,13 +7,12 @@ import { MIN_PASSWORD } from '../../src/lib/password';
 import * as schema from '../../src/lib/server/db/schema';
 import { sessions, users, userTotp } from '../../src/lib/server/db/schema';
 import {
-	changePassword,
 	claimHandle,
 	confirmEmailChange,
 	enableOwnPublishing,
 	listSessions,
-	requestEmailChange,
 	setAccountPassword,
+	startEmailChange,
 	revokeOtherSessions,
 	revokeOwnSession,
 	saveIdentity,
@@ -215,12 +214,12 @@ describe('enableOwnPublishing', () => {
 	});
 });
 
-describe('changePassword', () => {
+describe('setAccountPassword', () => {
 	it('changes the password and revokes other sessions, keeping the current one', async () => {
 		const current = await newSession();
 		const other = await newSession();
 
-		const result = await changePassword(db, userId, current, 'current-password', 'a-new-password');
+		const result = await setAccountPassword(db, userId, current, 'a-new-password');
 		expect(result.ok).toBe(true);
 
 		const [row] = await db.select().from(users).where(eq(users.id, userId));
@@ -238,14 +237,11 @@ describe('changePassword', () => {
 		expect(await consumeTotpChallenge(db, challenge)).toBeNull();
 	});
 
-	it('rejects a wrong current password and a too-short new one', async () => {
+	it('rejects a too-short password', async () => {
 		const current = await newSession();
-		expect((await changePassword(db, userId, current, 'wrong', 'a-new-password')).ok).toBe(false);
-		expect((await changePassword(db, userId, current, 'current-password', 'short')).ok).toBe(false);
+		expect((await setAccountPassword(db, userId, current, 'short')).ok).toBe(false);
 		const oneShort = 'x'.repeat(MIN_PASSWORD - 1);
-		expect((await changePassword(db, userId, current, 'current-password', oneShort)).ok).toBe(
-			false
-		);
+		expect((await setAccountPassword(db, userId, current, oneShort)).ok).toBe(false);
 		// Unchanged.
 		const [row] = await db.select().from(users).where(eq(users.id, userId));
 		expect(await verifyPassword(row.passwordHash, 'current-password')).toBe(true);
@@ -253,14 +249,12 @@ describe('changePassword', () => {
 
 	it('ends an in-flight email change along with the password', async () => {
 		const current = await newSession();
-		const change = await requestEmailChange(db, userId, 'current-password', 'new@example.com');
+		const change = await startEmailChange(db, userId, 'new@example.com');
 		expect(change.ok).toBe(true);
 		if (!change.ok) return;
 		const link = await sentToken(db, change.tokenId);
 
-		expect(
-			(await changePassword(db, userId, current, 'current-password', 'a-new-password')).ok
-		).toBe(true);
+		expect((await setAccountPassword(db, userId, current, 'a-new-password')).ok).toBe(true);
 		const [row] = await db.select().from(users).where(eq(users.id, userId));
 		expect(row.pendingEmail).toBeNull();
 		expect((await confirmEmailChange(db, link)).ok).toBe(false);
@@ -271,7 +265,7 @@ describe('changePassword', () => {
 
 describe('email change', () => {
 	it('records a pending address and swaps it in on confirmation', async () => {
-		const result = await requestEmailChange(db, userId, 'current-password', '  New@Example.com ');
+		const result = await startEmailChange(db, userId, '  New@Example.com ');
 		expect(result.ok).toBe(true);
 		let [row] = await db.select().from(users).where(eq(users.id, userId));
 		// The live email is unchanged until confirmation.
@@ -286,11 +280,10 @@ describe('email change', () => {
 		expect(row.emailVerifiedAt).not.toBeNull();
 	});
 
-	it('rejects a wrong password and an invalid address', async () => {
-		expect((await requestEmailChange(db, userId, 'wrong', 'fine@example.com')).ok).toBe(false);
-		expect((await requestEmailChange(db, userId, 'current-password', 'nope')).ok).toBe(false);
+	it('rejects an invalid address', async () => {
+		expect((await startEmailChange(db, userId, 'nope')).ok).toBe(false);
 		const long = `${'a'.repeat(300)}@example.com`;
-		expect((await requestEmailChange(db, userId, 'current-password', long)).ok).toBe(false);
+		expect((await startEmailChange(db, userId, long)).ok).toBe(false);
 		const [row] = await db.select().from(users).where(eq(users.id, userId));
 		expect(row.pendingEmail).toBeNull();
 	});
@@ -304,7 +297,7 @@ describe('email change', () => {
 		});
 		// No enumeration oracle: a taken address is accepted like any other, so
 		// the form cannot be used to probe which emails have accounts.
-		const result = await requestEmailChange(db, userId, 'current-password', 'taken@example.com');
+		const result = await startEmailChange(db, userId, 'taken@example.com');
 		expect(result.ok).toBe(true);
 		if (!result.ok) throw new Error('unreachable');
 		const [pending] = await db.select().from(users).where(eq(users.id, userId));
@@ -317,10 +310,10 @@ describe('email change', () => {
 	});
 
 	it('invalidates an earlier link when a new change is requested', async () => {
-		const first = await requestEmailChange(db, userId, 'current-password', 'first@example.com');
+		const first = await startEmailChange(db, userId, 'first@example.com');
 		if (!first.ok) throw new Error('unreachable');
 		const firstLink = await sentToken(db, first.tokenId);
-		const second = await requestEmailChange(db, userId, 'current-password', 'second@example.com');
+		const second = await startEmailChange(db, userId, 'second@example.com');
 		if (!second.ok) throw new Error('unreachable');
 
 		// The stale link cannot confirm the now-current pending address.
@@ -336,7 +329,7 @@ describe('email change', () => {
 	});
 
 	it('waits for a newer change under way, and then refuses the older link', async () => {
-		const first = await requestEmailChange(db, userId, 'current-password', 'first@example.com');
+		const first = await startEmailChange(db, userId, 'first@example.com');
 		if (!first.ok) throw new Error('unreachable');
 		const firstLink = await sentToken(db, first.tokenId);
 

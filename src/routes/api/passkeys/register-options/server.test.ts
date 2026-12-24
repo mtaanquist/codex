@@ -10,6 +10,7 @@ vi.mock('#lib/server/account', () => ({
 	verifyAccountPassword: vi.fn()
 }));
 vi.mock('#lib/server/oidc', () => ({ accountProvider: vi.fn(async () => null) }));
+vi.mock('#lib/server/account-code', () => ({ accountCodeRefusal: vi.fn(async () => null) }));
 vi.mock('#lib/server/passkeys', () => ({
 	PASSKEY_CHALLENGE_COOKIE: 'pk_challenge',
 	startPasskeyRegistration: vi.fn(async () => ({

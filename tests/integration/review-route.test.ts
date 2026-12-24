@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
+import { readFileSync } from 'node:fs';
 import {
 	chapters,
 	reviewers,
@@ -30,6 +31,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { createReviewInvitation, ensureReviewer, issueReviewerToken } =
 	await import('../../src/lib/server/review');
+const { saveIdentity, setPenNameIfUnset } = await import('../../src/lib/server/account');
 const page = await import('../../src/routes/review/[token]/+page.server');
 
 const BODY = 'The quick brown fox jumps over the lazy dog.';
@@ -126,6 +128,29 @@ describe('a signed-in reviewer', () => {
 			cookies: { get: vi.fn(), set: vi.fn() }
 		} as unknown as Parameters<typeof page.load>[0]);
 		expect(data).toMatchObject({ state: 'review', reviewerName: 'A. Vane' });
+	});
+
+	it('goes by a pen name set after joining, and guests keep their own', async () => {
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		await ensureReviewer(db, invitation.id, { userId: authorId, displayName: 'Avery' });
+		await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		await saveIdentity(db, authorId, { displayName: 'Avery', penName: 'A. Vane' });
+		const names = async () =>
+			(await db.select({ name: reviewers.displayName }).from(reviewers))
+				.map((row) => row.name)
+				.sort();
+		expect(await names()).toEqual(['A. Vane', 'Robin']);
+
+		// What the migration does for accounts that joined before.
+		await db.update(reviewers).set({ displayName: 'Avery' }).where(eq(reviewers.userId, authorId));
+		const migration = readFileSync('drizzle/0171_reviewers-shown-name.sql', 'utf8');
+		await pool.query(migration);
+		expect(await names()).toEqual(['A. Vane', 'Robin']);
+
+		// The pen name picked when first publishing.
+		await db.update(users).set({ penName: null }).where(eq(users.id, authorId));
+		await setPenNameIfUnset(db, authorId, 'Vane');
+		expect(await names()).toEqual(['Robin', 'Vane']);
 	});
 });
 

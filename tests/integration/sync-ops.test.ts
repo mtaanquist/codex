@@ -11,7 +11,8 @@ import {
 	reviewSuggestions,
 	scenes,
 	stories,
-	syncOps
+	syncOps,
+	users
 } from '../../src/lib/server/db/schema';
 import { purgeSyncRecords, SYNC_KEEP_DAYS } from '../../src/lib/server/sync-changes';
 import type { Database } from '../../src/lib/server/auth';
@@ -83,6 +84,7 @@ vi.mock('../../src/lib/server/scene-lifecycle', async (importOriginal) => {
 });
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as { db: Database; pool: pg.Pool };
+const { notifySuggestionDiscussion, notifyThreadReviewers } = await import('#lib/server/notify');
 const { POST } = await import('../../src/routes/api/sync/ops/+server');
 
 let writer: { id: string };
@@ -219,9 +221,11 @@ describe('sync ops: order and retries', () => {
 		});
 		if (!created.ok) throw new Error(created.reason);
 		const reply = op('thread.reply', { threadId: created.threadId, body: 'Offline answer' });
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, writer.id));
 		const first = await send([reply]);
 		const again = await send([reply]);
 		expect(again.results).toEqual(first.results);
+		expect(vi.mocked(notifyThreadReviewers).mock.lastCall?.[2].title).toMatch(/^A\. Vane replied/);
 		const comments = await db
 			.select()
 			.from(reviewComments)
@@ -647,9 +651,13 @@ describe('sync ops: review and trash', () => {
 			replacement: 'slow'
 		});
 		if (!made.ok) throw new Error(made.reason);
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, writer.id));
 		const { results } = await send([
 			op('suggestion.reply', { suggestionId: made.suggestionId, body: 'Why slow?' })
 		]);
+		expect(vi.mocked(notifySuggestionDiscussion).mock.lastCall?.[2].title).toMatch(
+			/^A\. Vane replied/
+		);
 		expect(results[0]).toMatchObject({ status: 'applied', threadId: expect.any(String) });
 		const comments = await db
 			.select({ body: reviewComments.bodyMd })

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import { scenes, stories, universes } from '../../src/lib/server/db/schema';
+import { scenes, stories, universes, users } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
 import { seedUser } from './seed';
@@ -12,6 +12,11 @@ import { saveAccountLlmConfig } from './llm-seed';
 // test database with the queue stubbed.
 
 vi.mock('#lib/server/db', () => import('./mock-db'));
+vi.mock('#lib/server/notify', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/server/notify')>()),
+	notifyThreadReviewers: vi.fn(async () => {}),
+	notifySuggestionDiscussion: vi.fn(async () => {})
+}));
 
 process.env.APP_SECRET = process.env.APP_SECRET || 'review-reply-route-secret';
 
@@ -30,6 +35,7 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 	db: Database;
 	pool: pg.Pool;
 };
+const { notifySuggestionDiscussion, notifyThreadReviewers } = await import('#lib/server/notify');
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { addComment, createSuggestion, createThread, ensureSuggestionThread } =
 	await import('#lib/server/review');
@@ -160,6 +166,24 @@ describe('POST /api/assistant/review-reply', () => {
 			locals: { user: { id: ownerId, displayName: 'Owner' }, session: null }
 		} as unknown as Parameters<typeof page.actions.replySuggestion>[0])) as { threadId?: string };
 		expect(replied.threadId).toBe(editThreadId);
+	});
+
+	it('tells reviewers of a reply by the pen name', async () => {
+		await db.update(users).set({ penName: 'A. Vane' }).where(eq(users.id, ownerId));
+		const act = async (action: 'reply' | 'replySuggestion', fields: Record<string, string>) => {
+			const url = new URL(`http://localhost/stories/${storyId}/review`);
+			await page.actions[action]({
+				params: { id: storyId },
+				url,
+				request: new Request(url, { method: 'POST', body: new URLSearchParams(fields) }),
+				locals: { user: { id: ownerId, displayName: 'Owner' }, session: null }
+			} as never);
+		};
+		await act('reply', { threadId: noteId, body: 'Yes.' });
+		await act('replySuggestion', { suggestionId: editId, body: 'Yes.' });
+		for (const notify of [notifyThreadReviewers, notifySuggestionDiscussion]) {
+			expect(vi.mocked(notify).mock.lastCall?.[2].title).toMatch(/^A\. Vane replied/);
+		}
 	});
 
 	it('refuses a malformed thread id', async () => {
