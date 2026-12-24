@@ -508,7 +508,7 @@ export async function decideEntityProposal(
 			{ universeId: proposal.universeId, ownerId },
 			itemKind,
 			proposal.name,
-			{ summaryMd: proposal.descriptionMd }
+			{ summaryMd: proposal.descriptionMd ?? undefined }
 		);
 		if (!created.ok) return created;
 		const entityId = created.id;
