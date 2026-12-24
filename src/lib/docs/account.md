@@ -673,6 +673,7 @@ as your personal defaults.
 
 What reaches you, and where: the bell in the top bar, email, both, or neither,
 for each kind of event. Emails arrive batched, so a busy hour sends one message.
+The bell keeps what you have read for 90 days.
 
 ## Connected apps
 
