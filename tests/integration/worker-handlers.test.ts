@@ -1903,7 +1903,6 @@ describe('account exports', () => {
 			region: 'auto',
 			bucket: 'exports',
 			prefix: 'codex-assets',
-			forcePathStyle: true,
 			accessKeyId: 'key-id',
 			secretAccessKey: 'very-secret'
 		});
