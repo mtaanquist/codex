@@ -6,11 +6,18 @@ import { queueEmail } from './jobs';
 import { errorFields, logEvent } from './log';
 import { effectiveSmtp } from './settings';
 
-// Emails an account's owner about its security, when mail is set up. A failure
-// is logged as account.notice_failed and never stops what the email is about.
-export async function emailAccountOwner(userId: string, message: EmailMessage): Promise<void> {
+// Emails an account's owner about its security, when mail is set up: a message
+// made for them, or one to make for the address the account has now. A failure is
+// logged as account.notice_failed and never stops what the email is about.
+export async function emailAccountOwner(
+	userId: string,
+	message: EmailMessage | ((to: string) => EmailMessage)
+): Promise<void> {
 	try {
-		if (await effectiveSmtp(db)) await queueEmail(message);
+		if (!(await effectiveSmtp(db))) return;
+		if (typeof message !== 'function') return void (await queueEmail(message));
+		const [owner] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
+		if (owner) await queueEmail(message(owner.email));
 	} catch (err) {
 		logEvent('error', 'account.notice_failed', { userId, ...errorFields(err) });
 	}
@@ -23,6 +30,5 @@ export async function emailSecurityChange(
 	change: string,
 	detail?: string
 ): Promise<void> {
-	const [owner] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
-	if (owner) await emailAccountOwner(userId, securityChangeEmail(owner.email, change, detail));
+	await emailAccountOwner(userId, (to) => securityChangeEmail(to, change, detail));
 }
