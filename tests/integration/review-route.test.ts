@@ -129,6 +129,28 @@ describe('a signed-in reviewer', () => {
 	});
 });
 
+describe('load after a scene is trashed', () => {
+	it('sends no comment or suggestion on it', async () => {
+		const invitation = await createReviewInvitation(db, { storyId, createdBy: authorId });
+		const reviewer = await ensureReviewer(db, invitation.id, { displayName: 'Robin' });
+		const cookie = issueReviewerToken(reviewer!.id);
+		const comment = suggestForm();
+		comment.set('body', 'Too fast.');
+		await page.actions.comment(event(invitation.token, cookie, comment));
+		await page.actions.suggest(event(invitation.token, cookie, suggestForm()));
+		const load = () =>
+			page.load({
+				params: { token: invitation.token },
+				locals: { user: null, session: null },
+				cookies: { get: vi.fn(() => cookie), set: vi.fn() }
+			} as unknown as Parameters<typeof page.load>[0]);
+		expect(await load()).toMatchObject({ threads: [{}], suggestions: [{}] });
+
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId));
+		expect(await load()).toMatchObject({ threads: [], suggestions: [] });
+	});
+});
+
 describe('suggest action', () => {
 	it('follows the link in the URL, not the invitation the cookie was issued under', async () => {
 		const commentOnly = await createReviewInvitation(db, {

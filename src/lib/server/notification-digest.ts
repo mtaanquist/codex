@@ -12,6 +12,7 @@ import {
 	users
 } from './db/schema.ts';
 import { shownName } from './shown-name.ts';
+import { invitationIsOpen, storyIsLive } from './universe-scope.ts';
 import { signToken, verifyToken } from './crypto.ts';
 import { reviewerDigestEmail, userDigestEmail, type EmailMessage } from './email.ts';
 import { teaser } from '../notifications.ts';
@@ -127,7 +128,7 @@ export type ReviewerDigest = { email: EmailMessage; reviewerId: string; upTo: st
 
 // Author replies for a guest reviewer (email, no account): everything the
 // story's owner wrote in threads this reviewer commented in since the last
-// digest. The review page is only reachable through the reviewer's own
+// digest, while their link still opens it. The review page is only reachable through the reviewer's own
 // link, which is stored hash-only, so the email points at the link they
 // already have rather than carrying one.
 export async function buildReviewerDigest(
@@ -142,7 +143,7 @@ export async function buildReviewerDigest(
 		.select({ storyId: reviewInvitations.storyId, title: stories.title })
 		.from(reviewInvitations)
 		.innerJoin(stories, eq(reviewInvitations.storyId, stories.id))
-		.where(and(eq(reviewInvitations.id, reviewer.invitationId), isNull(stories.deletedAt)));
+		.where(and(eq(reviewInvitations.id, reviewer.invitationId), invitationIsOpen(), storyIsLive()));
 	if (!invitation) return null;
 
 	const replies = await db

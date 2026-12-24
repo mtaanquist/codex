@@ -84,7 +84,7 @@ export async function reviewMentionData(
 		knownEntities('character'),
 		knownEntities('place'),
 		knownEntities('lore_entry'),
-		relatedEntitySummaries(db, opts.universeId),
+		relatedEntitySummaries(db, opts.universeId, keep),
 		db
 			.select({ id: characterStoryMemberships.characterId })
 			.from(characterStoryMemberships)
