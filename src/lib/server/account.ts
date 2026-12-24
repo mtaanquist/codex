@@ -4,8 +4,7 @@ import { sessions, users } from './db/schema';
 import { hashPassword, isPasswordSet, verifyPassword } from './password';
 import { consumeToken, peekToken, reserveToken, revokeTokens } from './tokens';
 import { isUniqueViolation } from './db-errors.ts';
-import { EMAIL_RE } from './signup.ts';
-import { MAX_DISPLAY_NAME } from './validation.ts';
+import { EMAIL_RE, MAX_DISPLAY_NAME, MAX_EMAIL_LENGTH } from './signup.ts';
 import { endTotpChallenge } from './two-factor';
 import { revokeAllGrants } from './mcp/oauth.ts';
 import type { Role } from '#lib/roles';
@@ -316,7 +315,9 @@ export async function startEmailChange(
 	newEmail: string
 ): Promise<EmailChangeResult> {
 	const email = newEmail.trim().toLowerCase();
-	if (!EMAIL_RE.test(email)) return { ok: false, reason: 'Enter a valid email address.' };
+	if (email.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(email)) {
+		return { ok: false, reason: 'Enter a valid email address.' };
+	}
 
 	const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
 	if (!user) return { ok: false, reason: 'That account no longer exists.' };
