@@ -10,6 +10,7 @@ import {
 	SWEEP_DELETED_OBJECTS_QUEUE,
 	SWEEP_UNUSED_ASSETS_QUEUE
 } from '../lib/server/queues.ts';
+import { isLocalLibrary } from '../lib/server/local-library.ts';
 
 // The fixed sweeps the worker registers at startup, all in UTC. The backup
 // schedule is not here: it depends on saved settings and is set in index.ts.
@@ -37,8 +38,10 @@ export const WORKER_SCHEDULES: readonly { queue: string; cron: string }[] = [
 	{ queue: REMAP_MARKERS_QUEUE, cron: '* * * * *' }
 ];
 
-export async function registerSchedules(boss: Pick<PgBoss, 'schedule'>): Promise<void> {
+export async function registerSchedules(boss: Pick<PgBoss, 'schedule' | 'send'>): Promise<void> {
 	for (const { queue, cron } of WORKER_SCHEDULES) {
 		await boss.schedule(queue, cron, {}, { tz: 'UTC' });
+		// A writer's computer is often off at night.
+		if (isLocalLibrary()) await boss.send(queue, {});
 	}
 }

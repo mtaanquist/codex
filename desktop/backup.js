@@ -16,11 +16,11 @@ const NAME = /^codex-library-(\d{4}-\d{2}-\d{2})-\d{6}-([0-9a-f]{8})\.codex(\.pa
 
 /** @param {BackupState} state */
 export const isDue = ({ folder, savedAt = 0 }, now = Date.now()) =>
-	// A clock set back would otherwise put backups off until it catches up.
-	folder !== undefined && Math.abs(now - savedAt) >= DAY;
+	folder !== undefined && new Date(savedAt).toDateString() !== new Date(now).toDateString();
 
 /** Once a week, until there is a folder. @param {BackupState} state */
 export const shouldAsk = ({ folder, askedAt = 0 }, now = Date.now()) =>
+	// A clock set back would otherwise put it off until it catches up.
 	folder === undefined && Math.abs(now - askedAt) >= 7 * DAY;
 
 /** The time in UTC, so names sort by age. */

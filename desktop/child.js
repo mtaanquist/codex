@@ -24,3 +24,6 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {});
 process.on('sveltekit:shutdown', () => process.exit(0));
 // A script that has done its work ends without waiting for the app.
 process.channel?.unref();
+// They write to a log on the disk that holds the library. When it is full the
+// log goes without, rather than end the process and every save after it.
+for (const output of [process.stdout, process.stderr]) output.on('error', () => {});

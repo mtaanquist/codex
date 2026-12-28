@@ -76,5 +76,7 @@ export async function openLocalSession(db: Database, displayName: string): Promi
 		.select({ id: users.id })
 		.from(users)
 		.where(eq(users.email, WRITER_EMAIL));
-	return (await createSession(db, writer.id, { userAgent: 'Codex desktop' })).token;
+	// One that ran out while the app is open would stop every save.
+	const expiresAt = new Date(Date.now() + 100 * 365 * 86_400_000);
+	return (await createSession(db, writer.id, { userAgent: 'Codex desktop', expiresAt })).token;
 }

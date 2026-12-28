@@ -63,13 +63,38 @@ test('what was typed last is there after quitting and starting again', async () 
 	await page.getByRole('button', { name: 'New chapter' }).click();
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await page.locator('.cm-content').click();
+	// Without a network the library is still there: no page of it is offline.
+	const network = await page.context().newCDPSession(page);
+	const offline = (/** @type {boolean} */ offline) =>
+		network.send('Network.emulateNetworkConditions', {
+			offline,
+			latency: 0,
+			downloadThroughput: -1,
+			uploadThroughput: -1
+		});
+	await offline(true);
+	assert.equal(await page.evaluate(() => navigator.onLine), true);
+	await offline(false);
 	await page.keyboard.type('The tide came in.');
 	// Straight away, before the pause that autosave waits for.
 	await app.close();
 
+	// The same in a second window.
+	const twice = await launch();
+	await twice.page.getByRole('link', { name: 'Tides' }).first().click();
+	await twice.page.getByText('The tide came in.').first().waitFor();
+	const opened = twice.app.waitForEvent('window');
+	await twice.page.evaluate(() => void window.open(location.href));
+	const second = await opened;
+	await second.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
+	await second.locator('.cm-content').click();
+	await second.keyboard.press('ControlOrMeta+End');
+	await second.keyboard.type(' It went out.');
+	await twice.app.close();
+
 	const again = await launch();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
-	await again.page.getByText('The tide came in.').first().waitFor();
+	await again.page.getByText('The tide came in. It went out.').first().waitFor();
 
 	// Backed up from the menu, and opened again from the file.
 	const backups = join(data, 'backups');

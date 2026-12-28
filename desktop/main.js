@@ -41,7 +41,11 @@ async function showStart(query = {}) {
 		return;
 	}
 	home = null;
+	// They belong to what is left behind.
+	for (const other of otherWindows()) other.close();
 }
+
+const otherWindows = () => BrowserWindow.getAllWindows().filter((other) => other !== window);
 
 const librarySetup = () => ({
 	server: app.isPackaged ? join(process.resourcesPath, 'server') : join(import.meta.dirname, '..'),
@@ -59,9 +63,24 @@ async function useComputer() {
 		onCrash
 	});
 	home = library.origin;
+	// Good for another year from today.
+	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
+	if (kept) await keepSession(home, kept.value);
 	await openHome();
 	void backUpIfDue();
 }
+
+/** @param {string} url @param {string} value */
+const keepSession = (url, value) =>
+	session.defaultSession.cookies.set({
+		url,
+		name: 'session',
+		value,
+		httpOnly: true,
+		sameSite: 'lax',
+		// Chromium keeps none for much longer.
+		expirationDate: Date.now() / 1000 + 365 * 86_400
+	});
 
 /**
  * Makes a library file the library on this computer. The one there now is kept
@@ -85,6 +104,8 @@ async function useFile(file) {
 	// Whole from here on: a start after a crash goes on from this name.
 	rmSync(readyFolder, { recursive: true, force: true });
 	renameSync(filled, readyFolder);
+	// The new library gets a backup of its own today.
+	saveJson(backupPath, { ...backupState(), savedAt: undefined });
 	await useComputer();
 }
 
@@ -241,6 +262,8 @@ handleChoice('use-computer', async () => {
 
 handleChoice('open-file', async () => {
 	if (!window) return null;
+	// One can stay open over words that are not saved yet.
+	if (otherWindows().length > 0) return 'Close the other windows of Codex first.';
 	const { filePaths } = await dialog.showOpenDialog(window, {
 		title: 'Open a library file',
 		filters: [{ name: 'Codex library', extensions: ['codex'] }],
@@ -321,6 +344,9 @@ const isHome = (url) => home !== null && URL.canParse(url) && new URL(url).origi
 const SAVE_WAIT_MS = 5_000;
 /** When a window was first asked to close. @type {WeakMap<import('electron').WebContents, number>} */
 const closingSince = new WeakMap();
+// A window that waits for its save calls the quit off, so it is asked for again.
+let quitting = false;
+app.on('before-quit', () => (quitting = true));
 app.on('browser-window-created', (_, created) => {
 	const contents = created.webContents;
 	created.on('close', () => {
@@ -333,7 +359,7 @@ app.on('browser-window-created', (_, created) => {
 // outside may go on.
 app.on('web-contents-created', (_, contents) => {
 	contents.setWindowOpenHandler(({ url }) => {
-		if (isHome(url)) return { action: 'allow' };
+		if (isHome(url)) return { action: 'allow', outlivesOpener: true };
 		openOutside(url);
 		return { action: 'deny' };
 	});
@@ -343,11 +369,17 @@ app.on('web-contents-created', (_, contents) => {
 		openOutside(event.url);
 	});
 	contents.on('will-prevent-unload', (event) => {
+		// Nothing is left to save it. The page keeps it on this device, and sends it
+		// after the start.
+		if (crashed) return event.preventDefault();
 		// Typed a moment ago: the save is on its way, so close when it is in. Only
 		// a save that does not get through is worth a question.
 		const closing = closingSince.get(contents);
 		if (closing && Date.now() - closing < SAVE_WAIT_MS) {
-			setTimeout(() => BrowserWindow.fromWebContents(contents)?.close(), 200);
+			setTimeout(
+				() => (quitting ? app.quit() : BrowserWindow.fromWebContents(contents)?.close()),
+				200
+			);
 			return;
 		}
 		closingSince.delete(contents);
@@ -361,6 +393,7 @@ app.on('web-contents-created', (_, contents) => {
 		});
 		// Preventing this event is what lets the page go.
 		if (leave === 1) event.preventDefault();
+		else quitting = false;
 	});
 	contents.on(
 		'context-menu',
@@ -437,7 +470,11 @@ function openWindow() {
 		title: 'Codex',
 		webPreferences: { preload: join(import.meta.dirname, 'start-preload.cjs') }
 	});
-	window.on('closed', () => (window = null));
+	window.on('closed', () => {
+		window = null;
+		// The others close too, each after its last save.
+		app.quit();
+	});
 	const { webContents } = window;
 	webContents.on('did-navigate', async (_, url, status) => {
 		// The library has no sign-in page: it answers 401 and the app signs in.
@@ -446,15 +483,7 @@ function openWindow() {
 		if (Date.now() - signedInAt < 5_000) return;
 		signedInAt = Date.now();
 		try {
-			await session.defaultSession.cookies.set({
-				url: library.origin,
-				name: 'session',
-				value: await library.signIn(),
-				httpOnly: true,
-				sameSite: 'lax',
-				// The session itself runs out sooner, and answers 401 when it has.
-				expirationDate: Date.now() / 1000 + 365 * 86_400
-			});
+			await keepSession(library.origin, await library.signIn());
 			await webContents.loadURL(url).catch(() => {});
 		} catch (error) {
 			await showStart({ error: `Your library did not open. ${words(error)}` });
