@@ -31,7 +31,7 @@ function savedChoice() {
 	return existsSync(choicePath) ? JSON.parse(readFileSync(choicePath, 'utf8')) : null;
 }
 
-/** @param {{ error?: string, address?: string }} [query] */
+/** @param {{ error?: string, address?: string, opening?: '1' }} [query] */
 async function showStart(query = {}) {
 	home = null;
 	await window?.loadFile(join(import.meta.dirname, 'start.html'), { query });
@@ -430,8 +430,10 @@ async function start() {
 	openWindow();
 	const choice = savedChoice();
 	try {
-		if (choice?.use === 'computer') await useComputer();
-		else if (choice?.use === 'server') await useServer(choice.origin);
+		if (choice?.use === 'computer') {
+			await showStart({ opening: '1' });
+			await useComputer();
+		} else if (choice?.use === 'server') await useServer(choice.origin);
 		else await showStart();
 		setInterval(() => library && void backUpIfDue(), 3_600_000);
 		void lookForNewVersion();

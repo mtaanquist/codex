@@ -11,6 +11,12 @@ function say(text, error) {
 	message.className = error ? 'error' : '';
 }
 say(params.get('error') ?? '', true);
+if (params.has('opening')) {
+	/** @type {NodeListOf<HTMLElement>} */
+	const parts = document.querySelectorAll('h1, section');
+	parts.forEach((part) => (part.hidden = true));
+	say('Opening your library.', false);
+}
 
 /** @param {string} working @param {() => Promise<string | null>} choose */
 async function choose(working, choose) {
