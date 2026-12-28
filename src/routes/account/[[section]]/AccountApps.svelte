@@ -112,7 +112,8 @@
 				<input type="hidden" name="enabled" value="on" />
 				<div class="t-title">Allow other apps to connect</div>
 				<div class="t-sub">
-					This is off, so no app can connect or read anything. To turn it on, confirm it is you.
+					This is off, so no app can connect or read anything.
+					{#if !data.local}To turn it on, confirm it is you.{/if}
 				</div>
 				<div style="margin-top:var(--space-4);">
 					<ReauthField {reauth} id="access-password" short />
@@ -158,8 +159,8 @@
 					<div style="flex:1;">
 						<div class="t-title">Allow other apps to connect</div>
 						<div class="t-sub">
-							Turning this off disconnects every app and revokes every token listed below. Turning
-							it on again asks for your password.
+							Turning this off disconnects every app and revokes every token listed below.
+							{#if !data.local}Turning it on again asks for your password.{/if}
 						</div>
 					</div>
 				</div>
