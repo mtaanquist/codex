@@ -2,6 +2,7 @@ import type { Cookies } from '@sveltejs/kit';
 import type { Database } from './auth.ts';
 import { accountHasPassword, verifyAccountPassword } from './account.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
+import { isLocalLibrary } from './local-library.ts';
 import { rateLimit, type RateLimitResult } from './rate-limit.ts';
 
 // Actions that re-verify who is at the keyboard share one throttle, so a
@@ -59,6 +60,8 @@ export function reauthGrantExpiry(
 	sessionId: string,
 	now = Date.now()
 ): number | null {
+	// There is no password on the writer's own machine to ask for.
+	if (isLocalLibrary()) return now + REAUTH_GRANT_TTL_MS;
 	if (!sealed) return null;
 	let value: unknown;
 	try {

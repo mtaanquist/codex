@@ -420,3 +420,49 @@ describe('handleError', () => {
 		expect(logEvent).not.toHaveBeenCalled();
 	});
 });
+
+describe('a library on this computer', () => {
+	beforeEach(() => vi.stubEnv('LOCAL_LIBRARY', '1'));
+	afterEach(() => vi.unstubAllEnvs());
+
+	async function status(path: string, method = 'GET', signedIn = false) {
+		if (signedIn) {
+			vi.mocked(validateSession).mockResolvedValueOnce({
+				user: { id: 'u1' },
+				session: { id: 's1' }
+			} as never);
+		}
+		const { event, resolve } = request(path, signedIn ? 'token' : undefined, undefined, { method });
+		return (await handle({ event, resolve } as never)).status;
+	}
+
+	it.each([
+		'/login',
+		'/login/link',
+		'/logout',
+		'/signup',
+		'/admin/users',
+		'/browse',
+		'/@writer',
+		'/review/token',
+		'/oauth/authorize',
+		'/.well-known/oauth-protected-resource'
+	])('has no %s', async (path) => {
+		expect(await status(path)).toBe(404);
+	});
+
+	it('refuses the sign-in and account forms but shows the export', async () => {
+		expect(await status('/account/security', 'POST')).toBe(404);
+		expect(await status('/account/security', 'GET', true)).toBe(200);
+	});
+
+	it('answers a window that is not signed in with 401, not the sign-in page', async () => {
+		expect(await status('/')).toBe(401);
+		expect(await status('/stories/x')).toBe(401);
+		expect(await status('/healthz')).toBe(200);
+	});
+
+	it('serves the signed-in writer', async () => {
+		expect(await status('/stories/x', 'GET', true)).toBe(200);
+	});
+});

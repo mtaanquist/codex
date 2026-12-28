@@ -117,7 +117,9 @@
 	// The provider block shows only while one is configured or still connected.
 	const oidcShown = $derived(data.oidc.name !== null || data.oidc.identities.length > 0);
 	const contents = $derived(
-		CONTENTS[active]?.filter((item) => item.id !== 'security-provider' || oidcShown)
+		data.local && active === 'security'
+			? undefined
+			: CONTENTS[active]?.filter((item) => item.id !== 'security-provider' || oidcShown)
 	);
 	const inView = trackSectionInView(() => contents?.map((item) => item.id));
 
@@ -172,7 +174,7 @@
 			</span>
 			<div>
 				<div class="tt">{data.displayName}</div>
-				<div class="st">{data.email}</div>
+				{#if !data.local}<div class="st">{data.email}</div>{/if}
 			</div>
 		</div>
 
@@ -200,7 +202,7 @@
 			</SettingsNavItem>
 			<SettingsNavItem
 				href={sectionHref('security')}
-				label="Security"
+				label={data.local ? 'Your data' : 'Security'}
 				active={active === 'security'}
 				{contents}
 				inView={inView.id}
@@ -481,17 +483,23 @@
 			{/if}
 		</nav>
 
-		<div
-			class="admin-health"
-			style="background:transparent;box-shadow:none;border:0;padding:12px 4px 2px;"
-		>
-			<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
-				<input type="hidden" name="agreed-session" />
-				<button class="btn btn-secondary" type="submit" style="width:100%;justify-content:center;">
-					Sign out
-				</button>
-			</form>
-		</div>
+		{#if !data.local}
+			<div
+				class="admin-health"
+				style="background:transparent;box-shadow:none;border:0;padding:12px 4px 2px;"
+			>
+				<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
+					<input type="hidden" name="agreed-session" />
+					<button
+						class="btn btn-secondary"
+						type="submit"
+						style="width:100%;justify-content:center;"
+					>
+						Sign out
+					</button>
+				</form>
+			</div>
+		{/if}
 	{/snippet}
 
 	<!-- ========== PROFILE ========== -->

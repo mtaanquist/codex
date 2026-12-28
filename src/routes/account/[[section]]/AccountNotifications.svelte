@@ -15,8 +15,9 @@
 	<p class="admin-eyebrow">Account</p>
 	<h1 class="admin-title">Notifications</h1>
 	<p class="admin-lede">
-		What reaches you, and where: the bell in the top bar, email, both, or neither. Emails arrive
-		batched, so a busy hour sends one message.
+		{data.local
+			? 'What shows under the bell in the top bar.'
+			: 'What reaches you, and where: the bell in the top bar, email, both, or neither. Emails arrive batched, so a busy hour sends one message.'}
 	</p>
 </div>
 
@@ -33,7 +34,7 @@
 					<tr>
 						<th></th>
 						<th scope="col">In app</th>
-						<th scope="col">Email</th>
+						{#if !data.local}<th scope="col">Email</th>{/if}
 					</tr>
 				</thead>
 				<tbody>
@@ -48,14 +49,16 @@
 									aria-label="{NOTIFICATION_LABELS[kind]} in app"
 								/>
 							</td>
-							<td>
-								<input
-									type="checkbox"
-									name="email_{kind}"
-									checked={data.preferences.notifications[kind].email}
-									aria-label="{NOTIFICATION_LABELS[kind]} by email"
-								/>
-							</td>
+							{#if !data.local}
+								<td>
+									<input
+										type="checkbox"
+										name="email_{kind}"
+										checked={data.preferences.notifications[kind].email}
+										aria-label="{NOTIFICATION_LABELS[kind]} by email"
+									/>
+								</td>
+							{/if}
 						</tr>
 					{/each}
 				</tbody>
