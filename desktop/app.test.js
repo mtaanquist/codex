@@ -53,6 +53,8 @@ const pickInDialogs = (app, path) =>
 test('what was typed last is there after quitting and starting again', async () => {
 	const { app, page } = await launch();
 	await page.getByRole('button', { name: 'Write on this computer' }).click();
+	// A click before the page is hydrated goes nowhere (see e2e/navigate.ts).
+	await page.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
 	await page.getByRole('button', { name: 'New standalone story' }).click();
 	await page.getByRole('menuitem', { name: 'New standalone story' }).click();
 	await page.getByPlaceholder('Story title').fill('Tides');
