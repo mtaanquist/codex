@@ -27,6 +27,8 @@ async function launch() {
 			...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])
 		]
 	});
+	// One left open by a failed test would keep the run from ending.
+	after(() => app.process().kill());
 	const page = await app.firstWindow();
 	page.setDefaultTimeout(30_000);
 	return { app, page };
