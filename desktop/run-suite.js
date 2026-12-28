@@ -24,6 +24,7 @@ const SERVER_ONLY = ['backups', 'baseline', 'db-pool', 'revisions'].map(
 const FROM_EMPTY = 'tests/integration/upgrade-path.test.ts';
 const LANES = 4;
 
+/** @param {string[]} args @param {NodeJS.ProcessEnv} [env] */
 const run = async (args, env) => {
 	const child = spawn(process.execPath, args, {
 		stdio: 'inherit',

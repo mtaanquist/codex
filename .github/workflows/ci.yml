@@ -131,7 +131,7 @@ jobs:
       - run: npm run test:e2e
 
   desktop:
-    name: Desktop database
+    name: Desktop app
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -144,7 +144,13 @@ jobs:
             desktop/package-lock.json
       - run: npm ci
       - run: npm ci --prefix desktop
-      - run: npm test --prefix desktop
+      - run: npm run check --prefix desktop
+      - run: npm run build
+      - name: The app and its database
+        # Ubuntu keeps Chromium's sandbox from starting unless this is off.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a npm test --prefix desktop
       - name: The app's integration tests on the desktop database
         run: node desktop/run-suite.js
         env:

@@ -95,7 +95,6 @@ test('a client that goes away inside a transaction does not hold up the rest', a
 	const gone = await connect();
 	await gone.query('begin');
 	await gone.query('create table never (id int)');
-	// @ts-expect-error not in pg's types
 	gone.connection.stream.destroy();
 	const client = await connect();
 	const { rows } = await client.query(`select to_regclass('never') as never`);

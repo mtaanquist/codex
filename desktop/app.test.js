@@ -1,0 +1,87 @@
+// The app as a writer uses it, on a new computer. Needs the built server
+// (npm run build in the repository root) and a display.
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { _electron } from '@playwright/test';
+import electron from 'electron';
+
+const data = mkdtempSync(join(tmpdir(), 'codex-app-'));
+after(() => rmSync(data, { recursive: true, force: true }));
+
+async function launch() {
+	const app = await _electron.launch({
+		executablePath: /** @type {string} */ (/** @type {unknown} */ (electron)),
+		args: [
+			import.meta.dirname,
+			`--user-data-dir=${data}`,
+			// Chromium's sandbox does not run as root in a container.
+			...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])
+		]
+	});
+	const page = await app.firstWindow();
+	page.setDefaultTimeout(30_000);
+	return { app, page };
+}
+
+test('what was typed last is there after quitting and starting again', async () => {
+	const { app, page } = await launch();
+	await page.getByRole('button', { name: 'Write on this computer' }).click();
+	await page.getByRole('button', { name: 'New standalone story' }).click();
+	await page.getByRole('menuitem', { name: 'New standalone story' }).click();
+	await page.getByPlaceholder('Story title').fill('Tides');
+	await page.getByRole('button', { name: 'Create story' }).click();
+	await page.getByRole('button', { name: 'New chapter' }).click();
+	await page.getByRole('button', { name: 'New scene' }).click();
+	await page.locator('.cm-content').click();
+	await page.keyboard.type('The tide came in.');
+	// Straight away, before the pause that autosave waits for.
+	await app.close();
+
+	const again = await launch();
+	await again.page.getByRole('link', { name: 'Tides' }).first().click();
+	await again.page.getByText('The tide came in.').first().waitFor();
+	await again.app.close();
+});
+
+test('moves to a server, and says when an address is not one', async () => {
+	/** @param {string} appHeader */
+	const site = async (appHeader) => {
+		const server = createServer((_, response) => {
+			if (appHeader) response.setHeader('X-Codex-App', appHeader);
+			response.setHeader('Content-Type', 'text/html');
+			response.end('<h1>Sign in</h1>');
+		}).listen(0, '127.0.0.1');
+		await once(server, 'listening');
+		after(() => server.close());
+		const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+		return `http://127.0.0.1:${port}`;
+	};
+	const other = await site('');
+	const codex = await site('1');
+
+	const { app, page } = await launch();
+	await page.getByRole('heading', { name: 'Your library' }).waitFor();
+	await app.evaluate(({ Menu }) => {
+		const file = Menu.getApplicationMenu()?.items.find((item) => item.label === 'File');
+		file?.submenu?.items.find((item) => item.label === 'Change where you write')?.click();
+	});
+	await page.getByLabel('Address').fill(other);
+	await page.getByRole('button', { name: 'Connect' }).click();
+	await page.getByText(`There is no Codex at ${other}.`).waitFor();
+	await page.getByLabel('Address').fill(codex);
+	await page.getByRole('button', { name: 'Connect' }).click();
+	await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+	// The page of a server gets nothing of the app's own.
+	assert.equal(await page.evaluate(() => 'codex' in window), false);
+	await app.close();
+
+	const again = await launch();
+	await again.page.getByRole('heading', { name: 'Sign in' }).waitFor();
+	assert.equal(new URL(again.page.url()).origin, codex);
+	await again.app.close();
+});
