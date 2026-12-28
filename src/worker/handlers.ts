@@ -47,7 +47,7 @@ import {
 	migrateAssetObjects,
 	objectDeletionGraceDays,
 	recordAssetMigrationResult,
-	s3AssetStore,
+	assetStore,
 	sameStorage,
 	sweepDeletedObjects
 } from '../lib/server/assets.ts';
@@ -135,7 +135,7 @@ const defaultServices = {
 	indexScenes,
 	narrate,
 	sendEmail,
-	s3AssetStore
+	assetStore
 };
 
 export type WorkerServices = typeof defaultServices;
@@ -804,8 +804,8 @@ export function createHandlers(deps: WorkerDeps) {
 			}
 			const result = await migrateAssetObjects(
 				db,
-				services.s3AssetStore(source),
-				services.s3AssetStore(target)
+				services.assetStore(source),
+				services.assetStore(target)
 			);
 			await recordAssetMigrationResult(db, { finishedAt: new Date().toISOString(), ...result });
 			// Changed again meanwhile: the storage waiting now is another one.
@@ -828,7 +828,7 @@ export function createHandlers(deps: WorkerDeps) {
 				// The storage may have been changed moments ago, on the web server.
 				clearAssetConfigCache();
 				const config = await effectiveAssetConfig(db);
-				const store = config ? services.s3AssetStore(config) : null;
+				const store = config ? services.assetStore(config) : null;
 				const result = await runUserExport(db, job.data.exportId, store, config?.prefix);
 				if (!result.ok) {
 					logEvent('warn', 'export.failed', { exportId: job.data.exportId, reason: result.reason });
@@ -1113,7 +1113,7 @@ export function createHandlers(deps: WorkerDeps) {
 			const due = await listAccountsDueForPurge(db);
 			if (due.length === 0) return;
 			const config = await effectiveAssetConfig(db);
-			const store = config ? services.s3AssetStore(config) : null;
+			const store = config ? services.assetStore(config) : null;
 			for (const userId of due) {
 				try {
 					await purgeAccount(db, userId, store, { requireSchedule: true });
@@ -1163,7 +1163,7 @@ export function createHandlers(deps: WorkerDeps) {
 			const config = await effectiveAssetConfig(db);
 			if (!config) return;
 			const graceDays = objectDeletionGraceDays(await effectiveBackupConfig(db));
-			const result = await sweepDeletedObjects(db, services.s3AssetStore(config), graceDays);
+			const result = await sweepDeletedObjects(db, services.assetStore(config), graceDays);
 			if (result.removed + result.kept + result.failed > 0) {
 				logEvent(result.failed > 0 ? 'warn' : 'info', 'assets.sweep', {
 					removed: result.removed,

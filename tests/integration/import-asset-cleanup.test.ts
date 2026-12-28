@@ -47,7 +47,7 @@ vi.mock('../../src/lib/server/assets', async (importOriginal) => {
 	return {
 		...actual,
 		effectiveAssetConfig: async () => config,
-		s3AssetStore: () => store
+		assetStore: () => store
 	};
 });
 
