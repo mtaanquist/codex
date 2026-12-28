@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { once } from 'node:events';
@@ -121,6 +122,28 @@ test('a connection that goes quiet inside a transaction loses its place', async 
 	// Signing in does not wait for the transaction; a query does.
 	const client = await connect(url);
 	assert.equal((await client.query('select 1 as one')).rows[0].one, 1);
+	await client.end();
+	await server.close();
+	await db.close();
+});
+
+test('the space of replaced text is used again', async () => {
+	const db = await PGlite.create();
+	const server = await serve(db, 'pw');
+	const client = await connect(`postgres://postgres:pw@127.0.0.1:${server.port}/postgres`);
+	await client.query('create table scene (body text)');
+	await client.query(`insert into scene values ('')`);
+	const saveOften = async () => {
+		for (let i = 0; i < 20; i++) {
+			const body = randomBytes(50_000).toString('hex');
+			await client.query('update scene set body = $1', [body]);
+		}
+		await server.tidy();
+		const { rows } = await client.query(`select pg_total_relation_size('scene')::int as size`);
+		return rows[0].size;
+	};
+	const size = await saveOften();
+	assert.ok((await saveOften()) < size * 1.5);
 	await client.end();
 	await server.close();
 	await db.close();

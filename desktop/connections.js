@@ -31,6 +31,8 @@ const IDLE = 'I'.charCodeAt(0);
 const ASK_PASSWORD = Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 3]);
 const SYNC = Buffer.from([0x53, 0, 0, 0, 4]);
 const ROLLBACK = Buffer.from('Q\0\0\0\x0dROLLBACK\0', 'latin1');
+const VACUUM = Buffer.from('Q\0\0\0\x15VACUUM (ANALYZE)\0', 'latin1');
+const CHECKPOINT = Buffer.from('Q\0\0\0\x0fCHECKPOINT\0', 'latin1');
 // Always the same user and database; there is one.
 const STARTUP = Buffer.from('\0\0\0\x29\0\x03\0\0user\0postgres\0database\0postgres\0\0', 'latin1');
 // How every answer to a query or a sync ends, but for the transaction's state.
@@ -53,8 +55,9 @@ export function fatal(error) {
  * Takes whole messages off the front of a connection's bytes. The first ones
  * have no type byte, only a length.
  * @param {import('node:net').Socket} socket
+ * @param {() => boolean} isSignedIn
  */
-async function* messages(socket) {
+async function* messages(socket, isSignedIn) {
 	let started = false;
 	/** @type {Buffer[]} */
 	let chunks = [];
@@ -83,7 +86,7 @@ async function* messages(socket) {
 			}
 			chunks = [bytes];
 		}
-		if (!started && size > MAX_LOGIN_BYTES) return;
+		if (!isSignedIn() && size > MAX_LOGIN_BYTES) return;
 	}
 }
 
@@ -151,7 +154,7 @@ export async function serve(db, password, holdMs = HOLD_MS) {
 			if (socket.writable) socket.write(Buffer.from(data));
 		};
 		try {
-			for await (const message of messages(socket)) {
+			for await (const message of messages(socket, () => signedIn)) {
 				if (!started) {
 					const code = message.readInt32BE(4);
 					if (code === STARTUP_VERSION) {
@@ -215,6 +218,16 @@ export async function serve(db, password, holdMs = HOLD_MS) {
 	const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
 	return {
 		port,
+		/**
+		 * PGlite has none of the processes that do this for a server. Without it
+		 * every save leaves the old text behind, in the table and in the log.
+		 */
+		async tidy() {
+			const release = await take();
+			await run(VACUUM);
+			await run(CHECKPOINT);
+			release();
+		},
 		async close() {
 			server.close();
 			for (const socket of sockets) socket.destroy();
