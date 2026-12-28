@@ -45,7 +45,7 @@ If the app says that the file is from a newer Codex, install the newest version 
 
 A library on your computer is only on your computer. If it breaks or gets lost, so does your writing, unless you have a backup.
 
-In the File menu, select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and keeps the newest 14. "Back up now" saves one at once.
+In the File menu, select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and keeps those of the newest 14 days. "Back up now" saves one at once.
 
 To go back to a backup, or to move to another computer, choose "Open a library file" as above and pick the backup.
 

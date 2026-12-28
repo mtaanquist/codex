@@ -76,7 +76,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	mkdirSync(backups);
 	await pickInDialogs(again.app, backups);
 	await fromFileMenu(again.app, 'Back up now');
-	const findBackup = () => readdirSync(backups).find((name) => name.endsWith('.zip'));
+	const findBackup = () => readdirSync(backups).find((name) => name.endsWith('.codex'));
 	while (!findBackup()) await again.page.waitForTimeout(100);
 	await again.page.getByRole('link', { name: 'Codex, your library' }).click();
 	await pickInDialogs(again.app, join(backups, findBackup() ?? ''));
@@ -90,8 +90,9 @@ test('what was typed last is there after quitting and starting again', async () 
 
 test('moves to a server, and says when an address is not one', async () => {
 	/** @param {string} appHeader */
-	const site = async (appHeader) => {
+	const site = async (appHeader, movedTo = '') => {
 		const server = createServer((_, response) => {
+			if (movedTo) return response.writeHead(301, { Location: movedTo }).end();
 			if (appHeader) response.setHeader('X-Codex-App', appHeader);
 			response.setHeader('Content-Type', 'text/html');
 			response.end('<h1>Sign in</h1>');
@@ -103,6 +104,7 @@ test('moves to a server, and says when an address is not one', async () => {
 	};
 	const other = await site('');
 	const codex = await site('1');
+	const moved = await site('', codex);
 
 	const { app, page } = await launch();
 	await page.getByRole('heading', { name: 'Your library' }).waitFor();
@@ -110,7 +112,7 @@ test('moves to a server, and says when an address is not one', async () => {
 	await page.getByLabel('Address').fill(other);
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await page.getByText(`There is no Codex at ${other}.`).waitFor();
-	await page.getByLabel('Address').fill(codex);
+	await page.getByLabel('Address').fill(moved);
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 	// The page of a server gets nothing of the app's own.
