@@ -58,7 +58,7 @@ export function notLocal({ pathname, searchParams }: URL): boolean {
 	);
 }
 
-const WRITER_EMAIL = 'writer@localhost';
+export const WRITER_EMAIL = 'writer@localhost';
 
 /** The library's one writer, made the first time, signed in: the session token. */
 export async function openLocalSession(db: Database, displayName: string): Promise<string> {

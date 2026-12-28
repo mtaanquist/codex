@@ -1,17 +1,22 @@
 // The desktop app: one window on a library on this computer, or on a Codex
 // server, whichever the writer picked.
 import { BrowserWindow, Menu, app, dialog, ipcMain, net, session, shell } from 'electron';
-import { existsSync, openSync, readFileSync } from 'node:fs';
+import { existsSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { openLibrary, saveJson } from './library.js';
+import { randomBytes } from 'node:crypto';
+import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
+import { fillLibrary, openLibrary, saveJson } from './library.js';
 import { serverOrigin } from './server-address.js';
 
 /** @typedef {{ use: 'computer' } | { use: 'server', origin: string }} Choice */
 
 const data = app.getPath('userData');
 const choicePath = join(data, 'choice.json');
+const backupPath = join(data, 'backup.json');
 const libraryFolder = join(data, 'library');
+// Filled from a library file, about to take the library's place.
+const readyFolder = join(data, 'library.ready');
 const logPath = join(data, 'codex.log');
 
 /** @type {BrowserWindow | null} */
@@ -37,20 +42,135 @@ async function showStart(query = {}) {
 	home = null;
 }
 
+const librarySetup = () => ({
+	server: app.isPackaged ? join(process.resourcesPath, 'server') : join(import.meta.dirname, '..'),
+	version: app.isPackaged ? app.getVersion() : undefined,
+	// Kept for one run, to look into a problem.
+	log: openSync(logPath, 'w')
+});
+
 async function useComputer() {
+	if (!library) takeFilledLibrary();
 	library ??= await openLibrary({
+		...librarySetup(),
 		folder: libraryFolder,
-		server: app.isPackaged
-			? join(process.resourcesPath, 'server')
-			: join(import.meta.dirname, '..'),
-		version: app.isPackaged ? app.getVersion() : undefined,
 		writer: userInfo().username,
-		// Kept for one run, to look into a problem.
-		log: openSync(logPath, 'w'),
 		onCrash
 	});
 	home = library.origin;
 	await openHome();
+	void backUpIfDue();
+}
+
+/**
+ * Makes a library file the library on this computer. The one there now is kept
+ * beside it.
+ * @param {string} file
+ */
+async function useFile(file) {
+	const filled = `${libraryFolder}.new`;
+	rmSync(filled, { recursive: true, force: true });
+	try {
+		await fillLibrary({ ...librarySetup(), folder: filled, file });
+	} catch (error) {
+		rmSync(filled, { recursive: true, force: true });
+		throw error;
+	}
+	if (library) {
+		const closing = library;
+		library = null;
+		await closing.close();
+	}
+	// Whole from here on: a start after a crash goes on from this name.
+	rmSync(readyFolder, { recursive: true, force: true });
+	renameSync(filled, readyFolder);
+	await useComputer();
+}
+
+function takeFilledLibrary() {
+	if (!existsSync(readyFolder)) return;
+	if (existsSync(libraryFolder)) {
+		renameSync(libraryFolder, `${libraryFolder} until ${stamp()}`);
+	}
+	renameSync(readyFolder, libraryFolder);
+}
+
+/** @returns {import('./backup.js').BackupState} */
+const backupState = () =>
+	existsSync(backupPath) ? JSON.parse(readFileSync(backupPath, 'utf8')) : {};
+
+let backingUp = false;
+async function backUp(asked = false) {
+	const { folder, id, failedAt = 0, missing: before } = backupState();
+	if (!library || !folder || !id || backingUp) return;
+	backingUp = true;
+	try {
+		// First, so what a cut-off backup left cannot keep the disk full.
+		deleteOldBackups(folder, id);
+		const missing = await library.save(join(folder, backupName(id)));
+		saveJson(backupPath, { ...backupState(), missing, savedAt: Date.now(), failedAt: undefined });
+		if (missing > 0 && missing !== before && window) {
+			await dialog.showMessageBox(window, {
+				type: 'warning',
+				message: 'Some images are not in the backup.',
+				detail: `${missing} of your images are gone from ${join(libraryFolder, 'images')}. An older backup may still have them, so keep a copy of one.`
+			});
+		}
+		return true;
+	} catch (error) {
+		// Closing the app stops a backup; the next start makes it. It is tried
+		// every hour, and said once a day.
+		if (library && (asked || Date.now() - failedAt >= 86_400_000)) {
+			saveJson(backupPath, { ...backupState(), failedAt: Date.now() });
+			dialog.showErrorBox('Your library was not backed up.', `${words(error)}\n\n${folder}`);
+		}
+	} finally {
+		backingUp = false;
+	}
+}
+
+async function chooseBackupFolder() {
+	if (!window) return;
+	const { filePaths } = await dialog.showOpenDialog(window, {
+		title: 'Choose a folder for backups',
+		message: 'Best on another disk, or in a folder that is synced elsewhere.',
+		properties: ['openDirectory', 'createDirectory']
+	});
+	if (filePaths.length === 0) return;
+	saveJson(backupPath, {
+		folder: filePaths[0],
+		id: backupState().id ?? randomBytes(4).toString('hex')
+	});
+	await backUpNow();
+}
+
+async function backUpNow() {
+	if (!library || !window) return;
+	if (!backupState().folder) return chooseBackupFolder();
+	if (await backUp(true)) {
+		await dialog.showMessageBox(window, {
+			message: 'Your library is backed up.',
+			detail: `${backupState().folder}\n\nCodex makes a new backup there every day it is open.`
+		});
+	}
+}
+
+async function backUpIfDue() {
+	const state = backupState();
+	if (isDue(state)) return void (await backUp());
+	if (!shouldAsk(state) || !window) return;
+	saveJson(backupPath, { ...state, askedAt: Date.now() });
+	// Nothing to lose on the first day.
+	if (state.askedAt === undefined) return;
+	const { response } = await dialog.showMessageBox(window, {
+		type: 'warning',
+		message: 'Your library is only on this computer.',
+		detail: 'If the computer is lost or breaks, so is your writing. Choose a folder for backups.',
+		buttons: ['Choose a folder', 'Later'],
+		defaultId: 0,
+		cancelId: 1
+	});
+	if (response === 0) await chooseBackupFolder();
 }
 
 /** @param {string} origin */
@@ -85,14 +205,61 @@ async function onCrash(what) {
 	app.quit();
 }
 
-ipcMain.handle('use-computer', async (event) => {
-	if (!fromStart(event)) return null;
+let choosing = false;
+/**
+ * One choice at a time: the start page can be loaded again while a library
+ * opens, and a second choice would swap it under the writer.
+ * @param {string} name
+ * @param {(argument: unknown) => Promise<string | null>} choose returns what went wrong
+ */
+function handleChoice(name, choose) {
+	ipcMain.handle(name, async (event, argument) => {
+		if (!event.senderFrame?.url.startsWith('file:')) return null;
+		if (choosing) return 'Codex is still busy with your last choice. Wait a moment.';
+		choosing = true;
+		try {
+			return await choose(argument);
+		} finally {
+			choosing = false;
+		}
+	});
+}
+
+handleChoice('use-computer', async () => {
 	try {
 		await useComputer();
 		saveJson(choicePath, { use: 'computer' });
 		return null;
 	} catch (error) {
 		return `Your library did not open. ${words(error)} Details are in ${logPath}.`;
+	}
+});
+
+handleChoice('open-file', async () => {
+	if (!window) return null;
+	const { filePaths } = await dialog.showOpenDialog(window, {
+		title: 'Open a library file',
+		filters: [{ name: 'Codex library', extensions: ['codex'] }],
+		properties: ['openFile']
+	});
+	if (filePaths.length === 0) return '';
+	if (existsSync(libraryFolder)) {
+		const { response } = await dialog.showMessageBox(window, {
+			type: 'question',
+			message: 'Replace the library on this computer?',
+			detail: `The library you have now is kept as a folder in ${data}, but Codex opens the one from the file.`,
+			buttons: ['Replace', 'Cancel'],
+			defaultId: 1,
+			cancelId: 1
+		});
+		if (response !== 0) return '';
+	}
+	try {
+		await useFile(filePaths[0]);
+		saveJson(choicePath, { use: 'computer' });
+		return null;
+	} catch (error) {
+		return words(error);
 	}
 });
 
@@ -124,8 +291,7 @@ function findServer(origin) {
 	});
 }
 
-ipcMain.handle('use-server', async (event, address) => {
-	if (!fromStart(event)) return null;
+handleChoice('use-server', async (address) => {
 	const typed = serverOrigin(String(address));
 	if (!typed) return 'That is not a web address.';
 	let origin;
@@ -139,9 +305,6 @@ ipcMain.handle('use-server', async (event, address) => {
 	await useServer(origin);
 	return null;
 });
-
-/** @param {import('electron').IpcMainInvokeEvent} event */
-const fromStart = (event) => event.senderFrame?.url.startsWith('file:') ?? false;
 
 /** @param {string} url */
 function openOutside(url) {
@@ -283,6 +446,9 @@ function setMenu() {
 				label: 'File',
 				submenu: [
 					{ label: 'Change where you write', click: () => home && void showStart() },
+					{ type: 'separator' },
+					{ label: 'Back up now', click: () => void backUpNow() },
+					{ label: 'Choose the backup folder', click: () => void chooseBackupFolder() },
 					{
 						label: 'Show the library folder',
 						click: () => void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data)
@@ -311,6 +477,7 @@ async function start() {
 			await useComputer();
 		} else if (choice?.use === 'server') await useServer(choice.origin);
 		else await showStart();
+		setInterval(() => library && void backUpIfDue(), 3_600_000);
 	} catch (error) {
 		await showStart({
 			error: `Your library did not open. ${words(error)} Details are in ${logPath}.`

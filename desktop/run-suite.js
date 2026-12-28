@@ -16,9 +16,14 @@ import { openDatabase } from './database.js';
 const HOLDS_A_LOCK =
 	/waitForLock|whileRowLocked|pg_stat_activity|pg_blocking_pids|pg_locks|cancelLongReads|query\('begin|setTimeout\(resolve, 20\)\);\n\t\tawait recordRevision|reviewSeenCutoff\(db\);\n\t\t}|liveness\.next\.push/;
 // Tests of a server's own tools and settings.
-const SERVER_ONLY = ['backups', 'baseline', 'db-pool', 'migrate', 's3-backup-store'].map(
-	(name) => `tests/integration/${name}.test.ts`
-);
+const SERVER_ONLY = [
+	'backups',
+	'baseline',
+	'db-pool',
+	'library-file',
+	'migrate',
+	's3-backup-store'
+].map((name) => `tests/integration/${name}.test.ts`);
 // Starts from an empty database, and every connection here is to the same one,
 // so it runs alone.
 const FROM_EMPTY = 'tests/integration/upgrade-path.test.ts';

@@ -67,7 +67,9 @@ export type AssetConfig = {
 	directory?: string;
 };
 
-function assetConfig(env: Record<string, string | undefined> = process.env): AssetConfig | null {
+export function assetConfig(
+	env: Record<string, string | undefined> = process.env
+): AssetConfig | null {
 	if (env.ASSET_DIR) {
 		return {
 			endpoint: undefined,

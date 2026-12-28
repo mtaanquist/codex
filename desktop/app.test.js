@@ -2,7 +2,7 @@
 // (npm run build in the repository root) and a display.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,6 +31,22 @@ async function launch() {
 	return { app, page };
 }
 
+/** @typedef {import('@playwright/test').ElectronApplication} App */
+
+/** @param {App} app @param {string} label */
+const fromFileMenu = (app, label) =>
+	app.evaluate(({ Menu }, label) => {
+		const file = Menu.getApplicationMenu()?.items.find((item) => item.label === 'File');
+		file?.submenu?.items.find((item) => item.label === label)?.click();
+	}, label);
+
+/** Answers the system's dialogs, which a test cannot see. @param {App} app @param {string} path */
+const pickInDialogs = (app, path) =>
+	app.evaluate(({ dialog }, path) => {
+		dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+		dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+	}, path);
+
 test('what was typed last is there after quitting and starting again', async () => {
 	const { app, page } = await launch();
 	await page.getByRole('button', { name: 'Write on this computer' }).click();
@@ -50,6 +66,21 @@ test('what was typed last is there after quitting and starting again', async () 
 	const again = await launch();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in.').first().waitFor();
+
+	// Backed up from the menu, and opened again from the file.
+	const backups = join(data, 'backups');
+	mkdirSync(backups);
+	await pickInDialogs(again.app, backups);
+	await fromFileMenu(again.app, 'Back up now');
+	const findBackup = () => readdirSync(backups).find((name) => name.endsWith('.codex'));
+	while (!findBackup()) await again.page.waitForTimeout(100);
+	await again.page.getByRole('link', { name: 'Codex, your library' }).click();
+	await pickInDialogs(again.app, join(backups, findBackup() ?? ''));
+	await fromFileMenu(again.app, 'Change where you write');
+	await again.page.getByRole('button', { name: 'Choose a file' }).click();
+	await again.page.getByRole('link', { name: 'Tides' }).first().click();
+	await again.page.getByText('The tide came in.').first().waitFor();
+	assert.equal(readdirSync(data).filter((name) => name.startsWith('library until ')).length, 1);
 	await again.app.close();
 });
 
@@ -73,10 +104,7 @@ test('moves to a server, and says when an address is not one', async () => {
 
 	const { app, page } = await launch();
 	await page.getByRole('heading', { name: 'Your library' }).waitFor();
-	await app.evaluate(({ Menu }) => {
-		const file = Menu.getApplicationMenu()?.items.find((item) => item.label === 'File');
-		file?.submenu?.items.find((item) => item.label === 'Change where you write')?.click();
-	});
+	await fromFileMenu(app, 'Change where you write');
 	await page.getByLabel('Address').fill(other);
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await page.getByText(`There is no Codex at ${other}.`).waitFor();

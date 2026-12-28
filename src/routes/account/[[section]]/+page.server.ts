@@ -261,6 +261,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		passkeysAvailable: secretsAvailable(),
 		oidc: await oidcSecurityView(user.id, totp.status === 'on', cookies),
 		exports: await listUserExports(db, user.id, { scope: 'account' }),
+		libraryFiles: await listUserExports(db, user.id, { scope: 'library' }),
 		// The Invites section: how many codes the admin has granted, and the
 		// ones already generated. The section hides while both are empty.
 		inviteAllowance: await userInviteAllowance(db, user.id),
@@ -793,14 +794,17 @@ export const actions: Actions = {
 		if (refused) return fail(400, { scope: 'connection-models', message: refused });
 		return { scope: 'connection-models', saved: true };
 	},
-	requestExport: async ({ locals }) => {
+	requestExport: async ({ request, locals }) => {
 		if (!exportLimit(locals.user!.id).allowed) {
 			return fail(429, {
 				scope: 'export',
 				message: 'Too many exports just now. Try again shortly.'
 			});
 		}
-		const result = await requestExport(db, locals.user!.id, { scope: 'account', format: 'zip' });
+		const result = await requestExport(db, locals.user!.id, {
+			scope: formText(await request.formData(), 'scope') === 'library' ? 'library' : 'account',
+			format: 'zip'
+		});
 		if (!result.ok) return fail(400, { scope: 'export', message: result.reason });
 		if (!(await queueUserExport(result.id))) {
 			await markExportFailed(db, result.id, 'Could not start the export.');

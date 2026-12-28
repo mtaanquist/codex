@@ -23,6 +23,7 @@ async function choose(working, choose) {
 	const buttons = document.querySelectorAll('button');
 	buttons.forEach((button) => (button.disabled = true));
 	say(working, false);
+	// Empty when the writer changed their mind.
 	const problem = await choose();
 	if (problem === null) return;
 	say(problem, true);
@@ -32,6 +33,9 @@ async function choose(working, choose) {
 document
 	.getElementById('computer')
 	?.addEventListener('click', () => choose('Opening your library.', bridge.useComputer));
+document
+	.getElementById('file')
+	?.addEventListener('click', () => choose('Opening the library file.', bridge.openFile));
 document.getElementById('server')?.addEventListener('submit', (event) => {
 	event.preventDefault();
 	void choose('Connecting.', () => bridge.useServer(address.value));

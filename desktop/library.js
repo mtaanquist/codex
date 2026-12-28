@@ -73,26 +73,23 @@ async function stop(child) {
 }
 
 /**
- * Opens the library in a folder, making it the first time.
- * @param {{
+ * @typedef {{
  *   folder: string,
  *   server: string,
  *   version?: string,
- *   writer: string,
- *   log: number | 'inherit',
- *   onCrash: (what: string) => void
- * }} options `server` is the folder with the built app
+ *   log: number | 'inherit'
+ * }} Library `folder` holds the library, `server` the built app
  */
-export async function openLibrary({ folder, server, version, writer, log, onCrash }) {
+
+/**
+ * Starts the library's database, and what the other processes need to run on it.
+ * @param {Library & { onCrash?: (what: string) => void }} options
+ */
+async function startDatabase({ folder, server, version, log, onCrash }) {
 	mkdirSync(folder, { recursive: true, mode: 0o700 });
 	const settings = await librarySettings(folder);
 	const images = join(folder, 'images');
-	// Uploads the last run did not finish.
-	rmSync(join(images, 'partial'), { recursive: true, force: true });
-
 	const port = await freePort(settings.port);
-	const origin = `http://127.0.0.1:${port}`;
-	const password = randomBytes(24).toString('hex');
 	/** @type {NodeJS.ProcessEnv} */
 	const env = {
 		...process.env,
@@ -105,68 +102,97 @@ export async function openLibrary({ folder, server, version, writer, log, onCras
 		LOCAL_LIBRARY: '1',
 		HOST: '127.0.0.1',
 		PORT: String(port),
-		ORIGIN: origin,
+		ORIGIN: `http://127.0.0.1:${port}`,
 		SHUTDOWN_TIMEOUT: '5',
 		// The largest import is 25 MB. Also what a very long scene is saved in.
 		BODY_SIZE_LIMIT: '30M'
 	};
 
-	// Before this, one that stops is a failed start, which says so itself.
-	let opened = false;
 	let closing = false;
 	/** @type {ChildProcess[]} */
 	const running = [];
-	/**
-	 * @param {string} file
-	 * @param {{ args?: string[], execArgv?: string[], env?: NodeJS.ProcessEnv, output?: 'pipe' }} [options]
-	 */
-	const start = (file, { args = [], execArgv = [], env: extra, output } = {}) =>
-		fork(join(server, file), args, {
-			cwd: server,
-			env: { ...env, ...extra },
-			execArgv: ['--import', CHILD, ...execArgv],
-			stdio: ['ignore', output ?? log, log, 'ipc']
-		});
 	/** @param {string} what @param {ChildProcess} child */
 	const keep = (what, child) => {
 		running.push(child);
 		child.once('exit', () => {
-			if (opened && !closing) onCrash(what);
+			if (!closing) onCrash?.(what);
 		});
 		return child;
 	};
-	/** @param {string} file @param {string[]} args */
-	const script = async (file, args = []) => {
-		const child = start(file, { args, output: 'pipe' });
-		let output = '';
-		child.stdout?.on('data', (data) => (output += data));
-		const [code] = await once(child, 'close');
-		if (code !== 0) throw new Error(`${file} ended with ${code}.`);
-		return output.trim();
-	};
-	const close = async () => {
-		closing = true;
-		const [database, ...others] = running;
-		await Promise.all(others.map(stop));
-		if (database) await stop(database);
-	};
+	/** @param {string} file @param {{ args?: string[], execArgv?: string[], output?: 'pipe', extraEnv?: NodeJS.ProcessEnv }} [options] */
+	const start = (file, { args = [], execArgv = [], output, extraEnv } = {}) =>
+		fork(join(server, file), args, {
+			cwd: server,
+			env: { ...env, ...extraEnv },
+			execArgv: ['--import', CHILD, ...execArgv],
+			stdio: ['ignore', output ?? log, log, 'ipc']
+		});
 
+	const database = fork(
+		join(import.meta.dirname, 'database-process.js'),
+		[join(folder, 'database')],
+		{
+			env: { ...env, DATABASE_PASSWORD: randomBytes(24).toString('hex') },
+			execArgv: ['--import', CHILD],
+			stdio: ['ignore', log, log, 'ipc']
+		}
+	);
+	const started = await Promise.race([once(database, 'message'), once(database, 'exit')]);
+	if (database.exitCode !== null || database.signalCode !== null) {
+		throw new Error('The database did not start.');
+	}
+	env.DATABASE_URL = started[0];
+	keep('database', database);
+	// Uploads the last run did not finish. Not before the database has the
+	// folder to itself.
+	rmSync(join(images, 'partial'), { recursive: true, force: true });
+	// The same for what a script cut off by quitting left: rows as plain text.
+	const temp = join(folder, 'temp');
+	rmSync(temp, { recursive: true, force: true });
+	mkdirSync(temp);
+
+	return {
+		origin: env.ORIGIN ?? '',
+		start,
+		keep,
+		/**
+		 * Runs a script to its end and returns what it printed. One that fails
+		 * prints why.
+		 * @param {string} file @param {string[]} args
+		 */
+		async script(file, args = []) {
+			const child = start(file, {
+				args,
+				output: 'pipe',
+				extraEnv: { TMPDIR: temp, TEMP: temp, TMP: temp }
+			});
+			let output = '';
+			child.stdout?.on('data', (data) => (output += data));
+			const [code] = await once(child, 'close');
+			const last = output.trim().split('\n').at(-1) ?? '';
+			if (code !== 0) throw new Error(last || `${file} ended with ${code}.`);
+			return last;
+		},
+		async close() {
+			closing = true;
+			await Promise.all(running.slice(1).map(stop));
+			await stop(database);
+		}
+	};
+}
+
+/**
+ * Opens the library in a folder, making it the first time.
+ * @param {Library & { writer: string, onCrash: (what: string) => void }} options
+ */
+export async function openLibrary({ writer, onCrash, ...library }) {
+	// Before this, one that stops is a failed start, which says so itself.
+	let opened = false;
+	const { origin, start, keep, script, close } = await startDatabase({
+		...library,
+		onCrash: (what) => opened && onCrash(what)
+	});
 	try {
-		const database = keep(
-			'database',
-			fork(join(import.meta.dirname, 'database-process.js'), [join(folder, 'database')], {
-				env: { ...env, DATABASE_PASSWORD: password },
-				execArgv: ['--import', CHILD],
-				stdio: ['ignore', log, log, 'ipc']
-			})
-		);
-		const [url] = await Promise.race([
-			once(database, 'message'),
-			once(database, 'exit').then(() => {
-				throw new Error('The database did not start.');
-			})
-		]);
-		env.DATABASE_URL = url;
 		await script('scripts/migrate.ts');
 		const app = keep('server', start('server.js'));
 		keep(
@@ -184,13 +210,33 @@ export async function openLibrary({ folder, server, version, writer, log, onCras
 		await close();
 		throw error;
 	}
-
 	return {
 		origin,
 		/** A session token for the writer. */
 		signIn: () => script('scripts/open-local-session.ts', [writer]),
+		/**
+		 * Writes everything into one file, and returns how many images are missing.
+		 * @param {string} path
+		 */
+		save: async (path) => Number(await script('scripts/save-library-file.ts', [path])),
 		close
 	};
+}
+
+/**
+ * Makes a library in a new folder out of a library file.
+ * @param {Library & { file: string }} options
+ */
+export async function fillLibrary({ file, ...library }) {
+	const { script, close } = await startDatabase(library);
+	try {
+		await script('scripts/open-library-file.ts', [file]);
+		// Here, so rows that a later migration cannot take fail before the library
+		// now in use makes way.
+		await script('scripts/migrate.ts');
+	} finally {
+		await close();
+	}
 }
 
 /** @param {string} url */

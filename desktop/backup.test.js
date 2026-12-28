@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { backupName, deleteOldBackups, isDue, shouldAsk } from './backup.js';
+
+const DAY = 86_400_000;
+const now = Date.now();
+
+test('backs up daily once there is a folder, and asks for one weekly', () => {
+	assert.equal(isDue({}), false);
+	assert.equal(isDue({ folder: '/b' }), true);
+	assert.equal(isDue({ folder: '/b', savedAt: now - DAY / 2 }, now), false);
+	assert.equal(isDue({ folder: '/b', savedAt: now - DAY }, now), true);
+	assert.equal(isDue({ folder: '/b', savedAt: now + 2 * DAY }, now), true);
+	assert.equal(shouldAsk({ folder: '/b' }), false);
+	assert.equal(shouldAsk({ askedAt: now - 6 * DAY }, now), false);
+	assert.equal(shouldAsk({ askedAt: now - 7 * DAY }, now), true);
+});
+
+test('keeps the newest backups, and every file that is not one', () => {
+	const folder = mkdtempSync(join(tmpdir(), 'codex-backups-'));
+	const backup = (/** @type {number} */ day, hour = 9, id = '0000000a') =>
+		backupName(id, new Date(Date.UTC(2026, 11, day, hour, 30)));
+	const names = Array.from({ length: 16 }, (_, day) => backup(day + 1));
+	const others = [
+		'codex-library-2026-12-01.codex',
+		'novel.docx',
+		// Another computer's, and more from a day that is kept.
+		backup(1, 9, '0000000b'),
+		`${backup(1, 9, '0000000b')}.part`,
+		...Array.from({ length: 14 }, (_, hour) => backup(16, hour + 10))
+	];
+	const cutOff = `${names[15]}.part`;
+	for (const name of [...names, ...others, cutOff]) writeFileSync(join(folder, name), '');
+	deleteOldBackups(folder, '0000000a');
+	assert.deepEqual(readdirSync(folder).sort(), [...names.slice(2), ...others].sort());
+	rmSync(folder, { recursive: true });
+});

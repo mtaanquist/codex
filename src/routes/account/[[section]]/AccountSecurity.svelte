@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { MIN_PASSWORD } from '#lib/password';
 	import { refreshAll } from '$app/navigation';
@@ -842,6 +843,30 @@
 		/>
 	</div>
 </div>
+
+{#if !data.local}
+	<div class="admin-block" id="security-move">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Move to the desktop app</h2>
+			<p class="admin-block-sub">
+				A library file holds all your writing, worldbuilding, notes, History, and images. In the
+				Codex desktop app, choose "Open a library file" to go on writing there, without this site.
+				Published pages, how you sign in, and the keys of your connections are not in it. Nothing
+				here is changed or deleted. <a href={resolve('/docs/[topic]', { topic: 'desktop' })}>
+					More about the desktop app
+				</a>
+			</p>
+		</div>
+		<div class="admin-card">
+			<ExportPanel
+				scope="library"
+				formats={[{ format: 'zip', label: 'a library file' }]}
+				exports={data.libraryFiles}
+				assetsConfigured={data.assetsConfigured}
+			/>
+		</div>
+	</div>
+{/if}
 
 {#if !data.local}
 	<div class="admin-block" id="security-delete">

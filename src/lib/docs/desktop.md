@@ -1,0 +1,44 @@
+# The desktop app
+
+Codex is also an app for macOS, Windows and Linux. The first time you open it, it asks where you want to write.
+
+- **On this computer.** Your library is kept on this computer. There is no account and nothing to sign in to, and it works without the internet.
+- **On a Codex server.** The app opens the Codex you give the address of, and you sign in there as you would in a browser.
+
+To choose again later, open the File menu and select "Change where you write". The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
+
+## What is different on your computer
+
+A library on your computer has everything that is about writing: the editor, planning, History, the Assistant, import and export. What needs other people or a web address is not there: public pages, Browse, review links, and accounts.
+
+The Assistant, search by meaning, and listening with a voice service use a model you connect. Those you connect over the internet still need a connection, and the text they work on is sent to them.
+
+## Moving from a website to the desktop app
+
+You can take everything with you and go on writing without the website.
+
+1. On the website, open your account page, go to Security, and find "Move to the desktop app". Prepare a library file and download it.
+2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, you find it under "Change where you write" in the File menu.
+3. Pick the file you downloaded.
+
+The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app.
+
+Nothing on the website changes. What you write in the app from then on is only in the app. When you are sure everything came along, you can delete the account on the website.
+
+If the app already has a library, it asks before it opens the one from the file, and keeps the old one in a folder beside it.
+
+If the app says that the file is from a newer Codex, install the newest version of the app and try again.
+
+## Backups
+
+A library on your computer is only on your computer. If it breaks or gets lost, so does your writing, unless you have a backup.
+
+In the File menu, select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and keeps those of the newest 14 days. "Back up now" saves one at once.
+
+To go back to a backup, or to move to another computer, choose "Open a library file" as above and pick the backup.
+
+Do not put the library itself in a synced folder, and do not copy it while Codex is open. The backups are made for that.
+
+## Where your library is
+
+"Show the library folder" in the File menu opens it. It is one folder with the database and your images. Removing the app does not remove the library.
