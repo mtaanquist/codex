@@ -28,8 +28,13 @@ function savedChoice() {
 
 /** @param {{ error?: string, address?: string, opening?: '1' }} [query] */
 async function showStart(query = {}) {
+	try {
+		await window?.loadFile(join(import.meta.dirname, 'start.html'), { query });
+	} catch {
+		// The writer stayed on the page for words that are not saved yet.
+		return;
+	}
 	home = null;
-	await window?.loadFile(join(import.meta.dirname, 'start.html'), { query });
 }
 
 async function useComputer() {
@@ -62,8 +67,12 @@ async function openHome() {
 /** @param {unknown} error */
 const words = (error) => (error instanceof Error ? error.message : String(error));
 
+let crashed = false;
 /** @param {string} what */
 async function onCrash(what) {
+	// One that stops can take the others with it.
+	if (crashed) return;
+	crashed = true;
 	const { response } = await dialog.showMessageBox({
 		type: 'error',
 		message: 'Codex has to start again.',
@@ -87,15 +96,44 @@ ipcMain.handle('use-computer', async (event) => {
 	}
 });
 
+/**
+ * The origin a Codex answers from: http may send us on to https, and a bare
+ * domain to www. Null when what answers is not a Codex. Not net.fetch, whose
+ * answer does not say where it came from.
+ * @param {string} origin
+ * @returns {Promise<string | null>}
+ */
+function findServer(origin) {
+	return new Promise((resolve, reject) => {
+		const request = net.request(`${origin}/healthz`);
+		const timer = setTimeout(() => {
+			request.abort();
+			reject(new Error('No answer in time.'));
+		}, 15_000);
+		request.on('redirect', (_status, _method, url) => (origin = new URL(url).origin));
+		request.on('response', ({ headers }) => {
+			clearTimeout(timer);
+			resolve('x-codex-app' in headers ? origin : null);
+			request.abort();
+		});
+		request.on('error', (error) => {
+			clearTimeout(timer);
+			reject(error);
+		});
+		request.end();
+	});
+}
+
 ipcMain.handle('use-server', async (event, address) => {
 	if (!fromStart(event)) return null;
-	const origin = serverOrigin(String(address));
-	if (!origin) return 'That is not a web address.';
+	const typed = serverOrigin(String(address));
+	if (!typed) return 'That is not a web address.';
+	let origin;
 	try {
-		const answer = await net.fetch(`${origin}/healthz`, { signal: AbortSignal.timeout(15_000) });
-		if (!answer.headers.has('x-codex-app')) return `There is no Codex at ${origin}.`;
+		origin = await findServer(typed);
+		if (!origin) return `There is no Codex at ${typed}.`;
 	} catch {
-		return `${origin} did not answer. Check the address and your connection.`;
+		return `${typed} did not answer. Check the address and your connection.`;
 	}
 	saveJson(choicePath, { use: 'server', origin });
 	await useServer(origin);
@@ -184,7 +222,6 @@ app.on('web-contents-created', (_, contents) => {
 
 /** What a page of Codex may ask for. Electron would grant everything to anyone. */
 const PERMISSIONS = [
-	'clipboard-read',
 	'clipboard-sanitized-write',
 	'fullscreen',
 	'notifications',
@@ -225,6 +262,10 @@ function openWindow() {
 			await showStart({ error: `Your library did not open. ${words(error)}` });
 		}
 	});
+	webContents.on('render-process-gone', (_, { reason }) => {
+		if (reason === 'clean-exit') return;
+		void showStart({ error: 'The page stopped working. What you saved is safe.' });
+	});
 	webContents.on('did-fail-load', (_, code, description, url, isMainFrame) => {
 		// -3 is a load that another one replaced.
 		if (!isMainFrame || code === -3 || !isHome(url)) return;
@@ -241,7 +282,7 @@ function setMenu() {
 			{
 				label: 'File',
 				submenu: [
-					{ label: 'Change where you write', click: () => void showStart() },
+					{ label: 'Change where you write', click: () => home && void showStart() },
 					{
 						label: 'Show the library folder',
 						click: () => void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data)
@@ -263,8 +304,8 @@ async function start() {
 		answer(PERMISSIONS.includes(permission) && isHome(requestingUrl))
 	);
 	openWindow();
-	const choice = savedChoice();
 	try {
+		const choice = savedChoice();
 		if (choice?.use === 'computer') {
 			await showStart({ opening: '1' });
 			await useComputer();
@@ -280,8 +321,10 @@ async function start() {
 // Two copies would open the same database twice.
 if (app.requestSingleInstanceLock()) {
 	app.on('second-instance', () => {
-		if (window?.isMinimized()) window.restore();
-		window?.focus();
+		// Still closing the library.
+		if (!window) return app.relaunch();
+		if (window.isMinimized()) window.restore();
+		window.focus();
 	});
 	app.on('window-all-closed', () => app.quit());
 	// After the windows, so a page's last save reaches the server first.

@@ -103,9 +103,13 @@ export async function openLibrary({ folder, server, version, writer, log, onCras
 		HOST: '127.0.0.1',
 		PORT: String(port),
 		ORIGIN: origin,
-		SHUTDOWN_TIMEOUT: '5'
+		SHUTDOWN_TIMEOUT: '5',
+		// The largest import is 25 MB. Also what a very long scene is saved in.
+		BODY_SIZE_LIMIT: '30M'
 	};
 
+	// Before this, one that stops is a failed start, which says so itself.
+	let opened = false;
 	let closing = false;
 	/** @type {ChildProcess[]} */
 	const running = [];
@@ -124,7 +128,7 @@ export async function openLibrary({ folder, server, version, writer, log, onCras
 	const keep = (what, child) => {
 		running.push(child);
 		child.once('exit', () => {
-			if (!closing) onCrash(what);
+			if (opened && !closing) onCrash(what);
 		});
 		return child;
 	};
@@ -161,12 +165,18 @@ export async function openLibrary({ folder, server, version, writer, log, onCras
 		]);
 		env.DATABASE_URL = url;
 		await script('scripts/migrate.ts');
-		keep('server', start('server.js'));
+		const app = keep('server', start('server.js'));
 		keep(
 			'worker',
 			start('src/worker/index.ts', { execArgv: ['--import', './src/worker/register.js'] })
 		);
-		await answers(`${origin}/healthz`);
+		await Promise.race([
+			answers(`${origin}/healthz`),
+			once(app, 'exit').then(() => {
+				throw new Error('The server did not start.');
+			})
+		]);
+		opened = true;
 	} catch (error) {
 		await close();
 		throw error;
