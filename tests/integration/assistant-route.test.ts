@@ -272,6 +272,25 @@ describe('assistantSseResponse', () => {
 		expect(await listChats(db, userId, { storyId })).toEqual([]);
 	});
 
+	it('sends the fallback error and drops the new chat when the messages cannot be prepared', async () => {
+		const response = assistantSseResponse({
+			request: new Request('http://localhost/api/assistant/chat', { method: 'POST' }),
+			userId,
+			scope: { storyId },
+			chat: { id: chatId, created: true },
+			role: 'chat',
+			enableTools: false,
+			messages: async () => {
+				throw new Error('connection terminated');
+			},
+			errorMessage: 'The Assistant could not complete that request.'
+		});
+		expect(parseFrames(await response.text())).toEqual([
+			{ type: 'error', message: 'The Assistant could not complete that request.' }
+		]);
+		expect(await listChats(db, userId, { storyId })).toEqual([]);
+	});
+
 	it('loses a reply quietly when its chat was deleted mid-stream', async () => {
 		providerSlot.current = streamingProvider(async function* () {
 			await deleteChat(db, userId, chatId);
