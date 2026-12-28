@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
-import { cp, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
@@ -13,6 +13,7 @@ import type { AssetLoader } from './export.ts';
 import { readJournal, runMigrations } from './db/migrate.ts';
 import { LIBRARY_TABLES, type LibraryTable } from './library-tables.ts';
 import { WRITER_EMAIL } from './local-library.ts';
+import { IMAGE_EXTENSIONS } from './media-types.ts';
 import { isUuid } from '../slug.ts';
 import { textEntry, type ZipEntry } from './zip-stream.ts';
 
@@ -75,6 +76,15 @@ async function writeRows(
 	await run('close library_rows');
 }
 
+const ROWS_FOLDER = 'codex-library-rows-';
+
+/** Removes the rows, as plain text, of runs that were killed. For a worker that starts. */
+export async function removeLeftRows(): Promise<void> {
+	for (const name of await readdir(tmpdir())) {
+		if (name.startsWith(ROWS_FOLDER)) await rm(join(tmpdir(), name), { recursive: true });
+	}
+}
+
 /**
  * Hands the entries of the writer's library file to `use`, and cleans up after
  * it. The rows are read first, from one moment, so nothing waits on the images.
@@ -86,7 +96,7 @@ export async function withLibraryEntries<T>(
 	use: (entries: ZipEntry[]) => Promise<T>
 ): Promise<T> {
 	if (!isUuid(writer)) throw new Error('not an account id');
-	const folder = await mkdtemp(join(tmpdir(), 'codex-library-'));
+	const folder = await mkdtemp(join(tmpdir(), ROWS_FOLDER));
 	try {
 		const { migration, imageIds } = await db.transaction(
 			async (tx) => {
@@ -319,6 +329,14 @@ export async function openLibraryFile(
 				await insertRows(client, name, openEntry(file, entry));
 			}
 		}
+		// Where a file is read from and what it is served as: a file made by hand
+		// could name any file of the writer's, or a page with a script.
+		await client.query(`update assets set storage_key = 'codex-assets/' || id`);
+		const { rows: notImages } = await client.query(
+			'select 1 from assets where content_type <> all($1)',
+			[Object.keys(IMAGE_EXTENSIONS)]
+		);
+		if (notImages.length > 0) throw new Error(DAMAGED);
 		const { rows: users } = await client.query<{ email: string }>('select email from users');
 		if (users.length !== 1 || users[0].email !== WRITER_EMAIL) throw new Error(DAMAGED);
 		await client.query('set constraints all immediate');

@@ -33,7 +33,7 @@ You can take everything with you and go on writing without the website.
 2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, you find it under "Change where you write" in the File menu.
 3. Pick the file you downloaded.
 
-The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app.
+The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app. A library over 4 GB, images included, does not fit in a library file.
 
 Nothing on the website changes. What you write in the app from then on is only in the app. When you are sure everything came along, you can delete the account on the website.
 

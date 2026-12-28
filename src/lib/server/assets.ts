@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { access, mkdir, open, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout } from 'node:timers/promises';
@@ -234,8 +234,13 @@ async function replaceFile(from: string, to: string) {
 }
 
 function diskStore(directory: string): CheckableStore {
-	async function upload(key: string, body: Readable) {
+	function pathOf(key: string): string {
 		const path = join(directory, key);
+		if (!path.startsWith(join(directory, sep))) throw new Error('The key is outside the folder.');
+		return path;
+	}
+	async function upload(key: string, body: Readable) {
+		const path = pathOf(key);
 		await mkdir(dirname(path), { recursive: true });
 		// Written apart and moved in whole, so a crash part way never leaves half a
 		// file under the key. The desktop app empties `partial` when it starts.
@@ -261,7 +266,7 @@ function diskStore(directory: string): CheckableStore {
 		async get(key) {
 			try {
 				// Opened here, so a missing file fails now and not as the stream is read.
-				return (await open(join(directory, key))).createReadStream();
+				return (await open(pathOf(key))).createReadStream();
 			} catch (error) {
 				if (isMissingFile(error)) throw new ObjectNotFoundError(key);
 				throw error;
@@ -269,14 +274,14 @@ function diskStore(directory: string): CheckableStore {
 		},
 		async has(key) {
 			try {
-				await access(join(directory, key));
+				await access(pathOf(key));
 				return true;
 			} catch (error) {
 				if (isMissingFile(error)) return false;
 				throw error;
 			}
 		},
-		remove: (key) => rm(join(directory, key), { force: true })
+		remove: async (key) => rm(pathOf(key), { force: true })
 	};
 }
 

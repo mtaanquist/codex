@@ -504,6 +504,10 @@ async function start() {
 	session.defaultSession.setPermissionRequestHandler((_, permission, answer, { requestingUrl }) =>
 		answer(PERMISSIONS.includes(permission) && isHome(requestingUrl))
 	);
+	// Also what a page may use without asking, which Electron allows by itself.
+	session.defaultSession.setPermissionCheckHandler(
+		(_, permission, origin) => PERMISSIONS.includes(permission) && isHome(origin)
+	);
 	openWindow();
 	setInterval(() => library && void backUpIfDue(), 3_600_000);
 	setInterval(() => void lookForNewVersion(), 86_400_000);

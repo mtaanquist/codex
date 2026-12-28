@@ -109,6 +109,7 @@ import {
 	type ProfileType
 } from '#lib/server/connection-profiles';
 import { discoverProfileModels, testProfile } from '#lib/server/connection-profile-checks';
+import { isLocalLibrary } from '#lib/server/local-library';
 import { securityActions } from './security.server.ts';
 
 export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
@@ -131,6 +132,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		].includes(params.section)
 	)
 		error(404, 'Not found');
+	if (params.section === 'invites' && isLocalLibrary()) error(404, 'Not found');
 	const user = locals.user!;
 	// Connected apps is there while the instance allows outside apps. While the
 	// admin has them turned off it stays for a writer with apps or tokens left

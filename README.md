@@ -1,8 +1,8 @@
 # Codex
 
 A writing workspace for long-form creative work: novels, serials,
-worldbuilding, and TTRPG campaigns. Browser-based and self-hostable, with
-your work stored as markdown that exports cleanly at any time.
+worldbuilding, and TTRPG campaigns. Self-hosted in the browser, or a desktop
+app for macOS, Windows and Linux that needs no server, with your work stored as markdown that exports cleanly at any time.
 
 - A distraction-free scene editor (CodeMirror) with live markdown, autosave,
   revision history, and focus mode.
@@ -19,7 +19,15 @@ your work stored as markdown that exports cleanly at any time.
 - Everything exports: per story, per universe, or the whole account as a
   zip of markdown.
 
-## Run it
+## On your own computer
+
+Download the desktop app from the
+[newest release](https://github.com/mtaanquist/codex/releases/latest). It keeps
+a library on your computer, or opens a Codex server.
+[The help](src/lib/docs/desktop.md) says how to install it, since it is not
+signed.
+
+## Run it on a server
 
 Codex is three containers: the app, a background worker (mention indexing,
 email, exports, backups), and Postgres with the pgvector extension. Every tagged release publishes a

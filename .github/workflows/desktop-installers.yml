@@ -9,7 +9,10 @@ on:
       - 'desktop/**'
       - '.github/workflows/desktop-installers.yml'
       # Also in the package.
+      - 'package.json'
       - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'drizzle/**'
       - 'server.js'
       - 'scripts/**'
       - 'src/worker/**'
@@ -67,15 +70,16 @@ jobs:
       - name: Check the signature
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict desktop/dist/mac*/*.app
-      - name: Let Chromium's sandbox start
-        # Ubuntu blocks it for a program that no package installed.
+      - name: Install the package
+        # Ubuntu lets Chromium's sandbox start only for a program that came with
+        # a profile, which is part of what this tests.
         if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        run: sudo apt-get install -y ./desktop/dist/*.deb
       - name: Test the packaged app
         working-directory: desktop
         run: |
           shopt -s nullglob
-          apps=(dist/*unpacked/codex-library dist/*unpacked/*Library.exe dist/mac*/*.app/Contents/MacOS/*)
+          apps=(/opt/Codex*/codex-library dist/*unpacked/*Library.exe dist/mac*/*.app/Contents/MacOS/*)
           export CODEX_APP="${apps[0]}"
           echo "Testing $CODEX_APP"
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi

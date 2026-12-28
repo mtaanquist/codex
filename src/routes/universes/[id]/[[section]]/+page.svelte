@@ -526,43 +526,46 @@
 						it unset, the Assistant works it out from the text.
 					</span>
 				</div>
-				<div class="field">
-					<label for="u-fandom">Known setting</label>
-					<input type="hidden" name="fandomId" value={fandomId ?? ''} />
-					{#if fandomName}
-						<p class="fandom-linked">
-							Set in <strong>{fandomName}</strong>.
-							<button
-								class="btn btn-ghost btn-sm"
-								type="button"
-								onclick={() => {
-									fandomId = null;
-									fandomName = null;
-									saveDetails();
-								}}
-							>
-								Unlink
-							</button>
-						</p>
-					{/if}
-					<FandomSuggest
-						bind:value={fandomQuery}
-						inputId="u-fandom"
-						placeholder={fandomName ? 'Pick a different setting' : 'Search the list'}
-						onPick={(fandom) => {
-							fandomId = fandom.id;
-							fandomName = fandom.name;
-							fandomQuery = '';
-							established = true;
-							saveDetails();
-						}}
-					/>
-					<span class="field-hint">
-						If the universe is set in a known world from the site's list, pick it here. Every story
-						in the universe then shows it as a fandom to readers. Picking one also ticks Established
-						setting.
-					</span>
-				</div>
+				<!-- An administrator keeps the list; a library on the desktop has none. -->
+				{#if !data.local}
+					<div class="field">
+						<label for="u-fandom">Known setting</label>
+						<input type="hidden" name="fandomId" value={fandomId ?? ''} />
+						{#if fandomName}
+							<p class="fandom-linked">
+								Set in <strong>{fandomName}</strong>.
+								<button
+									class="btn btn-ghost btn-sm"
+									type="button"
+									onclick={() => {
+										fandomId = null;
+										fandomName = null;
+										saveDetails();
+									}}
+								>
+									Unlink
+								</button>
+							</p>
+						{/if}
+						<FandomSuggest
+							bind:value={fandomQuery}
+							inputId="u-fandom"
+							placeholder={fandomName ? 'Pick a different setting' : 'Search the list'}
+							onPick={(fandom) => {
+								fandomId = fandom.id;
+								fandomName = fandom.name;
+								fandomQuery = '';
+								established = true;
+								saveDetails();
+							}}
+						/>
+						<span class="field-hint">
+							If the universe is set in a known world from the site's list, pick it here. Every
+							story in the universe then shows it as a fandom to readers. Picking one also ticks
+							Established setting.
+						</span>
+					</div>
+				{/if}
 				<div class="field">
 					<label class="check-row">
 						<input type="checkbox" name="establishedSetting" bind:checked={established} />
