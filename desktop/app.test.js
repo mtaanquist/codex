@@ -72,7 +72,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	mkdirSync(backups);
 	await pickInDialogs(again.app, backups);
 	await fromFileMenu(again.app, 'Back up now');
-	const findBackup = () => readdirSync(backups).find((name) => name.endsWith('.zip'));
+	const findBackup = () => readdirSync(backups).find((name) => name.endsWith('.codex'));
 	while (!findBackup()) await again.page.waitForTimeout(100);
 	await again.page.getByRole('link', { name: 'Codex, your library' }).click();
 	await pickInDialogs(again.app, join(backups, findBackup() ?? ''));

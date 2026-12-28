@@ -21,12 +21,20 @@ test('backs up daily once there is a folder, and asks for one weekly', () => {
 
 test('keeps the newest backups, and every file that is not one', () => {
 	const folder = mkdtempSync(join(tmpdir(), 'codex-backups-'));
-	const names = Array.from({ length: 16 }, (_, day) =>
-		backupName(new Date(Date.UTC(2026, 11, day + 1, 9, 30)))
-	);
-	const others = ['codex-library-2026-12-01.zip', 'novel.docx', `${names[0]}.part`];
-	for (const name of [...names, ...others]) writeFileSync(join(folder, name), '');
-	deleteOldBackups(folder);
+	const backup = (/** @type {number} */ day, hour = 9, id = '0000000a') =>
+		backupName(id, new Date(Date.UTC(2026, 11, day, hour, 30)));
+	const names = Array.from({ length: 16 }, (_, day) => backup(day + 1));
+	const others = [
+		'codex-library-2026-12-01.codex',
+		'novel.docx',
+		// Another computer's, and more from a day that is kept.
+		backup(1, 9, '0000000b'),
+		`${backup(1, 9, '0000000b')}.part`,
+		...Array.from({ length: 14 }, (_, hour) => backup(16, hour + 10))
+	];
+	const cutOff = `${names[15]}.part`;
+	for (const name of [...names, ...others, cutOff]) writeFileSync(join(folder, name), '');
+	deleteOldBackups(folder, '0000000a');
 	assert.deepEqual(readdirSync(folder).sort(), [...names.slice(2), ...others].sort());
 	rmSync(folder, { recursive: true });
 });

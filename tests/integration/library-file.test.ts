@@ -48,13 +48,16 @@ async function seed(writer: string, prefix: string, other: string) {
 		chat,
 		prof,
 		tag,
-		ser
-	] = Array.from({ length: 19 }, (_, n) => id(n + 100));
+		ser,
+		tag2
+	] = Array.from({ length: 20 }, (_, n) => id(n + 100));
 	await source.query(`
 		insert into connection_profiles (id, type, user_id, name, provider, endpoint, api_key_enc, key_server)
 			values (${prof}, 'assistant', ${w}, 'Mine', 'custom', 'http://localhost:1234', 'sealed-key', 'http://localhost:1234');
-		update users set assistant_profile_id = ${prof}, llm_config = '{"enabled":true,"apiKeyEnc":"sealed-key"}' where id = ${w};
-		insert into tags (id, kind, name, slug) values (${tag}, 'fandom', 'Tides ${prefix}', 'tides-${prefix}');
+		update users set assistant_profile_id = ${prof}, llm_config = '{"enabled":true,"apiKeyEnc":"sealed-key","embeddings":{"model":"m","apiKeyEnc":"sealed-key"}}' where id = ${w};
+		insert into tags (id, kind, name, slug, merged_into_id) values
+			(${tag2}, 'fandom', 'The Tides ${prefix}', 'the-tides-${prefix}', null),
+			(${tag}, 'fandom', 'Tides ${prefix}', 'tides-${prefix}', ${tag2});
 		insert into universes (id, owner_id, name, slug, fandom_id) values (${u}, ${w}, 'Harbour', 'harbour', ${tag});
 		insert into series (id, universe_id, owner_id, title) values (${ser}, ${u}, ${w}, 'The Tides');
 		insert into stories (id, universe_id, owner_id, title, slug, visibility, series_id, position_in_series, created_at)
@@ -206,7 +209,7 @@ describe('a library file', () => {
 			password_hash: null,
 			role: 'user',
 			handle: null,
-			llm_config: { enabled: true },
+			llm_config: { enabled: true, embeddings: { model: 'm' } },
 			preferences: { theme: 'dark' }
 		});
 	});
@@ -262,6 +265,16 @@ describe('a library file', () => {
 		const at = changed.indexOf(Buffer.from([1, 2, 3]), changed.indexOf('images/'));
 		changed[at] = 9;
 		writeFileSync(bad, changed);
+		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
+
+		// One letter of a table's name in the directory, which has no checksum.
+		const renamed = Buffer.from(bytes);
+		renamed[renamed.lastIndexOf('rows/notes.ndjson') + 5] ^= 1;
+		writeFileSync(bad, renamed);
+		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
+
+		// Whole, but nobody's.
+		writeFileSync(bad, await save('00000000-0000-4000-8000-00000000c001'));
 		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
 		expect((await target.query('select 1 from users')).rows).toHaveLength(0);
 	}, 60_000);

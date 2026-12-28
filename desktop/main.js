@@ -4,7 +4,8 @@ import { BrowserWindow, Menu, app, dialog, ipcMain, net, session, shell } from '
 import { existsSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
-import { backupName, deleteOldBackups, isDue, shouldAsk } from './backup.js';
+import { randomBytes } from 'node:crypto';
+import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
 import { serverOrigin } from './server-address.js';
 
@@ -84,7 +85,7 @@ async function useFile(file) {
 function takeFilledLibrary() {
 	if (!existsSync(readyFolder)) return;
 	if (existsSync(libraryFolder)) {
-		renameSync(libraryFolder, `${libraryFolder} until ${backupName().slice(14, -4)}`);
+		renameSync(libraryFolder, `${libraryFolder} until ${stamp()}`);
 	}
 	renameSync(readyFolder, libraryFolder);
 }
@@ -95,13 +96,21 @@ const backupState = () =>
 
 let backingUp = false;
 async function backUp(asked = false) {
-	const { folder, failedAt = 0 } = backupState();
-	if (!library || !folder || backingUp) return;
+	const { folder, id, failedAt = 0, missing: before } = backupState();
+	if (!library || !folder || !id || backingUp) return;
 	backingUp = true;
 	try {
-		await library.save(join(folder, backupName()));
-		saveJson(backupPath, { ...backupState(), savedAt: Date.now(), failedAt: undefined });
-		deleteOldBackups(folder);
+		// First, so what a cut-off backup left cannot keep the disk full.
+		deleteOldBackups(folder, id);
+		const missing = await library.save(join(folder, backupName(id)));
+		saveJson(backupPath, { ...backupState(), missing, savedAt: Date.now(), failedAt: undefined });
+		if (missing > 0 && missing !== before && window) {
+			await dialog.showMessageBox(window, {
+				type: 'warning',
+				message: 'Some images are not in the backup.',
+				detail: `${missing} of your images are gone from ${join(libraryFolder, 'images')}. An older backup may still have them, so keep a copy of one.`
+			});
+		}
 		return true;
 	} catch (error) {
 		// Closing the app stops a backup; the next start makes it. It is tried
@@ -123,7 +132,10 @@ async function chooseBackupFolder() {
 		properties: ['openDirectory', 'createDirectory']
 	});
 	if (filePaths.length === 0) return;
-	saveJson(backupPath, { folder: filePaths[0] });
+	saveJson(backupPath, {
+		folder: filePaths[0],
+		id: backupState().id ?? randomBytes(4).toString('hex')
+	});
 	await backUpNow();
 }
 
@@ -184,8 +196,27 @@ async function onCrash(what) {
 	app.quit();
 }
 
-ipcMain.handle('use-computer', async (event) => {
-	if (!fromStart(event)) return null;
+let choosing = false;
+/**
+ * One choice at a time: the start page can be loaded again while a library
+ * opens, and a second choice would swap it under the writer.
+ * @param {string} name
+ * @param {(argument: unknown) => Promise<string | null>} choose returns what went wrong
+ */
+function handleChoice(name, choose) {
+	ipcMain.handle(name, async (event, argument) => {
+		if (!event.senderFrame?.url.startsWith('file:')) return null;
+		if (choosing) return 'Codex is still busy with your last choice. Wait a moment.';
+		choosing = true;
+		try {
+			return await choose(argument);
+		} finally {
+			choosing = false;
+		}
+	});
+}
+
+handleChoice('use-computer', async () => {
 	try {
 		await useComputer();
 		saveJson(choicePath, { use: 'computer' });
@@ -195,11 +226,11 @@ ipcMain.handle('use-computer', async (event) => {
 	}
 });
 
-ipcMain.handle('open-file', async (event) => {
-	if (!fromStart(event) || !window) return null;
+handleChoice('open-file', async () => {
+	if (!window) return null;
 	const { filePaths } = await dialog.showOpenDialog(window, {
 		title: 'Open a library file',
-		filters: [{ name: 'Codex library', extensions: ['zip'] }],
+		filters: [{ name: 'Codex library', extensions: ['codex'] }],
 		properties: ['openFile']
 	});
 	if (filePaths.length === 0) return '';
@@ -223,8 +254,7 @@ ipcMain.handle('open-file', async (event) => {
 	}
 });
 
-ipcMain.handle('use-server', async (event, address) => {
-	if (!fromStart(event)) return null;
+handleChoice('use-server', async (address) => {
 	const origin = serverOrigin(String(address));
 	if (!origin) return 'That is not a web address.';
 	try {
@@ -237,9 +267,6 @@ ipcMain.handle('use-server', async (event, address) => {
 	await useServer(origin);
 	return null;
 });
-
-/** @param {import('electron').IpcMainInvokeEvent} event */
-const fromStart = (event) => event.senderFrame?.url.startsWith('file:') ?? false;
 
 /** @param {string} url */
 function openOutside(url) {
@@ -377,7 +404,7 @@ function setMenu() {
 			{
 				label: 'File',
 				submenu: [
-					{ label: 'Change where you write', click: () => void showStart() },
+					{ label: 'Change where you write', click: () => home && void showStart() },
 					{ type: 'separator' },
 					{ label: 'Back up now', click: () => void backUpNow() },
 					{ label: 'Choose the backup folder', click: () => void chooseBackupFolder() },

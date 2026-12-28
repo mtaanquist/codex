@@ -47,8 +47,8 @@ export const LIBRARY_TABLES: LibraryTable[] = [
 			suspended_at: 'null',
 			deletion_scheduled_at: 'null',
 			mcp_enabled: 'false',
-			// Settings from before connection profiles kept their key here.
-			llm_config: `llm_config - 'apiKeyEnc'`,
+			// Settings from before connection profiles kept their keys here.
+			llm_config: `(llm_config - 'apiKeyEnc') #- '{embeddings,apiKeyEnc}'`,
 			voice_config: `voice_config - 'apiKeyEnc'`
 		}
 	},
@@ -56,9 +56,13 @@ export const LIBRARY_TABLES: LibraryTable[] = [
 	{ name: 'connection_profiles', where: USER, set: { api_key_enc: 'null', key_server: 'null' } },
 	{
 		name: 'tags',
-		where: `id in (select tag_id from story_tags where ${IN_STORY}
-			union select fandom_id from universes where ${OWNER})`,
-		set: { merged_into_id: 'null', removed_by: 'null' }
+		// With the tags they were merged into, which readers see instead.
+		where: `id in (with recursive used as (
+				(select tag_id as id from story_tags where ${IN_STORY}
+				union select fandom_id from universes where ${OWNER})
+				union select merged.merged_into_id from tags merged join used on merged.id = used.id
+			) select id from used)`,
+		set: { removed_by: 'null' }
 	},
 	{ name: 'universes', where: OWNER },
 	{ name: 'series', where: OWNER },

@@ -114,11 +114,11 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
 		});
 		return child;
 	};
-	/** @param {string} file @param {{ args?: string[], execArgv?: string[], output?: 'pipe' }} [options] */
-	const start = (file, { args = [], execArgv = [], output } = {}) =>
+	/** @param {string} file @param {{ args?: string[], execArgv?: string[], output?: 'pipe', extraEnv?: NodeJS.ProcessEnv }} [options] */
+	const start = (file, { args = [], execArgv = [], output, extraEnv } = {}) =>
 		fork(join(server, file), args, {
 			cwd: server,
-			env,
+			env: { ...env, ...extraEnv },
 			execArgv: ['--import', CHILD, ...execArgv],
 			stdio: ['ignore', output ?? log, log, 'ipc']
 		});
@@ -141,6 +141,10 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
 	// Uploads the last run did not finish. Not before the database has the
 	// folder to itself.
 	rmSync(join(images, 'partial'), { recursive: true, force: true });
+	// The same for what a script cut off by quitting left: rows as plain text.
+	const temp = join(folder, 'temp');
+	rmSync(temp, { recursive: true, force: true });
+	mkdirSync(temp);
 
 	return {
 		origin: env.ORIGIN ?? '',
@@ -152,7 +156,11 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
 		 * @param {string} file @param {string[]} args
 		 */
 		async script(file, args = []) {
-			const child = start(file, { args, output: 'pipe' });
+			const child = start(file, {
+				args,
+				output: 'pipe',
+				extraEnv: { TMPDIR: temp, TEMP: temp, TMP: temp }
+			});
 			let output = '';
 			child.stdout?.on('data', (data) => (output += data));
 			const [code] = await once(child, 'close');
@@ -190,8 +198,11 @@ export async function openLibrary({ writer, ...library }) {
 		origin,
 		/** A session token for the writer. */
 		signIn: () => script('scripts/open-local-session.ts', [writer]),
-		/** Writes everything into one file. @param {string} path */
-		save: (path) => script('scripts/save-library-file.ts', [path]),
+		/**
+		 * Writes everything into one file, and returns how many images are missing.
+		 * @param {string} path
+		 */
+		save: async (path) => Number(await script('scripts/save-library-file.ts', [path])),
 		close
 	};
 }
@@ -204,6 +215,9 @@ export async function fillLibrary({ file, ...library }) {
 	const { script, close } = await startDatabase(library);
 	try {
 		await script('scripts/open-library-file.ts', [file]);
+		// Here, so rows that a later migration cannot take fail before the library
+		// now in use makes way.
+		await script('scripts/migrate.ts');
 	} finally {
 		await close();
 	}

@@ -237,7 +237,9 @@ export async function runUserExport(
 						);
 		}
 
-		const contentType = CONTENT_TYPE[row.format];
+		// Safari unpacks what it knows to be a zip.
+		const contentType =
+			row.scope === 'library' ? 'application/octet-stream' : CONTENT_TYPE[row.format];
 		// A fresh key per run, queued before the upload with the usual wait, which
 		// outlasts any build. The sweep keeps (and unqueues) it if a row points at
 		// it by then, and removes it otherwise: the archive of a run that was
@@ -259,7 +261,7 @@ export async function runUserExport(
 				// Clears a stale sweep's note when a slow build finishes after all.
 				error: null,
 				storageKey,
-				filename: built?.filename ?? 'codex-library.zip',
+				filename: built?.filename ?? 'library.codex',
 				contentType,
 				byteSize
 			})

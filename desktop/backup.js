@@ -5,11 +5,12 @@ import { join } from 'node:path';
 const DAY = 86_400_000;
 const KEPT = 14;
 // Only files with exactly this name are ever deleted.
-const NAME = /^codex-library-\d{4}-\d{2}-\d{2}-\d{6}\.zip$/;
+const NAME = /^codex-library-(\d{4}-\d{2}-\d{2})-\d{6}-([0-9a-f]{8})\.codex(\.part)?$/;
 
 /**
- * @typedef {{ folder?: string, savedAt?: number, askedAt?: number, failedAt?: number }} BackupState
- * `savedAt` is the last backup, `askedAt` when the writer was last asked for a
+ * @typedef {{ folder?: string, id?: string, missing?: number, savedAt?: number, askedAt?: number, failedAt?: number }} BackupState
+ * `id` tells this computer's backups from another's in the same folder, `missing`
+ * is how many images the last backup did not have, `savedAt` is the last backup, `askedAt` when the writer was last asked for a
  * folder, `failedAt` when they were last told of a failure since
  */
 
@@ -23,11 +24,24 @@ export const shouldAsk = ({ folder, askedAt = 0 }, now = Date.now()) =>
 	folder === undefined && Math.abs(now - askedAt) >= 7 * DAY;
 
 /** The time in UTC, so names sort by age. */
-export const backupName = (now = new Date()) =>
-	`codex-library-${now.toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '')}.zip`;
+export const stamp = (now = new Date()) =>
+	now.toISOString().slice(0, 19).replace('T', '-').replaceAll(':', '');
 
-/** Deletes all but the newest backups. @param {string} folder */
-export function deleteOldBackups(folder) {
-	const backups = readdirSync(folder).filter((name) => NAME.test(name));
-	for (const name of backups.sort().slice(0, -KEPT)) rmSync(join(folder, name));
+/** @param {string} id */
+export const backupName = (id, now = new Date()) => `codex-library-${stamp(now)}-${id}.codex`;
+
+/**
+ * Deletes this computer's backups from all but the newest days there are, and
+ * those that were cut off.
+ * @param {string} folder @param {string} id
+ */
+export function deleteOldBackups(folder, id) {
+	const backups = readdirSync(folder)
+		.map((name) => NAME.exec(name))
+		.filter((match) => match !== null && match[2] === id);
+	const days = new Set(backups.map((match) => (match?.[3] ? '' : match?.[1])));
+	const kept = [...days].sort().slice(-KEPT);
+	for (const match of backups) {
+		if (match && (match[3] || !kept.includes(match[1]))) rmSync(join(folder, match[0]));
+	}
 }

@@ -1,6 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
 import { cp, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises';
-import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
@@ -13,6 +12,7 @@ import type { Database } from './auth.ts';
 import type { AssetLoader } from './export.ts';
 import { readJournal, runMigrations } from './db/migrate.ts';
 import { LIBRARY_TABLES, type LibraryTable } from './library-tables.ts';
+import { WRITER_EMAIL } from './local-library.ts';
 import { isUuid } from '../slug.ts';
 import { textEntry, type ZipEntry } from './zip-stream.ts';
 
@@ -21,13 +21,13 @@ import { textEntry, type ZipEntry } from './zip-stream.ts';
 // app's backup. Unlike the markdown export it is for Codex to read, not people,
 // and it opens only as a new library, never into one that has work in it.
 //
-//   codex-library.json    which migration the rows are from
+//   codex-library.json    which migration the rows are from, and what else is in the file
 //   rows/<table>.ndjson   a row per line
 //   images/<asset id>
 
 const HEADER = 'codex-library.json';
 const FORMAT = 1;
-type Header = { format: number; migration: string; exportedAt: string };
+type Header = { format: number; migration: string; exportedAt: string; entries: string[] };
 
 const quoted = (name: string) => `"${name}"`;
 
@@ -44,7 +44,8 @@ async function columnsOf(run: Run, table: string): Promise<string[]> {
 	return rows.map((row) => row.name);
 }
 
-const FETCH_ROWS = 200;
+// Few, since a row can be a whole story: a saved draft is one.
+const FETCH_ROWS = 10;
 
 // One table's rows as JSON text, a line each. A cursor, so the History of a
 // large library is not in memory at once.
@@ -61,18 +62,17 @@ async function writeRows(
 	const list = columns.map((column) => `${set[column] ?? quoted(column)} as ${quoted(column)}`);
 	const query = `select to_jsonb(row)::text as row from (
 		select ${list.join(', ')} from ${quoted(name)} where ${where}) row`;
-	const out = createWriteStream(file);
 	await run(
 		`declare library_rows no scroll cursor for ${query.replaceAll(':writer', `'${writer}'::uuid`)}`
 	);
-	while (true) {
-		const { rows } = await run<{ row: string }>(`fetch ${FETCH_ROWS} from library_rows`);
-		if (rows.length === 0) break;
-		if (!out.write(rows.map(({ row }) => `${row}\n`).join(''))) await once(out, 'drain');
-	}
+	await pipeline(async function* () {
+		while (true) {
+			const { rows } = await run<{ row: string }>(`fetch ${FETCH_ROWS} from library_rows`);
+			if (rows.length === 0) return;
+			for (const { row } of rows) yield `${row}\n`;
+		}
+	}, createWriteStream(file));
 	await run('close library_rows');
-	out.end();
-	await once(out, 'finish');
 }
 
 /**
@@ -88,7 +88,7 @@ export async function withLibraryEntries<T>(
 	if (!isUuid(writer)) throw new Error('not an account id');
 	const folder = await mkdtemp(join(tmpdir(), 'codex-library-'));
 	try {
-		const { header, imageIds } = await db.transaction(
+		const { migration, imageIds } = await db.transaction(
 			async (tx) => {
 				const run: Run = async (text) => ({
 					rows: (await tx.execute(sql.raw(text))).rows as never
@@ -106,17 +106,11 @@ export async function withLibraryEntries<T>(
 				const images = await run<{ id: string }>(
 					`select id from assets where owner_id = '${writer}' order by id`
 				);
-				const header: Header = {
-					format: FORMAT,
-					migration: last.tag,
-					exportedAt: new Date().toISOString()
-				};
-				return { header, imageIds: images.rows.map((row) => row.id) };
+				return { migration: last.tag, imageIds: images.rows.map((row) => row.id) };
 			},
 			{ isolationLevel: 'repeatable read', accessMode: 'read only' }
 		);
-		return await use([
-			textEntry(HEADER, JSON.stringify(header)),
+		const entries = [
 			...LIBRARY_TABLES.map(({ name }): ZipEntry => ({
 				path: `rows/${name}.ndjson`,
 				data: async () => createReadStream(join(folder, name)),
@@ -126,7 +120,14 @@ export async function withLibraryEntries<T>(
 				path: `images/${image.id}`,
 				data: () => image.open()
 			}))
-		]);
+		];
+		const header: Header = {
+			format: FORMAT,
+			migration,
+			exportedAt: new Date().toISOString(),
+			entries: entries.map((entry) => entry.path)
+		};
+		return await use([textEntry(HEADER, JSON.stringify(header)), ...entries]);
 	} finally {
 		await rm(folder, { recursive: true, force: true });
 	}
@@ -258,6 +259,8 @@ export async function openLibraryFile(
 	const journal = readJournal('drizzle');
 	const last = journal.findIndex((entry) => entry.tag === header.migration);
 	if (header.format !== FORMAT || last === -1) throw new Error(NEWER);
+	// The directory has no checksum of its own.
+	if (!header.entries.every((path) => entries.has(path))) throw new Error(DAMAGED);
 
 	// The migrations up to the file's own, so its rows fit the tables.
 	const folder = await mkdtemp(join(tmpdir(), 'codex-migrations-'));
@@ -316,6 +319,8 @@ export async function openLibraryFile(
 				await insertRows(client, name, openEntry(file, entry));
 			}
 		}
+		const { rows: users } = await client.query<{ email: string }>('select email from users');
+		if (users.length !== 1 || users[0].email !== WRITER_EMAIL) throw new Error(DAMAGED);
 		await client.query('set constraints all immediate');
 		for (const { table, name } of links) {
 			await client.query(`alter table ${table} alter constraint ${name} not deferrable`);
