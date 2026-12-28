@@ -218,38 +218,41 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		...assembleOptions,
 		budgetTokens: contextBudgetTokens(contextWindow)
 	});
-	// Folding a reference grows a turn, so the transcript is fitted to its budget
-	// after the fold. Turns that fall out are summarised rather than dropped.
-	// Request shaping only: the stored transcript and the panel's own scrollback
-	// keep every turn.
-	const fitted = await fitChatWithSummary(db, {
-		userId,
-		scope,
-		chatId,
-		turns: turns.map((turn, index) => {
-			const content = turn.reference ? foldReference(turn.content, turn.reference) : turn.content;
-			// Earlier attachments are named, not sent again.
-			return {
-				role: turn.role,
-				content: index < turns.length - 1 ? noteAttachments(content, turn.attachments) : content
-			};
-		}),
-		budgetTokens: chatBudgetTokens(contextWindow),
-		signal: requestSignal(request)
-	});
-	// The attachments go into the newest turn after the transcript is fitted:
-	// they have a budget of their own, and must not push earlier turns out.
-	const last = fitted.messages[fitted.messages.length - 1];
-	const fittedMessages =
-		attached.length > 0 && last?.role === 'user'
-			? [
-					...fitted.messages.slice(0, -1),
-					{ ...last, content: foldAttachments(last.content, attached) }
-				]
-			: fitted.messages;
-	const messages: ChatMessage[] = context
-		? [buildSystemMessage(context, { tools: true }), ...mergeAdjacentTurns(fittedMessages)]
-		: mergeAdjacentTurns(fittedMessages);
+	const prepareMessages = async () => {
+		// Folding a reference grows a turn, so the transcript is fitted to its budget
+		// after the fold. Turns that fall out are summarised rather than dropped.
+		// Request shaping only: the stored transcript and the panel's own scrollback
+		// keep every turn.
+		const fitted = await fitChatWithSummary(db, {
+			userId,
+			scope,
+			chatId,
+			turns: turns.map((turn, index) => {
+				const content = turn.reference ? foldReference(turn.content, turn.reference) : turn.content;
+				// Earlier attachments are named, not sent again.
+				return {
+					role: turn.role,
+					content: index < turns.length - 1 ? noteAttachments(content, turn.attachments) : content
+				};
+			}),
+			budgetTokens: chatBudgetTokens(contextWindow),
+			signal: requestSignal(request)
+		});
+		// The attachments go into the newest turn after the transcript is fitted:
+		// they have a budget of their own, and must not push earlier turns out.
+		const last = fitted.messages[fitted.messages.length - 1];
+		const fittedMessages =
+			attached.length > 0 && last?.role === 'user'
+				? [
+						...fitted.messages.slice(0, -1),
+						{ ...last, content: foldAttachments(last.content, attached) }
+					]
+				: fitted.messages;
+		const messages: ChatMessage[] = context
+			? [buildSystemMessage(context, { tools: true }), ...mergeAdjacentTurns(fittedMessages)]
+			: mergeAdjacentTurns(fittedMessages);
+		return { messages, summarised: fitted.summarised };
+	};
 
 	return assistantSseResponse({
 		request,
@@ -259,8 +262,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		role: 'chat',
 		override: settings,
 		enableTools: true,
-		messages,
-		summarised: fitted.summarised,
+		messages: prepareMessages,
 		attached:
 			newest.role === 'user' && newest.attachments.length > 0
 				? attachedHeader(

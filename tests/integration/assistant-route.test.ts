@@ -15,6 +15,7 @@ import {
 import type { Database } from '../../src/lib/server/auth';
 import type { Provider, StreamEvent } from '../../src/lib/server/llm/providers/types';
 import { ensureTestDatabase } from './test-db';
+import { CHAT_WINDOW_TURNS } from '../../src/lib/assistant-chat';
 import { MAX_REWRITE_CHARS } from '../../src/lib/assistant-slash';
 import { saveModelPricing, saveAccountLlmConfig } from './llm-seed';
 import { seedStory, seedUser } from './seed';
@@ -826,6 +827,51 @@ describe('chats over the endpoints', () => {
 			})
 		).text();
 		expect(models.at(-1)).toBe('chat-model');
+	});
+
+	it('starts the response before a slow summary, and says once turns were summarised (#2967)', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+		try {
+			let finishSummary = () => {};
+			const slow = new Promise<void>((resolve) => (finishSummary = resolve));
+			let calls = 0;
+			providerSlot.current = {
+				...providerSlot.current!,
+				async respond() {
+					calls += 1;
+					if (calls > 1) return { content: 'Answer.', toolCalls: [] };
+					await slow;
+					return { content: 'Marra left home.', toolCalls: [] };
+				}
+			};
+			const response = await chatPost({
+				storyId,
+				chatId,
+				messages: Array.from({ length: CHAT_WINDOW_TURNS }, (_, i) => ({
+					role: i % 2 ? 'user' : 'assistant',
+					content: `Turn ${i}`
+				}))
+			});
+			const reader = response.body!.getReader();
+			vi.advanceTimersByTime(15_000);
+			const first = await reader.read();
+			expect(new TextDecoder().decode(first.value)).toBe(': wait\n\n');
+			finishSummary();
+			let rest = '';
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				rest += new TextDecoder().decode(value);
+			}
+			expect(calls).toBe(2);
+			expect(parseFrames(rest)).toEqual([
+				{ type: 'summarised' },
+				{ type: 'token', text: 'Answer.' },
+				{ type: 'done' }
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('sends two user turns in a row as one, so the turns alternate', async () => {
