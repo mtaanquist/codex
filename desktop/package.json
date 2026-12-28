@@ -1,6 +1,6 @@
 {
-	"name": "codex-desktop",
-	"productName": "Codex",
+	"name": "codex-library",
+	"productName": "Codex Library",
 	"private": true,
 	"version": "0.0.0",
 	"type": "module",
@@ -8,13 +8,78 @@
 	"scripts": {
 		"start": "electron .",
 		"check": "tsc -p .",
-		"test": "node --test"
+		"test": "node --test",
+		"dist": "node make-server.js && electron-builder --publish never"
 	},
 	"dependencies": {
 		"@electric-sql/pglite": "0.6.4",
 		"@electric-sql/pglite-pgvector": "0.2.0"
 	},
 	"devDependencies": {
-		"electron": "45.8.2"
+		"electron": "45.8.2",
+		"electron-builder": "^26.18.0"
+	},
+	"description": "Write stories on your own computer, or on a Codex server.",
+	"homepage": "https://github.com/mtaanquist/codex",
+	"author": {
+		"name": "mtaanquist",
+		"email": "mtaanquist@users.noreply.github.com"
+	},
+	"build": {
+		"appId": "io.github.mtaanquist.codex",
+		"asar": false,
+		"icon": "icon.png",
+		"files": [
+			"*.js",
+			"*.cjs",
+			"*.html",
+			"package.json",
+			"!*.test.js",
+			"!run-suite.js",
+			"!make-server.js"
+		],
+		"extraResources": [
+			{
+				"from": "server",
+				"to": "server",
+				"filter": [
+					"**/*"
+				]
+			},
+			{
+				"from": "server/node_modules",
+				"to": "server/node_modules",
+				"filter": [
+					"**/*"
+				]
+			}
+		],
+		"artifactName": "codex-library-${version}-${os}-${arch}.${ext}",
+		"mac": {
+			"target": [
+				"dmg"
+			],
+			"category": "public.app-category.productivity",
+			"identity": "-",
+			"hardenedRuntime": false
+		},
+		"win": {
+			"target": [
+				"nsis"
+			]
+		},
+		"linux": {
+			"target": [
+				"deb",
+				"AppImage"
+			],
+			"category": "Office",
+			"executableName": "codex-library"
+		},
+		"publish": null
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/mtaanquist/codex.git"
 	}
 }

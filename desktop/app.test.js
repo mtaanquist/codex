@@ -10,14 +10,16 @@ import { after, test } from 'node:test';
 import { _electron } from '@playwright/test';
 import electron from 'electron';
 
+const { CODEX_APP } = process.env;
 const data = mkdtempSync(join(tmpdir(), 'codex-app-'));
 after(() => rmSync(data, { recursive: true, force: true }));
 
 async function launch() {
 	const app = await _electron.launch({
-		executablePath: /** @type {string} */ (/** @type {unknown} */ (electron)),
+		// CODEX_APP is a packaged app to test in place of the source.
+		executablePath: CODEX_APP ?? /** @type {string} */ (/** @type {unknown} */ (electron)),
 		args: [
-			import.meta.dirname,
+			...(CODEX_APP ? [] : [import.meta.dirname]),
 			`--user-data-dir=${data}`,
 			// Chromium's sandbox does not run as root in a container.
 			...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])

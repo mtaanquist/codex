@@ -6,6 +6,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { backupName, deleteOldBackups, isDue, shouldAsk } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
+import { isNewer } from './new-version.js';
 import { serverOrigin } from './server-address.js';
 
 /** @typedef {{ use: 'computer' } | { use: 'server', origin: string }} Choice */
@@ -327,6 +328,31 @@ const PERMISSIONS = [
 	'persistent-storage'
 ];
 
+const RELEASES = 'mtaanquist/codex/releases/latest';
+let toldOf = '';
+/** Unsigned apps cannot update themselves on macOS, so the writer is told. */
+async function lookForNewVersion() {
+	if (!app.isPackaged || !window) return;
+	/** @type {string} */
+	let tag;
+	try {
+		const answer = await net.fetch(`https://api.github.com/repos/${RELEASES}`);
+		tag = (await answer.json()).tag_name;
+	} catch {
+		return; // No connection: the next look is tomorrow.
+	}
+	if (tag === toldOf || !isNewer(tag, app.getVersion())) return;
+	toldOf = tag;
+	const { response } = await dialog.showMessageBox(window, {
+		message: `Codex ${tag.slice(1)} is out.`,
+		detail: `You have ${app.getVersion()}. Download the new one and install it over this one; your library stays.`,
+		buttons: ['Open the download page', 'Later'],
+		defaultId: 0,
+		cancelId: 1
+	});
+	if (response === 0) openOutside(`https://github.com/${RELEASES}`);
+}
+
 let signedInAt = 0;
 
 function openWindow() {
@@ -408,6 +434,8 @@ async function start() {
 		else if (choice?.use === 'server') await useServer(choice.origin);
 		else await showStart();
 		setInterval(() => library && void backUpIfDue(), 3_600_000);
+		void lookForNewVersion();
+		setInterval(() => void lookForNewVersion(), 86_400_000);
 	} catch (error) {
 		await showStart({
 			error: `Your library did not open. ${words(error)} Details are in ${logPath}.`
