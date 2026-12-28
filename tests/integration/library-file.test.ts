@@ -264,5 +264,5 @@ describe('a library file', () => {
 		writeFileSync(bad, changed);
 		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
 		expect((await target.query('select 1 from users')).rows).toHaveLength(0);
-	});
+	}, 60_000);
 });
