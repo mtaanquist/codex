@@ -259,7 +259,7 @@ export async function runUserExport(
 				// Clears a stale sweep's note when a slow build finishes after all.
 				error: null,
 				storageKey,
-				filename: built?.filename ?? `codex-library-${new Date().toISOString().slice(0, 10)}.zip`,
+				filename: built?.filename ?? 'codex-library.zip',
 				contentType,
 				byteSize
 			})
