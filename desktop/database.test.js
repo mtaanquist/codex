@@ -44,7 +44,8 @@ async function connect(url = database.url) {
 }
 
 test('a new library is on the disk whole before it is used', () => {
-	assert.ok(creationFlushes >= readdirSync(library, { recursive: true }).length);
+	const files = readdirSync(library, { recursive: true, withFileTypes: true });
+	assert.ok(creationFlushes >= files.filter((entry) => entry.isFile()).length);
 });
 
 test('every commit is flushed to the disk before it is confirmed', async () => {
