@@ -73,7 +73,11 @@
 <div class="admin-head">
 	<p class="admin-eyebrow">Account</p>
 	<h1 class="admin-title">Profile</h1>
-	<p class="admin-lede">Your identity in the app, and the public page other people can see.</p>
+	<p class="admin-lede">
+		{data.local
+			? 'Your name and picture in the app and on what you export.'
+			: 'Your identity in the app, and the public page other people can see.'}
+	</p>
 </div>
 
 <div class="admin-block">
@@ -154,7 +158,11 @@
 					value={data.profile.penName ?? ''}
 					placeholder="A name to publish under"
 				/>
-				<p class="field-hint">Used as the author name on stories and your public page when set.</p>
+				<p class="field-hint">
+					{data.local
+						? 'Used as the author name on stories when set.'
+						: 'Used as the author name on stories and your public page when set.'}
+				</p>
 			</div>
 			<div class="field">
 				<label for="native-language">Native language <span class="lbl-opt">optional</span></label>
@@ -186,243 +194,245 @@
 	</div>
 </div>
 
-<div class="admin-block">
-	<div class="admin-block-head">
-		<h2 class="admin-block-title">Public page</h2>
-		<p class="admin-block-sub">
-			A simple page at your handle - a short bio readers can find. Private by default.
-		</p>
-	</div>
+{#if !data.local}
+	<div class="admin-block">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Public page</h2>
+			<p class="admin-block-sub">
+				A simple page at your handle - a short bio readers can find. Private by default.
+			</p>
+		</div>
 
-	{#if !data.profile.publicArchiveEnabled}
-		<div class="admin-card">
-			{#if data.isAdmin}
-				<form method="POST" action="?/enablePublishing">
-					<p class="admin-block-sub" style="margin:0 0 10px;">
-						Turn on publishing for your account, then claim a handle to show a public page.
+		{#if !data.profile.publicArchiveEnabled}
+			<div class="admin-card">
+				{#if data.isAdmin}
+					<form method="POST" action="?/enablePublishing">
+						<p class="admin-block-sub" style="margin:0 0 10px;">
+							Turn on publishing for your account, then claim a handle to show a public page.
+						</p>
+						<button type="submit" class="btn btn-primary">Enable publishing</button>
+					</form>
+				{:else}
+					<p class="admin-block-sub" style="margin:0;">
+						Ask an admin to enable publishing for your account before you can claim a handle and
+						show a public page.
 					</p>
-					<button type="submit" class="btn btn-primary">Enable publishing</button>
-				</form>
-			{:else}
-				<p class="admin-block-sub" style="margin:0;">
-					Ask an admin to enable publishing for your account before you can claim a handle and show
-					a public page.
-				</p>
-			{/if}
-		</div>
-	{:else if !data.profile.handle}
-		<div class="admin-card">
-			<form method="POST" action="?/claimHandle" bind:this={handleForm} onsubmit={onClaimSubmit}>
-				<input type="hidden" name="penName" value={chosenPenName} />
-				<div class="field" style="margin-bottom:0;">
-					<label for="handle">Claim your handle</label>
-					<input
-						id="handle"
-						class="input short"
-						type="text"
-						name="handle"
-						placeholder="your-name"
-						pattern="[a-z0-9][a-z0-9-]+"
-						required
-					/>
-					<p class="field-hint">
-						3-30 characters: letters, numbers, and dashes. This is permanent and cannot be changed
-						once claimed.
-					</p>
-				</div>
-				<div class="settings-actions">
-					<FormStatus error={form?.scope === 'handle' && form.message ? form.message : null} />
-					<button type="submit" class="btn btn-primary">Claim handle</button>
-				</div>
-			</form>
-		</div>
-	{:else}
-		<div class="admin-card">
-			<form
-				method="POST"
-				action={ownAction('saveProfile')}
-				bind:this={profileForm}
-				use:enhance={autosaveSubmit}
-				onchange={autosubmitForm}
-			>
-				<div class="toggle-row vis-head" style="margin-bottom:var(--space-4);">
-					<div>
-						<div class="t-title">Visibility</div>
-						<div class="t-sub">
-							When on, your handle page is listed publicly with the bio below.
-						</div>
-					</div>
-					<label class="toggle">
+				{/if}
+			</div>
+		{:else if !data.profile.handle}
+			<div class="admin-card">
+				<form method="POST" action="?/claimHandle" bind:this={handleForm} onsubmit={onClaimSubmit}>
+					<input type="hidden" name="penName" value={chosenPenName} />
+					<div class="field" style="margin-bottom:0;">
+						<label for="handle">Claim your handle</label>
 						<input
-							type="checkbox"
-							name="profilePublic"
-							aria-label="List my page publicly"
-							checked={data.profile.profilePublic}
+							id="handle"
+							class="input short"
+							type="text"
+							name="handle"
+							placeholder="your-name"
+							pattern="[a-z0-9][a-z0-9-]+"
+							required
 						/>
-						<span class="toggle-track"></span>
-					</label>
-				</div>
-
-				<div class="field">
-					<label for="page-address">Page address</label>
-					<div class="copy-field">
-						<input id="page-address" type="text" value={handleUrl} readonly />
+						<p class="field-hint">
+							3-30 characters: letters, numbers, and dashes. This is permanent and cannot be changed
+							once claimed.
+						</p>
 					</div>
-					<p class="field-hint">
-						Where your page lives.
-						<a href={handlePath}>Open your page</a> - until visibility is on, it shows a preview only
-						you can see. Publish stories from their settings page.
-					</p>
-				</div>
-
-				<div class="field">
-					<label for="bio">Bio</label>
-					<textarea
-						id="bio"
-						class="textarea"
-						name="bioMd"
-						rows="3"
-						placeholder="A short paragraph about you. Basic Markdown is fine."
-						>{data.profile.bioMd ?? ''}</textarea
-					>
-				</div>
-
-				<div class="field">
-					<!-- svelte-ignore a11y_label_has_associated_control -->
-					<label>Links</label>
-					<input type="hidden" name="links" value={linksJson} />
-					<div class="link-list">
-						{#each links as link, i (i)}
-							<div class="link-row">
-								<input
-									type="text"
-									class="input"
-									style="max-width:9rem;"
-									placeholder="Label"
-									aria-label="Link label"
-									bind:value={link.label}
-								/>
-								<input
-									type="text"
-									class="input"
-									placeholder="https://example.com"
-									aria-label="Link address"
-									bind:value={link.url}
-								/>
-								<button
-									type="button"
-									class="link-del"
-									aria-label="Remove link"
-									onclick={() => removeLink(i)}
-								>
-									<svg
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<line x1="5" y1="12" x2="19" y2="12" />
-									</svg>
-								</button>
-							</div>
-						{/each}
+					<div class="settings-actions">
+						<FormStatus error={form?.scope === 'handle' && form.message ? form.message : null} />
+						<button type="submit" class="btn btn-primary">Claim handle</button>
 					</div>
-					<button type="button" class="btn btn-ghost btn-sm link-add" onclick={addLink}>
-						<svg
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-						>
-							<line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-						</svg>Add link
-					</button>
-					<p class="field-hint">
-						Your website, social profiles, or anywhere else readers can find you.
-					</p>
-				</div>
-
-				<div class="field" style="margin-bottom:0;">
-					<!-- svelte-ignore a11y_label_has_associated_control -->
-					<label>Commissions</label>
-					<div class="toggle-row" style="margin-bottom:var(--space-2);">
-						<label class="toggle">
-							<input
-								type="checkbox"
-								name="commissionsOpen"
-								aria-label="Open for commissions"
-								checked={data.profile.commissionsOpen}
-							/>
-							<span class="toggle-track"></span>
-						</label>
-						<div style="flex:1;">
-							<div class="t-title">Open for commissions</div>
-							<div class="t-sub">Shows an "open" note on your page.</div>
-						</div>
-					</div>
-					<input
-						type="text"
-						class="input"
-						name="commissionsMd"
-						value={data.profile.commissionsMd ?? ''}
-						placeholder="A line about what you take on"
-					/>
-				</div>
-
-				<div class="settings-actions">
-					<FormStatus
-						error={form?.scope === 'profile' && form.message ? form.message : null}
-						success={form?.scope === 'profile' && form.saved ? 'Saved.' : null}
-					/>
-				</div>
-			</form>
-		</div>
-		{#if page.data.browse}
-			<div class="admin-card" style="margin-top:var(--space-4);">
+				</form>
+			</div>
+		{:else}
+			<div class="admin-card">
 				<form
 					method="POST"
-					action={ownAction('saveBrowseOptOut')}
+					action={ownAction('saveProfile')}
+					bind:this={profileForm}
 					use:enhance={autosaveSubmit}
 					onchange={autosubmitForm}
 				>
-					<div class="toggle-row">
+					<div class="toggle-row vis-head" style="margin-bottom:var(--space-4);">
 						<div>
-							<div class="t-title">Stay off Browse</div>
+							<div class="t-title">Visibility</div>
 							<div class="t-sub">
-								When on, none of your stories and not your name show on the site's Browse page,
-								whatever each story's own setting says. Your page and stories stay reachable as
-								before.
+								When on, your handle page is listed publicly with the bio below.
 							</div>
 						</div>
 						<label class="toggle">
 							<input
 								type="checkbox"
-								name="hiddenFromBrowse"
-								aria-label="Stay off Browse"
-								checked={data.profile.hiddenFromBrowse}
+								name="profilePublic"
+								aria-label="List my page publicly"
+								checked={data.profile.profilePublic}
 							/>
 							<span class="toggle-track"></span>
 						</label>
 					</div>
-					<!-- Without JavaScript the toggle cannot save itself. -->
-					<noscript>
-						<div class="settings-actions">
-							<button type="submit" class="btn btn-secondary btn-sm">Save</button>
+
+					<div class="field">
+						<label for="page-address">Page address</label>
+						<div class="copy-field">
+							<input id="page-address" type="text" value={handleUrl} readonly />
 						</div>
-					</noscript>
-					<FormStatus
-						error={form?.scope === 'browse' && form.message ? form.message : null}
-						success={form?.scope === 'browse' && form.saved ? 'Saved.' : null}
-					/>
+						<p class="field-hint">
+							Where your page lives.
+							<a href={handlePath}>Open your page</a> - until visibility is on, it shows a preview only
+							you can see. Publish stories from their settings page.
+						</p>
+					</div>
+
+					<div class="field">
+						<label for="bio">Bio</label>
+						<textarea
+							id="bio"
+							class="textarea"
+							name="bioMd"
+							rows="3"
+							placeholder="A short paragraph about you. Basic Markdown is fine."
+							>{data.profile.bioMd ?? ''}</textarea
+						>
+					</div>
+
+					<div class="field">
+						<!-- svelte-ignore a11y_label_has_associated_control -->
+						<label>Links</label>
+						<input type="hidden" name="links" value={linksJson} />
+						<div class="link-list">
+							{#each links as link, i (i)}
+								<div class="link-row">
+									<input
+										type="text"
+										class="input"
+										style="max-width:9rem;"
+										placeholder="Label"
+										aria-label="Link label"
+										bind:value={link.label}
+									/>
+									<input
+										type="text"
+										class="input"
+										placeholder="https://example.com"
+										aria-label="Link address"
+										bind:value={link.url}
+									/>
+									<button
+										type="button"
+										class="link-del"
+										aria-label="Remove link"
+										onclick={() => removeLink(i)}
+									>
+										<svg
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+										>
+											<line x1="5" y1="12" x2="19" y2="12" />
+										</svg>
+									</button>
+								</div>
+							{/each}
+						</div>
+						<button type="button" class="btn btn-ghost btn-sm link-add" onclick={addLink}>
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="2"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+							>
+								<line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+							</svg>Add link
+						</button>
+						<p class="field-hint">
+							Your website, social profiles, or anywhere else readers can find you.
+						</p>
+					</div>
+
+					<div class="field" style="margin-bottom:0;">
+						<!-- svelte-ignore a11y_label_has_associated_control -->
+						<label>Commissions</label>
+						<div class="toggle-row" style="margin-bottom:var(--space-2);">
+							<label class="toggle">
+								<input
+									type="checkbox"
+									name="commissionsOpen"
+									aria-label="Open for commissions"
+									checked={data.profile.commissionsOpen}
+								/>
+								<span class="toggle-track"></span>
+							</label>
+							<div style="flex:1;">
+								<div class="t-title">Open for commissions</div>
+								<div class="t-sub">Shows an "open" note on your page.</div>
+							</div>
+						</div>
+						<input
+							type="text"
+							class="input"
+							name="commissionsMd"
+							value={data.profile.commissionsMd ?? ''}
+							placeholder="A line about what you take on"
+						/>
+					</div>
+
+					<div class="settings-actions">
+						<FormStatus
+							error={form?.scope === 'profile' && form.message ? form.message : null}
+							success={form?.scope === 'profile' && form.saved ? 'Saved.' : null}
+						/>
+					</div>
 				</form>
 			</div>
+			{#if page.data.browse}
+				<div class="admin-card" style="margin-top:var(--space-4);">
+					<form
+						method="POST"
+						action={ownAction('saveBrowseOptOut')}
+						use:enhance={autosaveSubmit}
+						onchange={autosubmitForm}
+					>
+						<div class="toggle-row">
+							<div>
+								<div class="t-title">Stay off Browse</div>
+								<div class="t-sub">
+									When on, none of your stories and not your name show on the site's Browse page,
+									whatever each story's own setting says. Your page and stories stay reachable as
+									before.
+								</div>
+							</div>
+							<label class="toggle">
+								<input
+									type="checkbox"
+									name="hiddenFromBrowse"
+									aria-label="Stay off Browse"
+									checked={data.profile.hiddenFromBrowse}
+								/>
+								<span class="toggle-track"></span>
+							</label>
+						</div>
+						<!-- Without JavaScript the toggle cannot save itself. -->
+						<noscript>
+							<div class="settings-actions">
+								<button type="submit" class="btn btn-secondary btn-sm">Save</button>
+							</div>
+						</noscript>
+						<FormStatus
+							error={form?.scope === 'browse' && form.message ? form.message : null}
+							success={form?.scope === 'browse' && form.saved ? 'Saved.' : null}
+						/>
+					</form>
+				</div>
+			{/if}
 		{/if}
-	{/if}
-</div>
+	</div>
+{/if}
 
 <PenNamePrompt
 	open={penPromptOpen}

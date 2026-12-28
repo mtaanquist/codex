@@ -10,6 +10,7 @@ import {
 import { SIGNED_OUT_COOKIE } from '#lib/local-copies';
 import { errorFields, logEvent } from '#lib/server/log';
 import { assertOriginConfigured, publicOrigin } from '#lib/server/origin';
+import { isLocalLibrary, notLocal } from '#lib/server/local-library';
 import { dev } from '$app/env';
 import { isForbiddenCrossSiteForm } from '#lib/server/csrf';
 import { inSaveOrder, readSaveOrder } from '#lib/server/autosave-order';
@@ -205,6 +206,12 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return new Response('Bad request', { status: 400, headers });
 	}
 
+	if (isLocalLibrary() && notLocal(event.url.pathname, event.request.method)) {
+		const headers = new Headers({ 'content-type': 'text/plain' });
+		setSecurityHeaders(headers, event.url);
+		return new Response('Not part of a library on this computer.', { status: 404, headers });
+	}
+
 	if (ignoresSession(event.url.pathname)) {
 		const response = await resolve(event);
 		setSecurityHeaders(response.headers, event.url);
@@ -226,6 +233,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 			signedOut = await signedOutOnRequest(db, token);
 			if (signedOut) setSignedOut(event.cookies, signedOut);
 		}
+	}
+
+	// The desktop app signs its window in again when it sees this.
+	if (isLocalLibrary() && !event.locals.user && event.url.pathname !== '/healthz') {
+		const headers = new Headers({ 'content-type': 'text/plain' });
+		setSecurityHeaders(headers, event.url);
+		return new Response('Close Codex and open it again.', { status: 401, headers });
 	}
 
 	if (

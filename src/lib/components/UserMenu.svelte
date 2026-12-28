@@ -52,7 +52,7 @@
 					<span class="avatar-dd-pic">{authorInitials(user.displayName)}</span>
 					<div>
 						<div class="avatar-dd-name">{user.displayName}</div>
-						<div class="avatar-dd-mail">{user.email}</div>
+						{#if !page.data.local}<div class="avatar-dd-mail">{user.email}</div>{/if}
 					</div>
 				</div>
 
@@ -104,16 +104,18 @@
 					</a>
 				</div>
 
-				<div class="avatar-dd-sep"></div>
-				<div class="avatar-dd-group">
-					<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
-						<input type="hidden" name="agreed-session" />
-						<button class="avatar-dd-item danger" role="menuitem" type="submit">
-							<Icon name="logout" size={16} />
-							<span class="lbl">Sign out</span>
-						</button>
-					</form>
-				</div>
+				{#if !page.data.local}
+					<div class="avatar-dd-sep"></div>
+					<div class="avatar-dd-group">
+						<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>
+							<input type="hidden" name="agreed-session" />
+							<button class="avatar-dd-item danger" role="menuitem" type="submit">
+								<Icon name="logout" size={16} />
+								<span class="lbl">Sign out</span>
+							</button>
+						</form>
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>

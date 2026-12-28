@@ -26,6 +26,7 @@ import {
 } from '#lib/server/user-exports';
 import { exportLimit, uploadLimit } from '#lib/server/rate-limit';
 import { accountLimits } from '#lib/server/quotas';
+import { isLocalLibrary } from '#lib/server/local-library';
 import { imageLimit, MAX_IMAGE_BYTES } from '#lib/quota';
 import { STORY_TRASH_DAYS, trashStory } from '#lib/server/story-lifecycle';
 import { saveStoryDetails } from '#lib/server/story-details';
@@ -590,6 +591,7 @@ export const actions: Actions = {
 		return { action: 'exports', saved: true };
 	},
 	createReviewInvite: async ({ request, params, locals }) => {
+		if (isLocalLibrary()) error(404, 'Not found');
 		const { story } = await ownedStory(params.id, locals.user!.id);
 		const data = await request.formData();
 		const expiresRaw = formText(data, 'expiresDays').trim();
