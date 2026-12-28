@@ -206,7 +206,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		return new Response('Bad request', { status: 400, headers });
 	}
 
-	if (isLocalLibrary() && notLocal(event.url.pathname, event.request.method)) {
+	if (isLocalLibrary() && notLocal(event.url)) {
 		const headers = new Headers({ 'content-type': 'text/plain' });
 		setSecurityHeaders(headers, event.url);
 		return new Response('Not part of a library on this computer.', { status: 404, headers });

@@ -451,9 +451,15 @@ describe('a library on this computer', () => {
 		expect(await status(path)).toBe(404);
 	});
 
-	it('refuses the sign-in and account forms but shows the export', async () => {
-		expect(await status('/account/security', 'POST')).toBe(404);
+	it('refuses the forms about signing in and deletion on every account page', async () => {
+		expect(await status('/account/security?/changePassword', 'POST', true)).toBe(404);
+		expect(await status('/account/apps?/deleteAccount', 'POST', true)).toBe(404);
+	});
+
+	it('takes the export and token forms', async () => {
 		expect(await status('/account/security', 'GET', true)).toBe(200);
+		expect(await status('/account/security?/requestExport', 'POST', true)).toBe(200);
+		expect(await status('/account/apps?/createToken', 'POST', true)).toBe(200);
 	});
 
 	it('answers a window that is not signed in with 401, not the sign-in page', async () => {

@@ -61,7 +61,7 @@ export function reauthGrantExpiry(
 	now = Date.now()
 ): number | null {
 	// There is no password on the writer's own machine to ask for.
-	if (isLocalLibrary()) return now + REAUTH_GRANT_TTL_MS;
+	if (isLocalLibrary()) return Infinity;
 	if (!sealed) return null;
 	let value: unknown;
 	try {

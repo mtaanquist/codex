@@ -30,13 +30,31 @@ const NOT_LOCAL = [
 	'/api/passkeys'
 ];
 
-export function notLocal(pathname: string, method: string): boolean {
+// The account forms about signing in, ending sessions and deleting the account.
+// Any account page answers them, so they are refused by name.
+export const NOT_LOCAL_ACTIONS = [
+	'startTotp',
+	'confirmTotp',
+	'cancelTotp',
+	'disableTotp',
+	'regenerateRecovery',
+	'removePasskey',
+	'startReauth',
+	'connectOidc',
+	'disconnectOidc',
+	'changeEmail',
+	'changePassword',
+	'revokeSession',
+	'revokeOthers',
+	'deleteAccount'
+];
+
+export function notLocal({ pathname, searchParams }: URL): boolean {
 	return (
 		pathname.startsWith('/@') ||
 		NOT_LOCAL.some((path) => pathname === path || pathname.startsWith(`${path}/`)) ||
-		// The section shows only the export there, whose requests go elsewhere.
-		// Its forms change how to sign in, end sessions, or delete the account.
-		(pathname === '/account/security' && method !== 'GET' && method !== 'HEAD')
+		(pathname.startsWith('/account') &&
+			NOT_LOCAL_ACTIONS.some((action) => searchParams.has(`/${action}`)))
 	);
 }
 
