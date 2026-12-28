@@ -1,0 +1,75 @@
+name: Desktop installers
+
+# Builds the desktop app for each system on a runner of that system, tries the
+# packaged app there, and attaches the installers to the release. The Release
+# workflow dispatches this at the new tag; a pull request only builds and tests.
+on:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-installers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - windows-latest
+          - windows-11-arm
+          - macos-15-intel
+          - macos-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix desktop
+      - run: npm run build
+      - name: Build the installers
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
+        run: npm run dist --prefix desktop -- -c.extraMetadata.version="${TAG#v}"
+      - name: Let Chromium's sandbox start
+        # Ubuntu blocks it for a program that no package installed.
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test the packaged app
+        working-directory: desktop
+        run: |
+          shopt -s nullglob
+          apps=(dist/*unpacked/codex-library dist/*unpacked/*Library.exe dist/mac*/*.app/Contents/MacOS/*)
+          export CODEX_APP="${apps[0]}"
+          echo "Testing $CODEX_APP"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi
+      - name: Attach the installers to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: desktop/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" --clobber *.dmg *.exe *.deb *.AppImage

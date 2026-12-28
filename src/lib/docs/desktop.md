@@ -7,6 +7,18 @@ Codex is also an app for macOS, Windows and Linux. The first time you open it, i
 
 To choose again later, open the File menu and select "Change where you write". The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
 
+## Installing it
+
+Download the app from the [newest release](https://github.com/mtaanquist/codex/releases/latest). There is one for each system, for Intel and AMD processors (x64) and for ARM ones, such as Apple silicon (arm64).
+
+The app is not signed with a certificate that Apple or Microsoft know, so the first start takes a step more.
+
+- **macOS.** Open the .dmg file and drag Codex Library to Applications. When you open it, macOS says that it could not verify the app. Go to System Settings, Privacy & Security, scroll down, and select "Open Anyway".
+- **Windows.** Run the .exe file. If a blue window says that Windows protected your PC, select "More info" and then "Run anyway".
+- **Linux.** On Debian, Ubuntu and systems made from them, install the .deb file. On others, make the .AppImage file executable and run it.
+
+Once a day the app asks GitHub if there is a newer version, and tells you when there is. Download it and install it over the old one; your library stays as it is.
+
 ## What is different on your computer
 
 A library on your computer has everything that is about writing: the editor, planning, History, the Assistant, import and export. What needs other people or a web address is not there: public pages, Browse, review links, and accounts.

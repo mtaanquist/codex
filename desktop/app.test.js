@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { _electron } from '@playwright/test';
 import electron from 'electron';
@@ -17,7 +17,9 @@ after(() => rmSync(data, { recursive: true, force: true }));
 async function launch() {
 	const app = await _electron.launch({
 		// CODEX_APP is a packaged app to test in place of the source.
-		executablePath: CODEX_APP ?? /** @type {string} */ (/** @type {unknown} */ (electron)),
+		executablePath: CODEX_APP
+			? resolve(CODEX_APP)
+			: /** @type {string} */ (/** @type {unknown} */ (electron)),
 		args: [
 			...(CODEX_APP ? [] : [import.meta.dirname]),
 			`--user-data-dir=${data}`,
