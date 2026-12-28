@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { db } from '../db';
+import { errorFields, logEvent } from '../log';
 import { ownedStory } from '../story-access';
 import { ownedUniverse } from '../universe-access';
 import { rateLimitAssistant } from '../write-guard';
@@ -158,9 +159,9 @@ export function assistantSseResponse(options: {
 	// The chat's own model and effort (the composer's model chip).
 	override?: ChatModelSettings;
 	enableTools: boolean;
-	messages: ChatMessage[];
-	// Older turns of this conversation were summarised; the panel shows a note.
-	summarised?: boolean;
+	// A function runs once the response has started, so slow work in it (the
+	// chat's summary) is covered by the keep-alive.
+	messages: ChatMessage[] | (() => Promise<{ messages: ChatMessage[]; summarised: boolean }>);
 	// The newest message's attachments as sent, when it had any: their keys,
 	// with a trailing "!" on each one cut to fit, then "=" and the name it was
 	// stored under, URI-encoded. Ones left out (gone, trashed, muted) are
@@ -189,6 +190,19 @@ export function assistantSseResponse(options: {
 				}
 			}, KEEP_ALIVE_MS);
 			try {
+				let messages: ChatMessage[];
+				if (typeof options.messages === 'function') {
+					const prepared = await options.messages().catch((err) => {
+						logEvent('error', 'request.error', {
+							method: request.method,
+							path: new URL(request.url).pathname,
+							...errorFields(err)
+						});
+						throw err;
+					});
+					messages = prepared.messages;
+					if (prepared.summarised) controller.enqueue(frame({ type: 'summarised' }));
+				} else messages = options.messages;
 				for await (const event of stream(db, {
 					userId,
 					storyId,
@@ -196,7 +210,7 @@ export function assistantSseResponse(options: {
 					role: options.role,
 					override: options.override,
 					enableTools: options.enableTools,
-					messages: options.messages,
+					messages,
 					signal: requestSignal(request)
 				})) {
 					// done goes out only once the reply is stored, so a panel that
@@ -268,7 +282,6 @@ export function assistantSseResponse(options: {
 						'x-chat-created': options.chat.created ? '1' : '0'
 					}
 				: {}),
-			...(options.summarised ? { 'x-chat-summarised': '1' } : {}),
 			...(options.attached ? { 'x-chat-attachments': options.attached.join(',') } : {})
 		}
 	});

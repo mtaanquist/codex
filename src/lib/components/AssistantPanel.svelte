@@ -242,6 +242,7 @@
 		| { type: 'proposal'; proposal: SplitProposal }
 		| ({ type: 'suggested' } & SuggestedEntries)
 		| { type: 'stopped'; reason: StopReason }
+		| { type: 'summarised' }
 		| { type: 'done' }
 		| { type: 'error'; message: string };
 
@@ -491,7 +492,6 @@
 				signal: controller.signal
 			});
 			reached = true;
-			if (response.headers.get('x-chat-summarised') === '1') olderSummarised = true;
 			applyAttached(response.headers.get('x-chat-attachments'));
 			const storedIn = response.headers.get('x-chat-id');
 			const serverTitle = response.headers.get('x-chat-title');
@@ -554,6 +554,7 @@
 					else if (event.type === 'proposal') attachProposal(event.proposal);
 					else if (event.type === 'suggested') attachSuggested(event);
 					else if (event.type === 'stopped') markStopped(event.reason);
+					else if (event.type === 'summarised') olderSummarised = true;
 					else if (event.type === 'error') streamError = event.message;
 					else if (event.type === 'done') finished = true;
 				}

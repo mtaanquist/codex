@@ -164,6 +164,9 @@ export type StreamEvent =
 	// tool-call limit ran out, or the context window filled. The panel shows a
 	// note under the reply so a thin answer is not mistaken for a full one.
 	| { type: 'stopped'; reason: 'context' | 'budget' }
+	// Older turns of the chat went to the model as a summary; the panel shows a
+	// note. Sent before the reply.
+	| { type: 'summarised' }
 	// Token counts for the request, when the endpoint reports them mid-stream.
 	// The gateway consumes this frame for the usage log; it never reaches a
 	// client.
