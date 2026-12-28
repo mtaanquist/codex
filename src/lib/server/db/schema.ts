@@ -1662,8 +1662,9 @@ export const userExports = pgTable(
 		ownerId: uuid('owner_id')
 			.references(() => users.id, { onDelete: 'cascade' })
 			.notNull(),
-		scope: text('scope', { enum: ['account', 'story', 'universe'] }).notNull(),
-		// The story or universe id; null for an account export.
+		// 'library' is the file the desktop app opens (see library-file.ts).
+		scope: text('scope', { enum: ['account', 'story', 'universe', 'library'] }).notNull(),
+		// The story or universe id; null for the whole account.
 		targetId: uuid('target_id'),
 		format: text('format', { enum: ['zip', 'epub'] }).notNull(),
 		status: text('status', { enum: ['pending', 'ready', 'failed'] })

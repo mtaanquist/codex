@@ -18,7 +18,7 @@
 		exports,
 		assetsConfigured
 	}: {
-		scope: 'account' | 'story' | 'universe';
+		scope: 'account' | 'story' | 'universe' | 'library';
 		targetId?: string | null;
 		formats: { format: 'zip' | 'epub'; label: string }[];
 		exports: ExportItem[];

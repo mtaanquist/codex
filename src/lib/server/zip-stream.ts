@@ -10,10 +10,11 @@ import type { AssetObjectStore } from './assets.ts';
 // deflated (level 0 for images).
 
 // `stored` skips compression for an entry in hand: the EPUB mimetype, which
-// the spec requires uncompressed. Streamed entries are always deflated.
+// the spec requires uncompressed. Streamed entries are always deflated, and
+// made smaller only with `compress`, since most are images.
 export type ZipEntry =
 	| { path: string; data: Uint8Array; stored?: boolean }
-	| { path: string; data: () => Promise<AsyncIterable<Uint8Array>> };
+	| { path: string; data: () => Promise<AsyncIterable<Uint8Array>>; compress?: boolean };
 export type ZipArchive = { filename: string; entries: ZipEntry[] };
 
 export function textEntry(path: string, text: string): ZipEntry {
@@ -131,7 +132,9 @@ export async function* zipChunks(
 		// fflate's Deflate is synchronous, so its output is ready as soon as a
 		// push returns; handing it on after every push keeps one chunk in memory.
 		const out: Uint8Array[] = [];
-		const deflate = new Deflate({ level: 0 }, (chunk) => out.push(chunk));
+		const deflate = new Deflate({ level: 'compress' in entry && entry.compress ? 6 : 0 }, (chunk) =>
+			out.push(chunk)
+		);
 		const drain = function* () {
 			while (out.length > 0) {
 				const chunk = out.shift()!;

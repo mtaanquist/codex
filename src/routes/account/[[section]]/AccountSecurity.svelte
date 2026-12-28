@@ -844,6 +844,28 @@
 </div>
 
 {#if !data.local}
+	<div class="admin-block" id="security-move">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Move to the desktop app</h2>
+			<p class="admin-block-sub">
+				A library file holds all your writing, worldbuilding, notes, History, and images. In the
+				Codex desktop app, choose "Open a library file" to go on writing there, without this site.
+				Published pages, how you sign in, and the keys of your connections are not in it. Nothing
+				here is changed or deleted.
+			</p>
+		</div>
+		<div class="admin-card">
+			<ExportPanel
+				scope="library"
+				formats={[{ format: 'zip', label: 'a library file' }]}
+				exports={data.libraryFiles}
+				assetsConfigured={data.assetsConfigured}
+			/>
+		</div>
+	</div>
+{/if}
+
+{#if !data.local}
 	<div class="admin-block" id="security-delete">
 		<div class="settings-group danger-group">
 			<header class="settings-group-header">
