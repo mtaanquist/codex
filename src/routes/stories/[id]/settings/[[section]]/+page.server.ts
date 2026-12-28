@@ -6,7 +6,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { stories } from '#lib/server/db/schema';
 import { storyTimeline } from '#lib/server/revisions';
-import { effectiveAssetConfig, s3AssetStore, setStoryCover } from '#lib/server/assets';
+import { effectiveAssetConfig, assetStore, setStoryCover } from '#lib/server/assets';
 import { publishStory, readingPageRef } from '#lib/server/publish';
 import { deleteDraft, listDrafts, saveDraft, updateDraftDetails } from '#lib/server/story-drafts';
 import { rateLimitWrites } from '#lib/server/write-guard';
@@ -639,7 +639,7 @@ export const actions: Actions = {
 		if (!(file instanceof File) || file.size === 0) {
 			return fail(400, { action: 'cover', message: 'Choose an image file.' });
 		}
-		const created = await setStoryCover(db, s3AssetStore(config), config, locals.user!.id, story, {
+		const created = await setStoryCover(db, assetStore(config), config, locals.user!.id, story, {
 			filename: file.name,
 			contentType: file.type,
 			bytes: Buffer.from(await file.arrayBuffer())

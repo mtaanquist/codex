@@ -162,7 +162,7 @@ vi.mock('../../src/lib/server/assets', async (importOriginal) => {
 			accessKeyId: 'id',
 			secretAccessKey: 'secret'
 		}),
-		s3AssetStore: () => ({
+		assetStore: () => ({
 			async put() {},
 			async upload() {},
 			async get(key: string) {

@@ -21,7 +21,7 @@ import { MODEL_IMAGE_TYPES, type ImagePart } from '../providers/types.ts';
 import {
 	effectiveAssetConfig,
 	getObjectOrNull,
-	s3AssetStore,
+	assetStore,
 	type AssetObjectStore
 } from '../../assets.ts';
 import { imageSize } from '../../media-types.ts';
@@ -397,7 +397,7 @@ export async function getEntityImage(ctx: ToolContext, imageId: string): Promise
 
 async function configuredStore(db: Database): Promise<AssetObjectStore | null> {
 	const config = await effectiveAssetConfig(db);
-	return config ? s3AssetStore(config) : null;
+	return config ? assetStore(config) : null;
 }
 
 export async function searchEntityImages(ctx: ToolContext, query: string): Promise<string> {

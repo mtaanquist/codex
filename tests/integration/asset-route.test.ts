@@ -34,7 +34,7 @@ vi.mock('#lib/server/assets', async (importOriginal) => {
 	return {
 		...actual,
 		effectiveAssetConfig: async () => ({ region: 'auto', bucket: 'test', prefix: '' }),
-		s3AssetStore: () => ({
+		assetStore: () => ({
 			async get(key: string) {
 				if (key === MISSING_KEY) throw new actual.ObjectNotFoundError(key);
 				return Readable.from([BYTES]);

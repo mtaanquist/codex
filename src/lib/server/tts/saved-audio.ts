@@ -7,7 +7,7 @@ import {
 	assetMigrationSource,
 	effectiveAssetConfig,
 	ObjectNotFoundError,
-	s3AssetStore,
+	assetStore,
 	scheduleObjectDeletions,
 	type AssetObjectStore
 } from '../assets.ts';
@@ -27,7 +27,7 @@ export type SpeechAudioStore = { store: AssetObjectStore; prefix: string };
 
 export async function speechAudioStore(db: Database): Promise<SpeechAudioStore | null> {
 	const config = await effectiveAssetConfig(db);
-	return config ? { store: s3AssetStore(config), prefix: config.prefix } : null;
+	return config ? { store: assetStore(config), prefix: config.prefix } : null;
 }
 
 // A chunk longer than this is streamed but not saved, so one request cannot
