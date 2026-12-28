@@ -378,7 +378,6 @@ function setMenu() {
 				label: 'File',
 				submenu: [
 					{ label: 'Change where you write', click: () => void showStart() },
-
 					{ type: 'separator' },
 					{ label: 'Back up now', click: () => void backUpNow() },
 					{ label: 'Choose the backup folder', click: () => void chooseBackupFolder() },

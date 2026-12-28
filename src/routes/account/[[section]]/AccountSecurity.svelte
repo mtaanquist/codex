@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { MIN_PASSWORD } from '#lib/password';
 	import { refreshAll } from '$app/navigation';
@@ -851,7 +852,9 @@
 				A library file holds all your writing, worldbuilding, notes, History, and images. In the
 				Codex desktop app, choose "Open a library file" to go on writing there, without this site.
 				Published pages, how you sign in, and the keys of your connections are not in it. Nothing
-				here is changed or deleted.
+				here is changed or deleted. <a href={resolve('/docs/[topic]', { topic: 'desktop' })}>
+					More about the desktop app
+				</a>
 			</p>
 		</div>
 		<div class="admin-card">

@@ -114,6 +114,13 @@ page if you do not see it yet, then select Download. If an export shows as
 Failed, select the button again to prepare a new one. This is the safety net to
 run before deleting your account.
 
+## Move to the desktop app
+
+"Move to the desktop app" prepares a library file: one file with everything you
+own, History and all images included, that the [desktop app](/docs/desktop) opens
+to go on writing on your own computer. It is not for reading; the export above
+is.
+
 ## Delete your account
 
 Delete asks for your password and then asks you to confirm (or to tick "I
