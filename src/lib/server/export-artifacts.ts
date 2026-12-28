@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { exportArtifacts, publications, stories, universes } from './db/schema.ts';
-import { effectiveAssetConfig, s3AssetStore, type AssetObjectStore } from './assets.ts';
+import { effectiveAssetConfig, assetStore, type AssetObjectStore } from './assets.ts';
 import {
 	asBuffer,
 	bucketAssetLoader,
@@ -220,7 +220,7 @@ export async function generateEditionArtifacts(
 		return { ok: false, reason: 'File storage is not set up on this server.' };
 	}
 	const prefix = deps.prefix ?? config!.prefix;
-	const store = deps.store ?? s3AssetStore(config!);
+	const store = deps.store ?? assetStore(config!);
 
 	const [edition] = await db
 		.select({

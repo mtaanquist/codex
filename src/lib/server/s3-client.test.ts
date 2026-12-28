@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { makeS3Client, sharedS3Client, type S3Connection } from './s3-client';
-import { ObjectNotFoundError, getObjectOrNull, s3AssetStore } from './assets';
+import { ObjectNotFoundError, getObjectOrNull, assetStore } from './assets';
 
 const connection: S3Connection = {
 	endpoint: 'http://127.0.0.1:1',
@@ -66,7 +66,7 @@ afterAll(async () => {
 
 function store() {
 	const { port } = server.address() as AddressInfo;
-	return s3AssetStore({
+	return assetStore({
 		...connection,
 		endpoint: `http://127.0.0.1:${port}`,
 		bucket: 'b',
@@ -74,7 +74,7 @@ function store() {
 	});
 }
 
-describe('s3AssetStore.get', () => {
+describe('assetStore.get', () => {
 	it('reports a missing object as ObjectNotFoundError, which getObjectOrNull turns into null', async () => {
 		status = 404;
 		code = 'NoSuchKey';

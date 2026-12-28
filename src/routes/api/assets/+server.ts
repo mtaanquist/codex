@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { throwActionError } from '#lib/server/action-result';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { effectiveAssetConfig, createAsset, s3AssetStore } from '#lib/server/assets';
+import { effectiveAssetConfig, createAsset, assetStore } from '#lib/server/assets';
 import { rateLimitUploads } from '#lib/server/write-guard';
 import { formText } from '#lib/server/validation';
 import { logEvent } from '#lib/server/log';
@@ -27,7 +27,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	if (!(file instanceof File)) error(400, 'a file is required');
 	if (kind !== 'inline' && kind !== 'cover') error(400, 'kind must be inline or cover');
 
-	const result = await createAsset(db, s3AssetStore(config), config, locals.user!.id, {
+	const result = await createAsset(db, assetStore(config), config, locals.user!.id, {
 		universeId,
 		kind,
 		filename: file.name,

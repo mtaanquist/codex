@@ -16,7 +16,7 @@ vi.mock('#lib/server/db', () => import('./mock-db'));
 vi.mock('#lib/server/assets', async (importOriginal) => ({
 	...(await importOriginal<typeof import('../../src/lib/server/assets')>()),
 	effectiveAssetConfig: async () => ({ region: 'auto', bucket: 'test', prefix: '' }),
-	s3AssetStore: () => ({ get: async () => Readable.from([Buffer.from('ZIPBYTES')]) })
+	assetStore: () => ({ get: async () => Readable.from([Buffer.from('ZIPBYTES')]) })
 }));
 
 const { db, pool } = (await import('#lib/server/db')) as unknown as {

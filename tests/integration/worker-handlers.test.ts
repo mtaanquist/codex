@@ -1785,7 +1785,7 @@ describe('asset migration', () => {
 	it('keeps the stashed source when any object failed to copy', async () => {
 		await stashMove();
 		const { store } = memoryBuckets({ 'bucket-a': { 'codex-assets/one': 'one' } });
-		const { handlers } = harness({ s3AssetStore: store });
+		const { handlers } = harness({ assetStore: store });
 
 		await handlers.migrateAssets();
 
@@ -1807,7 +1807,7 @@ describe('asset migration', () => {
 		const { buckets, store } = memoryBuckets({
 			'bucket-a': { 'codex-assets/one': 'one', 'codex-assets/two': 'two' }
 		});
-		const { handlers } = harness({ s3AssetStore: store });
+		const { handlers } = harness({ assetStore: store });
 
 		await handlers.migrateAssets();
 
@@ -1820,7 +1820,7 @@ describe('asset migration', () => {
 			'bucket-a': { 'codex-assets/one': 'one', 'codex-assets/two': 'two' }
 		});
 		const { handlers } = harness({
-			s3AssetStore: (config: AssetConfig) => ({
+			assetStore: (config: AssetConfig) => ({
 				...store(config),
 				async put() {
 					await pool.query(
@@ -1842,7 +1842,7 @@ describe('asset migration', () => {
 		const { buckets, store } = memoryBuckets({
 			'bucket-a': { 'codex-assets/one': 'one', 'codex-assets/two': 'two' }
 		});
-		const { handlers } = harness({ s3AssetStore: store });
+		const { handlers } = harness({ assetStore: store });
 
 		await handlers.migrateAssets();
 
@@ -1946,7 +1946,7 @@ describe('account exports', () => {
 		});
 		const stored: string[] = [];
 		const { handlers } = harness({
-			s3AssetStore: () =>
+			assetStore: () =>
 				({
 					async upload(key: string, body: AsyncIterable<unknown>) {
 						for await (const chunk of body) void chunk;
