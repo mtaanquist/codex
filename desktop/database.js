@@ -32,14 +32,22 @@ class FlushingFS extends NodeFS {
 		emscriptenOpts.preRun = [
 			...[emscriptenOpts.preRun ?? []].flat(),
 			(/** @type {any} */ module) => {
-				module.NODEFS.stream_ops.fsync = (/** @type {{ nfd: number }} */ stream) => {
+				const { NODEFS } = module;
+				NODEFS.stream_ops.fsync = (/** @type {{ nfd: number, node: object }} */ stream) => {
 					// Windows has no flush for a folder, and does not need one.
 					if (process.platform === 'win32' && fstatSync(stream.nfd).isDirectory()) return 0;
 					try {
 						fsyncSync(stream.nfd);
 					} catch (error) {
-						// PGlite would swallow it and never answer again.
-						fatal(error);
+						try {
+							// Windows flushes a file only through a handle that may write, and
+							// Postgres opens some to read, as when it recovers from a crash.
+							if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+							flush(NODEFS.realPath(stream.node), 'r+');
+						} catch {
+							// PGlite would swallow it and never answer again.
+							fatal(error);
+						}
 					}
 					return 0;
 				};
