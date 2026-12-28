@@ -148,7 +148,7 @@ beforeAll(async () => {
 	await ensureTestDatabase();
 	await runMigrations(TEST_DATABASE_URL);
 	source = new pg.Pool({ connectionString: TEST_DATABASE_URL });
-	await source.query('truncate table users, tags cascade');
+	await source.query('truncate table users, tags, revisions cascade');
 	await source.query(`insert into tags (kind, name, slug) values ('genre', 'Fantasy', 'fantasy')`);
 	await source.query(
 		`insert into relation_types (key, forward_label, from_type, to_type) values ('lives-in', 'lives in', 'character', 'place')`
