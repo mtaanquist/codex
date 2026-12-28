@@ -31,12 +31,11 @@ export function assetEntry(
 
 const FLAG_DESCRIPTOR = 0x0008;
 const FLAG_UTF8 = 0x0800;
-// No Zip64: a count of 0xffff or a size or offset of 0xffffffff means "see the
-// Zip64 record", so the export fails at those values rather than writing a
-// broken file. Checking every offset covers the sizes too: a streamed entry is
-// stored-deflate, so neither of its sizes can pass the offset after it, and
-// prose held in memory is far below 4 GB. Overridable so the boundary is
-// testable without 4 GB.
+// From here on a count, size or offset does not fit its field, which then holds
+// this value for "see the Zip64 record". Overridable so the boundary is testable
+// without 4 GB.
+// shortcut: the record after a streamed entry stays 32-bit, wrong for a reader
+// that skips the directory and an entry over 4 GB, until an export has one.
 const ZIP_LIMITS = { entries: 0xffff, bytes: 0xffffffff };
 
 type EntryRecord = {
@@ -73,9 +72,10 @@ export async function* zipChunks(
 	let offset = 0;
 	const emit = (chunk: Uint8Array) => {
 		offset += chunk.byteLength;
-		if (offset >= limits.bytes) throw new Error('the export is too large for a zip file');
 		return chunk;
 	};
+	const fits = (value: number) => value < limits.bytes;
+	const field = (value: number) => (fits(value) ? value : 0xffffffff);
 	// With the descriptor flag set, the CRC and sizes here are zero and follow
 	// the data instead.
 	const localHeader = (r: EntryRecord) =>
@@ -97,7 +97,6 @@ export async function* zipChunks(
 		);
 
 	for (const entry of entries) {
-		if (written.length + 1 >= limits.entries) throw new Error('the export has too many files');
 		const name = strToU8(entry.path);
 		const flag = name.byteLength === entry.path.length ? 0 : FLAG_UTF8;
 
@@ -154,8 +153,8 @@ export async function* zipChunks(
 			record(16, (v) => {
 				v.setUint32(0, 0x08074b50, true);
 				v.setUint32(4, r.crc, true);
-				v.setUint32(8, r.compressed, true);
-				v.setUint32(12, r.size, true);
+				v.setUint32(8, field(r.compressed), true);
+				v.setUint32(12, field(r.size), true);
 			})
 		);
 		written.push(r);
@@ -163,43 +162,80 @@ export async function* zipChunks(
 
 	const directoryStart = offset;
 	for (const r of written) {
+		const large = [r.size, r.compressed, r.offset].filter((value) => !fits(value));
+		const extra = large.length > 0 ? 4 + 8 * large.length : 0;
 		yield emit(
 			record(
 				46,
 				(v) => {
 					v.setUint32(0, 0x02014b50, true);
-					v.setUint16(4, 20, true);
-					v.setUint16(6, 20, true);
+					v.setUint16(4, extra ? 45 : 20, true);
+					v.setUint16(6, extra ? 45 : 20, true);
 					v.setUint16(8, r.flag, true);
 					v.setUint16(10, r.method, true);
 					v.setUint16(12, time, true);
 					v.setUint16(14, day, true);
 					v.setUint32(16, r.crc, true);
-					v.setUint32(20, r.compressed, true);
-					v.setUint32(24, r.size, true);
+					v.setUint32(20, field(r.compressed), true);
+					v.setUint32(24, field(r.size), true);
 					v.setUint16(28, r.name.byteLength, true);
-					v.setUint32(42, r.offset, true);
+					v.setUint16(30, extra, true);
+					v.setUint32(42, field(r.offset), true);
 				},
 				r.name
 			)
 		);
+		if (extra === 0) continue;
+		yield emit(
+			record(extra, (v) => {
+				v.setUint16(0, 1, true);
+				v.setUint16(2, extra - 4, true);
+				large.forEach((value, i) => v.setBigUint64(4 + 8 * i, BigInt(value), true));
+			})
+		);
 	}
 	const directorySize = offset - directoryStart;
+	const many = written.length >= limits.entries;
+	if (many || !fits(offset)) {
+		const at = offset;
+		yield emit(
+			record(56, (v) => {
+				v.setUint32(0, 0x06064b50, true);
+				v.setBigUint64(4, 44n, true);
+				v.setUint16(12, 45, true);
+				v.setUint16(14, 45, true);
+				v.setBigUint64(24, BigInt(written.length), true);
+				v.setBigUint64(32, BigInt(written.length), true);
+				v.setBigUint64(40, BigInt(directorySize), true);
+				v.setBigUint64(48, BigInt(directoryStart), true);
+			})
+		);
+		yield emit(
+			record(20, (v) => {
+				v.setUint32(0, 0x07064b50, true);
+				v.setBigUint64(8, BigInt(at), true);
+				v.setUint32(16, 1, true);
+			})
+		);
+	}
 	yield emit(
 		record(22, (v) => {
 			v.setUint32(0, 0x06054b50, true);
-			v.setUint16(8, written.length, true);
-			v.setUint16(10, written.length, true);
-			v.setUint32(12, directorySize, true);
-			v.setUint32(16, directoryStart, true);
+			v.setUint16(8, many ? 0xffff : written.length, true);
+			v.setUint16(10, many ? 0xffff : written.length, true);
+			v.setUint32(12, field(directorySize), true);
+			v.setUint32(16, field(directoryStart), true);
 		})
 	);
 }
 
 // The whole archive as bytes, for tests and callers that need it in hand.
-export async function zipBytes(entries: Iterable<ZipEntry>): Promise<Uint8Array> {
+export async function zipBytes(
+	entries: Iterable<ZipEntry>,
+	limits = ZIP_LIMITS
+): Promise<Uint8Array> {
 	const parts: Uint8Array[] = [];
-	for await (const chunk of zipChunks(entries)) parts.push(chunk);
+	for await (const chunk of zipChunks(entries, limits)) parts.push(chunk);
 	return Buffer.concat(parts);
 }
 
