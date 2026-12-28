@@ -14,7 +14,7 @@ import { openDatabase } from './database.js';
 // against cannot happen there and they would wait for ever. Skipped one by one:
 // the rest of their files still run.
 const HOLDS_A_LOCK =
-	/waitForLock|whileRowLocked|pg_stat_activity|pg_blocking_pids|pg_locks|cancelLongReads|query\('begin|await opened|reviewSeenCutoff\(db\);\n\t\t}|liveness\.next\.push/;
+	/waitForLock|whileRowLocked|pg_stat_activity|pg_blocking_pids|pg_locks|cancelLongReads|query\('begin|setTimeout\(resolve, 20\)\);\n\t\tawait recordRevision|reviewSeenCutoff\(db\);\n\t\t}|liveness\.next\.push/;
 // Tests of a server's own tools and settings.
 const SERVER_ONLY = ['backups', 'baseline', 'db-pool', 'migrate', 's3-backup-store'].map(
 	(name) => `tests/integration/${name}.test.ts`
@@ -79,8 +79,10 @@ function lockTests(file) {
 		.slice(1)
 		.filter((test) => holds.test(test))
 		.map((test) => {
-			const title =
-				/^\t*it(?:\.\w+)?(?:\([^]*?\))??\(\s*(['"`])((?:\\.|(?!\1)[^])*)\1,/.exec(test)?.[2] ?? '';
+			const title = /^\t*it(?:\.\w+)?(?:\([^]*?\))??\(\s*(['"`])((?:\\.|(?!\1)[^])*)\1,/.exec(
+				test
+			)?.[2];
+			if (!title) throw new Error(`No title to skip in ${file}: ${test.slice(0, 80)}`);
 			return title
 				.replace(/\\(.)/g, '$1')
 				.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

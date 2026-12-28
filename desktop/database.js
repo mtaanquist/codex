@@ -32,14 +32,22 @@ class FlushingFS extends NodeFS {
 		emscriptenOpts.preRun = [
 			...[emscriptenOpts.preRun ?? []].flat(),
 			(/** @type {any} */ module) => {
-				module.NODEFS.stream_ops.fsync = (/** @type {{ nfd: number }} */ stream) => {
+				const { NODEFS } = module;
+				NODEFS.stream_ops.fsync = (/** @type {{ nfd: number, node: object }} */ stream) => {
 					// Windows has no flush for a folder, and does not need one.
 					if (process.platform === 'win32' && fstatSync(stream.nfd).isDirectory()) return 0;
 					try {
 						fsyncSync(stream.nfd);
 					} catch (error) {
-						// PGlite would swallow it and never answer again.
-						fatal(error);
+						try {
+							// Windows flushes a file only through a handle that may write, and
+							// Postgres opens some to read, as when it recovers from a crash.
+							if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+							flush(NODEFS.realPath(stream.node), 'r+');
+						} catch {
+							// PGlite would swallow it and never answer again.
+							fatal(error);
+						}
 					}
 					return 0;
 				};
@@ -49,11 +57,19 @@ class FlushingFS extends NodeFS {
 	}
 }
 
+const SQLITE_BUSY = 5;
+const TIDY_MS = 10 * 60_000;
+// Referenced here, or a lock is let go when its object is collected.
+/** @type {Set<DatabaseSync>} */
+const locks = new Set();
+
 const startParams = [
 	...PGlite.defaultStartParams.filter((param) => param !== '-F'),
 	'-c',
 	// The default, fdatasync, never reaches the filesystem in PGlite.
-	'wal_sync_method=fsync'
+	'wal_sync_method=fsync',
+	'-c',
+	'max_wal_size=64MB'
 ];
 
 /** @param {string} folder */
@@ -107,6 +123,7 @@ function lock(dataDir) {
 	try {
 		held.exec('begin exclusive');
 	} catch (cause) {
+		if (/** @type {{ errcode?: number }} */ (cause).errcode !== SQLITE_BUSY) throw cause;
 		throw new Error('This library is already open.', { cause });
 	}
 	return held;
@@ -123,16 +140,25 @@ function lock(dataDir) {
 export async function openDatabase(dataDir, password, holdMs) {
 	const parent = dirname(dataDir);
 	const madeParent = mkdirSync(parent, { recursive: true, mode: 0o700 });
-	if (madeParent) flushFolder(dirname(madeParent));
+	if (madeParent) {
+		for (let made = parent; made !== dirname(madeParent); made = dirname(made)) {
+			flushFolder(dirname(made));
+		}
+	}
 	const held = lock(dataDir);
+	locks.add(held);
 	if (!existsSync(dataDir)) await create(dataDir);
 	const db = await start(dataDir);
 	const server = await serve(db, password, holdMs);
+	void server.tidy();
+	const tidying = setInterval(() => void server.tidy(), TIDY_MS);
 	return {
 		url: `postgres://postgres:${encodeURIComponent(password)}@127.0.0.1:${server.port}/postgres`,
 		async close() {
+			clearInterval(tidying);
 			await server.close();
 			await db.close();
+			locks.delete(held);
 			held.close();
 		}
 	};
