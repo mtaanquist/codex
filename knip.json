@@ -10,6 +10,6 @@
 	"playwright": {
 		"entry": ["e2e/**/*.ts"]
 	},
-	"ignoreDependencies": ["@electric-sql/pglite-pgvector"],
+	"ignoreDependencies": ["@electric-sql/.+"],
 	"ignoreBinaries": ["diff", "pg_dump", "pg_restore", "psql"]
 }
