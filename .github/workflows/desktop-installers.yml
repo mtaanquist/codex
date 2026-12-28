@@ -8,6 +8,11 @@ on:
     paths:
       - 'desktop/**'
       - '.github/workflows/desktop-installers.yml'
+      # Also in the package.
+      - 'package-lock.json'
+      - 'server.js'
+      - 'scripts/**'
+      - 'src/worker/**'
   workflow_dispatch:
 
 permissions:
@@ -39,6 +44,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The token can write; install scripts do not get to read it.
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
@@ -51,8 +59,14 @@ jobs:
       - run: npm run build
       - name: Build the installers
         env:
+          # There is no certificate: this signs as the release does, ad hoc, which
+          # Apple silicon asks for.
+          CSC_FOR_PULL_REQUEST: 'true'
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
         run: npm run dist --prefix desktop -- -c.extraMetadata.version="${TAG#v}"
+      - name: Check the signature
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict desktop/dist/mac*/*.app
       - name: Let Chromium's sandbox start
         # Ubuntu blocks it for a program that no package installed.
         if: runner.os == 'Linux'

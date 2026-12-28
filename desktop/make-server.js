@@ -8,6 +8,7 @@ const root = join(import.meta.dirname, '..');
 const server = join(import.meta.dirname, 'server');
 rmSync(server, { recursive: true, force: true });
 for (const path of [
+	'LICENSE',
 	'package.json',
 	'package-lock.json',
 	'server.js',

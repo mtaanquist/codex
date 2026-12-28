@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
-import { isNewer } from './new-version.js';
+import { isInstallerFor, isNewer } from './new-version.js';
 import { serverOrigin } from './server-address.js';
 
 /** @typedef {{ use: 'computer' } | { use: 'server', origin: string }} Choice */
@@ -188,6 +188,9 @@ async function openHome() {
 /** @param {unknown} error */
 const words = (error) => (error instanceof Error ? error.message : String(error));
 
+/** An AppImage runs from a folder that is gone once it quits. */
+const relaunch = () => app.relaunch({ execPath: process.env.APPIMAGE });
+
 let crashed = false;
 /** @param {string} what */
 async function onCrash(what) {
@@ -202,7 +205,7 @@ async function onCrash(what) {
 		defaultId: 0,
 		cancelId: 1
 	});
-	if (response === 0) app.relaunch();
+	if (response === 0) relaunch();
 	app.quit();
 }
 
@@ -392,24 +395,30 @@ const PERMISSIONS = [
 	'persistent-storage'
 ];
 
+const toldPath = join(data, 'new-version.json');
 const RELEASES = 'mtaanquist/codex/releases/latest';
-let toldOf = '';
-/** Unsigned apps cannot update themselves on macOS, so the writer is told. */
+/** Unsigned apps cannot update themselves on macOS, so the writer is told, once for each. */
 async function lookForNewVersion() {
 	if (!app.isPackaged || !window) return;
-	/** @type {string} */
-	let tag;
+	/** @type {{ tag_name: string, assets: { name: string }[] }} */
+	let release;
 	try {
 		const answer = await net.fetch(`https://api.github.com/repos/${RELEASES}`);
-		tag = (await answer.json()).tag_name;
+		if (!answer.ok) return;
+		release = await answer.json();
 	} catch {
 		return; // No connection: the next look is tomorrow.
 	}
-	if (tag === toldOf || !isNewer(tag, app.getVersion())) return;
-	toldOf = tag;
+	const tag = release.tag_name;
+	if (!isNewer(tag, app.getVersion())) return;
+	// The installers come some time after the release.
+	if (!release.assets.some(({ name }) => isInstallerFor(name, process.platform, process.arch)))
+		return;
+	if (existsSync(toldPath) && JSON.parse(readFileSync(toldPath, 'utf8')).tag === tag) return;
+	saveJson(toldPath, { tag });
 	const { response } = await dialog.showMessageBox(window, {
 		message: `Codex ${tag.slice(1)} is out.`,
-		detail: `You have ${app.getVersion()}. Download the new one and install it over this one; your library stays.`,
+		detail: `You have ${app.getVersion()}. Download the new one, quit Codex, and install it over this one. Your library stays.`,
 		buttons: ['Open the download page', 'Later'],
 		defaultId: 0,
 		cancelId: 1
@@ -496,6 +505,8 @@ async function start() {
 		answer(PERMISSIONS.includes(permission) && isHome(requestingUrl))
 	);
 	openWindow();
+	setInterval(() => library && void backUpIfDue(), 3_600_000);
+	setInterval(() => void lookForNewVersion(), 86_400_000);
 	try {
 		const choice = savedChoice();
 		if (choice?.use === 'computer') {
@@ -503,21 +514,19 @@ async function start() {
 			await useComputer();
 		} else if (choice?.use === 'server') await useServer(choice.origin);
 		else await showStart();
-		setInterval(() => library && void backUpIfDue(), 3_600_000);
-		void lookForNewVersion();
-		setInterval(() => void lookForNewVersion(), 86_400_000);
 	} catch (error) {
 		await showStart({
 			error: `Your library did not open. ${words(error)} Details are in ${logPath}.`
 		});
 	}
+	void lookForNewVersion();
 }
 
 // Two copies would open the same database twice.
 if (app.requestSingleInstanceLock()) {
 	app.on('second-instance', () => {
 		// Still closing the library.
-		if (!window) return app.relaunch();
+		if (!window) return relaunch();
 		if (window.isMinimized()) window.restore();
 		window.focus();
 	});

@@ -1,7 +1,9 @@
 {
 	"name": "codex-library",
 	"productName": "Codex Library",
+	"desktopName": "codex-library.desktop",
 	"private": true,
+	"license": "MIT",
 	"version": "0.0.0",
 	"type": "module",
 	"main": "main.js",
@@ -28,6 +30,9 @@
 	"build": {
 		"appId": "io.github.mtaanquist.codex",
 		"asar": false,
+		"toolsets": {
+			"appimage": "1.0.3"
+		},
 		"icon": "icon.png",
 		"files": [
 			"*.js",
@@ -74,7 +79,8 @@
 				"AppImage"
 			],
 			"category": "Office",
-			"executableName": "codex-library"
+			"executableName": "codex-library",
+			"syncDesktopName": true
 		},
 		"publish": null
 	},

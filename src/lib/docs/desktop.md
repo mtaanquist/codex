@@ -9,15 +9,15 @@ To choose again later, open the File menu and select "Change where you write". T
 
 ## Installing it
 
-Download the app from the [newest release](https://github.com/mtaanquist/codex/releases/latest). There is one for each system, for Intel and AMD processors (x64) and for ARM ones, such as Apple silicon (arm64).
+Download the app from the [newest release](https://github.com/mtaanquist/codex/releases/latest). There is one for each system, for Intel and AMD processors (x64, on Linux also called amd64 or x86_64) and for ARM ones, such as Apple silicon (arm64).
 
 The app is not signed with a certificate that Apple or Microsoft know, so the first start takes a step more.
 
-- **macOS.** Open the .dmg file and drag Codex Library to Applications. When you open it, macOS says that it could not verify the app. Go to System Settings, Privacy & Security, scroll down, and select "Open Anyway".
-- **Windows.** Run the .exe file. If a blue window says that Windows protected your PC, select "More info" and then "Run anyway".
+- **macOS.** Open the .dmg file and drag Codex Library to Applications. When you open it, macOS says that it could not verify the app. Select "Done", not "Move to Trash". Then go to System Settings, Privacy & Security, scroll down, and select "Open Anyway". It is there for about an hour after you tried.
+- **Windows.** Run the .exe file. If a blue window says that Windows protected your PC, select "More info" and then "Run anyway". If there is no "Run anyway", Smart App Control is on, which lets no unsigned app through. Use Codex in a browser instead, on a server.
 - **Linux.** On Debian, Ubuntu and systems made from them, install the .deb file. On others, make the .AppImage file executable and run it.
 
-Once a day the app asks GitHub if there is a newer version, and tells you when there is. Download it and install it over the old one; your library stays as it is.
+When it starts, and once a day after that, the app asks GitHub if there is a newer version, and tells you once when there is. Download it, quit Codex, and install it over the old one. Your library stays as it is. macOS and Windows may ask the same questions again.
 
 ## What is different on your computer
 
