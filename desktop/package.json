@@ -8,7 +8,7 @@
 	"scripts": {
 		"start": "electron .",
 		"check": "tsc -p .",
-		"test": "node --test"
+		"test": "node --test --test-timeout=180000 \"*.test.js\""
 	},
 	"dependencies": {
 		"@electric-sql/pglite": "0.6.4",
