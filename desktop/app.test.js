@@ -28,7 +28,7 @@ async function launch() {
 		]
 	});
 	// One left open by a failed test would keep the run from ending.
-	after(() => app.process().kill());
+	after(() => app.evaluate(({ app }) => app.exit()).catch(() => {}));
 	const page = await app.firstWindow();
 	page.setDefaultTimeout(30_000);
 	return { app, page };
