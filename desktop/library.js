@@ -1,7 +1,7 @@
 // A library on this computer: the database, the server and the worker, each in
 // its own process, as on a hosted server but bound to this machine.
 import { fork } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -26,6 +26,9 @@ export function saveJson(path, value) {
 	renameSync(`${path}.new`, path);
 }
 
+/** Below the ports systems hand out by themselves, which another program could get. */
+const anyPort = () => randomInt(20_000, 30_000);
+
 /**
  * The port if it is free, else any free one.
  * @param {number} port
@@ -37,7 +40,7 @@ async function freePort(port) {
 	try {
 		await once(server, 'listening');
 	} catch {
-		return freePort(0);
+		return freePort(anyPort());
 	}
 	const { port: found } = /** @type {import('node:net').AddressInfo} */ (server.address());
 	server.close();
@@ -54,7 +57,7 @@ async function freePort(port) {
 async function librarySettings(folder) {
 	const path = join(folder, 'library.json');
 	if (existsSync(path)) return JSON.parse(readFileSync(path, 'utf8'));
-	const settings = { secret: randomBytes(32).toString('hex'), port: await freePort(0) };
+	const settings = { secret: randomBytes(32).toString('hex'), port: await freePort(anyPort()) };
 	saveJson(path, settings);
 	return settings;
 }
