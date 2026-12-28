@@ -4,6 +4,7 @@ import { access, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout } from 'node:timers/promises';
 import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import {
 	DeleteObjectCommand,
@@ -115,6 +116,8 @@ export async function effectiveAssetConfig(db: Database): Promise<AssetConfig | 
 }
 
 async function readAssetConfig(db: Database): Promise<AssetConfig | null> {
+	// Before any saved bucket: a library restored from a server may carry one.
+	if (process.env.ASSET_DIR) return assetConfig();
 	const stored = await effectiveS3(db, ASSETS_KEY);
 	if (stored) {
 		return {
@@ -214,16 +217,31 @@ function isMissingFile(error: unknown): boolean {
 	return (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+// Windows refuses to replace a file that is being read, as by a download or a
+// virus scan, for as long as that takes.
+async function replaceFile(from: string, to: string) {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await rename(from, to);
+		} catch (error) {
+			const { code = '' } = error as NodeJS.ErrnoException;
+			if (attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error;
+			await setTimeout(100 * attempt);
+		}
+	}
+}
+
 function diskStore(directory: string): CheckableStore {
 	async function upload(key: string, body: Readable) {
 		const path = join(directory, key);
 		await mkdir(dirname(path), { recursive: true });
-		// Written beside its place and moved in whole, so a crash part way never
-		// leaves half a file under the key.
-		const partial = `${path}.${randomUUID()}.partial`;
+		// Written apart and moved in whole, so a crash part way never leaves half a
+		// file under the key. The desktop app empties `partial` when it starts.
+		const partial = join(directory, 'partial', randomUUID());
+		await mkdir(dirname(partial), { recursive: true });
 		try {
 			await pipeline(body, createWriteStream(partial, { flush: true }));
-			await rename(partial, path);
+			await replaceFile(partial, path);
 			// The new name has to reach the disk too, or a power cut can lose the
 			// file. Windows cannot open a folder, and does not need this.
 			if (process.platform !== 'win32') {

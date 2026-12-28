@@ -43,5 +43,6 @@ describe('files in a folder', () => {
 		await expect(store.upload('p/b/two', failing, 'text/plain')).rejects.toThrow('cut off');
 		expect((await buffer(await store.get('p/b/two'))).toString()).toBe('kept');
 		expect(readdirSync(join(directory, 'p/b'))).toEqual(['two']);
+		expect(readdirSync(join(directory, 'partial'))).toEqual([]);
 	});
 });
