@@ -8,7 +8,7 @@
 	"scripts": {
 		"start": "electron .",
 		"check": "tsc -p .",
-		"test": "node --test --test-timeout=300000 \"*.test.js\"",
+		"test": "node --test --test-timeout=600000 \"*.test.js\"",
 		"dist": "node make-server.js && electron-builder --publish never"
 	},
 	"dependencies": {

@@ -30,7 +30,8 @@ async function launch() {
 	// One left open by a failed test would keep the run from ending.
 	after(() => app.evaluate(({ app }) => app.exit()).catch(() => {}));
 	const page = await app.firstWindow();
-	page.setDefaultTimeout(30_000);
+	// Making a library takes half a minute on the slowest runners.
+	page.setDefaultTimeout(120_000);
 	return { app, page };
 }
 
