@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
 	REAUTH_GRANT_COOKIE_OPTIONS,
 	REAUTH_GRANT_TTL_MS,
@@ -21,6 +21,12 @@ describe('the provider re-confirmation grant', () => {
 		expect(reauthGrantExpiry(value, 'u1', 's1', NOW)).toBe(expiresAt);
 		expect(reauthGrantExpiry(value, 'u1', 's1', expiresAt - 1)).toBe(expiresAt);
 		expect(reauthGrantExpiry(value, 'u1', 's1', expiresAt)).toBeNull();
+	});
+
+	it('is not asked for in a library on this computer, which has no password', () => {
+		vi.stubEnv('LOCAL_LIBRARY', '1');
+		expect(reauthGrantExpiry(undefined, 'u1', 's1', NOW)).toBeGreaterThan(NOW);
+		vi.unstubAllEnvs();
 	});
 
 	it('is refused for another account or session', () => {

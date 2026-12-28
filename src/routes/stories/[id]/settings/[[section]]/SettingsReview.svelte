@@ -49,7 +49,10 @@
 		Review <HelpLink topic="reviewing" label="reviewing" />
 	</h2>
 	<p class="admin-block-sub">
-		Invite someone to read this story and leave comments. They follow a link; no account is needed.
+		{#if !data.local}
+			Invite someone to read this story and leave comments. They follow a link; no account is
+			needed.
+		{/if}
 		<a href={resolve('/stories/[id]/review', { id: data.story.slug })}>Open review mode</a> to read the
 		manuscript and leave your own comments and suggestions, and to work through any feedback.
 	</p>
@@ -71,77 +74,79 @@
 		</button>
 	</div>
 {/if}
-<div class="settings-group">
-	<form method="POST" action="?/createReviewInvite">
-		{#if form?.action === 'review' && form.message}
-			<p class="form-error" role="alert">{form.message}</p>
+{#if !data.local}
+	<div class="settings-group">
+		<form method="POST" action="?/createReviewInvite">
+			{#if form?.action === 'review' && form.message}
+				<p class="form-error" role="alert">{form.message}</p>
+			{/if}
+			<div class="field-grid">
+				<div class="field">
+					<label for="st-review-note">Who is this link for? (optional)</label>
+					<input
+						id="st-review-note"
+						class="input"
+						type="text"
+						name="note"
+						placeholder="e.g. Sam, my writing group"
+					/>
+				</div>
+				<div class="field">
+					<label for="st-review-expiry">Expires after (days)</label>
+					<input
+						id="st-review-expiry"
+						class="input"
+						type="number"
+						name="expiresDays"
+						min="1"
+						max="365"
+						placeholder="Never"
+					/>
+				</div>
+			</div>
+			<div class="field">
+				<label class="check-row">
+					<input type="checkbox" name="canSuggest" checked />
+					Allow suggested edits (you accept or reject each one; comments are always allowed)
+				</label>
+			</div>
+			<div class="settings-actions">
+				<button class="btn btn-primary" type="submit">Create review link</button>
+			</div>
+		</form>
+		{#if form?.action === 'review' && 'reviewLink' in form && form.reviewLink}
+			<p role="status" class="review-link">
+				Share this link; it is shown only once:
+				<code>{form.reviewLink}</code>
+				<button class="btn" type="button" onclick={() => copyReviewLink(form.reviewLink as string)}>
+					{copiedReviewLink ? 'Copied' : 'Copy link'}
+				</button>
+			</p>
 		{/if}
-		<div class="field-grid">
-			<div class="field">
-				<label for="st-review-note">Who is this link for? (optional)</label>
-				<input
-					id="st-review-note"
-					class="input"
-					type="text"
-					name="note"
-					placeholder="e.g. Sam, my writing group"
-				/>
-			</div>
-			<div class="field">
-				<label for="st-review-expiry">Expires after (days)</label>
-				<input
-					id="st-review-expiry"
-					class="input"
-					type="number"
-					name="expiresDays"
-					min="1"
-					max="365"
-					placeholder="Never"
-				/>
-			</div>
-		</div>
-		<div class="field">
-			<label class="check-row">
-				<input type="checkbox" name="canSuggest" checked />
-				Allow suggested edits (you accept or reject each one; comments are always allowed)
-			</label>
-		</div>
-		<div class="settings-actions">
-			<button class="btn btn-primary" type="submit">Create review link</button>
-		</div>
-	</form>
-	{#if form?.action === 'review' && 'reviewLink' in form && form.reviewLink}
-		<p role="status" class="review-link">
-			Share this link; it is shown only once:
-			<code>{form.reviewLink}</code>
-			<button class="btn" type="button" onclick={() => copyReviewLink(form.reviewLink as string)}>
-				{copiedReviewLink ? 'Copied' : 'Copy link'}
-			</button>
-		</p>
-	{/if}
-	{#if data.reviewInvitations.length > 0}
-		<ul class="invitations">
-			{#each data.reviewInvitations as invitation (invitation.id)}
-				<li>
-					<span>
-						{invitation.email ?? 'Review link'} - {inviteStatus(invitation)}, created {formatDate(
-							invitation.createdAt,
-							page.data.timeZone
-						)}{invitation.guests.length > 0
-							? ` - joined: ${invitation.guests.map((guest) => guest.displayName).join(', ')}`
-							: ''}
-					</span>
-					{#if inviteStatus(invitation) === 'Active'}
-						<form method="POST" action="?/revokeReviewInvite">
-							<input type="hidden" name="invitationId" value={invitation.id} />
-							<button type="submit" class="danger-ghost">Revoke</button>
-						</form>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-	{/if}
-</div>
+		{#if data.reviewInvitations.length > 0}
+			<ul class="invitations">
+				{#each data.reviewInvitations as invitation (invitation.id)}
+					<li>
+						<span>
+							{invitation.email ?? 'Review link'} - {inviteStatus(invitation)}, created {formatDate(
+								invitation.createdAt,
+								page.data.timeZone
+							)}{invitation.guests.length > 0
+								? ` - joined: ${invitation.guests.map((guest) => guest.displayName).join(', ')}`
+								: ''}
+						</span>
+						{#if inviteStatus(invitation) === 'Active'}
+							<form method="POST" action="?/revokeReviewInvite">
+								<input type="hidden" name="invitationId" value={invitation.id} />
+								<button type="submit" class="danger-ghost">Revoke</button>
+							</form>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+{/if}
 
 <style>
 	.review-link {

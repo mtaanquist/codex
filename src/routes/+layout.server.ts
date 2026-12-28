@@ -3,6 +3,7 @@ import { db } from '#lib/server/db';
 import { userPreferences } from '#lib/server/preferences';
 import { requestTimeZone } from '#lib/server/timezone';
 import { browseEnabled } from '#lib/server/settings';
+import { isLocalLibrary } from '#lib/server/local-library';
 
 // The signed-in user's appearance, so the layout can apply the saved theme and
 // accent across the app and on a fresh device. Null for guests, who keep the
@@ -11,10 +12,12 @@ import { browseEnabled } from '#lib/server/settings';
 // (page.data.timeZone) so the server renders what the browser would.
 // browse says whether the public Browse page is on, for the links to it in
 // the public bars and footers.
+// local says this is the desktop app's own library (see local-library.ts).
 export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 	const timeZone = requestTimeZone(cookies);
-	const browse = await browseEnabled(db);
-	if (!locals.user) return { appearance: null, user: null, timeZone, browse };
+	const local = isLocalLibrary();
+	const browse = !local && (await browseEnabled(db));
+	if (!locals.user) return { appearance: null, user: null, timeZone, browse, local };
 	const prefs = await userPreferences(db, locals.user.id);
 	return {
 		appearance: {
@@ -36,6 +39,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies }) => {
 			isModerator: locals.user.role === 'moderator'
 		},
 		timeZone,
-		browse
+		browse,
+		local
 	};
 };
