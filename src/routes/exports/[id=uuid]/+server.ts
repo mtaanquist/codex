@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { effectiveAssetConfig, getObjectOrNull, s3AssetStore } from '#lib/server/assets';
+import { effectiveAssetConfig, getObjectOrNull, assetStore } from '#lib/server/assets';
 import { exportForDownload } from '#lib/server/user-exports';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
 
@@ -17,7 +17,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 	const row = await exportForDownload(db, params.id, locals.user.id);
 	if (!row || !row.storageKey) error(404, 'Not found');
 
-	const store = s3AssetStore(config);
+	const store = assetStore(config);
 	const body = await getObjectOrNull(store, row.storageKey);
 	if (!body) error(404, 'Not found');
 

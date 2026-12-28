@@ -20,7 +20,7 @@ import {
 import {
 	effectiveAssetConfig,
 	clearUserAvatar,
-	s3AssetStore,
+	assetStore,
 	setUserAvatar
 } from '#lib/server/assets';
 import { DELETION_GRACE_DAYS } from '#lib/server/account-deletion';
@@ -855,7 +855,7 @@ export const actions: Actions = {
 		if (!(file instanceof File) || file.size === 0) {
 			return fail(400, { scope: 'avatar', message: 'Choose an image to upload.' });
 		}
-		const result = await setUserAvatar(db, s3AssetStore(config), config, locals.user!.id, {
+		const result = await setUserAvatar(db, assetStore(config), config, locals.user!.id, {
 			filename: file.name,
 			contentType: file.type,
 			bytes: Buffer.from(await file.arrayBuffer())

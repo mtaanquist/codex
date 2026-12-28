@@ -162,6 +162,17 @@ describe('effectiveAssetConfig', () => {
 		expect((await saveAssetStorage(db, { ...SAVE_INPUT, accessKeyId: '' })).ok).toBe(false);
 		expect((await saveAssetStorage(db, { ...SAVE_INPUT, secretAccessKey: '' })).ok).toBe(false);
 	});
+
+	it('uses the desktop folder whatever bucket is saved', async () => {
+		await saveAssetStorage(db, SAVE_INPUT);
+		process.env.ASSET_DIR = '/library/files';
+		clearAssetConfigCache();
+		try {
+			expect(await effectiveAssetConfig(db)).toMatchObject({ directory: '/library/files' });
+		} finally {
+			delete process.env.ASSET_DIR;
+		}
+	});
 });
 
 describe('effectiveAssetConfig cache', () => {

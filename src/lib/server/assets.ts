@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Readable } from 'node:stream';
+import { createWriteStream } from 'node:fs';
+import { access, mkdir, open, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout } from 'node:timers/promises';
 import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import {
 	DeleteObjectCommand,
@@ -58,9 +63,22 @@ export type AssetConfig = {
 	prefix: string;
 	accessKeyId: string;
 	secretAccessKey: string;
+	// Set only by the desktop app: files go in this folder, not a bucket.
+	directory?: string;
 };
 
-function assetConfig(env: Record<string, string | undefined> = process.env) {
+function assetConfig(env: Record<string, string | undefined> = process.env): AssetConfig | null {
+	if (env.ASSET_DIR) {
+		return {
+			endpoint: undefined,
+			region: '',
+			bucket: '',
+			prefix: ASSET_PREFIX_DEFAULT,
+			accessKeyId: '',
+			secretAccessKey: '',
+			directory: env.ASSET_DIR
+		};
+	}
 	const bucket = env.ASSET_S3_BUCKET;
 	const accessKeyId = env.ASSET_S3_ACCESS_KEY_ID;
 	const secretAccessKey = env.ASSET_S3_SECRET_ACCESS_KEY;
@@ -72,7 +90,7 @@ function assetConfig(env: Record<string, string | undefined> = process.env) {
 		prefix: (env.ASSET_S3_PREFIX || 'codex-assets').replace(/\/+$/, ''),
 		accessKeyId,
 		secretAccessKey
-	} satisfies AssetConfig;
+	};
 }
 
 const ASSETS_KEY = 'asset-storage';
@@ -98,6 +116,8 @@ export async function effectiveAssetConfig(db: Database): Promise<AssetConfig | 
 }
 
 async function readAssetConfig(db: Database): Promise<AssetConfig | null> {
+	// Before any saved bucket: a library restored from a server may carry one.
+	if (process.env.ASSET_DIR) return assetConfig();
 	const stored = await effectiveS3(db, ASSETS_KEY);
 	if (stored) {
 		return {
@@ -189,7 +209,76 @@ export async function getObjectOrNull(
 // A store that can also say whether an object is there, without reading it.
 export type CheckableStore = AssetObjectStore & { has(key: string): Promise<boolean> };
 
-export function s3AssetStore(config: AssetConfig): CheckableStore {
+export function assetStore(config: AssetConfig): CheckableStore {
+	return config.directory ? diskStore(config.directory) : s3Store(config);
+}
+
+function isMissingFile(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+// Windows refuses to replace a file that is being read, as by a download or a
+// virus scan, for as long as that takes.
+async function replaceFile(from: string, to: string) {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await rename(from, to);
+		} catch (error) {
+			const { code = '' } = error as NodeJS.ErrnoException;
+			if (attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error;
+			await setTimeout(100 * attempt);
+		}
+	}
+}
+
+function diskStore(directory: string): CheckableStore {
+	async function upload(key: string, body: Readable) {
+		const path = join(directory, key);
+		await mkdir(dirname(path), { recursive: true });
+		// Written apart and moved in whole, so a crash part way never leaves half a
+		// file under the key. The desktop app empties `partial` when it starts.
+		const partial = join(directory, 'partial', randomUUID());
+		await mkdir(dirname(partial), { recursive: true });
+		try {
+			await pipeline(body, createWriteStream(partial, { flush: true }));
+			await replaceFile(partial, path);
+			// The new name has to reach the disk too, or a power cut can lose the
+			// file. Windows cannot open a folder, and does not need this.
+			if (process.platform !== 'win32') {
+				await using folder = await open(dirname(path));
+				await folder.sync();
+			}
+		} catch (error) {
+			await rm(partial, { force: true });
+			throw error;
+		}
+	}
+	return {
+		put: (key, body) => upload(key, Readable.from([body])),
+		upload,
+		async get(key) {
+			try {
+				// Opened here, so a missing file fails now and not as the stream is read.
+				return (await open(join(directory, key))).createReadStream();
+			} catch (error) {
+				if (isMissingFile(error)) throw new ObjectNotFoundError(key);
+				throw error;
+			}
+		},
+		async has(key) {
+			try {
+				await access(join(directory, key));
+				return true;
+			} catch (error) {
+				if (isMissingFile(error)) return false;
+				throw error;
+			}
+		},
+		remove: (key) => rm(join(directory, key), { force: true })
+	};
+}
+
+function s3Store(config: AssetConfig): CheckableStore {
 	const client = sharedS3Client(config);
 	return {
 		async put(key, body, contentType) {

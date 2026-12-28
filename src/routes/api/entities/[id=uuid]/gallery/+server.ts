@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { effectiveAssetConfig, s3AssetStore } from '#lib/server/assets';
+import { effectiveAssetConfig, assetStore } from '#lib/server/assets';
 import { addGalleryImage, listGallery, reorderGallery } from '#lib/server/entity-gallery';
 import { rateLimitUploads, rateLimitWrites } from '#lib/server/write-guard';
 import { throwActionError } from '#lib/server/action-result';
@@ -26,20 +26,13 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	const data = await request.formData();
 	const file = data.get('file');
 	if (!(file instanceof File) || file.size === 0) error(400, 'Choose an image to upload.');
-	const result = await addGalleryImage(
-		db,
-		s3AssetStore(config),
-		config,
-		locals.user!.id,
-		params.id,
-		{
-			filename: file.name,
-			contentType: file.type,
-			bytes: Buffer.from(await file.arrayBuffer()),
-			caption: formText(data, 'caption'),
-			descriptionMd: formText(data, 'description')
-		}
-	);
+	const result = await addGalleryImage(db, assetStore(config), config, locals.user!.id, params.id, {
+		filename: file.name,
+		contentType: file.type,
+		bytes: Buffer.from(await file.arrayBuffer()),
+		caption: formText(data, 'caption'),
+		descriptionMd: formText(data, 'description')
+	});
 	if (!result.ok) throwActionError(result);
 	return Response.json({ id: result.id }, { status: 201 });
 };

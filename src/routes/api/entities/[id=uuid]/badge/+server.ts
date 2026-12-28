@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
-import { effectiveAssetConfig, s3AssetStore } from '#lib/server/assets';
+import { effectiveAssetConfig, assetStore } from '#lib/server/assets';
 import {
 	clearEntityBadgeImage,
 	setEntityBadgeColor,
@@ -34,7 +34,7 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 	if (!(file instanceof File) || file.size === 0) error(400, 'Choose an image to upload.');
 	const result = await setEntityBadgeImage(
 		db,
-		s3AssetStore(config),
+		assetStore(config),
 		config,
 		locals.user!.id,
 		params.id,

@@ -30,7 +30,7 @@ import { draftOutline, type DraftContent, type DraftEntityType } from '../drafts
 import { bodyText, toLf } from '../line-endings.ts';
 import { findAssetReferences, rewriteAssetReferences } from '../markdown.ts';
 import { preferenceLines } from '../assistant-preferences.ts';
-import { effectiveAssetConfig, s3AssetStore, type CheckableStore } from './assets.ts';
+import { effectiveAssetConfig, assetStore, type CheckableStore } from './assets.ts';
 import { galleryImagesFor } from './entity-gallery.ts';
 import { extensionFor } from './media-types.ts';
 import { assetEntry, textEntry, type ZipArchive, type ZipEntry } from './zip-stream.ts';
@@ -258,7 +258,7 @@ export function bucketAssetLoader(
 		if (!store) {
 			const config = await effectiveAssetConfig(db);
 			if (!config) return [];
-			store = s3AssetStore(config);
+			store = assetStore(config);
 		}
 		const bucket = store;
 		const rows = await db
