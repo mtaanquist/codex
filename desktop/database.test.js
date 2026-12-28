@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 
 // Counts the flushes that reach the disk. Set before database.js loads it.
@@ -17,14 +19,17 @@ fs.fsyncSync = (fd) => {
 };
 syncBuiltinESMExports();
 const { openDatabase } = await import('./database.js');
+const { serve } = await import('./connections.js');
 
 const folder = mkdtempSync(join(tmpdir(), 'codex-desktop-db-'));
 const library = join(folder, 'library');
 /** @type {Awaited<ReturnType<typeof openDatabase>>} */
 let database;
 
+let creationFlushes = 0;
 before(async () => {
 	database = await openDatabase(library, 'right / password');
+	creationFlushes = flushes;
 });
 after(async () => {
 	await database.close();
@@ -37,6 +42,10 @@ async function connect(url = database.url) {
 	await client.connect();
 	return client;
 }
+
+test('a new library is on the disk whole before it is used', () => {
+	assert.ok(creationFlushes >= readdirSync(library, { recursive: true }).length);
+});
 
 test('every commit is flushed to the disk before it is confirmed', async () => {
 	const client = await connect();
@@ -53,7 +62,7 @@ test('refuses a wrong or missing password', async () => {
 	for (const password of ['wrong', 'right / passwore', '']) {
 		const url = new URL(database.url);
 		url.password = password;
-		await assert.rejects(connect(url.href));
+		await assert.rejects(connect(url.href), { code: '28P01' });
 	}
 	const client = await connect();
 	assert.equal((await client.query('select 1 as one')).rows[0].one, 1);
@@ -102,22 +111,77 @@ test('a client that goes away inside a transaction does not hold up the rest', a
 	await client.end();
 });
 
-test('confirmed rows survive the process being killed', async () => {
-	const dir = join(folder, 'killed');
+test('a connection that goes quiet inside a transaction loses its place', async () => {
+	const db = await PGlite.create();
+	const server = await serve(db, 'pw', 200);
+	const url = `postgres://postgres:pw@127.0.0.1:${server.port}/postgres`;
+	const quiet = await connect(url);
+	await quiet.query('begin');
+	// Signing in does not wait for the transaction; a query does.
+	const client = await connect(url);
+	assert.equal((await client.query('select 1 as one')).rows[0].one, 1);
+	await client.end();
+	await server.close();
+	await db.close();
+});
+
+/** Opens a library in a process of its own, after running `first` in it. */
+function openElsewhere(/** @type {string} */ dir, first = '') {
 	const script = `
+		${first}
 		const { openDatabase } = await import(${JSON.stringify(new URL('./database.js', import.meta.url).href)});
 		console.log((await openDatabase(${JSON.stringify(dir)}, 'pw')).url);`;
-	const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
-		stdio: ['ignore', 'pipe', 'inherit']
+	return spawn(process.execPath, ['--input-type=module', '-e', script], {
+		stdio: ['ignore', 'pipe', 'pipe']
 	});
-	const [url] = /** @type {[Buffer]} */ (
-		await new Promise((resolve) => child.stdout.once('data', (data) => resolve([data])))
-	);
-	const client = await connect(url.toString().trim());
+}
+/** @param {import('node:child_process').ChildProcess} child @returns {Promise<string>} */
+const urlOf = (child) =>
+	new Promise((resolve) => child.stdout?.once('data', (data) => resolve(data.toString().trim())));
+
+test('a library that is open does not open a second time', async () => {
+	const child = openElsewhere(library);
+	let errors = '';
+	child.stderr?.on('data', (data) => (errors += data));
+	const [code] = await once(child, 'close');
+	assert.equal(code, 1);
+	assert.match(errors, /already open/);
+});
+
+test(
+	'the process ends when a flush fails, instead of hanging',
+	{ skip: process.platform === 'win32' && 'no signals' },
+	async () => {
+		const child = openElsewhere(
+			join(folder, 'failing'),
+			`import fs from 'node:fs';
+		import { syncBuiltinESMExports } from 'node:module';
+		const { fsyncSync } = fs;
+		fs.fsyncSync = (fd) => {
+			if (globalThis.failing) throw new Error('EIO');
+			fsyncSync(fd);
+		};
+		syncBuiltinESMExports();
+		process.on('SIGUSR2', () => (globalThis.failing = true));`
+		);
+		const client = await connect(await urlOf(child));
+		await client.query('create table kept (id int)');
+		const closed = once(child, 'close');
+		child.kill('SIGUSR2');
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await assert.rejects(client.query('insert into kept values (1)'));
+		assert.equal((await closed)[0], 1);
+	}
+);
+
+test('confirmed rows survive the process being killed', async () => {
+	const dir = join(folder, 'killed');
+	const child = openElsewhere(dir);
+	const client = await connect(await urlOf(child));
 	await client.query('create table kept (id int)');
 	for (let i = 0; i < 50; i++) await client.query('insert into kept values ($1)', [i]);
 	child.kill('SIGKILL');
-	await new Promise((resolve) => child.once('close', resolve));
+	await once(child, 'close');
 
 	const again = await openDatabase(dir, 'pw');
 	const reader = await connect(again.url);

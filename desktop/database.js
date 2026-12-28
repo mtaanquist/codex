@@ -1,14 +1,25 @@
 // The desktop app's database: Postgres compiled to WebAssembly (PGlite), served
 // on a loopback port so the app and the worker use it through `pg` as they use
 // a real server.
-import { closeSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
-import { dirname } from 'node:path';
+import {
+	closeSync,
+	existsSync,
+	fstatSync,
+	fsyncSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	renameSync,
+	rmSync
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { PGlite } from '@electric-sql/pglite';
 import { citext } from '@electric-sql/pglite/contrib/citext';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { NodeFS } from '@electric-sql/pglite/nodefs';
 import { vector } from '@electric-sql/pglite-pgvector';
-import { serve } from './connections.js';
+import { fatal, serve } from './connections.js';
 
 // PGlite starts Postgres with fsync off, and its Node filesystem has no fsync
 // to call, so a power cut could lose or damage text the app had confirmed.
@@ -22,7 +33,14 @@ class FlushingFS extends NodeFS {
 			...[emscriptenOpts.preRun ?? []].flat(),
 			(/** @type {any} */ module) => {
 				module.NODEFS.stream_ops.fsync = (/** @type {{ nfd: number }} */ stream) => {
-					fsyncSync(stream.nfd);
+					// Windows has no flush for a folder, and does not need one.
+					if (process.platform === 'win32' && fstatSync(stream.nfd).isDirectory()) return 0;
+					try {
+						fsyncSync(stream.nfd);
+					} catch (error) {
+						// PGlite would swallow it and never answer again.
+						fatal(error);
+					}
 					return 0;
 				};
 			}
@@ -38,32 +56,84 @@ const startParams = [
 	'wal_sync_method=fsync'
 ];
 
-/**
- * Opens (or creates) the library's database and serves it.
- * @param {string} dataDir
- * @param {string} password
- * @returns {Promise<{ url: string, close: () => Promise<void> }>}
- */
-export async function openDatabase(dataDir, password) {
-	const created = mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-	// The new folder's own entry has to reach the disk too. Windows cannot open
-	// a folder, and does not need this.
-	if (created && process.platform !== 'win32') {
-		const parent = openSync(dirname(created), 'r');
-		fsyncSync(parent);
-		closeSync(parent);
-	}
-	const db = await PGlite.create({
-		fs: new FlushingFS(dataDir),
+/** @param {string} folder */
+const start = (folder) =>
+	PGlite.create({
+		fs: new FlushingFS(folder),
 		startParams,
 		extensions: { citext, pg_trgm, vector }
 	});
-	const server = await serve(db, password);
+
+/** @param {string} path */
+function flush(path, flags = 'r') {
+	const file = openSync(path, flags);
+	fsyncSync(file);
+	closeSync(file);
+}
+
+/** @param {string} folder */
+function flushFolder(folder) {
+	if (process.platform !== 'win32') flush(folder);
+}
+
+/**
+ * PGlite puts a new database together without flushing it, so it is made apart
+ * and only takes its place once all of it is on the disk.
+ * @param {string} dataDir
+ */
+async function create(dataDir) {
+	const made = `${dataDir}.new`;
+	rmSync(made, { recursive: true, force: true });
+	mkdirSync(made, { mode: 0o700 });
+	await (await start(made)).close();
+	for (const entry of readdirSync(made, { recursive: true, withFileTypes: true })) {
+		const path = join(entry.parentPath, entry.name);
+		if (entry.isDirectory()) flushFolder(path);
+		// Windows flushes only a file open for writing.
+		else flush(path, 'r+');
+	}
+	flushFolder(made);
+	renameSync(made, dataDir);
+	flushFolder(dirname(dataDir));
+}
+
+/**
+ * Two processes on one database lose each other's rows. The system lets go of
+ * this lock when the process ends, however it ends.
+ * @param {string} dataDir
+ */
+function lock(dataDir) {
+	const held = new DatabaseSync(`${dataDir}.lock`);
+	try {
+		held.exec('begin exclusive');
+	} catch (cause) {
+		throw new Error('This library is already open.', { cause });
+	}
+	return held;
+}
+
+/**
+ * Opens (or creates) the library's database and serves it. It needs a process
+ * of its own: when the database fails for good, the process ends.
+ * @param {string} dataDir
+ * @param {string} password
+ * @param {number} [holdMs]
+ * @returns {Promise<{ url: string, close: () => Promise<void> }>}
+ */
+export async function openDatabase(dataDir, password, holdMs) {
+	const parent = dirname(dataDir);
+	const madeParent = mkdirSync(parent, { recursive: true, mode: 0o700 });
+	if (madeParent) flushFolder(dirname(madeParent));
+	const held = lock(dataDir);
+	if (!existsSync(dataDir)) await create(dataDir);
+	const db = await start(dataDir);
+	const server = await serve(db, password, holdMs);
 	return {
 		url: `postgres://postgres:${encodeURIComponent(password)}@127.0.0.1:${server.port}/postgres`,
 		async close() {
 			await server.close();
 			await db.close();
+			held.close();
 		}
 	};
 }
