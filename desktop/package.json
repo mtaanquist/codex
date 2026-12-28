@@ -8,7 +8,7 @@
 	"scripts": {
 		"start": "electron .",
 		"check": "tsc -p .",
-		"test": "node --test",
+		"test": "node --test \"*.test.js\"",
 		"dist": "node make-server.js && electron-builder --publish never"
 	},
 	"dependencies": {
