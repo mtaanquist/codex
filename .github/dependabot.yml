@@ -22,6 +22,12 @@ updates:
       # PR down with it. Drop this entry once all three accept typescript 7.
       - dependency-name: typescript
         versions: ['7.x']
+  # The database here writes the library on the writer's disk, and a new major
+  # of the Postgres inside it cannot open an old one, so read each bump.
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
