@@ -100,7 +100,9 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
 		HOST: '127.0.0.1',
 		PORT: String(port),
 		ORIGIN: `http://127.0.0.1:${port}`,
-		SHUTDOWN_TIMEOUT: '5'
+		SHUTDOWN_TIMEOUT: '5',
+		// The largest import is 25 MB. Also what a very long scene is saved in.
+		BODY_SIZE_LIMIT: '30M'
 	};
 
 	let closing = false;
@@ -180,16 +182,27 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
  * Opens the library in a folder, making it the first time.
  * @param {Library & { writer: string, onCrash: (what: string) => void }} options
  */
-export async function openLibrary({ writer, ...library }) {
-	const { origin, start, keep, script, close } = await startDatabase(library);
+export async function openLibrary({ writer, onCrash, ...library }) {
+	// Before this, one that stops is a failed start, which says so itself.
+	let opened = false;
+	const { origin, start, keep, script, close } = await startDatabase({
+		...library,
+		onCrash: (what) => opened && onCrash(what)
+	});
 	try {
 		await script('scripts/migrate.ts');
-		keep('server', start('server.js'));
+		const app = keep('server', start('server.js'));
 		keep(
 			'worker',
 			start('src/worker/index.ts', { execArgv: ['--import', './src/worker/register.js'] })
 		);
-		await answers(`${origin}/healthz`);
+		await Promise.race([
+			answers(`${origin}/healthz`),
+			once(app, 'exit').then(() => {
+				throw new Error('The server did not start.');
+			})
+		]);
+		opened = true;
 	} catch (error) {
 		await close();
 		throw error;

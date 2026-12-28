@@ -29,6 +29,13 @@ test('opens at the same address with the same writer the second time', async () 
 		assert.equal(signedIn.status, 200);
 		assert.match(await signedIn.text(), /Mara/);
 		assert.equal((await fetch(second.origin)).status, 401);
+		// The size of a very long scene. It is refused for its missing title only.
+		const large = await fetch(`${second.origin}/?/createStandaloneStory`, {
+			method: 'POST',
+			headers: { origin: second.origin, cookie: `session=${token}`, accept: 'application/json' },
+			body: new URLSearchParams({ body: 'a'.repeat(1_000_000) })
+		});
+		assert.match(await large.text(), /Give the story a title/);
 	} finally {
 		await second.close();
 	}
