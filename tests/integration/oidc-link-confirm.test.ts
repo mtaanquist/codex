@@ -126,7 +126,10 @@ async function signIn(sub = 'sub-1') {
 async function withTwoFactor(userId: string) {
 	const begin = await beginEnrollment(db, userId, 'writer@example.com');
 	if (!begin.ok) throw new Error('enrolment refused');
-	await confirmEnrollment(db, userId, totpCode(begin.secret, Date.now() - 30_000));
+	// The last code, so the test can use the current one. It is refused when the
+	// time for it runs out in between.
+	const confirm = () => confirmEnrollment(db, userId, totpCode(begin.secret, Date.now() - 30_000));
+	if (!(await confirm()).ok) expect((await confirm()).ok).toBe(true);
 	return begin.secret;
 }
 
