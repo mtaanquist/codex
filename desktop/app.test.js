@@ -126,6 +126,19 @@ test('what was typed last is there after quitting and starting again', async () 
 	await open.keyboard.press('Enter');
 	while ((await zoom()) !== 100) await open.waitForTimeout(100);
 
+	// A document is read in a thread of its own, from a file of its own.
+	await open.goto(new URL('/', open.url()).href);
+	await open.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
+	await open.getByRole('button', { name: 'New', exact: true }).click();
+	await open.getByRole('menuitem', { name: 'Import a story from a file...' }).click();
+	await open.locator('input[name="archive"]').setInputFiles({
+		name: 'broken.docx',
+		mimeType: 'application/octet-stream',
+		buffer: Buffer.from('not a document')
+	});
+	await open.getByText('could not be read as a Word document').waitFor();
+	await open.keyboard.press('Escape');
+
 	// Backed up from the menu, and opened again from the file.
 	const backups = join(data, 'backups');
 	mkdirSync(backups);

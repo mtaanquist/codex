@@ -1,8 +1,10 @@
-// Puts the built app in desktop/server the way the Dockerfile puts it in the
-// image, for the installer to carry. Run after `npm run build`.
-import { execSync } from 'node:child_process';
-import { cpSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+// Puts the built app in desktop/server, for the installer to carry. Run after
+// `npm run build`. Each program is packed into one file with all it imports: a
+// start then opens a few dozen files instead of thousands, each of which a
+// virus scanner may read first.
+import { cpSync, globSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { build } from 'vite';
 
 const root = join(import.meta.dirname, '..');
 const server = join(import.meta.dirname, 'server');
@@ -10,17 +12,50 @@ rmSync(server, { recursive: true, force: true });
 for (const path of [
 	'LICENSE',
 	'package.json',
-	'package-lock.json',
 	'server.js',
-	'build',
+	'build/client',
 	'drizzle',
-	'scripts',
-	'src/worker',
-	'src/lib'
+	// library.js starts the worker with it.
+	'src/worker/register.js',
+	'src/worker/loader.js',
+	// The one package with a compiled part, which cannot be packed.
+	...globSync('node_modules/@node-rs/argon2*', { cwd: root })
 ]) {
-	cpSync(join(root, path), join(server, path), {
-		recursive: true,
-		filter: (file) => !/\.test\.ts$/.test(file)
-	});
+	cpSync(join(root, path), join(server, path), { recursive: true });
 }
-execSync('npm ci --omit=dev --no-audit --no-fund', { cwd: server, stdio: 'inherit' });
+
+for (const path of [
+	'build/index.js',
+	'src/worker/index.ts',
+	'src/lib/server/import-document-worker.ts',
+	'scripts/migrate.ts',
+	'scripts/open-library-file.ts',
+	'scripts/open-local-session.ts',
+	'scripts/save-library-file.ts'
+]) {
+	const folder = join(server, dirname(path));
+	const packed = basename(path).replace(/\.ts$/, '.js');
+	await build({
+		root,
+		configFile: false,
+		logLevel: 'warn',
+		publicDir: false,
+		resolve: {
+			// As src/worker/loader.js does.
+			alias: {
+				'#lib': join(root, 'src/lib'),
+				'$app/env/private': join(root, 'src/worker/env-shim.js')
+			}
+		},
+		ssr: { noExternal: true, external: ['@node-rs/argon2'] },
+		build: {
+			ssr: join(root, path),
+			outDir: folder,
+			emptyOutDir: false,
+			license: { fileName: `${packed}.licenses.md` },
+			rolldownOptions: { output: { entryFileNames: packed, codeSplitting: false } }
+		}
+	});
+	// Under the name it has in the source, where everything looks for it.
+	if (packed !== basename(path)) writeFileSync(join(server, path), `import './${packed}';\n`);
+}
