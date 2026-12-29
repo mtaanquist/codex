@@ -68,10 +68,13 @@ async function useComputer() {
 	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
 	if (kept) await keepSession(home, kept.value);
 	await openHome();
-	// The first look at the settings would wait for the server to load its code.
-	void net.fetch(`${home}/account`, { credentials: 'include' }).catch(() => {});
+	warmSettings();
 	void backUpIfDue();
 }
+
+/** The first look at the settings would wait for the server to load its code. */
+const warmSettings = () =>
+	void net.fetch(`${home}/account`, { credentials: 'include' }).catch(() => {});
 
 /** @param {string} url @param {string} value */
 const keepSession = (url, value) =>
@@ -531,6 +534,8 @@ function useWindow(next) {
 		try {
 			await keepSession(library.origin, await library.signIn());
 			await webContents.loadURL(url).catch(() => {});
+			// Refused before this in a new library.
+			warmSettings();
 		} catch (error) {
 			await showStart({ error: `Your library did not open. ${words(error)}` });
 		}

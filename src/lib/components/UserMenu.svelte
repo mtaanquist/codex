@@ -129,6 +129,7 @@
 								type="button"
 								onclick={() => {
 									open = false;
+									trigger?.focus();
 									void app.run(command);
 								}}
 							>

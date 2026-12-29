@@ -47,7 +47,7 @@ With a library on your computer, the menu at the top right has App settings in p
 
 Under Appearance, Desktop app has what only the app can do: the zoom, full screen, where you write, and backups. The same is in the search: press Ctrl+K (Cmd+K on macOS) and type "zoom" or "back up", for example.
 
-If the server runs an older Codex, its pages do not have these. On Windows and Linux, press Alt to show a menu bar with them. On macOS they are in the File and View menus at the top of the screen.
+The sign-in page of a server, and all pages of one that runs an older Codex, do not have these. On Windows and Linux, press Alt to show a menu bar with them. On macOS they are in the File and View menus at the top of the screen.
 
 ## Backups
 
