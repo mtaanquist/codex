@@ -1,18 +1,34 @@
 // The app as a writer uses it, on a new computer. Needs the built server
 // (npm run build in the repository root) and a display.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { after, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import { _electron } from '@playwright/test';
 import electron from 'electron';
 
 const { CODEX_APP } = process.env;
 const data = mkdtempSync(join(tmpdir(), 'codex-app-'));
 after(() => rmSync(data, { recursive: true, force: true }));
+
+/** @type {{ child: import('node:child_process').ChildProcess, page?: import('@playwright/test').Page }} */
+let last;
+// What the app showed and logged, since a runner is gone afterwards.
+afterEach(async (/** @type {any} */ t) => {
+	if (t.passed) return;
+	const text = last.page?.locator('body').innerText({ timeout: 5_000 });
+	console.log('Shown:', last.page?.url(), await text?.catch(String));
+	const log = join(data, 'codex.log');
+	if (existsSync(log)) console.log('Logged:', readFileSync(log, 'utf8'));
+	// With the library's own processes, or they keep the run from ending.
+	if (process.platform === 'win32') {
+		execFileSync('taskkill', ['/pid', String(last.child.pid), '/t', '/f']);
+	}
+});
 
 async function launch() {
 	const app = await _electron.launch({
@@ -29,6 +45,7 @@ async function launch() {
 	});
 	// One left open by a failed test would keep the run from ending.
 	const child = app.process();
+	last = { child };
 	after(() => child.kill('SIGKILL'));
 	// A question while closing would wait for an answer for good.
 	child.stdout?.pipe(process.stdout);
@@ -39,6 +56,7 @@ async function launch() {
 		};
 	});
 	const page = await app.firstWindow();
+	last.page = page;
 	// Making a library takes half a minute on the slowest runners.
 	page.setDefaultTimeout(120_000);
 	return { app, page };
