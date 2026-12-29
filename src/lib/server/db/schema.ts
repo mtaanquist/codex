@@ -30,6 +30,7 @@ import { SCENE_STATUSES } from '../../scene-status.ts';
 import { CHAPTER_ROLES } from '../../chapter-role.ts';
 import { ACTIVITY_ACTIONS, ACTIVITY_ACTORS, ACTIVITY_ITEM_KINDS } from '../../activity-log.ts';
 import type { LandedSave } from '../../save-order.ts';
+import type { NoteOriginKind } from '../../wire-types.ts';
 
 // Case-insensitive text, used for the public handle. The citext extension is
 // created in the first migration.
@@ -1347,7 +1348,8 @@ export const refusedEdits = pgTable(
 	]
 );
 
-// Freeform writer notes, scoped by whichever foreign key is populated: a
+// Freeform writer notes, scoped by whichever foreign key is populated: one
+// with none belongs to the account alone; a
 // note with only universeId set is universe-wide; one with storyId set is
 // story-specific. chapterId and sceneId are reserved for finer attachment
 // (not yet created from the UI). Distinct from the entity story-note
@@ -1364,6 +1366,11 @@ export const notes = pgTable(
 		storyId: uuid('story_id').references(() => stories.id),
 		chapterId: uuid('chapter_id').references(() => chapters.id),
 		sceneId: uuid('scene_id').references(() => scenes.id),
+		// Where the note was made, apart from what it belongs to: a scene, a Plan entry, an
+		// Assistant chat, or a page. No foreign key: the name outlives what it names.
+		originKind: text('origin_kind').$type<NoteOriginKind>(),
+		originId: uuid('origin_id'),
+		originName: text('origin_name'),
 		title: text('title'),
 		bodyMd: text('body_md').notNull().default(''),
 		pinned: boolean('pinned').notNull().default(false),
@@ -1384,6 +1391,7 @@ export const notes = pgTable(
 		index('notes_universe_idx').on(table.universeId),
 		index('notes_story_idx').on(table.storyId),
 		index('notes_scene_idx').on(table.sceneId),
+		index('notes_origin_idx').on(table.originId),
 		index('notes_owner_idx').on(table.ownerId, table.syncXid)
 	]
 );

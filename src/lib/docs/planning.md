@@ -104,9 +104,15 @@ Pin the notes you reach for often with the Pin button above a note; pinned notes
 
 If you run a campaign, a note per sitting works well: keep the running log in a story note, and world facts the players have learned in a universe note. The right pane of the Notes view keeps past versions of the open note, the same way it does for scenes and entries; a note mentions nothing and has no comments, so History is the only panel there.
 
-A note can also be attached to one scene. In the editor, open the Notes panel on the right and select "New note on this scene": the note is made, attached, and opened in the Notes view for you to write. From then on it shows at the top of the Notes panel whenever the scene is open, and in the story's note list like any other note.
+A note can also be attached to one scene. In the editor, open the Notes panel on the right and select "New note on this scene". From then on the note shows at the top of the Notes panel whenever the scene is open, and in the story's note list like any other note.
 
-To jot something down without leaving the editor, press Ctrl+Alt+N or run "Quick note" from the command palette. A small card opens over the editor: write the thought, then Ctrl+Enter or "Save note" files it with the story's notes - attached to the open scene when there is one - and puts you back where you were. The first line becomes the note's title; if it is too long for one, the note keeps the whole text as well. A quick note you have not saved is still there when you open the card again in that story, until you close the tab or sign out.
+### Notes on top of any page
+
+The notes button in the top bar, or Ctrl+Alt+N, opens your notes in a small card on top of the page you are on. Notes made on the open scene, Plan entry or Assistant chat come first, then the rest of the story and the universe, then everything else. Start typing to search the titles and text of all your notes. The arrow keys move through the list and Enter opens a note; "New note" is first in the list, so Ctrl+Alt+N and then Enter starts one right away. Selecting a note in the Notes panel or in the command palette opens it in the card too.
+
+A note in the card saves as you type, like a scene, and an empty new note leaves nothing behind. Until a note has a title, lists show its first line. Esc goes back to the list, then closes the card and puts the cursor back where you were. The card stays open while you write, plan or talk to the Assistant, and when you go to another page. Drag it by the dots in its corner to move it, or select them and use the arrow keys.
+
+Each note remembers where it was made, shown under its name. The number on the notes button is how many were made on what you have open. What a note belongs to is separate: one made in a story belongs to that story, and the menu at the bottom of the card changes that to the universe or to "No story". A note that belongs to no story stays when a story is deleted, and the Assistant sees it only when you attach it to a chat. "All notes" lists every note you have, and "Open in full" opens one on its page, with its history and the Pin and Delete buttons.
 
 ## History
 

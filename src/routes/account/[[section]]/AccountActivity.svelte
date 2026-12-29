@@ -61,7 +61,7 @@
 				return withQuery(resolve('/universes/[id]/notes', { id: row.universeSlug }), {
 					note: row.id
 				});
-			return null;
+			return withQuery(resolve('/notes'), { note: row.id });
 		}
 		if (row.universeSlug)
 			return withQuery(resolve('/universes/[id]/plan', { id: row.universeSlug }), {

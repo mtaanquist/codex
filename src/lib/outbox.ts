@@ -25,6 +25,7 @@ import {
 	type EntityFields,
 	type NoteFields
 } from './record-fields';
+import type { NewNote } from './wire-types';
 import { outdatedApp, saveProtocolHeaders } from './save-protocol';
 import { textHash } from './text-hash';
 
@@ -459,11 +460,12 @@ function recordSave(copy: RecordCopy): {
 } {
 	const { kind, id, storyId } = parseTarget(copy.target)!;
 	if (kind === 'note') {
-		const fields = copy.data as NoteFields;
+		// create: a note typed offline and not stored yet (see NoteEditor).
+		const fields = copy.data as NoteFields & { create?: NewNote };
 		return {
 			url: `/api/notes/${id}`,
 			text: noteFieldsText(fields),
-			body: { title: fields.title, bodyMd: fields.bodyMd }
+			body: { title: fields.title, bodyMd: fields.bodyMd, create: fields.create }
 		};
 	}
 	const fields = copy.data as EntityFields;

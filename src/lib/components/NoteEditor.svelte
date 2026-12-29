@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
 	import { EditorView } from '@codemirror/view';
@@ -11,14 +11,34 @@
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
+	import type { NewNote } from '#lib/wire-types';
 
 	let {
 		note,
-		onStatus
+		onStatus,
+		card = false,
+		create = null,
+		prefill = '',
+		onCreated,
+		tools
 	}: {
 		note: { id: string; title: string | null; bodyMd: string };
 		onStatus: (status: SaveStatus) => void;
+		// In the notes card: small, with its tools beside the title. The card
+		// outlives the page, so going to another one does not close the note.
+		card?: boolean;
+		// A note not stored yet, made by its first save once it holds something.
+		create?: NewNote | null;
+		// Text the new note starts with, not saved anywhere yet.
+		prefill?: string;
+		onCreated?: () => void;
+		tools?: Snippet;
 	} = $props();
+
+	// svelte-ignore state_referenced_locally
+	let created = !create;
+	// What the first save adds. Not a state proxy: the device copy cannot hold one.
+	const creating = () => (created ? {} : { create: $state.snapshot(create) });
 
 	const SAVE_DEBOUNCE_MS = 800;
 
@@ -52,7 +72,8 @@
 		snapshot: () =>
 			view
 				? {
-						data: noteFields(title, view.state.doc.toString()),
+						// With what makes a new note, so the outbox can make it too.
+						data: { ...noteFields(title, view.state.doc.toString()), ...creating() },
 						base: saver.saved(),
 						...saver.position()
 					}
@@ -76,15 +97,21 @@
 		save: async ({ keepalive }) => {
 			if (!view) return;
 			const bodyMd = view.state.doc.toString();
+			// Typed and taken out again before a save: nothing to make a note of.
+			if (!created && !title.trim() && !bodyMd.trim()) return;
 			await saver.save({
 				keepalive,
 				fields: noteFields(title, bodyMd),
-				body: { title, bodyMd }
+				body: { title, bodyMd, ...creating() }
 			});
+			if (created) return;
+			created = true;
+			onCreated?.();
 		}
 	});
 	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', flow.holding, autosave, { local });
+	// svelte-ignore state_referenced_locally
+	if (!card) guardConflictLeaving('note', flow.holding, autosave, { local });
 
 	// Same contract as SceneEditor's, for the checkpoint form.
 	export async function flushSave(): Promise<void> {
@@ -93,6 +120,12 @@
 	}
 	export function isDirty(): boolean {
 		return autosave.hasUnsaved();
+	}
+
+	export function focusEnd() {
+		if (!view) return;
+		view.focus();
+		view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
 	}
 
 	const historyCompartment = new Compartment();
@@ -108,7 +141,7 @@
 		view = new EditorView({
 			parent: editorEl,
 			state: EditorState.create({
-				doc: note.bodyMd,
+				doc: prefill || note.bodyMd,
 				extensions: proseExtensions({
 					label: 'Note text',
 					placeholder: 'Jot anything: ideas, threads to pull, things to remember...',
@@ -121,7 +154,8 @@
 		// `title` through bind:value, but its input event fired before the
 		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
-		if (title !== (note.title ?? '')) scheduleSave();
+		if (title !== (note.title ?? '') || prefill) scheduleSave();
+		if (card) focusEnd();
 		void restoreLocalCopy({
 			local,
 			saver,
@@ -146,7 +180,24 @@
 
 <svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
 
-<div class="detail">
+{#snippet head()}
+	<div class="detail-head" class:card-head={card}>
+		<input
+			class="detail-title-input"
+			type="text"
+			placeholder={create ? 'New note' : 'Untitled note'}
+			aria-label="Note title"
+			autocomplete="off"
+			maxlength={MAX_TITLE}
+			bind:value={title}
+			oninput={scheduleSave}
+		/>
+		{@render tools?.()}
+	</div>
+{/snippet}
+
+{#if card}{@render head()}{/if}
+<div class="detail" class:card>
 	{#if flow.conflict}
 		<ConflictBanner
 			noun="note"
@@ -162,18 +213,7 @@
 			notSent={flow.notSent}
 		/>
 	{/if}
-	<div class="detail-head">
-		<input
-			class="detail-title-input"
-			type="text"
-			placeholder="Untitled note"
-			aria-label="Note title"
-			autocomplete="off"
-			maxlength={MAX_TITLE}
-			bind:value={title}
-			oninput={scheduleSave}
-		/>
-	</div>
+	{#if !card}{@render head()}{/if}
 	<div class="editor-cm" bind:this={editorEl}></div>
 </div>
 
@@ -195,5 +235,24 @@
 	.editor-cm {
 		min-height: 320px;
 		padding: 4px 0 12px;
+	}
+	.detail.card {
+		width: auto;
+		max-width: none;
+		margin: 0;
+		padding: 10px 14px;
+		overflow-y: auto;
+	}
+	.card .editor-cm {
+		min-height: 120px;
+		padding: 0;
+	}
+	.card .editor-cm :global(.cm-content) {
+		font-size: 15.5px;
+		line-height: 1.6;
+	}
+	.card-head .detail-title-input {
+		font-size: 13.5px;
+		letter-spacing: 0;
 	}
 </style>

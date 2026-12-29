@@ -132,7 +132,6 @@ const universeSettings = await import('../../src/routes/universes/[id]/[[section
 const storySettings =
 	await import('../../src/routes/stories/[id]/settings/[[section]]/+page.server');
 const homePage = await import('../../src/routes/+page.server');
-const storyPage = await import('../../src/routes/stories/[id]/+page.server');
 const storyNotesPage = await import('../../src/routes/stories/[id]/notes/+page.server');
 const universeNotesPage = await import('../../src/routes/universes/[id]/notes/+page.server');
 
@@ -613,21 +612,24 @@ describe('revision routes refuse another user', () => {
 });
 
 describe('note routes refuse another user', () => {
-	it('POST /api/notes', async () => {
-		await expectRefused(
-			notesRoute.POST,
-			event(B, { body: { storyId: s.storyA.id, title: 'Jot', bodyMd: 'B was here' } })
-		);
-		// B's own story with A's scene is refused as a scene outside the story.
-		await expectRefused(
-			notesRoute.POST,
-			event(B, { body: { storyId: s.storyB.id, sceneId: s.sceneA1.id, bodyMd: 'B was here' } }),
-			400
-		);
-		await expectAllowed(
-			notesRoute.POST,
-			event(A, { body: { storyId: s.storyA.id, sceneId: s.sceneA1.id, bodyMd: 'A jot' } })
-		);
+	it('GET /api/notes/[id]?open and PATCH', async () => {
+		const at = { params: { id: s.noteA.id } };
+		const open = { ...at, method: 'GET', path: '/?open' };
+		await expectRefused(noteRoute.GET, event(B, open));
+		await expectAllowed(noteRoute.GET, event(A, open));
+		const none = { ...at, method: 'PATCH', body: { storyId: null, universeId: null } };
+		await expectRefused(noteRoute.PATCH, event(B, none));
+		await expectAllowed(noteRoute.PATCH, event(A, none));
+	});
+
+	it('GET /api/notes lists only the asking user', async () => {
+		const list = async (user: TestUser) => {
+			const path = `/?story=${s.storyA.id}`;
+			const response = await notesRoute.GET(event(user, { method: 'GET', path }) as never);
+			return (await response.json()).notes.map((note: { id: string }) => note.id);
+		};
+		expect(await list(A)).toContain(s.noteA.id);
+		expect(await list(B)).not.toContain(s.noteA.id);
 	});
 
 	it('PUT /api/notes/[id]', async () => {
@@ -1375,8 +1377,6 @@ describe('story tags and their moderation', () => {
 });
 
 describe('nothing new is made inside the trash', () => {
-	const TRASHED_SCENE = 'That scene is in the trash. Restore it to add a note to it.';
-
 	it("the home page's new story refuses a trashed universe", async () => {
 		await db
 			.update(universes)
@@ -1391,12 +1391,8 @@ describe('nothing new is made inside the trash', () => {
 		expect(await snapshot()).toEqual(before);
 	});
 
-	it('a new story note refuses a trashed story on both paths', async () => {
+	it('a new story note refuses a trashed story', async () => {
 		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, s.storyA.id));
-		await expectRefused(
-			notesRoute.POST,
-			event(A, { body: { storyId: s.storyA.id, bodyMd: 'Jot' } })
-		);
 		const before = await snapshot();
 		const status = await Promise.resolve()
 			.then(() =>
@@ -1407,35 +1403,6 @@ describe('nothing new is made inside the trash', () => {
 				(err: unknown) => (isHttpError(err) ? err.status : 0)
 			);
 		expect(status).toBe(404);
-		expect(await snapshot()).toEqual(before);
-	});
-
-	it('a new note from QuickNote is made with its text in one step', async () => {
-		const response = await notesRoute.POST(
-			event(A, { body: { storyId: s.storyA.id, title: ' Jot ', bodyMd: 'Kept text.' } }) as never
-		);
-		expect(response.status).toBe(200);
-		const { id } = await response.json();
-		const [note] = await db.select().from(notes).where(eq(notes.id, id));
-		expect(note).toMatchObject({ title: 'Jot', bodyMd: 'Kept text.', storyId: s.storyA.id });
-		const history = await db.select().from(revisions).where(eq(revisions.entityId, id));
-		expect(history.map((row) => row.bodyMd)).toEqual(['Kept text.']);
-	});
-
-	it('a new note refuses a trashed scene on both paths', async () => {
-		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.sceneA2.id));
-		await expectRefused(
-			notesRoute.POST,
-			event(A, { body: { storyId: s.storyA.id, sceneId: s.sceneA2.id, bodyMd: 'Jot' } }),
-			409
-		);
-		const form = new FormData();
-		form.set('sceneId', s.sceneA2.id);
-		const before = await snapshot();
-		const result = await storyPage.actions.newSceneNote(
-			event(A, { params: { id: s.storyA.id }, form }) as never
-		);
-		expect(result).toMatchObject({ status: 409, data: { message: TRASHED_SCENE } });
 		expect(await snapshot()).toEqual(before);
 	});
 });

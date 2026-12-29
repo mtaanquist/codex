@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import Icon from './Icon.svelte';
 	import CrumbMenu from './CrumbMenu.svelte';
+	import NotesButton from './NotesButton.svelte';
 	import NotificationBell from './NotificationBell.svelte';
 	import BackgroundJobs from './BackgroundJobs.svelte';
 	import UserMenu from './UserMenu.svelte';
@@ -192,6 +193,7 @@
 				<Icon name="search" />
 				<span class="tool-search-label">Search <kbd>{mod} K</kbd></span>
 			</button>
+			<NotesButton />
 		{/if}
 		{#if (shell === 'public' || shell === 'reader') && page.data.browse}
 			<a class="appbar-link" href={browseHomeHref()} data-sveltekit-preload-data="tap">Browse</a>

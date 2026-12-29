@@ -1,7 +1,7 @@
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { ownedStory } from '#lib/server/story-access';
-import { createStoryNote, listStoryNotes, listUniverseNotes } from '#lib/server/notes';
+import { createNote, listStoryNotes, listUniverseNotes } from '#lib/server/notes';
 import { notesActions, selectedNote } from '#lib/server/notes-page';
 import { readingPageRef } from '#lib/server/publish';
 
@@ -30,6 +30,12 @@ export const actions: Actions = notesActions(async ({ params, locals }) => {
 	const { story, universe } = await ownedStory(params.id, locals.user!.id);
 	return {
 		notesPath: `/stories/${story.slug}/notes`,
-		createNote: () => createStoryNote(db, locals.user!.id, universe.id, story.id)
+		createNote: () =>
+			createNote(
+				db,
+				locals.user!.id,
+				{ universeId: universe.id, storyId: story.id },
+				`${story.title} - Notes`
+			)
 	};
 });

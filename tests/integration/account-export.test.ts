@@ -12,6 +12,7 @@ import {
 	characterBookArcs,
 	characterStoryNotes,
 	entityRelationships,
+	notes,
 	places,
 	relationTypes,
 	reviewComments,
@@ -104,9 +105,12 @@ describe('buildAccountExport', () => {
 			bodyMd: 'A picture ![x](/assets/11111111-1111-1111-1111-111111111111) here.'
 		});
 
+		await db.insert(notes).values({ ownerId, title: 'Loose', bodyMd: 'In no story.' });
+
 		const bytes = await zipBytes((await buildAccountExport(db, ownerId, stubLoader)).entries);
 		const zip = entries(bytes);
 
+		expect(zip.text('notebook/loose.md')).toContain('In no story.');
 		expect(zip.text('universes/mythos/universe.md')).toContain('The world.');
 		const character = zip.text('universes/mythos/characters/alice-vane.md');
 		expect(character).toContain('"Mrs. Fenwick"');

@@ -7,8 +7,10 @@ Option on a Mac, Ctrl and Alt everywhere else.
 
 - **Ctrl+K**: open the command palette to jump to any universe, story, scene, or
   entity, or run a command (new scene, switch view, focus mode, and more).
-- **Ctrl+Alt+N**: on a story's Write page, open the quick-note card to jot a
-  note without leaving the editor. Ctrl+Enter saves it, Esc closes it.
+- **Ctrl+Alt+N**: open your notes on top of any page. Enter starts a new note, the
+  up and down arrows move to one you have, and typing searches them all. Esc
+  goes back to the list, then closes it. With a note already open, the shortcut
+  moves the cursor into it.
 - **Arrow keys** move through any open menu, and Home and End jump to its first
   and last item. Esc closes the menu.
 

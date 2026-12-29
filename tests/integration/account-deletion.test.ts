@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
@@ -13,6 +13,7 @@ import {
 	entityMentions,
 	entityRelationships,
 	loreEntries,
+	notes,
 	notifications,
 	pendingObjectDeletions,
 	places,
@@ -280,7 +281,30 @@ describe('purgeAccount', () => {
 			await db.insert(syncOps).values({ ownerId: userId, opId: crypto.randomUUID() });
 		}
 
+		// A note that belongs to no universe, with its history.
+		const looseNotes = await db
+			.insert(notes)
+			.values([
+				{ ownerId: victim, bodyMd: 'Loose.' },
+				{ ownerId: bystander, bodyMd: 'Kept.' }
+			])
+			.returning();
+		await db.insert(revisions).values(
+			looseNotes.map(({ id, bodyMd }) => ({
+				entityType: 'note' as const,
+				entityId: id,
+				bodyMd,
+				reason: 'autosave' as const
+			}))
+		);
+
 		await purgeAccount(db, victim, stubStore);
+
+		expect((await db.select().from(notes)).map((note) => note.bodyMd)).toEqual(['Kept.']);
+		const looseIds = looseNotes.map((note) => note.id);
+		expect(
+			await db.select().from(revisions).where(inArray(revisions.entityId, looseIds))
+		).toHaveLength(1);
 
 		// The victim is gone, root and branch, with the deletions the purge recorded.
 		for (const table of [syncDeletions, syncOps]) {

@@ -7,12 +7,14 @@ import {
 	assistantChatSummaries,
 	assistantChats,
 	exportArtifacts,
+	notes,
 	notifications,
 	pendingObjectDeletions,
 	publications,
 	reviewComments,
 	reviewers,
 	reviewSuggestions,
+	revisions,
 	sceneAudioChunks,
 	sessions,
 	syncDeletions,
@@ -26,6 +28,7 @@ import {
 	webauthnCredentials
 } from './db/schema.ts';
 import { purgeUniverseWithin } from './universe-lifecycle.ts';
+import { deleteRefusedEdits } from './refused-edits.ts';
 import { isDeadlock, isForeignKeyViolation } from './db-errors.ts';
 import { consumeToken, reserveToken, revokeTokens } from './tokens.ts';
 import { revokeAllGrants } from './mcp/oauth.ts';
@@ -175,6 +178,20 @@ export async function purgeAccount(
 				.from(universes)
 				.where(eq(universes.ownerId, userId));
 			for (const universe of universeRows) await purgeUniverseWithin(tx, universe.id);
+
+			// Notes that belong to no universe, with their history after the rows, as
+			// the universe purge takes its own.
+			const looseNotes = await tx
+				.delete(notes)
+				.where(eq(notes.ownerId, userId))
+				.returning({ id: notes.id });
+			const looseIds = looseNotes.map((row) => row.id);
+			if (looseIds.length > 0) {
+				await tx
+					.delete(revisions)
+					.where(and(eq(revisions.entityType, 'note'), inArray(revisions.entityId, looseIds)));
+				await deleteRefusedEdits(tx, 'note', looseIds);
+			}
 
 			// Saved speech audio: the scene purges above queued their chunks (after
 			// locking the scenes, so none saved meanwhile is missed); any row left
