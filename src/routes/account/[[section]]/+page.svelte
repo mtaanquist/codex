@@ -8,6 +8,7 @@
 	import { flushBeforeNavigate, flushFocusedField } from '#lib/autosave-form';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { libraryCrumb, pageCrumb } from '#lib/chrome';
+	import { desktopApp } from '#lib/desktop-app';
 	import SettingsShell from '#lib/components/SettingsShell.svelte';
 	import SettingsNavItem from '#lib/components/SettingsNavItem.svelte';
 	import AccountProfile from './AccountProfile.svelte';
@@ -19,6 +20,7 @@
 	import AccountConnections from './AccountConnections.svelte';
 	import { discardTyped, leaveGuard, typedElsewhere } from '#lib/saved-form.svelte';
 	import AccountDisplay from './AccountDisplay.svelte';
+	import AccountApp from './AccountApp.svelte';
 	import AccountEditor from './AccountEditor.svelte';
 	import AccountNotifications from './AccountNotifications.svelte';
 	import AccountPageSetup from './AccountPageSetup.svelte';
@@ -71,6 +73,7 @@
 		| 'connections'
 		| 'voice'
 		| 'display'
+		| 'app'
 		| 'editor'
 		| 'notifications'
 		| 'pagesetup'
@@ -86,6 +89,11 @@
 	// on, so an action result lands where it belongs without any bookkeeping.
 	let active: Section = $derived((page.params.section as Section) ?? 'profile');
 
+	// Known only in the browser, so after the page is hydrated.
+	let inApp = $state(false);
+	$effect(() => void (inApp = desktopApp() !== undefined));
+	const title = $derived(data.local || active === 'app' ? 'App settings' : 'Account');
+
 	// "On this page" links for the sections too long for one screen, nested
 	// under the active sidebar item; the ids sit on each group's block in
 	// AccountSecurity and AccountAssistant.
@@ -97,6 +105,7 @@
 			{ id: 'security-passkeys', label: 'Passkeys' },
 			{ id: 'security-provider', label: 'Sign-in provider' },
 			{ id: 'security-sessions', label: 'Sessions' },
+			{ id: 'security-link-app', label: 'Link the desktop app' },
 			{ id: 'security-data', label: 'Your data' },
 			{ id: 'security-delete', label: 'Delete account' }
 		],
@@ -141,13 +150,13 @@
 <svelte:window onpagehide={flushFocusedField} />
 
 <svelte:head>
-	<title>Account - Codex</title>
+	<title>{title} - Codex</title>
 </svelte:head>
 
 <SettingsShell>
 	{#snippet topbar()}
 		<AppBar
-			crumbs={[libraryCrumb(), pageCrumb('Account')]}
+			crumbs={[libraryCrumb(), pageCrumb(title)]}
 			helpTopic={active === 'security'
 				? 'security'
 				: active === 'apps'
@@ -178,7 +187,7 @@
 			</div>
 		</div>
 
-		<nav class="admin-nav" aria-label="Account settings">
+		<nav class="admin-nav" aria-label={data.local ? 'App settings' : 'Account settings'}>
 			<div class="admin-nav-label">You</div>
 			<SettingsNavItem
 				href={sectionHref('profile')}
@@ -361,10 +370,13 @@
 			<SettingsNavItem
 				href={sectionHref('display')}
 				label="Appearance"
-				active={active === 'display' || active === 'editor'}
+				active={active === 'display' || active === 'editor' || active === 'app'}
 				subroutes={[
 					{ href: sectionHref('display'), label: 'Display', active: active === 'display' },
-					{ href: sectionHref('editor'), label: 'Editor', active: active === 'editor' }
+					{ href: sectionHref('editor'), label: 'Editor', active: active === 'editor' },
+					...(inApp
+						? [{ href: sectionHref('app'), label: 'Desktop app', active: active === 'app' }]
+						: [])
 				]}
 			>
 				{#snippet icon()}
@@ -545,6 +557,11 @@
 	<!-- ========== DISPLAY ========== -->
 	<section class="admin-section" class:active={active === 'display'}>
 		<AccountDisplay {data} {form} />
+	</section>
+
+	<!-- ========== DESKTOP APP ========== -->
+	<section class="admin-section" class:active={active === 'app'}>
+		{#if active === 'app'}<AccountApp {data} />{/if}
 	</section>
 
 	<!-- ========== EDITOR ========== -->

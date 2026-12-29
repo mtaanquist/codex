@@ -67,7 +67,7 @@ export async function armToken(db: Database, tokenId: string): Promise<ArmResult
 }
 
 // Issues a token and returns the raw value in one step. Emailed links must not
-// use this (reserve and queue the id instead); tests use it to mint a token.
+// use this (reserve and queue the id instead); it is for one shown at once.
 export async function issueToken(
 	db: Database,
 	userId: string,

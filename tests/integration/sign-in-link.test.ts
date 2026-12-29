@@ -30,7 +30,8 @@ const { db, pool } = (await import('#lib/server/db')) as unknown as {
 };
 const { resetRateLimits } = await import('#lib/server/rate-limit');
 const { queueEmail } = await import('#lib/server/jobs');
-const { requestSignInLink, redeemSignInLink } = await import('../../src/lib/server/sign-in-link');
+const { createAppLink, requestSignInLink, redeemSignInLink } =
+	await import('../../src/lib/server/sign-in-link');
 const { confirmEmailChange, revokeOtherSessions, setAccountPassword, startEmailChange } =
 	await import('../../src/lib/server/account');
 const { requestPasswordReset, resetPassword } = await import('../../src/lib/server/password-reset');
@@ -114,6 +115,17 @@ describe('requestSignInLink', () => {
 		expect(await redeemSignInLink(db, first)).toBeNull();
 		expect(await redeemSignInLink(db, second)).toBe(userId);
 	});
+});
+
+it('makes a key for the desktop app that is a sign-in link, and replaces the last', async () => {
+	const token = async () =>
+		new URL(await createAppLink(db, userId, 'https://codex.example.com')).searchParams.get(
+			'token'
+		)!;
+	const first = await token();
+	const second = await token();
+	expect(await redeemSignInLink(db, first)).toBeNull();
+	expect(await redeemSignInLink(db, second)).toBe(userId);
 });
 
 describe('redeemSignInLink', () => {

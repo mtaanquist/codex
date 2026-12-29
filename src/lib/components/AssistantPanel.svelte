@@ -540,7 +540,7 @@
 			}
 			if (!response.ok || !response.body) {
 				appendToReply(
-					'Sorry, I could not reach the Assistant. Check the endpoint in your account settings.'
+					'Sorry, I could not reach the Assistant. Check the endpoint in your settings.'
 				);
 				markUnsaved(true);
 				return;
@@ -1902,7 +1902,7 @@
 						{#if message.stopped === 'budget'}
 							<p class="stopped-note">
 								The Assistant ran out of lookups for this reply, so it may have missed something. To
-								let it read more, raise Lookups per reply on your account page, under Assistant.
+								let it read more, raise Lookups per reply in your settings, under Assistant.
 							</p>
 						{:else if message.stopped === 'context'}
 							<p class="stopped-note">

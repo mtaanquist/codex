@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { dismiss } from '#lib/dismiss';
 	import { menu } from '#lib/menu';
+	import { BACK_UP, CHANGE_PLACE, QUIT, desktopApp } from '#lib/desktop-app';
 	import { authorInitials } from '#lib/review-ui';
 	import Icon from './Icon.svelte';
 
@@ -14,6 +15,9 @@
 		isModerator?: boolean;
 	};
 	const user = $derived(page.data.user as MenuUser | null);
+
+	const local = $derived(page.data.local);
+	const app = desktopApp();
 
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement>();
@@ -33,8 +37,8 @@
 			bind:this={trigger}
 			class="avatar"
 			type="button"
-			title="Account"
-			aria-label="Account menu"
+			title={local ? 'App' : 'Account'}
+			aria-label={local ? 'App menu' : 'Account menu'}
 			aria-haspopup="menu"
 			aria-expanded={open}
 			onclick={() => (open = !open)}
@@ -52,7 +56,7 @@
 					<span class="avatar-dd-pic">{authorInitials(user.displayName)}</span>
 					<div>
 						<div class="avatar-dd-name">{user.displayName}</div>
-						{#if !page.data.local}<div class="avatar-dd-mail">{user.email}</div>{/if}
+						{#if !local}<div class="avatar-dd-mail">{user.email}</div>{/if}
 					</div>
 				</div>
 
@@ -65,8 +69,19 @@
 						onclick={() => (open = false)}
 					>
 						<Icon name="gear" size={16} />
-						<span class="lbl">Account settings</span>
+						<span class="lbl">{local ? 'App settings' : 'Account settings'}</span>
 					</a>
+					{#if app && !local}
+						<a
+							class="avatar-dd-item"
+							role="menuitem"
+							href={resolve('/account/[[section]]', { section: 'app' })}
+							onclick={() => (open = false)}
+						>
+							<Icon name="gear" size={16} />
+							<span class="lbl">App settings</span>
+						</a>
+					{/if}
 					{#if user.isAdmin}
 						<a
 							class="avatar-dd-item"
@@ -104,7 +119,31 @@
 					</a>
 				</div>
 
-				{#if !page.data.local}
+				{#if app}
+					<div class="avatar-dd-sep"></div>
+					<div class="avatar-dd-group">
+						{#each local ? [BACK_UP, CHANGE_PLACE, QUIT] : [CHANGE_PLACE, QUIT] as { command, label } (command)}
+							<button
+								class="avatar-dd-item"
+								role="menuitem"
+								type="button"
+								onclick={() => {
+									open = false;
+									trigger?.focus();
+									void app.run(command);
+								}}
+							>
+								<Icon
+									name={command === 'quit' ? 'close' : command === 'back-up' ? 'copy' : 'arrow-out'}
+									size={16}
+								/>
+								<span class="lbl">{label}</span>
+							</button>
+						{/each}
+					</div>
+				{/if}
+
+				{#if !local}
 					<div class="avatar-dd-sep"></div>
 					<div class="avatar-dd-group">
 						<form method="POST" action={resolve('/logout')} onsubmit={signOutSubmit}>

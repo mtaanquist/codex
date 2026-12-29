@@ -2,7 +2,7 @@
 // (npm run build in the repository root) and a display.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -107,16 +107,43 @@ test('what was typed last is there after quitting and starting again', async () 
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in. It went out.').first().waitFor();
 
+	// The app's own options: in the settings, the search and the menu.
+	const { app: running, page: open } = again;
+	assert.match(
+		await running.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()),
+		/ - Codex Writing$/
+	);
+	await open.getByRole('button', { name: 'App menu' }).click();
+	await open.getByRole('menuitem', { name: 'App settings' }).click();
+	await open.getByRole('link', { name: 'Appearance' }).click();
+	await open.getByRole('link', { name: 'Desktop app' }).click();
+	await open.getByLabel('Zoom').selectOption('125');
+	const zoom = () =>
+		open.evaluate(async () => (await /** @type {any} */ (window).codexApp.settings()).zoom);
+	assert.equal(await zoom(), 125);
+	await open.keyboard.press('ControlOrMeta+k');
+	await open.keyboard.type('actual size');
+	await open.keyboard.press('Enter');
+	while ((await zoom()) !== 100) await open.waitForTimeout(100);
+
 	// Backed up from the menu, and opened again from the file.
 	const backups = join(data, 'backups');
 	mkdirSync(backups);
 	await pickInDialogs(again.app, backups);
-	await fromFileMenu(again.app, 'Back up now');
+	await open.getByRole('button', { name: 'App menu' }).click();
+	await open.getByRole('menuitem', { name: 'Back up now' }).click();
 	const findBackup = () => readdirSync(backups).find((name) => name.endsWith('.codex'));
 	while (!findBackup()) await again.page.waitForTimeout(100);
 	await again.page.getByRole('link', { name: 'Codex, your library' }).click();
 	await pickInDialogs(again.app, join(backups, findBackup() ?? ''));
-	await fromFileMenu(again.app, 'Change where you write');
+	const left = open.url();
+	await fromFileMenu(again.app, 'Change where your library is stored');
+	await open.getByRole('button', { name: 'Choose a file' }).waitFor();
+	// Only what is not in use already, and a way back.
+	assert.equal(await open.getByRole('button', { name: 'Write on this computer' }).count(), 0);
+	await open.getByRole('button', { name: 'Back to your library' }).click();
+	await open.waitForURL(left);
+	await fromFileMenu(again.app, 'Change where your library is stored');
 	await again.page.getByRole('button', { name: 'Choose a file' }).click();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in.').first().waitFor();
@@ -127,11 +154,11 @@ test('what was typed last is there after quitting and starting again', async () 
 test('moves to a server, and says when an address is not one', async () => {
 	/** @param {string} appHeader */
 	const site = async (appHeader, movedTo = '') => {
-		const server = createServer((_, response) => {
+		const server = createServer((request, response) => {
 			if (movedTo) return response.writeHead(301, { Location: movedTo }).end();
 			if (appHeader) response.setHeader('X-Codex-App', appHeader);
 			response.setHeader('Content-Type', 'text/html');
-			response.end('<h1>Sign in</h1>');
+			response.end(`<h1>Sign in</h1><p>${request.url}</p>`);
 		}).listen(0, '127.0.0.1');
 		await once(server, 'listening');
 		after(() => server.close());
@@ -144,15 +171,28 @@ test('moves to a server, and says when an address is not one', async () => {
 
 	const { app, page } = await launch();
 	await page.getByRole('heading', { name: 'Your library' }).waitFor();
-	await fromFileMenu(app, 'Change where you write');
+	await fromFileMenu(app, 'Change where your library is stored');
 	await page.getByLabel('Address').fill(other);
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await page.getByText(`There is no Codex at ${other}.`).waitFor();
-	await page.getByLabel('Address').fill(moved);
+	await page.getByLabel('address').fill(`${moved}/login/link?token=a-key`);
 	await page.getByRole('button', { name: 'Connect' }).click();
-	await page.getByRole('heading', { name: 'Sign in' }).waitFor();
-	// The page of a server gets nothing of the app's own.
+	await page.getByText('/login/link?token=a-key').waitFor();
+	// The page of a server gets the harmless options, and no others.
 	assert.equal(await page.evaluate(() => 'codex' in window), false);
+	await pickInDialogs(app, data);
+	const settings = () =>
+		page.evaluate(async () => {
+			const { codexApp } = /** @type {any} */ (window);
+			await codexApp.setZoom(125);
+			await codexApp.run('backup-folder');
+			return codexApp.settings();
+		});
+	assert.deepEqual(await settings(), { zoom: 125, backupFolder: null });
+	assert.equal(
+		readFileSync(join(data, 'backup.json'), 'utf8').includes(JSON.stringify(data)),
+		false
+	);
 	await app.close();
 
 	const again = await launch();
@@ -162,5 +202,10 @@ test('moves to a server, and says when an address is not one', async () => {
 	await again.page.goto(`${codex}/account/security`);
 	await again.page.evaluate((provider) => location.replace(provider), `${other}/authorize`);
 	await again.page.waitForURL(`${other}/authorize`);
+	// The provider's page gets no answer.
+	assert.equal(
+		await again.page.evaluate(() => /** @type {any} */ (window).codexApp.settings()),
+		undefined
+	);
 	await again.app.close();
 });

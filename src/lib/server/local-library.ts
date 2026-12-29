@@ -44,6 +44,7 @@ export const NOT_LOCAL_ACTIONS = [
 	'disconnectOidc',
 	'changeEmail',
 	'changePassword',
+	'linkApp',
 	'revokeSession',
 	'revokeOthers',
 	'deleteAccount'

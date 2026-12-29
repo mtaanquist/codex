@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
 import { isInstallerFor, isNewer } from './new-version.js';
-import { serverOrigin } from './server-address.js';
+import { serverOrigin, serverPage } from './server-address.js';
 
 /** @typedef {{ use: 'computer' } | { use: 'server', origin: string }} Choice */
 
@@ -33,7 +33,7 @@ function savedChoice() {
 	return existsSync(choicePath) ? JSON.parse(readFileSync(choicePath, 'utf8')) : null;
 }
 
-/** @param {{ error?: string, address?: string, opening?: '1' }} [query] */
+/** @param {{ error?: string, address?: string, opening?: '1', now?: string }} [query] */
 async function showStart(query = {}) {
 	try {
 		await window?.loadFile(join(import.meta.dirname, 'start.html'), { query });
@@ -63,13 +63,39 @@ async function useComputer() {
 		writer: userInfo().username,
 		onCrash
 	});
-	home = library.origin;
+	const { origin } = library;
+	const [kept] = await session.defaultSession.cookies.get({ url: origin, name: 'session' });
+	// Out of date, or from before another library was opened from a file.
+	const refused = !kept || (await ask(origin, ''))?.status === 401;
 	// Good for another year from today.
-	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
-	if (kept) await keepSession(home, kept.value);
+	await keepSession(origin, refused ? await library.signIn() : kept.value);
+	await Promise.all(PAGES.map((path) => ask(origin, path)));
+	// Not before: the menu could leave for the start page meanwhile.
+	home = origin;
 	await openHome();
 	void backUpIfDue();
 }
+
+/**
+ * One of each kind. The server loads the code of a page when it is first asked
+ * for, which a virus scanner makes slow, so the app asks while the writer still
+ * waits. Nothing has to have the id x for that.
+ */
+const PAGES = [
+	'',
+	'account',
+	'stories/x',
+	'stories/x/plan',
+	'universes/x',
+	'universes/x/plan',
+	'docs'
+];
+
+/** @param {string} origin @param {string} path */
+const ask = (origin, path) =>
+	net
+		.fetch(`${origin}/${path}`, { credentials: 'include', signal: AbortSignal.timeout(30_000) })
+		.catch(() => null);
 
 /** @param {string} url @param {string} value */
 const keepSession = (url, value) =>
@@ -178,9 +204,11 @@ async function chooseBackupFolder() {
 	await backUpNow();
 }
 
+const atLibrary = () => library !== null && home === library.origin;
+
 async function backUpNow() {
 	if (!window) return;
-	if (!library || home !== library.origin) {
+	if (!atLibrary()) {
 		await dialog.showMessageBox(window, {
 			message: 'Open the library on this computer first.',
 			detail: 'Only that is backed up here, not what is on a server.'
@@ -214,15 +242,15 @@ async function backUpIfDue() {
 	if (response === 0) await chooseBackupFolder();
 }
 
-/** @param {string} origin */
-async function useServer(origin) {
+/** @param {string} origin @param {string} [page] */
+async function useServer(origin, page) {
 	home = origin;
-	await openHome();
+	await openHome(page);
 }
 
-async function openHome() {
+async function openHome(page = '/') {
 	// A load the page itself replaces rejects, though the page is there.
-	await window?.loadURL(`${home}/`).catch(() => {});
+	await window?.loadURL(`${home}${page}`).catch(() => {});
 }
 
 /** @param {unknown} error */
@@ -279,6 +307,12 @@ handleChoice('use-computer', async () => {
 	}
 });
 
+handleChoice('go-back', async () => {
+	home = new URL(leftPage).origin;
+	await window?.loadURL(leftPage).catch(() => {});
+	return null;
+});
+
 handleChoice('open-file', async () => {
 	if (!window) return null;
 	// One can stay open over words that are not saved yet.
@@ -305,7 +339,10 @@ handleChoice('open-file', async () => {
 		saveJson(choicePath, { use: 'computer' });
 		return null;
 	} catch (error) {
-		return words(error);
+		if (library) return words(error);
+		// Closed for the new one: there is nothing to go back to.
+		await showStart({ error: words(error) });
+		return null;
 	}
 });
 
@@ -339,7 +376,7 @@ function findServer(origin) {
 
 handleChoice('use-server', async (address) => {
 	const typed = serverOrigin(String(address));
-	if (!typed) return 'That is not a web address.';
+	if (!typed) return 'That is not a key or a web address.';
 	let origin;
 	try {
 		origin = await findServer(typed);
@@ -348,7 +385,7 @@ handleChoice('use-server', async (address) => {
 		return `${typed} did not answer. Check the address and your connection.`;
 	}
 	saveJson(choicePath, { use: 'server', origin });
-	await useServer(origin);
+	await useServer(origin, serverPage(String(address)));
 	return null;
 });
 
@@ -368,6 +405,10 @@ app.on('browser-window-created', (_, created) => {
 	created.on('close', () => {
 		if (!closingSince.has(contents)) closingSince.set(contents, Date.now());
 	});
+	created.on('page-title-updated', (event, title) => {
+		event.preventDefault();
+		created.setTitle(title.replace(/\bCodex$/, 'Codex Writing'));
+	});
 });
 
 // Every window: links that leave Codex open in the browser. A server may send
@@ -379,7 +420,10 @@ app.on('web-contents-created', (_, contents) => {
 			return {
 				action: 'allow',
 				outlivesOpener: true,
-				overrideBrowserWindowOptions: { webPreferences: { preload: PRELOAD } }
+				overrideBrowserWindowOptions: {
+					autoHideMenuBar: true,
+					webPreferences: { preload: PRELOAD }
+				}
 			};
 		}
 		openOutside(url);
@@ -491,7 +535,9 @@ function openWindow() {
 			height: 860,
 			minWidth: 480,
 			minHeight: 480,
-			title: 'Codex',
+			title: 'Codex Writing',
+			// Alt shows it. The pages of an older server have no app options.
+			autoHideMenuBar: true,
 			webPreferences: { preload: PRELOAD }
 		})
 	);
@@ -534,6 +580,66 @@ function useWindow(next) {
 	});
 }
 
+/** The page the writer left for the start page. */
+let leftPage = '';
+function changePlace() {
+	if (!home || !window) return;
+	const url = window.webContents.getURL();
+	// Not a sign-in provider's page.
+	leftPage = isHome(url) ? url : `${home}/`;
+	void showStart({ now: atLibrary() ? 'computer' : home });
+}
+const showLibraryFolder = () =>
+	void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data);
+
+/** @typedef {import('electron').WebContents} WebContents */
+/** What a page of Codex can ask the app to do. @type {Record<string, (contents: WebContents) => unknown>} */
+const COMMANDS = {
+	'change-place': changePlace,
+	'zoom-in': (contents) => contents.setZoomLevel(contents.getZoomLevel() + 0.5),
+	'zoom-out': (contents) => contents.setZoomLevel(contents.getZoomLevel() - 0.5),
+	'zoom-reset': (contents) => contents.setZoomLevel(0),
+	'full-screen': (contents) => {
+		const page = BrowserWindow.fromWebContents(contents);
+		page?.setFullScreen(!page.isFullScreen());
+	},
+	quit: () => app.quit()
+};
+/** The same, only for the library on this computer. @type {Record<string, () => unknown>} */
+const LIBRARY_COMMANDS = {
+	'back-up': backUpNow,
+	'backup-folder': chooseBackupFolder,
+	'library-folder': showLibraryFolder
+};
+
+/**
+ * Answers the pages of the library or the server the app is on, and not the
+ * other sites a sign-in goes through.
+ * @param {string} name
+ * @param {(contents: WebContents, argument: unknown) => unknown} answer
+ */
+function handlePage(name, answer) {
+	ipcMain.handle(name, (event, argument) =>
+		isHome(event.senderFrame?.url ?? '') ? answer(event.sender, argument) : undefined
+	);
+}
+handlePage('app-run', async (contents, name) => {
+	const command = String(name);
+	if (Object.hasOwn(COMMANDS, command)) await COMMANDS[command](contents);
+	else if (atLibrary() && Object.hasOwn(LIBRARY_COMMANDS, command)) {
+		await LIBRARY_COMMANDS[command]();
+	}
+});
+handlePage('app-settings', (contents) => ({
+	zoom: Math.round(contents.getZoomFactor() * 100),
+	backupFolder: (atLibrary() && backupState().folder) || null
+}));
+// Chromium keeps it for each address.
+handlePage('app-zoom', (contents, percent) => {
+	const factor = Number(percent) / 100;
+	if (factor >= 0.5 && factor <= 3) contents.setZoomFactor(factor);
+});
+
 function setMenu() {
 	const mac = process.platform === 'darwin';
 	Menu.setApplicationMenu(
@@ -542,14 +648,11 @@ function setMenu() {
 			{
 				label: 'File',
 				submenu: [
-					{ label: 'Change where you write', click: () => home && void showStart() },
+					{ label: 'Change where your library is stored', click: changePlace },
 					{ type: 'separator' },
 					{ label: 'Back up now', click: () => void backUpNow() },
 					{ label: 'Choose the backup folder', click: () => void chooseBackupFolder() },
-					{
-						label: 'Show the library folder',
-						click: () => void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data)
-					},
+					{ label: 'Show the library folder', click: showLibraryFolder },
 					{ type: 'separator' },
 					{ role: mac ? 'close' : 'quit' }
 				]

@@ -6,9 +6,19 @@ const { contextBridge, ipcRenderer } = require('electron');
 if (location.protocol === 'file:') {
 	contextBridge.exposeInMainWorld('codex', {
 		useComputer: () => ipcRenderer.invoke('use-computer'),
+		goBack: () => ipcRenderer.invoke('go-back'),
 		openFile: () => ipcRenderer.invoke('open-file'),
 		/** @param {string} address */
 		useServer: (address) => ipcRenderer.invoke('use-server', address)
+	});
+} else {
+	// For the pages of Codex. The app answers no others (see handlePage).
+	contextBridge.exposeInMainWorld('codexApp', {
+		/** @param {string} command */
+		run: (command) => ipcRenderer.invoke('app-run', command),
+		settings: () => ipcRenderer.invoke('app-settings'),
+		/** @param {number} percent */
+		setZoom: (percent) => ipcRenderer.invoke('app-zoom', percent)
 	});
 }
 

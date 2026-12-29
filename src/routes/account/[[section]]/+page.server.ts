@@ -119,6 +119,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		![
 			'security',
 			'display',
+			'app',
 			'editor',
 			'notifications',
 			'pagesetup',

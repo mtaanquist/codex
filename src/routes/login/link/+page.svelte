@@ -23,7 +23,7 @@
 			<input type="hidden" name="agreed-session" />
 			<p class="auth-lede">
 				You are signed in as <strong>{data.signedInAs}</strong>. To use this link, sign out and then
-				open the link from your email again.
+				open the link from your email, or paste your key in the app, again.
 			</p>
 			<div class="auth-actions">
 				<button class="btn btn-primary" type="submit">Sign out</button>

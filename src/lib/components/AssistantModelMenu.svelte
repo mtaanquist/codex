@@ -153,7 +153,7 @@
 		{#if loading}
 			Loading models...
 		{:else if !complete}
-			Could not list the models your endpoint offers. Check the endpoint on your account page.
+			Could not list the models your endpoint offers. Check the endpoint in your settings.
 		{/if}
 	</p>
 </div>

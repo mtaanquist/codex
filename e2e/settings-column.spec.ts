@@ -64,6 +64,7 @@ test('security lists its groups under "On this page"', async ({ page }) => {
 		// The suite configures a sign-in provider (see playwright.config.ts).
 		'Sign-in provider',
 		'Sessions',
+		'Link the desktop app',
 		'Your data',
 		'Delete account'
 	]);
