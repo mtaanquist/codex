@@ -133,9 +133,9 @@
 	async function askToClose(): Promise<boolean> {
 		if (autosave.isDirty()) local.writeNow();
 		if (await local.kept()) return true;
-		await autosave.flush();
+		const sent = (await autosave.settle()) || autosave.notSentReason();
 		if (!autosave.hasUnsaved()) return true;
-		return askConfirm(conflictLeaveQuestion('note', 'kept', autosave.notSentReason()));
+		return askConfirm(conflictLeaveQuestion('note', flow.holding() ?? 'kept', sent));
 	}
 
 	export function focusEnd() {

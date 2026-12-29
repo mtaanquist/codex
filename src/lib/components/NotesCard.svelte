@@ -343,6 +343,7 @@
 			message = 'That note is not saved yet, so its page cannot open.';
 			return;
 		}
+		if (!(await leaving.allowed())) return;
 		closeFor();
 		await tick();
 		// The server builds the address as an app path.
