@@ -247,6 +247,20 @@ describe('handle with a session', () => {
 		expect(await outcome('/login/link?token=abc', 'live-token')).toBe('resolved');
 	});
 
+	// #3041: Back must read a signed-in page again, not show the text it first had.
+	it('keeps the browser from storing its pages, and no other answer', async () => {
+		const { event, resolve } = request('/notes', 'live-token');
+		const answer = async (headers: Record<string, string>) => {
+			resolve.mockResolvedValueOnce(new Response('ok', { headers }));
+			return (await handle({ event, resolve } as never)).headers.get('cache-control');
+		};
+		expect(await answer({ 'content-type': 'text/html' })).toBe('private, no-store');
+		expect(await answer({ 'content-type': 'image/png' })).toBeNull();
+		expect(await answer({ 'content-type': 'text/html', 'cache-control': 'no-cache' })).toBe(
+			'no-cache'
+		);
+	});
+
 	it('refuses to use a sign-in link', async () => {
 		const { event, resolve } = request('/login/link?token=abc&/use', 'live-token', undefined, {
 			method: 'POST'

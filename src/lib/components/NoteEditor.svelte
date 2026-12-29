@@ -2,8 +2,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import type { EditorView } from '@codemirror/view';
-	import type { SaveStatus } from '#lib/autosave';
-	import { openNoteSession, type OpenedNote } from '#lib/note-session.svelte';
+	import { openNoteSession, type NoteSession, type OpenedNote } from '#lib/note-session.svelte';
 	import { MAX_TITLE } from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { conflictLeaveQuestion, guardConflictLeaving } from '#lib/conflict-leave';
@@ -13,7 +12,7 @@
 
 	let {
 		note,
-		onStatus,
+		onOpened,
 		card = false,
 		create = null,
 		prefill = '',
@@ -22,7 +21,8 @@
 		tools
 	}: {
 		note: OpenedNote;
-		onStatus: (status: SaveStatus) => void;
+		// The live note, whose status outlasts this view of it.
+		onOpened: (session: NoteSession) => void;
 		// In the notes card: small, with its tools beside the title. The card
 		// outlives the page, so going to another one does not close the note.
 		card?: boolean;
@@ -45,7 +45,6 @@
 	$effect.pre(() => {
 		if (create) session.create = create;
 	});
-	$effect(() => onStatus(session.status));
 
 	let editorEl: HTMLDivElement;
 	let view: EditorView | undefined;
@@ -89,6 +88,7 @@
 	}
 
 	onMount(() => {
+		onOpened(session);
 		if (onCreated) session.onCreated = onCreated;
 		const shown = (view = session.attach(editorEl, onTaken));
 		if (card) {

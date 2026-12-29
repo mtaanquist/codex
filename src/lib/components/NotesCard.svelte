@@ -8,6 +8,7 @@
 	import NoteEditor from './NoteEditor.svelte';
 	import NoteLine from './NoteLine.svelte';
 	import type { SaveStatus } from '#lib/autosave';
+	import type { NoteSession } from '#lib/note-session.svelte';
 	import {
 		flushNotesOnPageHide,
 		warnOfUnsavedNotes,
@@ -74,7 +75,8 @@
 	// The note just left, marked once the list has it, until the writer moves on.
 	let toMark: string | undefined;
 	let open = $state.raw<OpenNote | null>(null);
-	let status = $state<SaveStatus>('idle');
+	let session = $state.raw<NoteSession>();
+	const status = $derived(session?.status ?? 'idle');
 	let message = $state('');
 	// What had focus before the card took it, and where the caret goes back.
 	let restoreTo: HTMLElement | null = null;
@@ -197,7 +199,7 @@
 		leaveNote();
 		const seq = ++openSeq;
 		message = '';
-		status = 'idle';
+		session = undefined;
 		// At once, so Esc works from the card while the note is on its way, and the
 		// editor can tell later that the writer went back to the page.
 		card?.focus();
@@ -364,20 +366,21 @@
 	async function expand() {
 		const at = open;
 		if (!at) return;
-		let { href } = at;
+		const from = document.activeElement;
+		if (!at.href) await editor?.flushSave();
+		// Asked each time: the note can have been moved elsewhere since. Without an
+		// answer soon, where it was.
+		const note = await fetch(`/api/notes/${at.note.id}?open`, {
+			signal: at.href ? AbortSignal.timeout(2000) : undefined
+		})
+			.then((response) => (response.ok ? response.json() : null))
+			.catch(() => null);
+		// The writer went on with something else meanwhile.
+		if (open?.key !== at.key || cursorElsewhere(from)) return;
+		const href = note?.href ?? at.href;
 		if (!href) {
-			const from = document.activeElement;
-			await editor?.flushSave();
-			const note = await fetch(`/api/notes/${at.note.id}?open`)
-				.then((response) => (response.ok ? response.json() : null))
-				.catch(() => null);
-			// The writer went on with something else meanwhile.
-			if (open?.key !== at.key || cursorElsewhere(from)) return;
-			if (!note) {
-				message = 'That note is not saved yet, so its page cannot open.';
-				return;
-			}
-			href = note.href;
+			message = 'That note is not saved yet, so its page cannot open.';
+			return;
 		}
 		// The page takes the note over from the card as it opens. The server builds
 		// the address as an app path.
@@ -691,9 +694,7 @@
 						note={at.note}
 						create={at.create}
 						prefill={at.prefill}
-						onStatus={(next) => {
-							if (open?.key === at.key) status = next;
-						}}
+						onOpened={(opened) => (session = opened)}
 						onCreated={() => onCreated(at)}
 						onTaken={closeFor}
 						tools={noteTools}
