@@ -112,6 +112,9 @@ test('what was typed last is there after quitting and starting again', async () 
 	await twice.page.evaluate(() => void window.open(location.href));
 	const second = await opened;
 	await second.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
+	await second.context().setOffline(true);
+	assert.equal(await second.evaluate(() => navigator.onLine), true);
+	await second.context().setOffline(false);
 	await second.locator('.cm-content').click();
 	await second.keyboard.type(' It went out.');
 	await quit(twice.app);

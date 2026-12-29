@@ -24,6 +24,7 @@ const logPath = join(data, 'codex.log');
 let window = null;
 /** @type {Awaited<ReturnType<typeof openLibrary>> | null} */
 let library = null;
+const PRELOAD = join(import.meta.dirname, 'start-preload.cjs');
 /** The origin the window belongs to; null on the start page. @type {string | null} */
 let home = null;
 
@@ -125,11 +126,14 @@ let backingUp = false;
 async function backUp(asked = false) {
 	const { folder, id, failedAt = 0, missing: before } = backupState();
 	if (!library || !folder || !id || backingUp) return;
+	const from = library;
 	backingUp = true;
 	try {
 		// First, so what a cut-off backup left cannot keep the disk full.
 		deleteOldBackups(folder, id);
 		const missing = await library.save(join(folder, backupName(id)));
+		// Another library was opened meanwhile, which needs a backup of its own.
+		if (library !== from) return;
 		saveJson(backupPath, { ...backupState(), missing, savedAt: Date.now(), failedAt: undefined });
 		if (missing > 0 && missing !== before && window) {
 			await dialog.showMessageBox(window, {
@@ -142,7 +146,7 @@ async function backUp(asked = false) {
 	} catch (error) {
 		// Closing the app stops a backup; the next start makes it. It is tried
 		// every hour, and said once a day.
-		if (library && (asked || Date.now() - failedAt >= 86_400_000)) {
+		if (library === from && (asked || Date.now() - failedAt >= 86_400_000)) {
 			saveJson(backupPath, { ...backupState(), failedAt: Date.now() });
 			dialog.showErrorBox('Your library was not backed up.', `${words(error)}\n\n${folder}`);
 		}
@@ -344,9 +348,6 @@ const isHome = (url) => home !== null && URL.canParse(url) && new URL(url).origi
 const SAVE_WAIT_MS = 5_000;
 /** When a window was first asked to close. @type {WeakMap<import('electron').WebContents, number>} */
 const closingSince = new WeakMap();
-// A window that waits for its save calls the quit off, so it is asked for again.
-let quitting = false;
-app.on('before-quit', () => (quitting = true));
 app.on('browser-window-created', (_, created) => {
 	const contents = created.webContents;
 	created.on('close', () => {
@@ -359,7 +360,13 @@ app.on('browser-window-created', (_, created) => {
 // outside may go on.
 app.on('web-contents-created', (_, contents) => {
 	contents.setWindowOpenHandler(({ url }) => {
-		if (isHome(url)) return { action: 'allow', outlivesOpener: true };
+		if (isHome(url)) {
+			return {
+				action: 'allow',
+				outlivesOpener: true,
+				overrideBrowserWindowOptions: { webPreferences: { preload: PRELOAD } }
+			};
+		}
 		openOutside(url);
 		return { action: 'deny' };
 	});
@@ -376,10 +383,10 @@ app.on('web-contents-created', (_, contents) => {
 		// a save that does not get through is worth a question.
 		const closing = closingSince.get(contents);
 		if (closing && Date.now() - closing < SAVE_WAIT_MS) {
-			setTimeout(
-				() => (quitting ? app.quit() : BrowserWindow.fromWebContents(contents)?.close()),
-				200
-			);
+			// A quit is called off by this, but the last window to close ends the app.
+			setTimeout(() => {
+				if (!contents.isDestroyed()) BrowserWindow.fromWebContents(contents)?.close();
+			}, 200);
 			return;
 		}
 		closingSince.delete(contents);
@@ -393,7 +400,6 @@ app.on('web-contents-created', (_, contents) => {
 		});
 		// Preventing this event is what lets the page go.
 		if (leave === 1) event.preventDefault();
-		else quitting = false;
 	});
 	contents.on(
 		'context-menu',
@@ -462,19 +468,25 @@ async function lookForNewVersion() {
 let signedInAt = 0;
 
 function openWindow() {
-	window = new BrowserWindow({
-		width: 1280,
-		height: 860,
-		minWidth: 480,
-		minHeight: 480,
-		title: 'Codex',
-		webPreferences: { preload: join(import.meta.dirname, 'start-preload.cjs') }
-	});
+	useWindow(
+		new BrowserWindow({
+			width: 1280,
+			height: 860,
+			minWidth: 480,
+			minHeight: 480,
+			title: 'Codex',
+			webPreferences: { preload: PRELOAD }
+		})
+	);
+}
+
+/** The window for the start page and the questions. @param {BrowserWindow} next */
+function useWindow(next) {
+	window = next;
 	window.on('closed', () => {
-		const others = otherWindows();
 		window = null;
-		// They close too, each after its last save.
-		if (others.length > 0) app.quit();
+		const [other] = otherWindows();
+		if (other) useWindow(other);
 	});
 	const { webContents } = window;
 	webContents.on('did-navigate', async (_, url, status) => {

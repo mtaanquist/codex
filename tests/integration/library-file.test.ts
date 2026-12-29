@@ -284,17 +284,19 @@ describe('a library file', () => {
 		writeFileSync(bad, renamed);
 		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
 
-		// Made by hand, with a page in place of an image.
-		await source.query(`update assets set content_type = 'text/html' where owner_id = $1`, [
-			WRITER
-		]);
-		writeFileSync(bad, await save(WRITER));
-		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
-
 		// Whole, but nobody's.
 		writeFileSync(bad, await save('00000000-0000-4000-8000-00000000c001'));
 		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
 		expect((await target.query('select 1 from users')).rows).toHaveLength(0);
+
+		// Made by hand, with a page in place of an image: it opens, not as a page.
+		await source.query(`update assets set content_type = 'text/html' where owner_id = $1`, [
+			WRITER
+		]);
+		writeFileSync(bad, await save(WRITER));
+		await openLibraryFile(bad, NEW_LIBRARY_URL, store);
+		const { rows } = await target.query('select distinct content_type from assets');
+		expect(rows).toEqual([{ content_type: 'application/octet-stream' }]);
 	}, 60_000);
 
 	it('removes what a killed run left', async () => {

@@ -41,7 +41,10 @@ export const WORKER_SCHEDULES: readonly { queue: string; cron: string }[] = [
 export async function registerSchedules(boss: Pick<PgBoss, 'schedule' | 'send'>): Promise<void> {
 	for (const { queue, cron } of WORKER_SCHEDULES) {
 		await boss.schedule(queue, cron, {}, { tz: 'UTC' });
-		// A writer's computer is often off at night.
-		if (isLocalLibrary()) await boss.send(queue, {});
+		// A writer's computer is often off at night. Once a day is enough for what
+		// reads the whole library.
+		if (isLocalLibrary()) {
+			await boss.send(queue, {}, { singletonKey: 'start', singletonSeconds: 86_400 });
+		}
 	}
 }
