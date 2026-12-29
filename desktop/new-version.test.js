@@ -12,11 +12,11 @@ test('compares releases by number', () => {
 
 test('knows its own installer by name', () => {
 	const files = [
-		'codex-library-6.0.0-mac-arm64.dmg',
-		'codex-library-6.0.0-mac-x64.dmg',
-		'codex-library-6.0.0-win-x64.exe',
-		'codex-library-6.0.0-linux-amd64.deb',
-		'codex-library-6.0.0-linux-x86_64.AppImage'
+		'codex-writing-6.0.0-mac-arm64.dmg',
+		'codex-writing-6.0.0-mac-x64.dmg',
+		'codex-writing-6.0.0-win-x64.exe',
+		'codex-writing-6.0.0-linux-amd64.deb',
+		'codex-writing-6.0.0-linux-x86_64.AppImage'
 	];
 	/** @param {string} platform @param {string} arch */
 	const found = (platform, arch) => files.filter((name) => isInstallerFor(name, platform, arch));

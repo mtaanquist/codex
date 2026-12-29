@@ -79,7 +79,7 @@ jobs:
         working-directory: desktop
         run: |
           shopt -s nullglob
-          apps=(/opt/Codex*/codex-library dist/*unpacked/*Library.exe dist/mac*/*.app/Contents/MacOS/*)
+          apps=(/opt/Codex*/codex-writing dist/*unpacked/*Writing.exe dist/mac*/*.app/Contents/MacOS/*)
           export CODEX_APP="${apps[0]}"
           echo "Testing $CODEX_APP"
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi

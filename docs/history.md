@@ -23,7 +23,7 @@ is dropped after a minute, which
 Mads) needed a file of its own: the account export is for reading. The library
 file is also the backup format, opens only into an empty library, and leaves
 out passwords, keys and publications. Builds are unsigned for now (Mads), so
-there is no automatic update, only a notice. The app is called Codex Library,
+there is no automatic update, only a notice. The app is called Codex Writing,
 since another app already installs as Codex. Four staging review rounds; what
 they changed most: a page at 127.0.0.1 counts as online, or new text without a
 network was kept apart from the library (#2982); and no quit from a window's

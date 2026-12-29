@@ -13,7 +13,7 @@ Download the app from the [newest release](https://github.com/mtaanquist/codex/r
 
 The app is not signed with a certificate that Apple or Microsoft know, so the first start takes a step more.
 
-- **macOS.** Open the .dmg file and drag Codex Library to Applications. When you open it, macOS says that it could not verify the app. Select "Done", not "Move to Trash". Then go to System Settings, Privacy & Security, scroll down, and select "Open Anyway". It is there for about an hour after you tried.
+- **macOS.** Open the .dmg file and drag Codex Writing to Applications. When you open it, macOS says that it could not verify the app. Select "Done", not "Move to Trash". Then go to System Settings, Privacy & Security, scroll down, and select "Open Anyway". It is there for about an hour after you tried.
 - **Windows.** Run the .exe file. If a blue window says that Windows protected your PC, select "More info" and then "Run anyway". If there is no "Run anyway", Smart App Control is on, which lets no unsigned app through. Use Codex in a browser instead, on a server.
 - **Linux.** On Debian, Ubuntu and systems made from them, install the .deb file. On others, make the .AppImage file executable and run it.
 
