@@ -70,7 +70,7 @@
 				{storyId}
 			/>
 		{/if}
-		<SidebarSearch bind:query placeholder="Filter notes..." />
+		<SidebarSearch bind:query placeholder="Filter by title or first words..." />
 	</div>
 	<div class="left-scroll">
 		<form method="POST" action="?/createNote" class="note-new">

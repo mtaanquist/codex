@@ -226,6 +226,42 @@ test('keeping my text after a conflict keeps a rename made in another window', a
 	await expect(page.locator('.cm-content')).toContainText('Old text. Mine.');
 });
 
+// The first save lands while the writer is back in the page, and the plus starts
+// another note before the first was stored.
+test('a new note saving leaves the cursor alone, and the plus starts another', async ({ page }) => {
+	await gotoReady(page, '/notes');
+	const stamp = Date.now();
+	const card = page.locator('.notes-card');
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	const filter = page.getByPlaceholder('Filter by title or first words...');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(text).toBeFocused();
+	await page.keyboard.type(`First ${stamp}`);
+	await card.getByRole('button', { name: 'New note' }).click();
+	await expect(text).toHaveText(/^Jot anything|^$/);
+	await expect(text).toBeFocused();
+	await page.keyboard.type(`Second ${stamp}`);
+	await filter.click();
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await expect(page.locator('.note-row', { hasText: String(stamp) })).toHaveCount(2);
+	await expect(filter).toBeFocused();
+
+	// Its own page takes over from the card, with what was just typed.
+	await text.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' and more');
+	await page.locator('.note-row', { hasText: `Second ${stamp}` }).click();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Second ${stamp} and more`);
+	await expect(card).toHaveCount(0);
+
+	// Enter pressed before the matches came opens the first of them.
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.type(`First ${stamp}`);
+	await page.keyboard.press('Enter');
+	await expect(text).toHaveText(`First ${stamp}`);
+});
+
 // Written while the server cannot be reached and left: the outbox makes it later.
 test('a new note written offline is made once the server is back', async ({ page }) => {
 	await gotoReady(page, '/');

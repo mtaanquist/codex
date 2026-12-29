@@ -9,7 +9,8 @@ Option on a Mac, Ctrl and Alt everywhere else.
   entity, or run a command (new scene, switch view, focus mode, and more).
 - **Ctrl+Alt+N**: open your notes on top of any page. Enter starts a new note, the
   up and down arrows move to one you have, and typing searches them all. Esc
-  goes back to the list, then closes it. With a note already open, the shortcut
+  goes back to the list, then closes it; a note opened from the Notes panel or
+  the command palette closes at once. With a note already open, the shortcut
   moves the cursor into it.
 - **Arrow keys** move through any open menu, and Home and End jump to its first
   and last item. Esc closes the menu.

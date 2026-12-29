@@ -69,9 +69,10 @@ async function noteRows(
 	opts: { q?: string; group?: SQL<number>; limit?: number } = {}
 ): Promise<(NoteListItem & { group: number })[]> {
 	const find = opts.q?.trim() ?? '';
-	// Around the match, when the text holds it.
+	// Around the match, when the text holds it. An untitled note goes by its
+	// first line, so its excerpt starts there.
 	const from = find
-		? sql`greatest(strpos(lower(${notes.bodyMd}), lower(${find})) - 40, 1)`
+		? sql`case when ${notes.title} is null then 1 else greatest(strpos(lower(${notes.bodyMd}), lower(${find})) - 40, 1) end`
 		: sql`1`;
 	const query = db
 		.select({
@@ -412,14 +413,30 @@ export async function moveNote(
 		return { ok: false, code: 'not_found', reason: 'That story or universe does not exist.' };
 	}
 	const [note] = await db
-		.select({ sceneId: sql<string | null>`${originId}` })
+		.select({
+			madeOn: sql<string | null>`${originId}`,
+			originKind: notes.originKind,
+			sceneTitle: scenes.title
+		})
 		.from(notes)
+		.leftJoin(scenes, eq(scenes.id, notes.sceneId))
 		.where(and(eq(notes.id, noteId), eq(notes.ownerId, userId), noteIsLive()));
 	if (!note) return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
-	const sceneId = await attachedScene(db, note.sceneId, belongs.storyId);
+	const sceneId = await attachedScene(db, note.madeOn, belongs.storyId);
 	await db
 		.update(notes)
-		.set({ ...belongs, sceneId })
+		.set({
+			...belongs,
+			sceneId,
+			// A note from before origins were kept: its scene was the only record.
+			...(note.madeOn && !note.originKind
+				? {
+						originKind: 'scene' as const,
+						originId: note.madeOn,
+						originName: note.sceneTitle ?? 'Untitled scene'
+					}
+				: {})
+		})
 		.where(and(eq(notes.id, noteId), eq(notes.ownerId, userId)));
 	return { ok: true };
 }

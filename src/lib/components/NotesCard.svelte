@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { afterNavigate, goto, refreshAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import Icon from './Icon.svelte';
 	import NoteEditor from './NoteEditor.svelte';
@@ -25,6 +26,9 @@
 		prefill: string;
 		origin: { label: string; href: string | null } | null;
 		belongs: Belongs;
+		// Where it was first asked for, once moved before its first save was
+		// answered: that save may have made it there.
+		movedFrom?: Belongs;
 	};
 	type Belongs = { storyId: string | null; universeId: string | null; name: string };
 
@@ -130,6 +134,8 @@
 	function leaveNote(): Promise<void> {
 		const saved = editor?.flushSave() ?? Promise.resolve();
 		openSeq++;
+		// Already let go: its save may still be on the way.
+		if (!open) return leaving;
 		open = null;
 		asked = null;
 		return (leaving = saved.then(() => {
@@ -163,12 +169,12 @@
 		return NO_STORY;
 	}
 
-	async function show(id: string, fromChat: boolean, forUniverse: boolean) {
+	async function show(id: string, isNew: boolean, fromChat: boolean, forUniverse: boolean) {
 		if (open) void leaveNote();
 		const seq = ++openSeq;
 		message = '';
 		status = 'idle';
-		if (id === 'new') {
+		if (isNew) {
 			const create = newNoteHere(fromChat, forUniverse);
 			// shortcut: a quick note left unsaved in this tab before 6.1.0 starts the
 			// next new note in its story; remove once no tab from before is open.
@@ -180,7 +186,7 @@
 			asked = id;
 			open = {
 				key: seq,
-				note: { id: crypto.randomUUID(), title: null, bodyMd: '' },
+				note: { id, title: null, bodyMd: '' },
 				create,
 				prefill: left ?? '',
 				origin: { label: originLabel(create.origin), href: null },
@@ -234,8 +240,8 @@
 	});
 	$effect(() => {
 		void notesCard.asks;
-		const { view, note, forUniverse } = notesCard;
 		untrack(() => {
+			const { view, note, isNew, forUniverse } = notesCard;
 			if (view === 'closed') return;
 			const active = document.activeElement as HTMLElement | null;
 			// Not the body, which has the focus after what had it in the card went.
@@ -253,10 +259,13 @@
 				searchEl?.focus();
 				if (opening) void load();
 			} else if (note === asked && open) {
-				// Not while the writer types in it: its first save lands here too.
 				if (!active?.closest('.nc-note :is(input, .cm-editor)')) editor?.focusEnd();
+			} else if (note && page.data.selected?.id === note) {
+				// Open on its own page already: two editors of one note would conflict.
+				close(false);
+				document.querySelector<HTMLElement>('#main .cm-content')?.focus();
 			} else if (note) {
-				void show(note, !!restoreTo?.closest('.assistant'), forUniverse);
+				void show(note, isNew, !!restoreTo?.closest('.assistant'), forUniverse);
 			}
 		});
 	});
@@ -269,11 +278,20 @@
 		if (note) openNote(note.id, { fromList: true });
 	}
 
+	async function onEnter() {
+		// Pressed before the matches came: it means the first of them.
+		if (searching && query.trim()) {
+			await load();
+			if (searching || listFailed || notesCard.view !== 'list') return;
+		}
+		choose(selected);
+	}
+
 	function onListKey(event: KeyboardEvent) {
 		if (event.isComposing) return;
 		if (event.key === 'ArrowDown') selected = Math.min(selected + 1, items.length);
 		else if (event.key === 'ArrowUp') selected = Math.max(selected - 1, 0);
-		else if (event.key === 'Enter') choose(selected);
+		else if (event.key === 'Enter') void onEnter();
 		else return;
 		event.preventDefault();
 	}
@@ -314,6 +332,7 @@
 			return;
 		}
 		close(false);
+		await tick();
 		// The server builds the address as an app path.
 		await goto(note.href as ResolvedPathname);
 	}
@@ -332,6 +351,15 @@
 	});
 	const keyOf = (belongs: Belongs) => belongs.storyId ?? belongs.universeId ?? '';
 
+	async function sendMove(id: string, { storyId, universeId }: Belongs): Promise<boolean> {
+		const response = await fetch(`/api/notes/${id}`, {
+			method: 'PATCH',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ storyId, universeId })
+		}).catch(() => null);
+		return response?.ok ?? false;
+	}
+
 	let moving = $state(false);
 	async function move(to: Belongs) {
 		const at = open;
@@ -342,15 +370,16 @@
 		await editor?.flushSave();
 		const ask = { storyId: to.storyId, universeId: to.universeId };
 		if (open === at && at.create) {
-			open = { ...at, belongs: to, create: { ...at.create, ...ask } };
+			open = {
+				...at,
+				belongs: to,
+				movedFrom: at.movedFrom ?? at.belongs,
+				create: { ...at.create, ...ask }
+			};
 		} else {
-			const response = await fetch(`/api/notes/${at.note.id}`, {
-				method: 'PATCH',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(ask)
-			}).catch(() => null);
+			const ok = await sendMove(at.note.id, to);
 			if (open?.key === at.key) {
-				if (response?.ok) {
+				if (ok) {
 					open = { ...open, belongs: to };
 					changed = true;
 				} else {
@@ -363,13 +392,15 @@
 		moving = false;
 	}
 
-	function onCreated({ key, create }: OpenNote) {
-		if (create?.storyId) dropDraftForm('quick-note', create.storyId);
+	async function onCreated({ key, note, belongs, movedFrom }: OpenNote) {
+		const { storyId } = movedFrom ?? belongs;
+		if (storyId) dropDraftForm('quick-note', storyId);
+		if (open?.key === key) open = { ...open, create: null, movedFrom: undefined };
+		if (movedFrom && !(await sendMove(note.id, belongs)) && open?.key === key) {
+			open = { ...open, belongs: movedFrom };
+			message = 'The note could not be moved. Try again.';
+		}
 		notesCard.changes++;
-		if (open?.key !== key) return void refreshAll();
-		open = { ...open, create: null };
-		asked = open.note.id;
-		notesCard.note = open.note.id;
 		void refreshAll();
 	}
 
@@ -383,6 +414,25 @@
 		// Not where that leaves too little room for the card.
 		right = window.innerWidth - beside > 420 ? beside + 18 : 12;
 	}
+	// Going to the open note's own page: saved and closed first, or that page
+	// would load the text from before.
+	beforeNavigate(async ({ to, willUnload, cancel }) => {
+		if (willUnload || !to || !open || to.url.searchParams.get('note') !== open.note.id) return;
+		cancel();
+		close(false);
+		await tick();
+		await leaving;
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
+		await goto(to.url);
+	});
+	$effect(() => {
+		void page.url;
+		const pane = notesCard.view !== 'closed' && document.querySelector('.pane.right');
+		if (!pane) return;
+		const watch = new ResizeObserver(place);
+		watch.observe(pane);
+		return () => watch.disconnect();
+	});
 	afterNavigate(() => {
 		place();
 		if (notesCard.view === 'list') void load();

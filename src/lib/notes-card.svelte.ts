@@ -5,8 +5,9 @@ import type { NewNote, NoteOriginKind } from '#lib/wire-types';
 // bar, the shortcut, the command palette and the Notes tabs.
 export const notesCard = $state<{
 	view: 'closed' | 'list' | 'note';
-	// The note asked for: an id, or 'new'.
+	// The note asked for: its id, picked here for a new one.
 	note: string | null;
+	isNew: boolean;
 	// A new note for the whole universe, from its own New note button.
 	forUniverse: boolean;
 	// Whether the note was opened from the list, which Esc then goes back to.
@@ -15,7 +16,15 @@ export const notesCard = $state<{
 	asks: number;
 	// Counts the changes the card saved, for the badge.
 	changes: number;
-}>({ view: 'closed', note: null, forUniverse: false, fromList: false, asks: 0, changes: 0 });
+}>({
+	view: 'closed',
+	note: null,
+	isNew: false,
+	forUniverse: false,
+	fromList: false,
+	asks: 0,
+	changes: 0
+});
 
 export function openNotes(): void {
 	// Asked while a note is open: the cursor goes into it.
@@ -23,10 +32,12 @@ export function openNotes(): void {
 	notesCard.asks++;
 }
 
+/** Opens a note by id, or 'new' for an empty one. */
 export function openNote(note: string, opts: { fromList?: boolean; forUniverse?: boolean } = {}) {
 	Object.assign(notesCard, {
 		view: 'note',
-		note,
+		note: note === 'new' ? crypto.randomUUID() : note,
+		isNew: note === 'new',
 		fromList: opts.fromList ?? false,
 		forUniverse: opts.forUniverse ?? false
 	});

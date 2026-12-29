@@ -9,20 +9,20 @@
 
 	let count = $state(0);
 	const spotId = $derived(notesPlace().spot?.id);
+	let counted: string | undefined;
 	$effect(() => {
 		void notesCard.changes;
 		const id = spotId;
-		if (!id) {
-			count = 0;
-			return;
-		}
+		if (id !== counted) count = 0;
+		counted = id;
+		if (!id) return;
 		// The last count stays when the answer does not come, for the same spot.
 		let current = true;
 		fetch(`/api/notes?count&spot=${id}`)
 			.then((response) => (response.ok ? response.json() : null))
 			.catch(() => null)
 			.then((data: { count: number } | null) => {
-				if (current) count = data?.count ?? 0;
+				if (current && data) count = data.count;
 			});
 		return () => (current = false);
 	});

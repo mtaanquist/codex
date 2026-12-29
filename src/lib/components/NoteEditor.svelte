@@ -37,6 +37,8 @@
 
 	// svelte-ignore state_referenced_locally
 	let created = !create;
+	// Whose note this is: another account may be signed in by the time it is made.
+	const account = page.data.user?.id;
 	// What the first save adds. Not a state proxy: the device copy cannot hold one.
 	const creating = () => (created ? {} : { create: $state.snapshot(create) });
 
@@ -102,7 +104,7 @@
 			await saver.save({
 				keepalive,
 				fields: noteFields(title, bodyMd),
-				body: { title, bodyMd, ...creating() }
+				body: { title, bodyMd, ...(created ? {} : { account, ...creating() }) }
 			});
 			if (created) return;
 			created = true;
