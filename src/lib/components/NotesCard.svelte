@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { afterNavigate, beforeNavigate, goto, onNavigate, refreshAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, invalidate, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import Icon from './Icon.svelte';
 	import NoteEditor from './NoteEditor.svelte';
@@ -11,8 +11,10 @@
 	import type { NewNote, NoteCardItem, NoteListItem } from '#lib/wire-types';
 	import {
 		closeNotes,
+		cursorElsewhere,
 		leaving,
 		newNoteHere,
+		noteSaves,
 		notesCard,
 		notesPlace,
 		openNote,
@@ -63,6 +65,8 @@
 	let listFailed = $state(false);
 	// 0 is New note; the notes follow.
 	let selected = $state(0);
+	// The note just left, marked once the list has it, until the writer moves on.
+	let toMark: string | undefined;
 	let open = $state.raw<OpenNote | null>(null);
 	let status = $state<SaveStatus>('idle');
 	let message = $state('');
@@ -71,12 +75,9 @@
 	let listSeq = 0;
 	let openSeq = 0;
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
-	// A change made in the card was stored, so the page's own lists are old. Not
-	// for a failed save: offline, reading them again would reload the page.
+	// A change made in the open note was stored, so the page's own lists are old:
+	// read again once the note is left (see freshNotes).
 	let changed = false;
-	// The last note's save, which opening a note waits for: read before it, a note
-	// just left would come back as it was.
-	let lastSaves: Promise<void> = Promise.resolve();
 	leaving.allowed = () => editor?.mayClose() ?? true;
 	// The ask the open note answers.
 	let asked: string | null = null;
@@ -107,10 +108,10 @@
 	});
 
 	let newestLoad: Promise<void> = Promise.resolve();
-	function load(select?: string): Promise<void> {
-		return (newestLoad = loadList(select));
+	function load(): Promise<void> {
+		return (newestLoad = loadList());
 	}
-	async function loadList(select?: string) {
+	async function loadList() {
 		clearTimeout(searchTimer);
 		const seq = ++listSeq;
 		const q = query.trim();
@@ -130,51 +131,49 @@
 		const newQuery = itemsQuery !== q;
 		listFailed = !data;
 		// Offline or failed: the notes already listed stay, for the same search.
+		const marked = toMark ?? items[selected - 1]?.id;
 		if (data || newQuery) items = data?.notes ?? [];
 		itemsQuery = q;
-		const at = select ? items.findIndex((note) => note.id === select) : -1;
-		if (at >= 0) selected = at + 1;
 		// A search means finding: Enter then opens the first match.
-		else if (newQuery) selected = q && items.length > 0 ? 1 : 0;
-		else selected = Math.min(selected, items.length);
+		if (newQuery && !toMark) selected = q && items.length > 0 ? 1 : 0;
+		// The mark stays on its note, wherever that is now; on New note without one.
+		else selected = items.findIndex((note) => note.id === marked) + 1;
 	}
 
+	// A note's last save can land after it was left.
+	$effect(() => {
+		void notesCard.changes;
+		untrack(() => {
+			if (notesCard.view === 'list') void load();
+		});
+	});
+
 	function onSearch() {
+		toMark = undefined;
 		clearTimeout(searchTimer);
 		searchTimer = setTimeout(() => void load(), 150);
 	}
 
-	// Lets the open note go: its last words are saved, then the lists that show
+	// Lets the open note go: its last words are saved, and the lists that show
 	// it read again. The note's own editor finishes the save as it closes.
-	function leaveNote(): Promise<void> {
-		const left = editor;
-		const saved = left?.flushSave() ?? Promise.resolve();
+	function leaveNote() {
+		void editor?.flushSave();
 		openSeq++;
-		// Already let go: its save may still be on the way.
-		if (!open) return lastSaves;
+		if (!open) return;
 		open = null;
 		asked = null;
-		// With the ones before, so any of those notes opened again waits for its own.
-		return (lastSaves = Promise.all([saved, lastSaves]).then(() => {
-			// Not while its last words wait: offline, reading the page again would
-			// reload it.
-			if (!changed || left?.isDirty()) return;
-			changed = false;
-			notesCard.changes++;
-			void refreshAll();
-		}));
+		if (changed) notesCard.changes++;
+		changed = false;
 	}
 
 	async function showList() {
 		if (!(await leaving.allowed())) return;
-		const id = open?.note.id;
-		const left = leaveNote();
+		toMark = open?.note.id;
+		leaveNote();
 		notesCard.view = 'list';
 		await tick();
-		searchEl?.focus();
-		await load(id);
-		await left;
-		if (notesCard.view === 'list') await load(id);
+		if (!cursorElsewhere()) searchEl?.focus();
+		await load();
 	}
 
 	// To another page: the cursor does not go back.
@@ -190,13 +189,16 @@
 		return NO_STORY;
 	}
 
-	async function show(id: string, isNew: boolean, fromChat: boolean, forUniverse: boolean) {
-		if (open) void leaveNote();
+	async function show(id: string, isNew: boolean, forUniverse: boolean) {
+		if (open) leaveNote();
 		const seq = ++openSeq;
 		message = '';
 		status = 'idle';
+		// At once, so Esc works from the card while the note is on its way, and the
+		// editor can tell later that the writer went back to the page.
+		card?.focus();
 		if (isNew) {
-			const create = newNoteHere(fromChat, forUniverse);
+			const create = newNoteHere(!!restoreTo?.closest('.assistant'), forUniverse);
 			// shortcut: a quick note left unsaved in this tab before 6.0.0 starts the
 			// next new note in its story; remove once no tab from before is open.
 			const left = create.storyId
@@ -215,10 +217,9 @@
 			};
 			return;
 		}
+		// The note left for this one goes first, and tells of its last save.
 		await tick();
-		// The list, or the note before, had the focus; Esc still works from the card.
-		card?.focus();
-		await lastSaves;
+		await noteSaves[id];
 		const response = await fetch(`/api/notes/${id}?open`).catch(() => null);
 		const note = response?.ok
 			? ((await response.json().catch(() => null)) as
@@ -254,7 +255,7 @@
 		untrack(() => {
 			if (wasClosed) return;
 			wasClosed = true;
-			void leaveNote();
+			leaveNote();
 			if (card?.contains(document.activeElement) && restoreTo?.isConnected) restoreTo.focus();
 			restoreTo = null;
 		});
@@ -265,8 +266,6 @@
 			const { view, note, isNew, forUniverse } = notesCard;
 			if (view === 'closed') return;
 			const active = document.activeElement as HTMLElement | null;
-			// Not the body, which has the focus after what had it in the card went.
-			if (active !== document.body && !card?.contains(active)) restoreTo = active;
 			const opening = wasClosed;
 			wasClosed = false;
 			if (opening) {
@@ -275,18 +274,22 @@
 				itemsQuery = null;
 				items = [];
 				selected = 0;
+				toMark = undefined;
 			}
 			if (view === 'list') {
 				searchEl?.focus();
 				if (opening) void load();
 			} else if (note === asked && open) {
 				if (!active?.closest('.nc-note :is(input, .cm-editor)')) editor?.focusEnd();
+			} else if (note && navigating.to?.url.searchParams.get('note') === note) {
+				// Its own page is on the way.
+				closeFor();
 			} else if (note && page.data.selected?.id === note) {
 				// Open on its own page already: two editors of one note would conflict.
 				closeFor();
 				document.querySelector<HTMLElement>('#main .cm-content')?.focus();
 			} else if (note) {
-				void show(note, isNew, !!restoreTo?.closest('.assistant'), forUniverse);
+				void show(note, isNew, forUniverse);
 			}
 		});
 	});
@@ -304,13 +307,21 @@
 		const q = query.trim();
 		if (searching && q) {
 			await load();
-			if (query.trim() !== q || searching || listFailed || notesCard.view !== 'list') return;
+			if (
+				cursorElsewhere() ||
+				query.trim() !== q ||
+				searching ||
+				listFailed ||
+				notesCard.view !== 'list'
+			)
+				return;
 		}
 		choose(selected);
 	}
 
 	function onListKey(event: KeyboardEvent) {
 		if (event.isComposing) return;
+		if (event.key.startsWith('Arrow')) toMark = undefined;
 		if (event.key === 'ArrowDown') selected = Math.min(selected + 1, items.length);
 		else if (event.key === 'ArrowUp') selected = Math.max(selected - 1, 0);
 		else if (event.key === 'Enter') void onEnter();
@@ -321,6 +332,14 @@
 		void selected;
 		listEl?.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
 	});
+
+	// Each time the cursor comes into the card, from wherever the writer was last.
+	function onCardFocus({ target, relatedTarget: from }: FocusEvent) {
+		// The card itself, such as after a dialog: the note is where to type.
+		if (target === card && open) editor?.focusText();
+		if (!(from instanceof HTMLElement)) return;
+		if (!card?.contains(from) && !from.closest('[aria-modal="true"]')) restoreTo = from;
+	}
 
 	function onCardKey(event: KeyboardEvent) {
 		// A find panel or a menu in the note took the key.
@@ -344,19 +363,20 @@
 
 	async function expand() {
 		const id = open?.note.id;
+		const from = navigations;
 		await editor?.flushSave();
 		// Read again: the note may have been made, or moved, since it opened.
 		const note = await fetch(`/api/notes/${id}?open`)
 			.then((response) => (response.ok ? response.json() : null))
 			.catch(() => null);
+		// The writer went somewhere else meanwhile.
+		if (open?.note.id !== id || from !== navigations) return;
 		if (!note) {
 			message = 'That note is not saved yet, so its page cannot open.';
 			return;
 		}
-		if (!(await leaving.allowed())) return;
-		closeFor();
-		await tick();
-		// The server builds the address as an app path.
+		// beforeNavigate saves and closes the card first, as for any way there. The
+		// server builds the address as an app path.
 		await goto(note.href as ResolvedPathname);
 	}
 
@@ -401,10 +421,10 @@
 			};
 		} else {
 			const ok = await sendMove(at.note.id, to);
+			if (ok) notesCard.changes++;
 			if (open?.key === at.key) {
 				if (ok) {
 					open = { ...open, belongs: to };
-					changed = true;
 				} else {
 					// The menu goes back to what the note belongs to.
 					open = { ...open };
@@ -424,7 +444,6 @@
 			message = 'The note could not be moved. Try again.';
 		}
 		notesCard.changes++;
-		void refreshAll();
 	}
 
 	// Beside the right pane, so the Assistant's message box stays free, until
@@ -437,28 +456,38 @@
 		// Not where that leaves too little room for the card.
 		right = window.innerWidth - beside > 420 ? beside + 18 : 12;
 	}
-	// Going to the open note's own page: saved and closed first, or that page
-	// would load the text from before.
+	// Going to the page of the note open here, or on its way: saved and closed
+	// first, or that page would load the text from before.
 	let navigations = 0;
 	beforeNavigate(async (navigation) => {
 		const { to, willUnload, cancel } = navigation;
 		const mine = ++navigations;
-		if (willUnload || !to || !open || to.url.searchParams.get('note') !== open.note.id) return;
+		const note = to?.url.searchParams.get('note');
+		const here = notesCard.view === 'note' && note === notesCard.note;
+		if (willUnload || !to || !note || !(here || noteSaves[note])) return;
 		cancel();
 		const delta = navigation.type === 'popstate' ? navigation.delta : 0;
 		// Kit undoes a held Back or Forward press with a history step of its own.
 		const undone =
 			delta && new Promise((done) => window.addEventListener('popstate', done, { once: true }));
-		if (!(await leaving.allowed())) return;
-		closeFor();
-		await tick();
-		await lastSaves;
+		if (here) {
+			if (!(await leaving.allowed())) return;
+			closeFor();
+			await tick();
+		}
+		await noteSaves[note];
 		await undone;
 		// The writer went somewhere else meanwhile.
 		if (mine !== navigations) return;
-		if (delta) return history.go(delta);
+		noteSaves[note] = undefined;
+		// Kit may hold that page as it was, read when the pointer passed over a link
+		// to it. Both drop that; this one reads nothing again.
+		if (delta) {
+			await invalidate(() => false);
+			return history.go(delta);
+		}
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-		await goto(to.url);
+		await goto(to.url, { refreshAll: true });
 	});
 	$effect(() => {
 		void page.url;
@@ -474,7 +503,7 @@
 		const held = document.activeElement as HTMLElement | null;
 		if (!card?.contains(held)) return;
 		return () => {
-			if (held?.isConnected && document.activeElement === document.body) held.focus();
+			if (held?.isConnected && !cursorElsewhere()) held.focus();
 		};
 	});
 	afterNavigate(() => {
@@ -584,6 +613,7 @@
 		style:bottom={moved ? 'auto' : undefined}
 		style:max-height={moved ? `min(540px, calc(100dvh - ${moved.y}px))` : undefined}
 		onkeydown={onCardKey}
+		onfocusin={onCardFocus}
 	>
 		{#if notesCard.view === 'list'}
 			<div class="nc-head">
@@ -673,8 +703,10 @@
 						create={at.create}
 						prefill={at.prefill}
 						onStatus={(next) => {
-							if (next === 'saved') changed = true;
-							if (open?.key === at.key) status = next;
+							if (open?.key === at.key) {
+								status = next;
+								if (next === 'saved') changed = true;
+							} else if (next === 'saved') notesCard.changes++;
 						}}
 						onCreated={() => onCreated(at)}
 						tools={noteTools}

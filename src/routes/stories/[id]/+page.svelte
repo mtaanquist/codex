@@ -22,7 +22,7 @@
 	import { openFindReplace } from '#lib/find-replace.svelte';
 	import type { WiderSearch } from '#lib/editor-search-scope';
 	import NoteLine from '#lib/components/NoteLine.svelte';
-	import { openNote, openNoteOnClick } from '#lib/notes-card.svelte';
+	import { freshNotes, openNote, openNoteOnClick } from '#lib/notes-card.svelte';
 	import EntityBadge from '#lib/components/EntityBadge.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import StoryPreview from '#lib/components/StoryPreview.svelte';
@@ -75,6 +75,16 @@
 	} from '#lib/editor-view';
 
 	let { data }: { data: PageData } = $props();
+	const storyNotes = freshNotes(
+		() => data.storyNotes,
+		'story',
+		() => data.story.id
+	);
+	const sceneNotes = freshNotes(
+		() => data.sceneNotes,
+		'scene',
+		() => data.selectedScene?.id
+	);
 	const chapterNames = $derived(chapterLabels(data.chapters, data.scenes));
 
 	// The platform's modifier labels for shortcut hints; SSR says Ctrl/Alt.
@@ -973,7 +983,7 @@
 			reference: true,
 			assistant: assistantTab,
 			history: Boolean(data.selectedScene),
-			notes: data.storyNotes.length
+			notes: storyNotes.notes.length
 		})
 	);
 	let chosenPanel = $state<PanelId | null>('reference');
@@ -1445,13 +1455,13 @@
 								onCompare={compare}
 							/>
 						{:else if id === 'notes'}
-							{@const onScene = new Set(data.sceneNotes.map((note) => note.id))}
-							{@const otherNotes = data.storyNotes.filter((note) => !onScene.has(note.id))}
+							{@const onScene = new Set(sceneNotes.notes.map((note) => note.id))}
+							{@const otherNotes = storyNotes.notes.filter((note) => !onScene.has(note.id))}
 							<div class="right-scroll">
-								{#if data.selectedScene && data.sceneNotes.length > 0}
+								{#if data.selectedScene && sceneNotes.notes.length > 0}
 									<div class="r-card">
 										<h5>On this scene</h5>
-										{#each data.sceneNotes as note (note.id)}
+										{#each sceneNotes.notes as note (note.id)}
 											<a
 												class="r-line"
 												href={withQuery(notesPath, { note: note.id })}
@@ -1475,7 +1485,7 @@
 											</a>
 										{/each}
 									</div>
-								{:else if data.storyNotes.length === 0}
+								{:else if storyNotes.notes.length === 0}
 									<div class="empty-state tight">
 										<p class="empty-state-text">No notes in this story yet.</p>
 									</div>
