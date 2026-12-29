@@ -350,8 +350,6 @@ export const securityActions = {
 		await emailSecurityChange(locals.user!.id, 'A new password was set for your account');
 		return { scope: 'password', saved: true };
 	},
-	// Revoking one session stays ungated on purpose, so a lost device can be
-	// signed out quickly. Signing out all others is password-gated below.
 	// The key signs in as the writer, so a signed-in browser alone is not enough.
 	// The app asks for the two-factor code when it uses it.
 	linkApp: async ({ request, locals, url, cookies }) => {
@@ -362,6 +360,8 @@ export const securityActions = {
 			key: await createAppLink(db, locals.user!.id, publicOrigin(url))
 		};
 	},
+	// Revoking one session stays ungated on purpose, so a lost device can be
+	// signed out quickly. Signing out all others is password-gated below.
 	revokeSession: async ({ request, locals }) => {
 		const data = await request.formData();
 		const sessionId = formText(data, 'sessionId');

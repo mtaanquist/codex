@@ -339,7 +339,10 @@ handleChoice('open-file', async () => {
 		saveJson(choicePath, { use: 'computer' });
 		return null;
 	} catch (error) {
-		return words(error);
+		if (library) return words(error);
+		// Closed for the new one: there is nothing to go back to.
+		await showStart({ error: words(error) });
+		return null;
 	}
 });
 
