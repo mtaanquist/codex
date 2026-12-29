@@ -247,6 +247,16 @@ const GATES: Gate[] = [
 		}
 	},
 	{
+		name: 'linkApp',
+		happened: async (a) => {
+			const { rows } = await pool.query(
+				"select count(*)::int as n from auth_tokens where user_id = $1 and kind = 'sign_in'",
+				[a.userId]
+			);
+			return rows[0].n === 1;
+		}
+	},
+	{
 		name: 'connectOidc',
 		happened: async () => true,
 		// Past the gate, connecting needs the provider, which is not running

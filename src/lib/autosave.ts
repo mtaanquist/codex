@@ -88,8 +88,9 @@ export type Autosave = {
 	// refused as it stands, such as over a length limit ('refused'), or needs
 	// the page reloaded first ('reload').
 	notSentReason: () => NotSentReason;
-	// Teardown flush for onMount cleanup; resolves when the chain drains.
-	teardown: () => Promise<void>;
+	// Teardown flush for onMount cleanup; resolves when the chain drains. With
+	// send false, an edit still unsaved is not sent again.
+	teardown: (send?: boolean) => Promise<void>;
 	// The editor now shows what the server holds (the newer version loaded
 	// after a conflict), so the edit waiting to be saved and its device copy
 	// are dropped.
@@ -446,11 +447,11 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			failures = 0;
 			if (!inFlight) setStatus('saved');
 		},
-		teardown() {
+		teardown(send = true) {
 			openEditors.delete(flushForSignOut);
 			stopped = true;
 			clearTimeout(timer);
-			if (dirty) enqueue();
+			if (dirty && send) enqueue();
 			// Another editor of this page may now take what is left on the device.
 			chain = chain.then(() => local?.release());
 			return chain;

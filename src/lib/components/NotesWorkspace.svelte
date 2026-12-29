@@ -12,13 +12,13 @@
 	import RevisionPreview from './RevisionPreview.svelte';
 	import AppBar from './AppBar.svelte';
 	import Icon from './Icon.svelte';
-	import type { SaveStatus } from './SceneEditor.svelte';
+	import type { NoteSession } from '#lib/note-session.svelte';
 	import { visiblePanels } from '#lib/panels';
 	import type { Crumb } from '#lib/chrome';
 
 	type SidebarProps = ComponentProps<typeof NotesSidebar>;
 
-	// The Notes view, shared by the story and universe scopes. The pages load
+	// The Notes view, shared by the story, universe and all-notes scopes. The pages load
 	// the notes and pass in the scope's crumbs and mode-strip links.
 	let {
 		title,
@@ -45,7 +45,7 @@
 		universeNotes?: SidebarProps['universeNotes'];
 		universeNotesPath?: ResolvedPathname;
 		notesPath: ResolvedPathname;
-		planHref: ResolvedPathname;
+		planHref?: ResolvedPathname;
 		writeHref?: ResolvedPathname;
 		reviewHref?: ResolvedPathname;
 		modeNote?: string;
@@ -58,13 +58,12 @@
 		form: SidebarProps['form'];
 	} = $props();
 
-	let saveStatus = $state<SaveStatus>('idle');
 	let editor = $state<NoteEditor>();
 	const selectedId = $derived(selected?.id);
-	$effect(() => {
-		void selectedId;
-		saveStatus = 'idle';
-	});
+	// Read from the note itself: a revision takes the editor's place while the
+	// note can still be saving.
+	let opened = $state.raw<NoteSession>();
+	const saveStatus = $derived(opened && opened.id === selectedId ? opened.status : 'idle');
 
 	const itemHref = $derived(selected ? withQuery(notesPath, { note: selected.id }) : notesPath);
 	const currentBody = $derived(selected?.bodyMd ?? '');
@@ -133,7 +132,7 @@
 					<NoteEditor
 						bind:this={editor}
 						note={selected}
-						onStatus={(status) => (saveStatus = status)}
+						onOpened={(session) => (opened = session)}
 					/>
 				{/key}
 			{:else}

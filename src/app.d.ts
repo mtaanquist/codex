@@ -13,6 +13,8 @@ declare global {
 			// The author's timezone, from the root layout; pass it to the date
 			// helpers in #lib/format.
 			timeZone: string;
+			// The desktop app's own library, from the root layout.
+			local: boolean;
 		}
 		// interface PageState {}
 		// interface Platform {}

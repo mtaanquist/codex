@@ -297,9 +297,10 @@ export async function accountEvents(
 		)
 		select e.id, e.actor, e.actor_name, e.action, e.item_kind, e.item_id, e.title,
 			e.previous_title, e.destination, e.context, e.created_at, e.run_count,
-			l.story_slug, l.universe_slug
+			l.story_slug, l.universe_slug, l.live
 		from ranked e
 		left join lateral (
+			select x.*, true as live from (
 			select st.slug as story_slug, u.slug as universe_slug
 			from scenes s join stories st on st.id = s.story_id join universes u on u.id = st.universe_id
 			where e.item_kind = 'scene' and s.id = e.item_id and s.deleted_at is null
@@ -318,7 +319,7 @@ export async function accountEvents(
 			select st.slug, u.slug
 			from notes n
 			left join stories st on st.id = n.story_id
-			join universes u on u.id = coalesce(n.universe_id, st.universe_id)
+			left join universes u on u.id = coalesce(n.universe_id, st.universe_id)
 			where e.item_kind = 'note' and n.id = e.item_id and u.deleted_at is null
 				and (st.id is null or st.deleted_at is null)
 			union all
@@ -336,6 +337,7 @@ export async function accountEvents(
 			union all
 			select null, u.slug from series x join universes u on u.id = x.universe_id
 			where e.item_kind = 'series' and x.id = e.item_id and u.deleted_at is null
+			) x
 			limit 1
 		) l on true
 		where e.newest = 1
@@ -357,6 +359,7 @@ export async function accountEvents(
 		run_count: number | string;
 		story_slug: string | null;
 		universe_slug: string | null;
+		live: boolean | null;
 	};
 	const raw = result.rows as Raw[];
 	return {
@@ -375,7 +378,7 @@ export async function accountEvents(
 			count: Number(row.run_count),
 			storySlug: row.story_slug,
 			universeSlug: row.universe_slug,
-			live: row.story_slug !== null || row.universe_slug !== null
+			live: row.live === true
 		})),
 		page: index,
 		hasMore: raw.length > ACTIVITY_PAGE_SIZE

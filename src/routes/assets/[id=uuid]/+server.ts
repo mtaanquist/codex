@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { assets } from '#lib/server/db/schema';
-import { effectiveAssetConfig, getObjectOrNull, openAsset, s3AssetStore } from '#lib/server/assets';
+import { effectiveAssetConfig, getObjectOrNull, openAsset, assetStore } from '#lib/server/assets';
 import { isPublicAsset, isPublicAvatar, moderatorMayReadAsset } from '#lib/server/publish';
 import { canModerate } from '#lib/roles';
 import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
@@ -16,7 +16,7 @@ import { ASSETS_OFF_MESSAGE } from '#lib/server/asset-storage-message';
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const config = await effectiveAssetConfig(db);
 	if (!config) error(503, ASSETS_OFF_MESSAGE);
-	const store = s3AssetStore(config);
+	const store = assetStore(config);
 
 	let opened = locals.user ? await openAsset(db, store, locals.user.id, params.id) : null;
 	let access: 'owner' | 'public' | 'moderator' = 'owner';

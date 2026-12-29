@@ -564,7 +564,7 @@ outline_nodes (
 
 ## Notes
 
-Freeform writer notes, scoped by whichever foreign key is populated. A note with only `universe_id` set is universe-wide; one with `story_id` set is story-specific; one with `scene_id` set is attached to that scene. All four foreign keys are nullable - the populated ones define the scope.
+Freeform writer notes, scoped by whichever foreign key is populated. A note with only `universe_id` set is universe-wide; one with `story_id` set is story-specific; one with `scene_id` set is attached to that scene; one with none of them belongs to the account alone (All notes, and `notebook/` in the account export). All four foreign keys are nullable - the populated ones define the scope.
 
 ```sql
 notes (
@@ -574,6 +574,9 @@ notes (
   story_id      uuid references stories(id),
   chapter_id    uuid references chapters(id),
   scene_id      uuid references scenes(id),
+  origin_kind   text,             -- where it was made: scene, character, place, lore, chat or page
+  origin_id     uuid,             -- what it was made on; no foreign key, null for a page
+  origin_name   text,             -- its name then, shown once it is gone
   title         text,
   body_md       text not null default '',
   pinned        boolean not null default false,
@@ -581,6 +584,8 @@ notes (
   updated_at    timestamptz not null
 )
 ```
+
+The origin is apart from the scope and never changes with it. A note made in the notes card is stored by its first save (`PUT /api/notes/:id` with `create`), under an id the browser picked, so one typed offline is made by the outbox later. What `create` names may be gone by then: the note is made without it, never refused.
 
 The Notes sidebar tab filters by current context (e.g. showing scene-level and story-level notes when a scene is open) with an option to broaden the view to universe-wide.
 

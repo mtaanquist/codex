@@ -1,152 +1,122 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { page } from '$app/state';
-	import { localCopyKeeper, type LocalKeeper } from '#lib/local-copies';
-	import { EditorView } from '@codemirror/view';
-	import { Compartment, EditorState } from '@codemirror/state';
-	import { proseExtensions, showNewerText } from '#lib/editor';
-	import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from '#lib/autosave';
-	import { createRecordSaver, restoreLocalCopy } from '#lib/record-saver';
-	import { MAX_TITLE, noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
-	import { RecordConflict } from '#lib/record-conflict.svelte';
+	import type { EditorView } from '@codemirror/view';
+	import { openNoteSession, type NoteSession, type OpenedNote } from '#lib/note-session.svelte';
+	import { MAX_TITLE } from '#lib/record-fields';
 	import ConflictBanner from './ConflictBanner.svelte';
-	import { guardConflictLeaving } from '#lib/conflict-leave';
+	import { conflictLeaveQuestion, guardConflictLeaving } from '#lib/conflict-leave';
+	import { cursorElsewhere } from '#lib/notes-card.svelte';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import type { NewNote } from '#lib/wire-types';
 
 	let {
 		note,
-		onStatus
+		onOpened,
+		card = false,
+		create = null,
+		prefill = '',
+		onCreated,
+		onTaken,
+		tools
 	}: {
-		note: { id: string; title: string | null; bodyMd: string };
-		onStatus: (status: SaveStatus) => void;
+		note: OpenedNote;
+		// The live note, whose status outlasts this view of it.
+		onOpened: (session: NoteSession) => void;
+		// In the notes card: small, with its tools beside the title. The card
+		// outlives the page, so going to another one does not close the note.
+		card?: boolean;
+		// A note not stored yet, made by its first save once it holds something.
+		create?: NewNote | null;
+		// Text the new note starts with, not saved anywhere yet.
+		prefill?: string;
+		onCreated?: () => void;
+		// The note is now shown somewhere else.
+		onTaken?: () => void;
+		tools?: Snippet;
 	} = $props();
 
-	const SAVE_DEBOUNCE_MS = 800;
+	// The note as this window has it; the page keys this component by note id, so
+	// a different note means a fresh instance.
+	// svelte-ignore state_referenced_locally
+	const session = openNoteSession(note, { account: page.data.user?.id, create, prefill });
+	const { autosave, flow } = session;
+	// It can be moved before it is made.
+	$effect.pre(() => {
+		if (create) session.create = create;
+	});
 
 	let editorEl: HTMLDivElement;
 	let view: EditorView | undefined;
-	// The editor owns the values after mount; the page keys this component by
-	// note id, so a different note means a fresh instance.
+	// Unsaved text needs no question here: the note goes on saving after it is left.
 	// svelte-ignore state_referenced_locally
-	let title = $state(note.title ?? '');
-	// Set as the editor goes: a copy read late is not put into it.
-	let tornDown = false;
-	const flow = new RecordConflict<NoteFields>(() => ({
-		saver,
-		autosave,
-		shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
-		show,
-		held,
-		local
-	}));
-	// svelte-ignore state_referenced_locally
-	const saver = createRecordSaver<NoteFields>({
-		url: `/api/notes/${note.id}`,
-		initial: noteFields(note.title, note.bodyMd),
-		text: noteFieldsText,
-		onConflict: (stored) => (flow.conflict = stored)
-	});
-	// svelte-ignore state_referenced_locally
-	const local = localCopyKeeper<NoteFields>({
-		account: page.data.user?.id,
-		target: `note:${note.id}`,
-		snapshot: () =>
-			view
-				? {
-						data: noteFields(title, view.state.doc.toString()),
-						base: saver.saved(),
-						...saver.position()
-					}
-				: null
-	});
-	// svelte-ignore state_referenced_locally
-	const held: LocalKeeper<NoteFields> = localCopyKeeper({
-		account: page.data.user?.id,
-		target: `note:${note.id}:held`,
-		snapshot: () => flow.heldCopy()
-	});
-	const autosave = createAutosave({
-		local,
-		debounceMs: SAVE_DEBOUNCE_MS,
-		// Each save would only be refused again until the writer chooses.
-		held: () => flow.conflict !== null,
-		onStatus: (status) => {
-			if (status === 'saved') flow.saved();
-			onStatus(status);
-		},
-		save: async ({ keepalive }) => {
-			if (!view) return;
-			const bodyMd = view.state.doc.toString();
-			await saver.save({
-				keepalive,
-				fields: noteFields(title, bodyMd),
-				body: { title, bodyMd }
-			});
-		}
-	});
-	const scheduleSave = autosave.schedule;
-	guardConflictLeaving('note', flow.holding, autosave, { local });
+	if (!card) guardConflictLeaving('note', flow.holding, autosave);
 
 	// Same contract as SceneEditor's, for the checkpoint form.
-	export async function flushSave(): Promise<void> {
-		await autosave.flush();
-		await autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
-	}
+	export const flushSave = () => session.flush();
 	export function isDirty(): boolean {
 		return autosave.hasUnsaved();
 	}
 
-	const historyCompartment = new Compartment();
-	// Undo history is cleared with the text (see showNewerText), or undo would bring
-	// the replaced version back and save it.
-	function show(fields: NoteFields) {
-		title = fields.title ?? '';
-		if (view && view.state.doc.toString() !== fields.bodyMd)
-			showNewerText(view, fields.bodyMd, historyCompartment);
+	// For the card: asks before text that is neither saved nor kept on this device
+	// goes.
+	export function mayClose(): true | Promise<boolean> {
+		return !autosave.hasUnsaved() || askToClose();
+	}
+	// The edits the writer agreed to lose. The note can still stay open, and more
+	// be typed.
+	let givenUp: number | null = null;
+	async function askToClose(): Promise<boolean> {
+		if (autosave.isDirty()) session.local.writeNow();
+		if (await session.local.kept()) return true;
+		const sent = (await autosave.settle()) || autosave.notSentReason();
+		if (!autosave.hasUnsaved()) return true;
+		const leave = await askConfirm(conflictLeaveQuestion('note', flow.holding() ?? 'kept', sent));
+		if (leave) givenUp = autosave.edits();
+		return leave;
+	}
+
+	export function focusText() {
+		view?.focus();
+	}
+	export function focusEnd() {
+		view?.focus();
+		toEnd();
+	}
+	function toEnd() {
+		view?.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
 	}
 
 	onMount(() => {
-		view = new EditorView({
-			parent: editorEl,
-			state: EditorState.create({
-				doc: note.bodyMd,
-				extensions: proseExtensions({
-					label: 'Note text',
-					placeholder: 'Jot anything: ideas, threads to pull, things to remember...',
-					onDocChanged: scheduleSave,
-					compartments: { history: historyCompartment }
-				})
-			})
-		});
-		// A title typed into the server-rendered field before hydration reaches
-		// `title` through bind:value, but its input event fired before the
-		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
-		// browser form restoration cannot put stale text there to be saved.
-		if (title !== (note.title ?? '')) scheduleSave();
-		void restoreLocalCopy({
-			local,
-			saver,
-			autosave,
-			text: noteFieldsText,
-			// Not once torn down: a copy read late stays for the next open.
-			shown: () => (view && !tornDown ? noteFields(title, view.state.doc.toString()) : null),
-			show
-		});
-		void flow.restoreHeld();
-		return () => {
-			tornDown = true;
-			held.release();
-			// Last-chance flush so navigating away does not lose the tail edit.
-			void autosave.teardown().then(() => {
-				view?.destroy();
-				view = undefined;
-			});
-		};
+		onOpened(session);
+		if (onCreated) session.onCreated = onCreated;
+		const shown = (view = session.attach(editorEl, onTaken));
+		if (card) {
+			toEnd();
+			if (!cursorElsewhere()) view.focus();
+		}
+		return () => session.detach(shown, givenUp === autosave.edits());
 	});
 </script>
 
-<svelte:window onpagehide={autosave.flushOnPageHide} onbeforeunload={autosave.warnBeforeUnload} />
+{#snippet head()}
+	<div class="detail-head" class:card-head={card}>
+		<input
+			class="detail-title-input"
+			type="text"
+			placeholder={create ? 'New note' : 'Untitled note'}
+			aria-label="Note title"
+			autocomplete="off"
+			maxlength={MAX_TITLE}
+			bind:value={session.title}
+			oninput={autosave.schedule}
+		/>
+		{@render tools?.()}
+	</div>
+{/snippet}
 
-<div class="detail">
+{#if card}{@render head()}{/if}
+<div class="detail" class:card>
 	{#if flow.conflict}
 		<ConflictBanner
 			noun="note"
@@ -162,18 +132,7 @@
 			notSent={flow.notSent}
 		/>
 	{/if}
-	<div class="detail-head">
-		<input
-			class="detail-title-input"
-			type="text"
-			placeholder="Untitled note"
-			aria-label="Note title"
-			autocomplete="off"
-			maxlength={MAX_TITLE}
-			bind:value={title}
-			oninput={scheduleSave}
-		/>
-	</div>
+	{#if !card}{@render head()}{/if}
 	<div class="editor-cm" bind:this={editorEl}></div>
 </div>
 
@@ -195,5 +154,24 @@
 	.editor-cm {
 		min-height: 320px;
 		padding: 4px 0 12px;
+	}
+	.detail.card {
+		width: auto;
+		max-width: none;
+		margin: 0;
+		padding: 10px 14px;
+		overflow-y: auto;
+	}
+	.card .editor-cm {
+		min-height: 120px;
+		padding: 0;
+	}
+	.card .editor-cm :global(.cm-content) {
+		font-size: 15.5px;
+		line-height: 1.6;
+	}
+	.card-head .detail-title-input {
+		font-size: 13.5px;
+		letter-spacing: 0;
 	}
 </style>

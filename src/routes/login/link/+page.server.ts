@@ -22,7 +22,7 @@ const SEND_IP_LIMIT = 20;
 const SEND_WINDOW_MS = 15 * 60 * 1000;
 
 const INVALID =
-	'This sign-in link is not valid. It may have expired or already been used. Ask for a new one below.';
+	'This sign-in link is not valid. It may have expired or already been used. Ask for a new one below, or make a new key where you got it.';
 
 // With a token, the page offers a button that signs in; the link itself only
 // peeks, so an email scanner that opens it cannot spend it. Without one (or

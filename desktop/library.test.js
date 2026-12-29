@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { openLibrary } from './library.js';
+
+const folder = mkdtempSync(join(tmpdir(), 'codex-library-'));
+after(() => rmSync(folder, { recursive: true, force: true }));
+
+const open = () =>
+	openLibrary({
+		folder,
+		server: join(import.meta.dirname, '..'),
+		writer: 'Mara',
+		log: 'inherit',
+		onCrash: (what) => assert.fail(`${what} crashed`)
+	});
+
+test('opens at the same address with the same writer the second time', async () => {
+	const first = await open();
+	const token = await first.signIn();
+	await first.close();
+
+	const second = await open();
+	try {
+		assert.equal(second.origin, first.origin);
+		const signedIn = await fetch(second.origin, { headers: { cookie: `session=${token}` } });
+		assert.equal(signedIn.status, 200);
+		assert.match(await signedIn.text(), /Mara/);
+		assert.equal((await fetch(second.origin)).status, 401);
+		// The size of a very long scene. It is refused for its missing title only.
+		const large = await fetch(`${second.origin}/?/createStandaloneStory`, {
+			method: 'POST',
+			headers: { origin: second.origin, cookie: `session=${token}`, accept: 'application/json' },
+			body: new URLSearchParams({ body: 'a'.repeat(1_000_000) })
+		});
+		assert.match(await large.text(), /Give the story a title/);
+	} finally {
+		await second.close();
+	}
+
+	// The same when the settings file is damaged. Migrations other than the
+	// app's run its own again.
+	writeFileSync(join(folder, 'library.json'), '');
+	const migrated = join(folder, 'database', 'codex-migrated.json');
+	writeFileSync(migrated, '{}');
+	const third = await open();
+	await third.close();
+	assert.match(readFileSync(migrated, 'utf8'), /"entries"/);
+	assert.equal(third.origin, first.origin);
+});

@@ -46,6 +46,7 @@ import { registerSchedules } from './schedules.ts';
 import { retireLegacyQueues } from './legacy-queues.ts';
 import { stopWorker } from './shutdown.ts';
 import { resolveOrigin } from '../lib/server/origin-rule.ts';
+import { removeLeftRows } from '../lib/server/library-file.ts';
 import { errorFields, logEvent } from '../lib/server/log.ts';
 
 // Background job processor. Runs directly under Node's native TypeScript
@@ -71,6 +72,9 @@ boss.on('error', (error) => {
 	logEvent('error', 'pgboss.error', errorFields(error));
 });
 
+await removeLeftRows().catch((error) => {
+	logEvent('warn', 'library.cleanup_failed', errorFields(error));
+});
 await boss.start();
 await boss.createQueue(MENTIONS_SCENE_QUEUE);
 await boss.createQueue(MENTIONS_UNIVERSE_QUEUE);

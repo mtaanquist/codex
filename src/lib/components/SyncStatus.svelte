@@ -89,7 +89,10 @@
 	<span class="saved">
 		<span class="dot"></span>
 		{waitingLabel}.
-		<a href={resolve('/login')} data-sveltekit-reload>Sign in to send them</a>
+		<!-- The desktop app signs its window in again when a page answers 401. -->
+		<a href={page.data.local ? resolve('/') : resolve('/login')} data-sveltekit-reload>
+			{page.data.local ? 'Reload' : 'Sign in'} to send them
+		</a>
 	</span>
 {:else if waitingLabel}
 	<span class="saved"><span class="dot"></span> {waitingLabel}</span>

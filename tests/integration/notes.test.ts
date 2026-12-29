@@ -4,26 +4,48 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, asc, eq } from 'drizzle-orm';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
-import { notes, refusedEdits, revisions, stories, universes } from '../../src/lib/server/db/schema';
 import {
-	createStoryNote,
-	createUniverseNote,
+	assistantChats,
+	characters,
+	notes,
+	refusedEdits,
+	revisions,
+	scenes,
+	stories,
+	universes
+} from '../../src/lib/server/db/schema';
+import {
+	countSpotNotes,
+	createNote,
 	deleteNote,
 	getNote,
+	listAllNotes,
+	listCardNotes,
 	listStoryNotes,
 	listUniverseNotes,
+	moveNote,
+	openCardNote,
+	readNewNote,
 	saveNote,
+	searchNotes,
 	setNotePinned
 } from '../../src/lib/server/notes';
 import { createCheckpoint, listRevisions, restoreRevision } from '../../src/lib/server/revisions';
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { deleteStoryWithin } from '../../src/lib/server/story-delete';
 import { purgeUniverseWithin } from '../../src/lib/server/universe-lifecycle';
+import { resolveAttachments, searchContext } from '../../src/lib/server/llm/attachments';
+import type { NewNote } from '../../src/lib/wire-types';
 import type { Database } from '../../src/lib/server/auth';
 import { noteFields, noteFieldsText } from '../../src/lib/record-fields';
 import { textHash } from '../../src/lib/text-hash';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
-import { seedStory, seedUser } from './seed';
+import { seedScene, seedStory, seedUser } from './seed';
+
+const createStoryNote = (db: Database, userId: string, universeId: string, storyId: string) =>
+	createNote(db, userId, { universeId, storyId }, 'S - Notes');
+const createUniverseNote = (db: Database, userId: string, universeId: string) =>
+	createNote(db, userId, { universeId, storyId: null }, 'U - Notes');
 
 let pool: pg.Pool;
 let db: Database;
@@ -59,10 +81,10 @@ afterAll(async () => {
 
 describe('note title length', () => {
 	it('refuses a longer title past the limit, but keeps saving under a stored long one', async () => {
-		const id = await createStoryNote(db, ownerId, universeId, storyId, {
-			title: 'x'.repeat(10_600),
-			bodyMd: 'One.'
-		});
+		const [{ id }] = await db
+			.insert(notes)
+			.values({ ownerId, universeId, storyId, title: 'x'.repeat(10_600), bodyMd: 'One.' })
+			.returning();
 		const save = (length: number, bodyMd: string) =>
 			saveNote(db, id, ownerId, { title: 'x'.repeat(length), bodyMd });
 		expect(await save(10_601, 'Two.')).toMatchObject({ ok: false, code: 'invalid' });
@@ -463,5 +485,219 @@ describe('cascade cleanup', () => {
 		expect(await db.select().from(refusedEdits).where(eq(refusedEdits.entityId, noteId))).toEqual(
 			[]
 		);
+	});
+});
+
+describe('a note made in the notes card', () => {
+	const page: NewNote['origin'] = { kind: 'page', id: null, name: 'Library' };
+	const make = async (
+		create: Partial<NewNote>,
+		save: { title?: string; bodyMd?: string } = {},
+		userId = ownerId,
+		id = crypto.randomUUID()
+	) => {
+		const result = await saveNote(db, id, userId, {
+			title: save.title ?? null,
+			bodyMd: save.bodyMd ?? 'Text.',
+			create: { storyId: null, universeId: null, origin: page, ...create }
+		});
+		return { id, result };
+	};
+	const row = async (id: string) =>
+		(await db.select().from(notes).where(eq(notes.id, id))).at(0) ?? null;
+
+	it('is made by its first save, once, and shows where it was made', async () => {
+		const scene = await seedScene(db, storyId, { title: 'The gate' });
+		const origin = { kind: 'scene' as const, id: scene.id, name: 'Old name' };
+		const { id, result } = await make({ storyId, origin });
+		expect(result).toEqual({ ok: true });
+		expect(await row(id)).toMatchObject({ universeId, storyId, sceneId: scene.id });
+		expect((await openCardNote(db, id, ownerId))?.origin).toMatchObject({
+			kind: 'scene',
+			name: 'The gate',
+			href: expect.stringContaining(`?scene=${scene.id}`)
+		});
+		// Sent again, as after a lost answer: still one note, and moved ones stay put.
+		await moveNote(db, id, ownerId, { storyId: null, universeId: null });
+		await make({ storyId, origin }, { bodyMd: 'More.' }, ownerId, id);
+		expect(await row(id)).toMatchObject({ bodyMd: 'More.', storyId: null, sceneId: null });
+
+		// The scene goes; the name it had stays, without a link.
+		await db.delete(scenes).where(eq(scenes.id, scene.id));
+		expect((await openCardNote(db, id, ownerId))?.origin).toMatchObject({
+			name: 'Old name',
+			href: null
+		});
+	});
+
+	it('leaves nothing behind when its first save is refused', async () => {
+		const { id, result } = await make({}, { title: 'x'.repeat(10_001) });
+		expect(result).toMatchObject({ ok: false, code: 'invalid' });
+		expect(await row(id)).toBeNull();
+	});
+
+	it('is found by its first words to attach to a chat, until it has a title', async () => {
+		const { id } = await make({}, { bodyMd: 'Lantern oil\nCosts more in winter.' });
+		expect(await searchContext(db, ownerId, 'lantern')).toMatchObject([
+			{ kind: 'note', id, label: 'Lantern oil' }
+		]);
+	});
+
+	it('keeps text whose story is gone, foreign or in the trash, as a note with no story', async () => {
+		const trashed = await seedStory(db, ownerId, { universeId, deletedAt: new Date() });
+		const foreign = await seedStory(db, strangerId, { title: 'Theirs' });
+		const theirScene = await seedScene(db, foreign.id, { title: 'Secret' });
+		for (const story of [trashed.id, foreign.id, crypto.randomUUID()]) {
+			const { id, result } = await make({
+				storyId: story,
+				origin: { kind: 'scene', id: theirScene.id, name: 'Guess' }
+			});
+			expect(result).toEqual({ ok: true });
+			expect(await row(id)).toMatchObject({
+				bodyMd: 'Text.',
+				storyId: null,
+				sceneId: null,
+				originId: null
+			});
+			expect((await openCardNote(db, id, ownerId))?.origin?.name).toBe('Guess');
+		}
+	});
+
+	it("never shows the name of another user's chat or entry", async () => {
+		const foreign = await seedStory(db, strangerId, { title: 'Theirs' });
+		const [chat] = await db
+			.insert(assistantChats)
+			.values({ userId: strangerId, storyId: foreign.id, title: 'Secret chat' })
+			.returning();
+		const [hero] = await db
+			.insert(characters)
+			.values({ universeId: foreign.universeId, ownerId: strangerId, name: 'Secret hero' })
+			.returning();
+		for (const [kind, id] of [
+			['chat', chat.id],
+			['character', hero.id]
+		] as const) {
+			const made = await make({ origin: { kind, id, name: 'Guess' } });
+			expect((await openCardNote(db, made.id, ownerId))?.origin).toEqual({
+				kind,
+				id: null,
+				name: 'Guess',
+				href: null
+			});
+		}
+	});
+
+	it('leaves out notes whose story is in the trash', async () => {
+		const doomed = await seedStory(db, ownerId, { universeId, title: 'Doomed' });
+		const scene = await seedScene(db, doomed.id, { title: 'Last' });
+		await make({ storyId: doomed.id, origin: { kind: 'scene', id: scene.id, name: 'Last' } });
+		expect(await countSpotNotes(db, ownerId, scene.id)).toBe(1);
+		await db.update(stories).set({ deletedAt: new Date() }).where(eq(stories.id, doomed.id));
+		expect(await countSpotNotes(db, ownerId, scene.id)).toBe(0);
+		expect(await listAllNotes(db, ownerId)).toEqual([]);
+		expect(await searchNotes(db, ownerId, 'Text', 5)).toEqual([]);
+	});
+
+	it('names an untitled note by its first line in a search too', async () => {
+		await make({}, { bodyMd: `First line\n${'filler '.repeat(50)}lantern` });
+		const [found] = await searchNotes(db, ownerId, 'lantern', 5);
+		expect(found.excerpt).toMatch(/^First line/);
+	});
+
+	it('keeps the scene an older note was made on when it moves', async () => {
+		const scene = await seedScene(db, storyId, { title: 'Gate' });
+		const [old] = await db
+			.insert(notes)
+			.values({ ownerId, universeId, storyId, sceneId: scene.id, bodyMd: 'Old.' })
+			.returning();
+		await moveNote(db, old.id, ownerId, { storyId: null, universeId: null });
+		expect((await openCardNote(db, old.id, ownerId))?.origin).toMatchObject({
+			id: scene.id,
+			name: 'Gate'
+		});
+		await moveNote(db, old.id, ownerId, { storyId, universeId: null });
+		expect(await row(old.id)).toMatchObject({ sceneId: scene.id });
+	});
+
+	it("does not touch another user's note of the same id", async () => {
+		const { id } = await make({}, { bodyMd: 'Mine.' });
+		const { result } = await make({}, { bodyMd: 'Taken.' }, strangerId, id);
+		expect(result).toMatchObject({ ok: false, code: 'not_found' });
+		expect(await row(id)).toMatchObject({ bodyMd: 'Mine.', ownerId });
+	});
+
+	it('lists this spot first, then the story, the universe and everywhere else', async () => {
+		const [hero] = await db
+			.insert(characters)
+			.values({ universeId, ownerId, name: 'Orrin' })
+			.returning();
+		const origin = { kind: 'character' as const, id: hero.id, name: 'Orrin' };
+		const spot = (await make({ storyId, origin })).id;
+		const story = (await make({ storyId })).id;
+		const universe = (await make({ universeId })).id;
+		const other = (await make({}, { title: 'Ferry prices', bodyMd: 'Two coppers a head.' })).id;
+		const [talk] = await db
+			.insert(assistantChats)
+			.values({ userId: ownerId, storyId, title: 'Talk' })
+			.returning();
+		const chat = (await make({ storyId, origin: { kind: 'chat', id: talk.id, name: 'Talk' } })).id;
+		const at = { spot: hero.id, chat: talk.id, story: storyId, universe: universeId };
+		const listed = await listCardNotes(db, ownerId, at, '');
+		expect(listed.map((note) => [note.id, note.group])).toEqual([
+			[spot, 'spot'],
+			[chat, 'chat'],
+			[story, 'story'],
+			[universe, 'universe'],
+			[other, 'other']
+		]);
+		expect(listed[0].origin?.href).toContain(`/plan?entity=${hero.id}`);
+		expect(await countSpotNotes(db, ownerId, hero.id)).toBe(1);
+		expect(await countSpotNotes(db, strangerId, hero.id)).toBe(0);
+		// By title and by text, wherever it belongs.
+		for (const q of ['ferry', 'COPPERS'])
+			expect((await listCardNotes(db, ownerId, at, q)).map((note) => note.id)).toEqual([other]);
+		expect(await searchNotes(db, strangerId, 'ferry', 5)).toEqual([]);
+		expect(await listAllNotes(db, ownerId)).toHaveLength(5);
+	});
+
+	it('moves only to a story or universe of the user', async () => {
+		const foreign = await seedStory(db, strangerId, { title: 'Theirs' });
+		const { id } = await make({});
+		expect(
+			await moveNote(db, id, ownerId, { storyId: foreign.id, universeId: null })
+		).toMatchObject({ ok: false });
+		expect(
+			await moveNote(db, id, ownerId, { storyId: null, universeId: foreign.universeId })
+		).toMatchObject({ ok: false });
+		expect(await moveNote(db, id, strangerId, { storyId: null, universeId: null })).toMatchObject({
+			ok: false
+		});
+		expect(await moveNote(db, id, ownerId, { storyId, universeId: null })).toEqual({ ok: true });
+		expect(await row(id)).toMatchObject({ storyId, universeId });
+	});
+
+	it('outlives a deleted story when it belongs to none, and reaches the Assistant when attached', async () => {
+		const doomed = await seedStory(db, ownerId, { universeId, title: 'Doomed' });
+		const scene = await seedScene(db, doomed.id, { title: 'Last' });
+		const { id } = await make({ origin: { kind: 'scene', id: scene.id, name: 'Last' } });
+		await db.transaction((tx) => deleteStoryWithin(tx, doomed.id));
+		expect(await row(id)).toMatchObject({ bodyMd: 'Text.' });
+		const attached = await resolveAttachments(
+			db,
+			ownerId,
+			[{ kind: 'note', id, label: 'Note' }],
+			1000
+		);
+		expect(attached.map((item) => item.text)).toEqual(['Text.']);
+	});
+
+	it('reads only a well-formed request', () => {
+		expect(readNewNote({ storyId, origin: { kind: 'page', name: 'Library' } })).toEqual({
+			storyId,
+			universeId: null,
+			origin: page
+		});
+		for (const bad of [null, 'x', {}, { origin: { kind: 'planet', name: 'x' } }])
+			expect(readNewNote(bad)).toBeNull();
 	});
 });

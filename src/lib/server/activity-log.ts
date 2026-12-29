@@ -48,7 +48,7 @@ function ownedItems(userId: string) {
 		select 'note', n.id, n.title, coalesce(st.title, u.name), st.slug, u.slug
 		from notes n
 		left join stories st on st.id = n.story_id
-		join universes u on u.id = coalesce(n.universe_id, st.universe_id)
+		left join universes u on u.id = coalesce(n.universe_id, st.universe_id)
 		where n.owner_id = ${userId} and u.deleted_at is null
 			and (st.id is null or st.deleted_at is null)
 		union all

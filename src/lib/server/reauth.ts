@@ -2,6 +2,7 @@ import type { Cookies } from '@sveltejs/kit';
 import type { Database } from './auth.ts';
 import { accountHasPassword, verifyAccountPassword } from './account.ts';
 import { decryptSecret, encryptSecret } from './crypto.ts';
+import { isLocalLibrary } from './local-library.ts';
 import { rateLimit, type RateLimitResult } from './rate-limit.ts';
 
 // Actions that re-verify who is at the keyboard share one throttle, so a
@@ -10,7 +11,7 @@ import { rateLimit, type RateLimitResult } from './rate-limit.ts';
 // two-factor, turn two-factor on, regenerate recovery codes, add a passkey,
 // remove a passkey, connect or disconnect a sign-in provider, sign out other
 // sessions, delete the account, turn on outside apps, make a personal access
-// token). 10 attempts per 15 minutes, the way sign-in is.
+// token, make a key for the desktop app). 10 attempts per 15 minutes, the way sign-in is.
 export const REAUTH_LIMIT = 10;
 const REAUTH_WINDOW_MS = 15 * 60 * 1000;
 
@@ -59,6 +60,8 @@ export function reauthGrantExpiry(
 	sessionId: string,
 	now = Date.now()
 ): number | null {
+	// There is no password on the writer's own machine to ask for.
+	if (isLocalLibrary()) return Infinity;
 	if (!sealed) return null;
 	let value: unknown;
 	try {

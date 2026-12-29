@@ -20,7 +20,7 @@ import {
 import {
 	effectiveAssetConfig,
 	clearUserAvatar,
-	s3AssetStore,
+	assetStore,
 	setUserAvatar
 } from '#lib/server/assets';
 import { DELETION_GRACE_DAYS } from '#lib/server/account-deletion';
@@ -109,6 +109,7 @@ import {
 	type ProfileType
 } from '#lib/server/connection-profiles';
 import { discoverProfileModels, testProfile } from '#lib/server/connection-profile-checks';
+import { isLocalLibrary } from '#lib/server/local-library';
 import { securityActions } from './security.server.ts';
 
 export const load: PageServerLoad = async ({ locals, params, url, cookies }) => {
@@ -118,6 +119,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		![
 			'security',
 			'display',
+			'app',
 			'editor',
 			'notifications',
 			'pagesetup',
@@ -131,6 +133,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		].includes(params.section)
 	)
 		error(404, 'Not found');
+	if (params.section === 'invites' && isLocalLibrary()) error(404, 'Not found');
 	const user = locals.user!;
 	// Connected apps is there while the instance allows outside apps. While the
 	// admin has them turned off it stays for a writer with apps or tokens left
@@ -261,6 +264,7 @@ export const load: PageServerLoad = async ({ locals, params, url, cookies }) => 
 		passkeysAvailable: secretsAvailable(),
 		oidc: await oidcSecurityView(user.id, totp.status === 'on', cookies),
 		exports: await listUserExports(db, user.id, { scope: 'account' }),
+		libraryFiles: await listUserExports(db, user.id, { scope: 'library' }),
 		// The Invites section: how many codes the admin has granted, and the
 		// ones already generated. The section hides while both are empty.
 		inviteAllowance: await userInviteAllowance(db, user.id),
@@ -793,14 +797,17 @@ export const actions: Actions = {
 		if (refused) return fail(400, { scope: 'connection-models', message: refused });
 		return { scope: 'connection-models', saved: true };
 	},
-	requestExport: async ({ locals }) => {
+	requestExport: async ({ request, locals }) => {
 		if (!exportLimit(locals.user!.id).allowed) {
 			return fail(429, {
 				scope: 'export',
 				message: 'Too many exports just now. Try again shortly.'
 			});
 		}
-		const result = await requestExport(db, locals.user!.id, { scope: 'account', format: 'zip' });
+		const result = await requestExport(db, locals.user!.id, {
+			scope: formText(await request.formData(), 'scope') === 'library' ? 'library' : 'account',
+			format: 'zip'
+		});
 		if (!result.ok) return fail(400, { scope: 'export', message: result.reason });
 		if (!(await queueUserExport(result.id))) {
 			await markExportFailed(db, result.id, 'Could not start the export.');
@@ -855,7 +862,7 @@ export const actions: Actions = {
 		if (!(file instanceof File) || file.size === 0) {
 			return fail(400, { scope: 'avatar', message: 'Choose an image to upload.' });
 		}
-		const result = await setUserAvatar(db, s3AssetStore(config), config, locals.user!.id, {
+		const result = await setUserAvatar(db, assetStore(config), config, locals.user!.id, {
 			filename: file.name,
 			contentType: file.type,
 			bytes: Buffer.from(await file.arrayBuffer())

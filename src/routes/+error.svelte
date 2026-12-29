@@ -40,7 +40,11 @@
 	<AuthShell {title}>
 		<p class="auth-sub">{text}</p>
 		<div class="auth-actions">
-			<a class="btn btn-primary" href={resolve('/login')}>Sign in</a>
+			{#if page.data.local}
+				<a class="btn btn-primary" href={resolve('/')} data-sveltekit-reload>Go to your library</a>
+			{:else}
+				<a class="btn btn-primary" href={resolve('/login')}>Sign in</a>
+			{/if}
 		</div>
 	</AuthShell>
 {/if}

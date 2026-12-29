@@ -33,7 +33,7 @@ import {
 	type ImportedScene,
 	type ImportPlan
 } from '../import-markdown';
-import { effectiveAssetConfig, createAsset, deleteAsset, s3AssetStore } from './assets';
+import { effectiveAssetConfig, createAsset, deleteAsset, assetStore } from './assets';
 import { createStoryEntity } from './create-entity';
 import { recordFirstText } from './revisions';
 import { queueAutoIndex, queueUniverseMentions } from './jobs';
@@ -348,7 +348,7 @@ export async function runImport(
 	try {
 		const config = await effectiveAssetConfig(db);
 		if (config && plan.assets.length > 0) {
-			const store = s3AssetStore(config);
+			const store = assetStore(config);
 			const typeOf = new Map(Object.entries(IMAGE_EXTENSIONS).map(([type, ext]) => [ext, type]));
 			for (const asset of plan.assets) {
 				const extension = asset.path.slice(asset.path.lastIndexOf('.') + 1).toLowerCase();

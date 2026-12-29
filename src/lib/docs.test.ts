@@ -8,6 +8,7 @@ describe('docTopics', () => {
 			'getting-started',
 			'editor',
 			'offline',
+			'desktop',
 			'drafts',
 			'planning',
 			'series',

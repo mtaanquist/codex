@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { freshNotes } from '#lib/notes-card.svelte';
 	import { withQuery } from '#lib/href';
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -17,6 +18,16 @@
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
+	const storyNotes = freshNotes(
+		() => data.storyNotes,
+		'story',
+		() => data.story.id
+	);
+	const universeNotes = freshNotes(
+		() => data.universeNotes,
+		'universe',
+		() => data.universe.id
+	);
 
 	let saveStatus = $state<SaveStatus>('idle');
 	let editor = $state<EntityEditor>();
@@ -48,7 +59,7 @@
 			reference: Boolean(data.selected),
 			assistant: data.assistant.tabEnabled,
 			history: Boolean(data.selected),
-			notes: data.storyNotes.length + data.universeNotes.length
+			notes: storyNotes.notes.length + universeNotes.notes.length
 		})
 	);
 	const storyNotesPath = $derived(resolve('/stories/[id]/notes', { id: data.story.slug }));
@@ -198,14 +209,15 @@
 			{#snippet notes()}
 				<NoteListCard
 					heading="In this story"
-					notes={data.storyNotes}
+					notes={storyNotes.notes}
 					notesPath={storyNotesPath}
 					emptyText="No notes in this story yet. Select New note to add one."
 				/>
 				<NoteListCard
 					heading="In this universe"
-					notes={data.universeNotes}
+					notes={universeNotes.notes}
 					notesPath={universeNotesPath}
+					forUniverse
 					emptyText="No notes for the whole universe yet. Select New note to add one."
 				/>
 			{/snippet}

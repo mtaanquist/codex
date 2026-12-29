@@ -2,12 +2,14 @@
 
 Codex can run on a computer you look after, instead of on one somebody else looks after for you. That is what self-hosting means: the app runs on your own machine or your own server, and everything you write is stored there.
 
-There are two ways to use Codex, and they are the same app.
+There are two ways to use Codex on the web, and they are the same app.
 
 - **Hosted.** Someone else runs Codex and you sign in to it. Nothing to install, nothing to keep up to date.
 - **Self-hosted.** You run Codex yourself. Your writing lives on your machine, and nobody else has a copy unless you make one.
 
 Every feature works the same either way: the same editor, the same planning tools, the same reading pages, the same exports. You can move your work between the two whenever you like, because everything you write leaves as markdown files and comes back in through the story import. See "Getting started" for where the export and import live.
+
+If you only want to write on your own computer, the [desktop app](/docs/desktop) is simpler: it needs no server and no account.
 
 ## What it takes
 

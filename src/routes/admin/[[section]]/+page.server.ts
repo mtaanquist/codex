@@ -62,7 +62,7 @@ import {
 	assetStorageView,
 	clearAssetMigrationSource,
 	effectiveAssetConfig,
-	s3AssetStore,
+	assetStore,
 	saveAssetStorage
 } from '#lib/server/assets';
 import {
@@ -227,7 +227,7 @@ export const actions: Actions = {
 			return fail(400, { scope: 'accounts', message: 'That account cannot be deleted here.' });
 		}
 		const config = await effectiveAssetConfig(db);
-		await purgeAccount(db, userId, config ? s3AssetStore(config) : null);
+		await purgeAccount(db, userId, config ? assetStore(config) : null);
 		return { scope: 'accounts', done: true };
 	},
 	unsuspend: async ({ request, locals }) => {

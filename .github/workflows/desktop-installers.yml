@@ -1,0 +1,107 @@
+name: Desktop installers
+
+# Builds the desktop app for each system on a runner of that system, tries the
+# packaged app there, and attaches the installers to the release. The Release
+# workflow dispatches this at the new tag; a pull request builds, tests
+# and keeps the installers for a week.
+on:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-installers.yml'
+      # Also in the package.
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'drizzle/**'
+      - 'server.js'
+      - 'scripts/**'
+      - 'src/worker/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - windows-latest
+          - windows-11-arm
+          - macos-15-intel
+          - macos-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The token can write; install scripts do not get to read it.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix desktop
+      - run: npm run build
+      - name: Build the installers
+        env:
+          # There is no certificate: this signs as the release does, ad hoc, which
+          # Apple silicon asks for.
+          CSC_FOR_PULL_REQUEST: 'true'
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
+        run: npm run dist --prefix desktop -- -c.extraMetadata.version="${TAG#v}"
+      - name: Keep the installers, to try them before a release
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+            desktop/dist/*.deb
+            desktop/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Check the signature
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict desktop/dist/mac*/*.app
+      - name: Install the package
+        # Ubuntu lets Chromium's sandbox start only for a program that came with
+        # a profile, which is part of what this tests.
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ./desktop/dist/*.deb
+      - name: Test the packaged app
+        working-directory: desktop
+        run: |
+          shopt -s nullglob
+          apps=(/opt/Codex*/codex-writing dist/*unpacked/*Writing.exe dist/mac*/*.app/Contents/MacOS/*)
+          export CODEX_APP="${apps[0]}"
+          echo "Testing $CODEX_APP"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi
+      - name: Attach the installers to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: desktop/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" --clobber *.dmg *.exe *.deb *.AppImage

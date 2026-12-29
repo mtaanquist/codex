@@ -5,6 +5,7 @@ import { isIP } from 'node:net';
 import type { Database } from '../auth.ts';
 import { appSettings } from '../db/schema.ts';
 import { sql } from 'drizzle-orm';
+import { isLocalLibrary } from '../local-library.ts';
 import { readSetting } from '../settings.ts';
 import {
 	EndpointReplyError,
@@ -278,6 +279,8 @@ function normaliseHost(host: string): string {
 }
 
 export async function egressPolicy(db: Database): Promise<EgressPolicy> {
+	// The private network is the writer's own there, and so is a model on it.
+	if (isLocalLibrary()) return { policy: 'open', allowlist: [] };
 	const stored = await readSetting<Partial<EgressPolicy>>(db, EGRESS_KEY);
 	if (!stored) return DEFAULT_POLICY;
 	const policy: EgressPolicyName =

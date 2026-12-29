@@ -8,6 +8,7 @@ import { noteIsLive, storyAssistantOn, storyIsLive } from '../universe-scope.ts'
 import { storySkeleton } from './context/sources.ts';
 import { chapterSummaryToSend } from './chapter-summary-request.ts';
 import { tokensForChars } from './context/budgets.ts';
+import { noteName } from '../../note-name.ts';
 import { chapterOrdinal, chapterShown, ordinalOf } from '../chapter-sql.ts';
 import {
 	MAX_ATTACHMENT_LABEL,
@@ -102,6 +103,9 @@ async function entityText(db: Database, userId: string, id: string) {
 	};
 }
 
+// How much of an untitled note's text is looked at for the name it goes by.
+const NOTE_START = 200;
+
 async function noteText(db: Database, userId: string, id: string) {
 	const [row] = await db
 		.select({ title: notes.title, body: notes.bodyMd })
@@ -115,7 +119,9 @@ async function noteText(db: Database, userId: string, id: string) {
 			)
 		);
 	if (!row) return null;
-	const label = row.title?.trim() || 'Untitled note';
+	// The cut can land inside an emoji, as below.
+	const excerpt = row.body.slice(0, NOTE_START).replace(/[\uD800-\uDBFF]$/, '');
+	const label = noteName({ title: row.title, excerpt });
 	return { label, title: `Note "${label}"`, text: row.body };
 }
 
@@ -359,13 +365,18 @@ export async function searchContext(
 			.orderBy(asc(scenes.title))
 			.limit(PER_KIND),
 		db
-			.select({ id: notes.id, title: notes.title })
+			.select({
+				id: notes.id,
+				title: notes.title,
+				excerpt: sql<string>`left(${notes.bodyMd}, ${NOTE_START})`
+			})
 			.from(notes)
 			.where(
 				and(
 					eq(notes.ownerId, userId),
 					noteIsLive(),
-					ilike(notes.title, like),
+					// An untitled note is found by its first words, which name it.
+					sql`coalesce(${notes.title}, left(${notes.bodyMd}, ${NOTE_START})) ilike ${like}`,
 					sql`(${notes.storyId} is null or exists (select 1 from ${stories} where ${stories.id} = ${notes.storyId} and ${storyAssistantOn()}))`
 				)
 			)
@@ -415,7 +426,7 @@ export async function searchContext(
 		...noteRows.map((row) => ({
 			kind: 'note' as const,
 			id: row.id,
-			label: row.title?.trim() || 'Untitled note',
+			label: noteName(row),
 			sublabel: 'Note'
 		}))
 	];

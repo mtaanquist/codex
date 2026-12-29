@@ -66,7 +66,12 @@ export function gateAccount(user: typeof users.$inferSelect): CredentialResult {
 export async function createSession(
 	db: Pick<Database, 'insert' | 'update'>,
 	userId: string,
-	meta: { userAgent?: string | null; ip?: string | null; providerIssuer?: string | null } = {}
+	meta: {
+		userAgent?: string | null;
+		ip?: string | null;
+		providerIssuer?: string | null;
+		expiresAt?: Date;
+	} = {}
 ) {
 	// The raw token goes in the cookie; the row keeps only its hash. The returned
 	// token is the only time the raw value exists, so the caller must set it now.
@@ -76,7 +81,7 @@ export async function createSession(
 		.values({
 			userId,
 			tokenHash: hashToken(token),
-			expiresAt: new Date(Date.now() + SESSION_DURATION_MS),
+			expiresAt: meta.expiresAt ?? new Date(Date.now() + SESSION_DURATION_MS),
 			userAgent: meta.userAgent ?? null,
 			ip: meta.ip ?? null,
 			providerIssuer: meta.providerIssuer ?? null

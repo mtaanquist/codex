@@ -848,6 +848,38 @@ describe('replayOutbox, notes and entries', () => {
 	}
 	const saved = () => Response.json({ savedAt: 'now' });
 
+	it('sends what makes a note typed offline and never stored', async () => {
+		const create = {
+			storyId: STORY,
+			universeId: null,
+			origin: { kind: 'page', id: null, name: 'Library' }
+		};
+		const typed = record(`note:${N1}`, {
+			title: 'Plan',
+			bodyMd: 'Typed offline.',
+			create
+		} as never);
+		const { store } = memoryOutbox([], [], [], [typed]);
+		const server = recordServer(saved);
+		await replayOutbox('a', store, server.fetcher, new Set());
+		expect(server.calls.map((call) => call.body.create)).toEqual([create]);
+	});
+
+	it('keeps the words of a new note the server refuses in the notice', async () => {
+		const typed = record(`note:${N1}`, {
+			title: 'Plan',
+			bodyMd: 'Far too long.',
+			create: { storyId: null, universeId: null, origin: { kind: 'page', id: null, name: 'L' } }
+		} as never);
+		const { kept, store } = memoryOutbox([], [], [], [typed]);
+		const server = recordServer(() =>
+			Response.json({ message: 'that is too long to save' }, { status: 413 })
+		);
+		await replayOutbox('a', store, server.fetcher, new Set());
+		expect(kept.notices).toMatchObject([{ text: 'Plan\n\nFar too long.' }]);
+		expect(kept.records).toEqual([]);
+	});
+
 	it('sends a note and an entry through their editors’ saves, on their bases', async () => {
 		const lore = record(`lore:${C1}:`, {
 			name: 'Magic',

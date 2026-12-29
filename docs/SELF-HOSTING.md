@@ -11,6 +11,8 @@ Codex is one Docker image run as three long-lived parts plus your database:
 - **worker**: runs background jobs. Mention indexing, outgoing email,
   publishing exports, scheduled backups, and the account and universe purges.
   Nothing in the app sends email or takes a backup directly; the worker does.
+  A writer who moves to the desktop app gets a library file: the worker first
+  writes their text, History included, to its temporary folder.
 - **db**: PostgreSQL 18 with the pgvector extension. Holds everything.
 - Optional: **caddy** for TLS, and **rustfs** as a local S3 bucket for testing.
 

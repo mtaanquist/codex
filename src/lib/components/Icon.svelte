@@ -131,6 +131,8 @@
 		'indent-decrease': ['M7 8l-4 4 4 4', 'M21 12H11', 'M21 6H11', 'M21 18H11'],
 		// Overflow ("more") menu: three dots.
 		more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
+		// A handle to drag by: two columns of dots.
+		grip: ['M9 6h.01', 'M9 12h.01', 'M9 18h.01', 'M15 6h.01', 'M15 12h.01', 'M15 18h.01'],
 		// The Assistant composer: the command menu (a slash in a box) and a new
 		// chat (a plus in a speech bubble).
 		command: [

@@ -21,7 +21,8 @@
 	import FindReplaceModal from '#lib/components/FindReplaceModal.svelte';
 	import { openFindReplace } from '#lib/find-replace.svelte';
 	import type { WiderSearch } from '#lib/editor-search-scope';
-	import QuickNote from '#lib/components/QuickNote.svelte';
+	import NoteLine from '#lib/components/NoteLine.svelte';
+	import { freshNotes, openNote, openNoteOnClick } from '#lib/notes-card.svelte';
 	import EntityBadge from '#lib/components/EntityBadge.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import StoryPreview from '#lib/components/StoryPreview.svelte';
@@ -61,7 +62,7 @@
 	import SidebarSearch from '#lib/components/SidebarSearch.svelte';
 	import AppBar from '#lib/components/AppBar.svelte';
 	import { storyPath as storyCrumbs, LEFT_PANE_LABEL, RIGHT_PANE_LABEL } from '#lib/chrome';
-	import type { ActionData, PageData } from './$types';
+	import type { PageData } from './$types';
 	import ModeSwitcher from '#lib/components/ModeSwitcher.svelte';
 	import { apiErrorMessage } from '#lib/format';
 	import { post, put } from '#lib/api';
@@ -73,7 +74,17 @@
 		toggleNonPrintingMarks
 	} from '#lib/editor-view';
 
-	let { data, form }: { data: PageData; form: ActionData } = $props();
+	let { data }: { data: PageData } = $props();
+	const storyNotes = freshNotes(
+		() => data.storyNotes,
+		'story',
+		() => data.story.id
+	);
+	const sceneNotes = freshNotes(
+		() => data.sceneNotes,
+		'scene',
+		() => data.selectedScene?.id
+	);
 	const chapterNames = $derived(chapterLabels(data.chapters, data.scenes));
 
 	// The platform's modifier labels for shortcut hints; SSR says Ctrl/Alt.
@@ -972,7 +983,7 @@
 			reference: true,
 			assistant: assistantTab,
 			history: Boolean(data.selectedScene),
-			notes: data.storyNotes.length
+			notes: storyNotes.notes.length
 		})
 	);
 	let chosenPanel = $state<PanelId | null>('reference');
@@ -1444,17 +1455,19 @@
 								onCompare={compare}
 							/>
 						{:else if id === 'notes'}
-							{@const onScene = new Set(data.sceneNotes.map((note) => note.id))}
-							{@const otherNotes = data.storyNotes.filter((note) => !onScene.has(note.id))}
+							{@const onScene = new Set(sceneNotes.notes.map((note) => note.id))}
+							{@const otherNotes = storyNotes.notes.filter((note) => !onScene.has(note.id))}
 							<div class="right-scroll">
-								{#if data.selectedScene && data.sceneNotes.length > 0}
+								{#if data.selectedScene && sceneNotes.notes.length > 0}
 									<div class="r-card">
 										<h5>On this scene</h5>
-										{#each data.sceneNotes as note (note.id)}
-											<a class="r-line" href={withQuery(notesPath, { note: note.id })}>
-												<span class="r-line-left">
-													<span class="r-line-name">{note.title ?? 'Untitled note'}</span>
-												</span>
+										{#each sceneNotes.notes as note (note.id)}
+											<a
+												class="r-line"
+												href={withQuery(notesPath, { note: note.id })}
+												onclick={(event) => openNoteOnClick(event, note.id)}
+											>
+												<NoteLine {note} origin={false} />
 											</a>
 										{/each}
 									</div>
@@ -1463,35 +1476,32 @@
 									<div class="r-card">
 										<h5>In this story</h5>
 										{#each otherNotes as note (note.id)}
-											<a class="r-line" href={withQuery(notesPath, { note: note.id })}>
-												<span class="r-line-left">
-													<span class="r-line-name">{note.title ?? 'Untitled note'}</span>
-												</span>
+											<a
+												class="r-line"
+												href={withQuery(notesPath, { note: note.id })}
+												onclick={(event) => openNoteOnClick(event, note.id)}
+											>
+												<NoteLine {note} />
 											</a>
 										{/each}
 									</div>
-								{:else if data.storyNotes.length === 0}
+								{:else if storyNotes.notes.length === 0}
 									<div class="empty-state tight">
 										<p class="empty-state-text">No notes in this story yet.</p>
 									</div>
 								{/if}
-								{#if data.selectedScene}
-									<!-- The scene stays in the URL, so a failed post renders this scene
-										and later refreshes reload it. -->
-									<form method="POST" action={`?scene=${data.selectedScene.id}&/newSceneNote`}>
-										<input type="hidden" name="sceneId" value={data.selectedScene.id} />
-										<button class="btn btn-sm btn-secondary" type="submit">
-											New note on this scene
-										</button>
-									</form>
-									{#if form?.scope === 'scene-note'}
-										<p class="form-error" role="alert">{form.message}</p>
-									{/if}
-								{:else}
-									<form method="POST" action="{notesPath}?/createNote">
-										<button class="btn btn-sm btn-secondary" type="submit">New note</button>
-									</form>
-								{/if}
+								<form
+									method="POST"
+									action="{notesPath}?/createNote"
+									onsubmit={(event) => {
+										event.preventDefault();
+										openNote('new');
+									}}
+								>
+									<button class="btn btn-sm btn-secondary" type="submit">
+										{data.selectedScene ? 'New note on this scene' : 'New note'}
+									</button>
+								</form>
 								<a class="btn btn-sm btn-ghost" href={notesPath}>All notes</a>
 							</div>
 						{:else}
@@ -1659,10 +1669,6 @@
 		defaultSceneId={selectedSceneId ?? null}
 	/>
 {/if}
-
-{#key data.story.id}
-	<QuickNote storyId={data.story.id} sceneId={data.selectedScene?.id ?? null} />
-{/key}
 
 <style>
 	main.pane.center {

@@ -25,14 +25,15 @@ import { reviewLoader } from './export-reviews.ts';
 import { effectiveLanguage } from '../writing-languages.ts';
 import { storyPageSetup } from './page-setup.ts';
 import { storySeriesPlace } from './series.ts';
-import { uploadZip, type ZipArchive } from './zip-stream.ts';
+import { withLibraryEntries } from './library-file.ts';
+import { uploadZip, type ZipArchive, type ZipEntry } from './zip-stream.ts';
 
 // User-requested exports (account, story, or universe archive, or a story
 // EPUB). The build runs in the worker, never on the web request path, and
 // streams into the asset bucket as it is written, so one large export cannot
 // freeze the instance. The owner downloads it from /exports/[id].
 
-export type ExportScope = 'account' | 'story' | 'universe';
+export type ExportScope = 'account' | 'story' | 'universe' | 'library';
 export type ExportFormat = 'zip' | 'epub';
 
 // How long a finished export stays downloadable before it is swept.
@@ -65,7 +66,7 @@ export async function requestExport(
 	ownerId: string,
 	input: RequestExportInput
 ): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
-	if (input.scope === 'account') {
+	if (input.scope === 'account' || input.scope === 'library') {
 		if (input.format !== 'zip') return { ok: false, reason: 'Account exports are zip only.' };
 	} else if (input.scope === 'universe') {
 		if (input.format !== 'zip') return { ok: false, reason: 'Universe exports are zip only.' };
@@ -99,7 +100,7 @@ export async function requestExport(
 		.values({
 			ownerId,
 			scope: input.scope,
-			targetId: input.scope === 'account' ? null : input.targetId,
+			targetId: input.targetId ?? null,
 			format: input.format,
 			status: 'pending',
 			expiresAt
@@ -192,10 +193,12 @@ export async function runUserExport(
 			for (const id of ids) if (!found.has(id)) missing.add(id);
 			return loaded;
 		};
-		let built: ZipArchive;
+		let built: ZipArchive | null = null;
 
 		if (row.scope === 'account') {
 			built = await buildAccountExport(db, row.ownerId, loadAssets, reviewLoader(db));
+		} else if (row.scope === 'library') {
+			// Built below, while its rows wait on disk.
 		} else if (row.scope === 'universe') {
 			const [universe] = await db
 				.select()
@@ -234,7 +237,9 @@ export async function runUserExport(
 						);
 		}
 
-		const contentType = CONTENT_TYPE[row.format];
+		// Safari unpacks what it knows to be a zip.
+		const contentType =
+			row.scope === 'library' ? 'application/octet-stream' : CONTENT_TYPE[row.format];
 		// A fresh key per run, queued before the upload with the usual wait, which
 		// outlasts any build. The sweep keeps (and unqueues) it if a row points at
 		// it by then, and removes it otherwise: the archive of a run that was
@@ -244,7 +249,10 @@ export async function runUserExport(
 		// swept before its row is marked ready; builds take minutes, the wait at
 		// least a day, so this needs a requeue at ready time only if that changes.
 		await scheduleObjectDeletions(db, [{ storageKey, ownerId: row.ownerId }]);
-		const byteSize = await uploadZip(store, storageKey, built.entries, contentType);
+		const upload = (entries: ZipEntry[]) => uploadZip(store, storageKey, entries, contentType);
+		const byteSize = built
+			? await upload(built.entries)
+			: await withLibraryEntries(db, row.ownerId, loadAssets, upload);
 		uploaded = { storageKey, ownerId: row.ownerId };
 		const updated = await db
 			.update(userExports)
@@ -253,7 +261,7 @@ export async function runUserExport(
 				// Clears a stale sweep's note when a slow build finishes after all.
 				error: null,
 				storageKey,
-				filename: built.filename,
+				filename: built?.filename ?? 'library.codex',
 				contentType,
 				byteSize
 			})

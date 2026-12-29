@@ -5,6 +5,8 @@ node_modules
 .svelte-kit/
 build/
 .output
+/desktop/server/
+/desktop/dist/
 .vercel
 .netlify
 .wrangler

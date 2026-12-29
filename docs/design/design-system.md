@@ -378,8 +378,9 @@ the Assistant and Notes are about the story (or, on the universe's Plan, the
 universe), so they stay on the board. Plan's Notes panel lists notes by scope
 in separate `NoteListCard`s with their own New note and All notes: "In this
 story" and "In this universe" on a story's Plan, "In this universe" on the
-universe's. A note's scope is the card it sits in, never a guess. Notes do not
-attach to a plan entry; an entry's own "story notes" field in `EntityEditor`
+universe's. A note's scope is the card it sits in, never a guess. A note made while a
+plan entry is open records the entry as its origin, but belongs to the story or
+universe; an entry's own "story notes" field in `EntityEditor`
 is a different thing and stays where it is. Write's Notes panel does not use
 `NoteListCard`: it is about the open scene first ("On this scene", with "New
 note on this scene"), and its story card has no New note of its own, so with
@@ -683,7 +684,7 @@ unless something run from the dialog moved it on purpose. A backdrop click
 closes only when nothing is unsaved. Every modal uses the action
 (`CommandPalette`, `ImportStoryModal`, `ReviewModal`, `FindReplaceModal`, `RoleTuningModal`,
 `ClearReviewsModal`, `ReviewDecideModal`, `NarrateModal`,
-`PenNamePrompt`, and `EntityGallery`'s full-size image viewer); `QuickNote` is a floating card, not a modal, and keeps its
+`PenNamePrompt`, and `EntityGallery`'s full-size image viewer); `NotesCard` is a floating card, not a modal, and keeps its
 own focus return. A search modal keeps focus in its box and drives the
 results with `role="combobox"` and `aria-activedescendant` (the options are
 `tabindex="-1"`). Help is not a modal: it is a page.
@@ -1208,7 +1209,9 @@ on for story tags so a typed or pasted comma ends a chip while a picked suggesti
 Shared composites: `AppBar`, `SettingsShell`, `SettingsNavItem`, `DocsShell`, `AuthShell`,
 `ReaderFooter`, `ShelfGrid`, `StoryLabels`,
 `UserMenu`, `NotificationBell`, `BackgroundJobs`, `ActivityCenter`, `ViewMenu`,
-`EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `NoteListCard` (one scope's notes in
+`EditorToolbar`, `SelectionMenu`, `NotesWorkspace`, `NotesSidebar`, `NotesCard` (the writer's notes over any
+page, in the root layout; opened by `NotesButton`, Ctrl+Alt+N, the palette and the
+Notes panels), `NoteLine` (one note in any list), `NoteListCard` (one scope's notes in
 a Notes panel, with its own New note and All notes), `PlanSidebar`,
 `StoryOutline`, `StoryRowMenu`, `StoryDraftsMenu`, `RevisionHistory`, `EntityBadgePicker`, `EntityGallery`,
 `EntityRelationships`, `ReviewSurface`, `ReviewPanel`, `ReviewCommentCard`,

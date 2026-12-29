@@ -112,7 +112,8 @@
 				<input type="hidden" name="enabled" value="on" />
 				<div class="t-title">Allow other apps to connect</div>
 				<div class="t-sub">
-					This is off, so no app can connect or read anything. To turn it on, confirm it is you.
+					This is off, so no app can connect or read anything.
+					{#if !data.local}To turn it on, confirm it is you.{/if}
 				</div>
 				<div style="margin-top:var(--space-4);">
 					<ReauthField {reauth} id="access-password" short />
@@ -158,8 +159,8 @@
 					<div style="flex:1;">
 						<div class="t-title">Allow other apps to connect</div>
 						<div class="t-sub">
-							Turning this off disconnects every app and revokes every token listed below. Turning
-							it on again asks for your password.
+							Turning this off disconnects every app and revokes every token listed below.
+							{#if !data.local}Turning it on again asks for your password.{/if}
 						</div>
 					</div>
 				</div>
@@ -177,82 +178,85 @@
 					</button>
 				</div>
 				<span class="field-hint">
-					In the app, add a custom connector (also called a remote MCP server) and paste this
-					address. The app then opens a Codex page where you choose what it may do.
+					{data.local
+						? 'For an app on this computer that takes the address of an MCP server and a token. Make the token below. It works while Codex is open.'
+						: 'In the app, add a custom connector (also called a remote MCP server) and paste this address. The app then opens a Codex page where you choose what it may do.'}
 				</span>
 			</div>
 		{/if}
 	</div>
 </div>
 
-<div class="admin-block">
-	<div class="admin-block-head">
-		<h2 class="admin-block-title">Apps with access</h2>
-		<p class="admin-block-sub">
-			Disconnect an app to stop it at once. Changing your password disconnects them all.
-		</p>
-	</div>
-	{#if access.apps.length === 0}
-		<div class="admin-card">
-			<div class="empty-state tight">
-				<p class="empty-state-text">
-					{!access.available
-						? 'No app is connected.'
-						: access.enabled
-							? 'No app is connected. Paste the address above into an app to connect it.'
-							: 'No app is connected. Turn on access above to connect one.'}
-				</p>
-			</div>
+{#if !data.local}
+	<div class="admin-block">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Apps with access</h2>
+			<p class="admin-block-sub">
+				Disconnect an app to stop it at once. Changing your password disconnects them all.
+			</p>
 		</div>
-	{:else}
-		<div class="admin-card tight">
-			<div class="attn-list">
-				{#each access.apps as app (app.id)}
-					<div class="list-row">
-						<div class="list-main">
-							<div class="list-title">{clientDisplayName(app)}</div>
-							<div class="list-sub">
-								May: {app.permissions
-									.map((permission) => PERMISSION_TEXT[permission].label.toLowerCase())
-									.join(', ')}.
+		{#if access.apps.length === 0}
+			<div class="admin-card">
+				<div class="empty-state tight">
+					<p class="empty-state-text">
+						{!access.available
+							? 'No app is connected.'
+							: access.enabled
+								? 'No app is connected. Paste the address above into an app to connect it.'
+								: 'No app is connected. Turn on access above to connect one.'}
+					</p>
+				</div>
+			</div>
+		{:else}
+			<div class="admin-card tight">
+				<div class="attn-list">
+					{#each access.apps as app (app.id)}
+						<div class="list-row">
+							<div class="list-main">
+								<div class="list-title">{clientDisplayName(app)}</div>
+								<div class="list-sub">
+									May: {app.permissions
+										.map((permission) => PERMISSION_TEXT[permission].label.toLowerCase())
+										.join(', ')}.
+								</div>
+								<div class="list-sub">
+									Connected {formatDate(app.createdAt, page.data.timeZone)}.
+									{app.lastUsedAt
+										? `Last used ${formatDateTime(app.lastUsedAt, page.data.timeZone)}.`
+										: 'Not used yet.'}
+								</div>
 							</div>
-							<div class="list-sub">
-								Connected {formatDate(app.createdAt, page.data.timeZone)}.
-								{app.lastUsedAt
-									? `Last used ${formatDateTime(app.lastUsedAt, page.data.timeZone)}.`
-									: 'Not used yet.'}
-							</div>
+							<form method="POST" action="?/revokeApp">
+								<input type="hidden" name="grantId" value={app.id} />
+								<button
+									type="submit"
+									class="btn btn-ghost btn-sm"
+									aria-label="Disconnect {clientDisplayName(app)}"
+								>
+									Disconnect
+								</button>
+							</form>
 						</div>
-						<form method="POST" action="?/revokeApp">
-							<input type="hidden" name="grantId" value={app.id} />
-							<button
-								type="submit"
-								class="btn btn-ghost btn-sm"
-								aria-label="Disconnect {clientDisplayName(app)}"
-							>
-								Disconnect
-							</button>
-						</form>
-					</div>
-				{/each}
+					{/each}
+				</div>
 			</div>
+		{/if}
+		<div class="settings-actions">
+			<FormStatus
+				error={form?.scope === 'apps' && form.message ? form.message : null}
+				success={form?.scope === 'apps' && form.saved ? 'Done.' : null}
+			/>
 		</div>
-	{/if}
-	<div class="settings-actions">
-		<FormStatus
-			error={form?.scope === 'apps' && form.message ? form.message : null}
-			success={form?.scope === 'apps' && form.saved ? 'Done.' : null}
-		/>
 	</div>
-</div>
+{/if}
 
 <div class="admin-block" id="apps-tokens">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title">Personal access tokens</h2>
 		<p class="admin-block-sub">
 			For a script or tool of your own that cannot open the Codex page to ask for access. A token
-			works like a password for the address above, so keep it secret. Changing your password revokes
-			every token.
+			works like a password for the address above, so keep it secret.
+			{#if !data.local}Changing your password revokes every token.{/if}
 		</p>
 	</div>
 
