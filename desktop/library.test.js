@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -39,4 +39,9 @@ test('opens at the same address with the same writer the second time', async () 
 	} finally {
 		await second.close();
 	}
+
+	// Without its settings file the writing still opens.
+	writeFileSync(join(folder, 'library.json'), '');
+	const third = await open();
+	await third.close();
 });

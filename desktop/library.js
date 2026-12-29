@@ -56,7 +56,15 @@ async function freePort(port) {
  */
 async function librarySettings(folder) {
 	const path = join(folder, 'library.json');
-	if (existsSync(path)) return JSON.parse(readFileSync(path, 'utf8'));
+	if (existsSync(path)) {
+		try {
+			return JSON.parse(readFileSync(path, 'utf8'));
+		} catch (error) {
+			if (!(error instanceof SyntaxError)) throw error;
+			// Damaged. The writing opens without it, only the stored keys do not.
+			renameSync(path, `${path}.damaged`);
+		}
+	}
 	const settings = { secret: randomBytes(32).toString('hex'), port: await freePort(anyPort()) };
 	saveJson(path, settings);
 	return settings;
