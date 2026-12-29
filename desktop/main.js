@@ -471,9 +471,10 @@ function openWindow() {
 		webPreferences: { preload: join(import.meta.dirname, 'start-preload.cjs') }
 	});
 	window.on('closed', () => {
+		const others = otherWindows();
 		window = null;
-		// The others close too, each after its last save.
-		app.quit();
+		// They close too, each after its last save.
+		if (others.length > 0) app.quit();
 	});
 	const { webContents } = window;
 	webContents.on('did-navigate', async (_, url, status) => {
@@ -565,12 +566,18 @@ if (app.requestSingleInstanceLock()) {
 	});
 	app.on('window-all-closed', () => app.quit());
 	// After the windows, so a page's last save reaches the server first.
+	let closing = false;
 	app.on('will-quit', (event) => {
-		if (!library) return;
+		if (!library && !closing) return;
 		event.preventDefault();
-		const closing = library;
+		if (closing || !library) return;
+		closing = true;
+		const { close } = library;
 		library = null;
-		void closing.close().finally(() => app.quit());
+		void close().finally(() => {
+			closing = false;
+			app.quit();
+		});
 	});
 	void app.whenReady().then(start);
 } else {

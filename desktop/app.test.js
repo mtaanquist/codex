@@ -29,9 +29,10 @@ async function launch() {
 		]
 	});
 	// One left open by a failed test would keep the run from ending.
-	after(() => app.evaluate(({ app }) => app.exit()).catch(() => {}));
+	const child = app.process();
+	after(() => child.kill('SIGKILL'));
 	// A question while closing would wait for an answer for good.
-	app.process().stdout?.pipe(process.stdout);
+	child.stdout?.pipe(process.stdout);
 	await app.evaluate(({ dialog }) => {
 		dialog.showMessageBoxSync = (/** @type {any} */ { message }) => {
 			console.log('Asked:', message);
