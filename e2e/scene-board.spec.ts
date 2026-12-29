@@ -95,11 +95,10 @@ test('scene board: a card moves along the status ladder and stays there', async 
 		.getByRole('region', { name: 'In this universe' })
 		.getByRole('button', { name: 'New note' })
 		.click();
-	await expect(page).toHaveURL(/\/universes\/[^/]+\/notes\?note=/);
-	await gotoReady(page, `/stories/${storyId}/plan`);
-	await expect(pane.getByRole('region', { name: 'In this universe' })).toContainText(
-		'Untitled note'
-	);
+	const card = page.locator('.notes-card');
+	await card.getByLabel('Note title').fill('Tides');
+	await expect(pane.getByRole('region', { name: 'In this universe' })).toContainText('Tides');
+	await card.getByRole('button', { name: 'Close' }).click();
 	await expect(pane.getByRole('region', { name: 'In this story' })).toContainText(
 		'No notes in this story yet.'
 	);
