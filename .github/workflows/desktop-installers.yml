@@ -28,14 +28,16 @@ concurrency:
 
 jobs:
   build:
-    name: repeat ${{ matrix.shard }}
+    name: repeat ${{ matrix.shard }} ${{ matrix.code }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         os: [windows-latest]
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        code: [7a48531c45189fb99d9cd5ad0a21b63918c6eb8a, cda2250663360defafe1a0ddfd81ec43fb5e5530]
     permissions:
       contents: write
     defaults:
@@ -44,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # The token can write; install scripts do not get to read it.
+          ref: ${{ matrix.code }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -63,14 +65,20 @@ jobs:
           CSC_FOR_PULL_REQUEST: 'true'
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
         run: npm run dist --prefix desktop -- --dir -c.extraMetadata.version="${TAG#v}"
-      - name: Repeat the first start
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: scripts-of-the-branch
+          sparse-checkout: desktop/repeat.tmp.mjs
+          sparse-checkout-cone-mode: false
+      - name: Start once on a cold machine
         working-directory: desktop
-        timeout-minutes: 16
+        timeout-minutes: 6
         run: |
+          cp ../scripts-of-the-branch/desktop/repeat.tmp.mjs .
           apps=(dist/*unpacked/*Writing.exe)
           export CODEX_APP="${apps[0]}"
-          # Half of them beside the other tests, as in the run that hung.
-          if [ $(( ${{ matrix.shard }} % 2 )) = 1 ]; then
-            (while true; do node --test database.test.js library.test.js > /dev/null 2>&1; done) &
-          fi
-          node repeat.tmp.mjs 600
+          # As the test run does: everything at the same moment.
+          node -e "import('electron')" &
+          node --test backup.test.js database.test.js library.test.js new-version.test.js server-address.test.js > /dev/null 2>&1 &
+          node repeat.tmp.mjs 1

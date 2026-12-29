@@ -15,10 +15,11 @@ while (Date.now() < end && bad < 4) {
 		args: [`--user-data-dir=${data}`, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])]
 	});
 	const page = await app.firstWindow();
+	console.log('window');
 	const t = Date.now();
 	try {
-		await page.getByRole('button', { name: 'Write on this computer' }).click({ timeout: 45_000 });
-		await page.locator('html[data-hydrated="true"]').waitFor({ state: 'attached', timeout: 45_000 });
+		await page.getByRole('button', { name: 'Write on this computer' }).click({ timeout: 75_000 });
+		await page.locator('html[data-hydrated="true"]').waitFor({ state: 'attached', timeout: 75_000 });
 		slow.push(Date.now() - t);
 		await app.close();
 	} catch (error) {
