@@ -96,10 +96,11 @@
 			<div class="settings-group">
 				<p class="field-hint">
 					{#if settings.backupFolder}
-						Every day the app is open, it saves a backup in {settings.backupFolder}.
+						Every day the app is open, and when you quit after writing, it saves a backup in {settings.backupFolder}.
 					{:else}
 						Your library is only on this computer. Choose a folder, best on another disk or one that
-						is synced elsewhere, and the app saves a backup there every day it is open.
+						is synced elsewhere, and the app saves a backup there every day it is open and when you
+						quit after writing.
 					{/if}
 				</p>
 				<div class="settings-actions">

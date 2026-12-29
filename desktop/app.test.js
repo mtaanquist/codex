@@ -179,7 +179,16 @@ test('what was typed last is there after quitting and starting again', async () 
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in.').first().waitFor();
 	assert.equal(readdirSync(data).filter((name) => name.startsWith('library until ')).length, 1);
+	// Quitting saves what was written since.
+	const saved = () => readdirSync(backups).filter((name) => name.endsWith('.codex')).length;
+	// The library opened from the file gets its first one by itself.
+	while (saved() < 2) await again.page.waitForTimeout(100);
+	await again.page.locator('.cm-content').click();
+	await again.page.keyboard.type('Later. ');
 	await again.app.close();
+	assert.equal(saved(), 3);
+	const { atQuit } = JSON.parse(readFileSync(join(data, 'backup.json'), 'utf8'));
+	assert.ok(readdirSync(backups).includes(atQuit));
 });
 
 test('moves to a server, and says when an address is not one', async () => {

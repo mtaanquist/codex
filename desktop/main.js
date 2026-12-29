@@ -5,7 +5,7 @@ import { existsSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
+import { backupName, deleteOldBackups, isDue, replaceAtQuit, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
 import { isInstallerFor, isNewer } from './new-version.js';
 import { serverOrigin, serverPage } from './server-address.js';
@@ -157,15 +157,20 @@ const backupState = () => {
 };
 
 let backingUp = false;
+/** Whether the library may have changed since the last backup began. */
+let written = false;
+/** Returns the name of the backup it made. */
 async function backUp(asked = false) {
 	const { folder, id, failedAt = 0, missing: before } = backupState();
 	if (!library || !folder || !id || backingUp) return;
 	const from = library;
+	const name = backupName(id);
 	backingUp = true;
+	written = false;
 	try {
 		// First, so what a cut-off backup left cannot keep the disk full.
 		deleteOldBackups(folder, id);
-		const missing = await library.save(join(folder, backupName(id)));
+		const missing = await library.save(join(folder, name));
 		// Another library was opened meanwhile, which needs a backup of its own.
 		if (library !== from) return;
 		saveJson(backupPath, { ...backupState(), missing, savedAt: Date.now(), failedAt: undefined });
@@ -176,8 +181,9 @@ async function backUp(asked = false) {
 				detail: `${missing} of your images are gone from ${join(libraryFolder, 'images')}. An older backup may still have them, so keep a copy of one.`
 			});
 		}
-		return true;
+		return name;
 	} catch (error) {
+		written = true;
 		// Closing the app stops a backup; the next start makes it. It is tried
 		// every hour, and said once a day.
 		if (library === from && (asked || Date.now() - failedAt >= 86_400_000)) {
@@ -187,6 +193,21 @@ async function backUp(asked = false) {
 	} finally {
 		backingUp = false;
 	}
+}
+
+// shortcut: a library that takes longer to back up than this gets its daily
+// backup only, raise it when that is too seldom. A computer shutting down does
+// not wait much longer.
+const QUIT_BACKUP_MS = 30_000;
+let stopQuitBackup = () => {};
+async function backUpAtQuit() {
+	// The daily one may have begun before the last words.
+	while (backingUp) await new Promise((resolve) => setTimeout(resolve, 100));
+	const { folder, atQuit } = backupState();
+	const made = await backUp();
+	if (!folder || !made) return;
+	replaceAtQuit(folder, atQuit, made);
+	saveJson(backupPath, { ...backupState(), atQuit: made });
 }
 
 async function chooseBackupFolder() {
@@ -673,6 +694,10 @@ async function start() {
 	session.defaultSession.setPermissionCheckHandler(
 		(_, permission, origin) => PERMISSIONS.includes(permission) && isHome(origin)
 	);
+	// Everything that changes the library is sent this way.
+	session.defaultSession.webRequest.onSendHeaders(({ method, url }) => {
+		if (method !== 'GET' && atLibrary() && isHome(url)) written = true;
+	});
 	openWindow();
 	setInterval(() => library && void backUpIfDue(), 3_600_000);
 	setInterval(() => void lookForNewVersion(), 86_400_000);
@@ -701,7 +726,10 @@ async function start() {
 if (app.requestSingleInstanceLock()) {
 	app.on('second-instance', () => {
 		// Still closing the library.
-		if (!window) return relaunch();
+		if (!window) {
+			stopQuitBackup();
+			return relaunch();
+		}
 		if (window.isMinimized()) window.restore();
 		window.focus();
 	});
@@ -714,11 +742,21 @@ if (app.requestSingleInstanceLock()) {
 		if (closing || !library) return;
 		closing = true;
 		const { close } = library;
-		library = null;
-		void close().finally(() => {
-			closing = false;
-			app.quit();
+		/** @type {Promise<void>} */
+		const longEnough = new Promise((resolve) => {
+			stopQuitBackup = resolve;
+			setTimeout(resolve, QUIT_BACKUP_MS);
 		});
+		const backup = written && !crashed ? backUpAtQuit().catch(() => {}) : undefined;
+		void Promise.race([backup, longEnough])
+			.then(() => {
+				library = null;
+				return close();
+			})
+			.finally(() => {
+				closing = false;
+				app.quit();
+			});
 	});
 	void app.whenReady().then(start);
 } else {

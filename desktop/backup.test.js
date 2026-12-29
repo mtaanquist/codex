@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { backupName, deleteOldBackups, isDue, shouldAsk } from './backup.js';
+import { backupName, deleteOldBackups, isDue, replaceAtQuit, shouldAsk } from './backup.js';
 
 const DAY = 86_400_000;
 const now = Date.now();
@@ -37,6 +37,11 @@ test('keeps the newest backups, and every file that is not one', () => {
 	];
 	const cutOff = `${names[15]}.part`;
 	for (const name of [...names, ...others, cutOff]) writeFileSync(join(folder, name), '');
+	// Quitting again the same day replaces the one before, not another day's.
+	replaceAtQuit(folder, backup(16, 23), backup(16, 22));
+	replaceAtQuit(folder, backup(15), backup(16, 22));
+	replaceAtQuit(folder, undefined, backup(16, 22));
+	others.splice(others.indexOf(backup(16, 23)), 1);
 	deleteOldBackups(folder, '0000000a');
 	assert.deepEqual(readdirSync(folder).sort(), [...names.slice(2), ...others].sort());
 	rmSync(folder, { recursive: true });
