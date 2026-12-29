@@ -95,10 +95,7 @@
 			toEnd();
 			if (!cursorElsewhere()) view.focus();
 		}
-		return () => {
-			if (givenUp === autosave.edits()) session.drop();
-			session.detach(shown);
-		};
+		return () => session.detach(shown, givenUp === autosave.edits());
 	});
 </script>
 

@@ -771,6 +771,18 @@ test('the newest reading of a note is shown, wherever it was open', async ({ pag
 	await card.getByRole('button', { name: 'Close' }).click();
 	await row('Toll').click();
 	await expect(own).toHaveText(`Toll ${stamp} again`);
+
+	// Also while a version of the writer's own waits to be put back.
+	await gotoReady(page, '/notes');
+	await openInCard();
+	await changeElsewhere(page, id, `Toll ${stamp} third`);
+	await page.keyboard.type(' mine');
+	await card.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(text).toHaveText(`Toll ${stamp} third`);
+	await changeElsewhere(page, id, `Toll ${stamp} fourth`);
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await expect(own).toHaveText(`Toll ${stamp} fourth`);
+	await expect(page.locator('#main .revision-banner')).toBeVisible();
 });
 
 test('a note given up but still open goes on saving what is typed next', async ({ page }) => {
@@ -804,7 +816,71 @@ test('a note given up but still open goes on saving what is typed next', async (
 	await failed;
 	refusing = false;
 	await expect(card.getByRole('status')).toHaveText('Saved', { timeout: 15_000 });
-	await expect(page.locator('.note-row', { hasText: `Barge ${stamp} and tow` })).toBeVisible();
+	const row = page.locator('.note-row', { hasText: `Barge ${stamp} and tow` });
+	await expect(row).toBeVisible();
+
+	// Given up again, stored all the same, and taken over by its page.
+	refusing = true;
+	await text.click();
+	await page.keyboard.type(' it');
+	await card.getByRole('button', { name: 'New note' }).click();
+	await page.getByPlaceholder('Filter by title or first words...').click();
+	await page.getByRole('button', { name: 'Leave without them' }).click();
+	refusing = false;
+	await expect(card.getByRole('status')).toHaveText('Saved', { timeout: 15_000 });
+	await row.click();
+	const own = page.locator('#main .cm-content');
+	await expect(own).toContainText(`Barge ${stamp}`);
+	await expect(card).toHaveCount(0);
+	refusing = true;
+	await own.click();
+	const refused = page.waitForResponse((response) => response.status() === 503);
+	await page.keyboard.type('Late. ');
+	await refused;
+	refusing = false;
+	await expect(page.locator('.saved')).toHaveText(/Saved just now/, { timeout: 15_000 });
+});
+
+test('a note left unsaved asks nothing, and says so when it is refused', async ({ page }) => {
+	const stamp = Date.now();
+	const { card, row } = await twoNotes(page, stamp);
+	const id = new URL((await row('Toll').getAttribute('href'))!, page.url()).searchParams.get(
+		'note'
+	)!;
+	const other = await page.context().newPage();
+	await gotoReady(other, '/account');
+	let away = true;
+	await page.route('**/api/notes/*', (route) =>
+		route.request().method() === 'PUT' && away ? route.abort() : route.continue()
+	);
+	let asked = 0;
+	page.on('dialog', (dialog) => {
+		asked++;
+		void dialog.accept();
+	});
+	const writeAndLeave = async (name: string) => {
+		await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+		await card.getByRole('option', { name: `${name} ${stamp}` }).click();
+		await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+		await page.keyboard.type(' mine');
+		await expect(card.getByRole('status')).toHaveText('Offline, kept on this device');
+		await card.getByRole('button', { name: 'Close' }).click();
+		await expect(card).toHaveCount(0);
+	};
+
+	await writeAndLeave('Toll');
+	await changeElsewhere(other, id, `Toll ${stamp} elsewhere`);
+	away = false;
+	await expect(page.getByRole('button', { name: 'Changed elsewhere' })).toBeVisible({
+		timeout: 30_000
+	});
+
+	await gotoReady(page, '/notes');
+	away = true;
+	await writeAndLeave('Other');
+	await page.waitForTimeout(500);
+	await page.reload();
+	expect(asked).toBe(0);
 });
 
 // Written while the server cannot be reached and left: the outbox makes it later.

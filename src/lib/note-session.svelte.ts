@@ -6,6 +6,7 @@ import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from './autosave';
 import { localCopyKeeper, type LocalKeeper } from './local-copies';
 import { notesCard } from './notes-card.svelte';
 import { createRecordSaver, restoreLocalCopy } from './record-saver';
+import { replayAndRefresh } from './sync-status.svelte';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
 import { RecordConflict } from './record-conflict.svelte';
 import type { NewNote } from './wire-types';
@@ -40,7 +41,7 @@ export function openNoteSession(note: OpenedNote, opening: Opening): NoteSession
 	const { id, readAt = '' } = note;
 	const session = live[id];
 	if (session) {
-		if (!session.unsaved() && readAt > session.asOf) session.adopt(note, readAt);
+		if (!session.autosave.hasUnsaved() && readAt > session.asOf) session.adopt(note, readAt);
 		return session;
 	}
 	const last = stored[id];
@@ -53,9 +54,8 @@ export const flushNotesOnPageHide = () => {
 };
 export const warnOfUnsavedNotes = (event: BeforeUnloadEvent) => {
 	for (const session of Object.values(live)) {
-		// Refused for a change made elsewhere: the server keeps it, in History.
-		if (session && (session.shown || !session.flow.conflict))
-			session.autosave.warnBeforeUnload(event);
+		// Left, and on this device: the next visit sends it.
+		if (session && (session.shown || !session.onDevice)) session.autosave.warnBeforeUnload(event);
 	}
 };
 
@@ -77,6 +77,8 @@ export class NoteSession {
 	#prefilled: boolean;
 	#restored = false;
 	#dropped = false;
+	// No longer shown, and its last words are on this device.
+	onDevice = false;
 	// A save landed since the lists of notes were last told.
 	#changed = false;
 
@@ -122,13 +124,15 @@ export class NoteSession {
 			local: this.local,
 			debounceMs: SAVE_DEBOUNCE_MS,
 			// Each save would only be refused again until the writer chooses.
-			held: () => this.flow.conflict !== null,
+			// Not once left: refused again, the note is let go.
+			held: () => this.shown && this.flow.conflict !== null,
 			onStatus: (status) => {
 				this.status = status;
-				if (status !== 'saved') return;
-				this.flow.saved();
-				this.#changed = true;
-				if (!this.#view) void this.#finish();
+				if (status === 'saved') {
+					this.flow.saved();
+					this.#changed = true;
+				}
+				if (status !== 'saving' && !this.#view) void this.#letGo();
 			},
 			save: ({ keepalive }) => this.#save(keepalive)
 		});
@@ -191,8 +195,6 @@ export class NoteSession {
 	get shown() {
 		return !!this.#view;
 	}
-	/** Not stored yet, or waiting for the writer to choose a version. */
-	unsaved = () => this.autosave.hasUnsaved() || this.flow.holding() !== null;
 	/** The server's time this text is known to be as new as. */
 	get asOf() {
 		const landed = this.saver.landedAt();
@@ -220,7 +222,7 @@ export class NoteSession {
 		// The field has autocomplete off, so browser form restoration cannot put
 		// stale text there to be saved.
 		const typed = this.#prefilled || this.#fields().title !== this.saver.saved().title;
-		if (typed && !this.unsaved()) this.autosave.schedule();
+		if (typed && !this.autosave.hasUnsaved()) this.autosave.schedule();
 		this.#prefilled = false;
 		if (!this.#restored) {
 			this.#restored = true;
@@ -237,15 +239,18 @@ export class NoteSession {
 		return view;
 	}
 
-	/** The place that showed it goes; nothing, when another took it over. */
-	detach(view: EditorView) {
+	/** The place that showed it goes; nothing, when another took it over.
+	 * givenUp: the writer agreed to lose what is not saved. */
+	detach(view: EditorView, givenUp: boolean) {
 		if (view !== this.#view) return;
 		this.#unmount();
-		void this.#finish();
+		if (givenUp) void this.drop();
+		else void this.#finish();
 	}
 
 	#unmount() {
 		if (!this.#view) return;
+		this.onDevice = false;
 		this.#state = this.#view.state;
 		this.#view.destroy();
 		this.#view = undefined;
@@ -258,17 +263,24 @@ export class NoteSession {
 	}
 
 	// Left: the last words go out, held or not (the server keeps refused edits).
-	// Until the server or this device has them for good, the note stays live and
-	// the autosave keeps trying.
 	async #finish() {
 		this.#tellLists();
-		const delivered = await this.autosave.settle();
+		await this.autosave.settle();
 		await this.autosave.pageHideSettled(PAGE_HIDE_WAIT_MS);
+		await this.#letGo();
+	}
+	// Until the server has the words of a note no longer shown, or refused them
+	// for good, it stays live and the autosave keeps trying.
+	async #letGo() {
+		this.onDevice = await this.local.kept();
 		if (this.#view || this.#dropped) return;
 		this.#tellLists();
-		const refused = !delivered && this.autosave.notSentReason() === 'refused';
-		if (!delivered && !(refused && (await this.local.kept()))) return;
-		if (!this.#view) this.drop();
+		const unsaved = this.autosave.hasUnsaved();
+		const refused = this.autosave.notSentReason() === 'refused' && this.onDevice;
+		if (unsaved && !this.flow.conflict && !refused) return;
+		await this.drop();
+		// The outbox takes the copy from here, and tells the writer.
+		if (unsaved && this.onDevice && this.#account) void replayAndRefresh(this.#account);
 	}
 	#tellLists() {
 		if (this.#changed) notesCard.changes++;
@@ -276,12 +288,12 @@ export class NoteSession {
 	}
 
 	/** Lets the note go as it is, without another save. */
-	drop() {
+	async drop() {
 		if (this.#dropped) return;
 		this.#dropped = true;
 		if (live[this.id] === this) delete live[this.id];
 		if (this.#created) stored[this.id] = { ...this.saver.saved(), id: this.id, readAt: this.asOf };
 		this.held.release();
-		void this.autosave.teardown(false);
+		await this.autosave.teardown(false);
 	}
 }

@@ -681,7 +681,7 @@
 			</div>
 		{:else if open}
 			<!-- An each, not a key block: its item keeps its value after it is removed, and
-			     the editor still reads its props for the last save then. -->
+			     a first save can still land then (onCreated). -->
 			{#each [open] as at (at.key)}
 				<div class="nc-note">
 					{@render grip()}
