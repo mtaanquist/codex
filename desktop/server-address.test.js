@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { serverOrigin } from './server-address.js';
+import { serverOrigin, serverPage } from './server-address.js';
 
 test('reads the address a writer types', () => {
 	assert.equal(serverOrigin(' codex.example.com/login '), 'https://codex.example.com');
@@ -9,4 +9,11 @@ test('reads the address a writer types', () => {
 	for (const wrong of ['', 'file:///etc/passwd', 'not an address']) {
 		assert.equal(serverOrigin(wrong), null);
 	}
+});
+
+test('reads a key from the account page', () => {
+	const key = ' https://codex.example.com/login/link?token=aB-_9\n';
+	assert.equal(serverOrigin(key), 'https://codex.example.com');
+	assert.equal(serverPage(key), '/login/link?token=aB-_9');
+	assert.equal(serverPage('codex.example.com/stories'), '/');
 });

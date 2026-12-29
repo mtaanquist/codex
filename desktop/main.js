@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
 import { isInstallerFor, isNewer } from './new-version.js';
-import { serverOrigin } from './server-address.js';
+import { serverOrigin, serverPage } from './server-address.js';
 
 /** @typedef {{ use: 'computer' } | { use: 'server', origin: string }} Choice */
 
@@ -33,7 +33,7 @@ function savedChoice() {
 	return existsSync(choicePath) ? JSON.parse(readFileSync(choicePath, 'utf8')) : null;
 }
 
-/** @param {{ error?: string, address?: string, opening?: '1' }} [query] */
+/** @param {{ error?: string, address?: string, opening?: '1', now?: string }} [query] */
 async function showStart(query = {}) {
 	try {
 		await window?.loadFile(join(import.meta.dirname, 'start.html'), { query });
@@ -242,15 +242,15 @@ async function backUpIfDue() {
 	if (response === 0) await chooseBackupFolder();
 }
 
-/** @param {string} origin */
-async function useServer(origin) {
+/** @param {string} origin @param {string} [page] */
+async function useServer(origin, page) {
 	home = origin;
-	await openHome();
+	await openHome(page);
 }
 
-async function openHome() {
+async function openHome(page = '/') {
 	// A load the page itself replaces rejects, though the page is there.
-	await window?.loadURL(`${home}/`).catch(() => {});
+	await window?.loadURL(`${home}${page}`).catch(() => {});
 }
 
 /** @param {unknown} error */
@@ -307,6 +307,12 @@ handleChoice('use-computer', async () => {
 	}
 });
 
+handleChoice('go-back', async () => {
+	home = new URL(leftPage).origin;
+	await window?.loadURL(leftPage).catch(() => {});
+	return null;
+});
+
 handleChoice('open-file', async () => {
 	if (!window) return null;
 	// One can stay open over words that are not saved yet.
@@ -333,7 +339,10 @@ handleChoice('open-file', async () => {
 		saveJson(choicePath, { use: 'computer' });
 		return null;
 	} catch (error) {
-		return words(error);
+		if (library) return words(error);
+		// Closed for the new one: there is nothing to go back to.
+		await showStart({ error: words(error) });
+		return null;
 	}
 });
 
@@ -367,7 +376,7 @@ function findServer(origin) {
 
 handleChoice('use-server', async (address) => {
 	const typed = serverOrigin(String(address));
-	if (!typed) return 'That is not a web address.';
+	if (!typed) return 'That is not a key or a web address.';
 	let origin;
 	try {
 		origin = await findServer(typed);
@@ -376,7 +385,7 @@ handleChoice('use-server', async (address) => {
 		return `${typed} did not answer. Check the address and your connection.`;
 	}
 	saveJson(choicePath, { use: 'server', origin });
-	await useServer(origin);
+	await useServer(origin, serverPage(String(address)));
 	return null;
 });
 
@@ -571,7 +580,15 @@ function useWindow(next) {
 	});
 }
 
-const changePlace = () => void (home && showStart());
+/** The page the writer left for the start page. */
+let leftPage = '';
+function changePlace() {
+	if (!home || !window) return;
+	const url = window.webContents.getURL();
+	// Not a sign-in provider's page.
+	leftPage = isHome(url) ? url : `${home}/`;
+	void showStart({ now: atLibrary() ? 'computer' : home });
+}
 const showLibraryFolder = () =>
 	void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data);
 
@@ -631,7 +648,7 @@ function setMenu() {
 			{
 				label: 'File',
 				submenu: [
-					{ label: 'Change where you write', click: changePlace },
+					{ label: 'Change where your library is stored', click: changePlace },
 					{ type: 'separator' },
 					{ label: 'Back up now', click: () => void backUpNow() },
 					{ label: 'Choose the backup folder', click: () => void chooseBackupFolder() },

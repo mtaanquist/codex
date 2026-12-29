@@ -133,6 +133,8 @@
 		otpInputs()[Math.min(text.length, 5)]?.focus();
 	}
 
+	const appKey = $derived(form?.scope === 'link-app' && 'key' in form ? form.key : null);
+
 	async function copy(text: string) {
 		if (await copyText(text)) flashActivity('done', 'Copied');
 	}
@@ -822,6 +824,43 @@
 				</form>
 			</div>
 		{/if}
+	</div>
+
+	<div class="admin-block" id="security-link-app">
+		<div class="admin-block-head">
+			<h2 class="admin-block-title">Link the desktop app</h2>
+			<p class="admin-block-sub">
+				Write in this account from the Codex app on your computer. Make a key here, and paste it in
+				the app under "On a Codex server". <a href={resolve('/docs/[topic]', { topic: 'desktop' })}>
+					More about the desktop app
+				</a>
+			</p>
+		</div>
+		<div class="admin-card">
+			{#if appKey}
+				<div class="field" role="status">
+					<label for="app-key">Your key</label>
+					<div class="copy-field">
+						<input id="app-key" type="text" value={appKey} readonly />
+						<button type="button" onclick={() => copy(appKey)}>Copy</button>
+					</div>
+					<span class="field-hint">
+						It works once, in the next 15 minutes. Do not give it to anyone: it signs in as you.
+					</span>
+				</div>
+			{/if}
+			<form method="POST" action="?/linkApp" use:enhance>
+				<ReauthField {reauth} id="link-app-password" />
+				<div class="settings-actions">
+					<FormStatus
+						error={form?.scope === 'link-app' && 'message' in form ? form.message : null}
+					/>
+					<button type="submit" class="btn btn-secondary" disabled={reauth.locked}>
+						{appKey ? 'Make a new key' : 'Make a key'}
+					</button>
+				</div>
+			</form>
+		</div>
 	</div>
 {/if}
 

@@ -136,7 +136,14 @@ test('what was typed last is there after quitting and starting again', async () 
 	while (!findBackup()) await again.page.waitForTimeout(100);
 	await again.page.getByRole('link', { name: 'Codex, your library' }).click();
 	await pickInDialogs(again.app, join(backups, findBackup() ?? ''));
-	await fromFileMenu(again.app, 'Change where you write');
+	const left = open.url();
+	await fromFileMenu(again.app, 'Change where your library is stored');
+	await open.getByRole('button', { name: 'Choose a file' }).waitFor();
+	// Only what is not in use already, and a way back.
+	assert.equal(await open.getByRole('button', { name: 'Write on this computer' }).count(), 0);
+	await open.getByRole('button', { name: 'Back to your library' }).click();
+	await open.waitForURL(left);
+	await fromFileMenu(again.app, 'Change where your library is stored');
 	await again.page.getByRole('button', { name: 'Choose a file' }).click();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in.').first().waitFor();
@@ -147,11 +154,11 @@ test('what was typed last is there after quitting and starting again', async () 
 test('moves to a server, and says when an address is not one', async () => {
 	/** @param {string} appHeader */
 	const site = async (appHeader, movedTo = '') => {
-		const server = createServer((_, response) => {
+		const server = createServer((request, response) => {
 			if (movedTo) return response.writeHead(301, { Location: movedTo }).end();
 			if (appHeader) response.setHeader('X-Codex-App', appHeader);
 			response.setHeader('Content-Type', 'text/html');
-			response.end('<h1>Sign in</h1>');
+			response.end(`<h1>Sign in</h1><p>${request.url}</p>`);
 		}).listen(0, '127.0.0.1');
 		await once(server, 'listening');
 		after(() => server.close());
@@ -164,13 +171,13 @@ test('moves to a server, and says when an address is not one', async () => {
 
 	const { app, page } = await launch();
 	await page.getByRole('heading', { name: 'Your library' }).waitFor();
-	await fromFileMenu(app, 'Change where you write');
+	await fromFileMenu(app, 'Change where your library is stored');
 	await page.getByLabel('Address').fill(other);
 	await page.getByRole('button', { name: 'Connect' }).click();
 	await page.getByText(`There is no Codex at ${other}.`).waitFor();
-	await page.getByLabel('Address').fill(moved);
+	await page.getByLabel('address').fill(`${moved}/login/link?token=a-key`);
 	await page.getByRole('button', { name: 'Connect' }).click();
-	await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+	await page.getByText('/login/link?token=a-key').waitFor();
 	// The page of a server gets the harmless options, and no others.
 	assert.equal(await page.evaluate(() => 'codex' in window), false);
 	await pickInDialogs(app, data);

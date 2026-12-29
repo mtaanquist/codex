@@ -88,6 +88,12 @@
 				min-height: 1.5em;
 				margin: 0;
 			}
+			#back {
+				margin-bottom: 24px;
+				border: 1px solid var(--border);
+				background: var(--card);
+				color: inherit;
+			}
 			.busy main {
 				text-align: center;
 			}
@@ -120,8 +126,9 @@
 	</head>
 	<body>
 		<main>
+			<nav><button id="back" type="button" hidden>Back to your library</button></nav>
 			<h1>Where do you want to write?</h1>
-			<section>
+			<section id="on-computer">
 				<h2>On this computer</h2>
 				<p>
 					Your library is kept on this computer only. There is no account, and it works without the
@@ -131,10 +138,15 @@
 			</section>
 			<section>
 				<h2>On a Codex server</h2>
-				<p>For a Codex you or someone else runs. You sign in with your account there.</p>
+				<p>
+					If you already write on a Codex site, open Account settings there, then Security, and make
+					a key under "Link the desktop app". Paste it here to sign in. The address of the site
+					works too.
+				</p>
+				<p id="current" hidden></p>
 				<form id="server">
-					<label for="address">Address</label>
-					<input id="address" name="address" placeholder="codex.example.com" required />
+					<label for="address">Key or address</label>
+					<input id="address" name="address" required />
 					<button>Connect</button>
 				</form>
 			</section>

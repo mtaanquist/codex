@@ -76,13 +76,13 @@
 
 	<div class="admin-block">
 		<div class="admin-block-head">
-			<h2 class="admin-block-title">Where you write</h2>
+			<h2 class="admin-block-title">Where your library is stored</h2>
 		</div>
 		<div class="settings-group">
 			<p class="field-hint">
 				{data.local
-					? 'Your library is on this computer. You can also write on a Codex server, or open a library file.'
-					: 'You write on a Codex server. You can also keep a library on this computer.'}
+					? 'On this computer. You can also use a library on a Codex server, or open a library file.'
+					: 'On a Codex server. You can also keep a library on this computer.'}
 			</p>
 			<div class="settings-actions">{@render action(CHANGE_PLACE)}</div>
 		</div>

@@ -3,9 +3,9 @@
 Codex is also an app for macOS, Windows and Linux. The first time you open it, it asks where you want to write.
 
 - **On this computer.** Your library is kept on this computer. There is no account and nothing to sign in to, and it works without the internet.
-- **On a Codex server.** The app opens the Codex you give the address of, and you sign in there with your password or your sign-in provider. Passkeys may not work in the app, and a sign-in link from an email opens in your browser instead.
+- **On a Codex server.** If you already have an account on a Codex site, make a key there: open Account settings, then Security, and select "Make a key" under "Link the desktop app". Paste the key in the app, and it opens the site and signs you in. You can also give the address of the site and sign in with your password or your sign-in provider. Passkeys may not work in the app, so use a key instead. A sign-in link from an email can be pasted like a key.
 
-To choose again later, select "Change where you write" in the menu at the top right of any page. The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
+To choose again later, select "Change where your library is stored" in the menu at the top right of any page. The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
 
 ## Installing it
 
@@ -30,7 +30,7 @@ The Assistant, search by meaning, and listening with a voice service use a model
 You can take everything with you and go on writing without the website.
 
 1. On the website, open your account page, go to Security, and find "Move to the desktop app". Prepare a library file and download it.
-2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, select "Change where you write" in the menu at the top right first.
+2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, select "Change where your library is stored" in the menu at the top right first.
 3. Pick the file you downloaded.
 
 The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app.
@@ -45,7 +45,7 @@ If the app says that the file is from a newer Codex, install the newest version 
 
 With a library on your computer, the menu at the top right has App settings in place of Account settings. On a server it has both.
 
-Under Appearance, Desktop app has what only the app can do: the zoom, full screen, where you write, and backups. The same is in the search: press Ctrl+K (Cmd+K on macOS) and type "zoom" or "back up", for example.
+Under Appearance, Desktop app has what only the app can do: the zoom, full screen, where your library is stored, and backups. The same is in the search: press Ctrl+K (Cmd+K on macOS) and type "zoom" or "back up", for example.
 
 The sign-in page of a server, and all pages of one that runs an older Codex, do not have these. On Windows and Linux, press Alt to show a menu bar with them. On macOS they are in the File and View menus at the top of the screen.
 

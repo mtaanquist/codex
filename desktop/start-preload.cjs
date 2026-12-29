@@ -6,6 +6,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 if (location.protocol === 'file:') {
 	contextBridge.exposeInMainWorld('codex', {
 		useComputer: () => ipcRenderer.invoke('use-computer'),
+		goBack: () => ipcRenderer.invoke('go-back'),
 		openFile: () => ipcRenderer.invoke('open-file'),
 		/** @param {string} address */
 		useServer: (address) => ipcRenderer.invoke('use-server', address)

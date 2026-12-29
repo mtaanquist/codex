@@ -11,7 +11,7 @@ import { rateLimit, type RateLimitResult } from './rate-limit.ts';
 // two-factor, turn two-factor on, regenerate recovery codes, add a passkey,
 // remove a passkey, connect or disconnect a sign-in provider, sign out other
 // sessions, delete the account, turn on outside apps, make a personal access
-// token). 10 attempts per 15 minutes, the way sign-in is.
+// token, make a key for the desktop app). 10 attempts per 15 minutes, the way sign-in is.
 export const REAUTH_LIMIT = 10;
 const REAUTH_WINDOW_MS = 15 * 60 * 1000;
 
