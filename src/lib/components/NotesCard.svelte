@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { afterNavigate, beforeNavigate, goto, refreshAll } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto, onNavigate, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
@@ -71,7 +71,8 @@
 	let listSeq = 0;
 	let openSeq = 0;
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
-	// The open note was changed in the card, so the page's own lists are old.
+	// A change made in the card was stored, so the page's own lists are old. Not
+	// for a failed save: offline, reading them again would reload the page.
 	let changed = false;
 	// The last note's save, which opening a note waits for: read before it, a note
 	// just left would come back as it was.
@@ -105,7 +106,11 @@
 		return shown;
 	});
 
-	async function load(select?: string) {
+	let newestLoad: Promise<void> = Promise.resolve();
+	function load(select?: string): Promise<void> {
+		return (newestLoad = loadList(select));
+	}
+	async function loadList(select?: string) {
 		clearTimeout(searchTimer);
 		const seq = ++listSeq;
 		const q = query.trim();
@@ -120,7 +125,8 @@
 		const data = (await fetch(`/api/notes?${params.join('&')}`)
 			.then((response) => (response.ok ? response.json() : null))
 			.catch(() => null)) as { notes: NoteCardItem[] } | null;
-		if (seq !== listSeq) return;
+		// Whoever waits for this one waits for the one that took its place.
+		if (seq !== listSeq) return newestLoad;
 		const newQuery = itemsQuery !== q;
 		listFailed = !data;
 		// Offline or failed: the notes already listed stay, for the same search.
@@ -141,7 +147,8 @@
 	// Lets the open note go: its last words are saved, then the lists that show
 	// it read again. The note's own editor finishes the save as it closes.
 	function leaveNote(): Promise<void> {
-		const saved = editor?.flushSave() ?? Promise.resolve();
+		const left = editor;
+		const saved = left?.flushSave() ?? Promise.resolve();
 		openSeq++;
 		// Already let go: its save may still be on the way.
 		if (!open) return lastSaves;
@@ -149,7 +156,9 @@
 		asked = null;
 		// With the ones before, so any of those notes opened again waits for its own.
 		return (lastSaves = Promise.all([saved, lastSaves]).then(() => {
-			if (!changed) return;
+			// Not while its last words wait: offline, reading the page again would
+			// reload it.
+			if (!changed || left?.isDirty()) return;
 			changed = false;
 			notesCard.changes++;
 			void refreshAll();
@@ -292,9 +301,10 @@
 
 	async function onEnter() {
 		// Pressed before the matches came: it means the first of them.
-		if (searching && query.trim()) {
+		const q = query.trim();
+		if (searching && q) {
 			await load();
-			if (searching || listFailed || notesCard.view !== 'list') return;
+			if (query.trim() !== q || searching || listFailed || notesCard.view !== 'list') return;
 		}
 		choose(selected);
 	}
@@ -457,6 +467,15 @@
 		const watch = new ResizeObserver(place);
 		watch.observe(pane);
 		return () => watch.disconnect();
+	});
+	// Kit takes the focus as a page change lands, also from a card opened, or
+	// typed in, while the page was still loading.
+	onNavigate(() => {
+		const held = document.activeElement as HTMLElement | null;
+		if (!card?.contains(held)) return;
+		return () => {
+			if (held?.isConnected && document.activeElement === document.body) held.focus();
+		};
 	});
 	afterNavigate(() => {
 		place();
@@ -654,7 +673,7 @@
 						create={at.create}
 						prefill={at.prefill}
 						onStatus={(next) => {
-							if (next === 'saving') changed = true;
+							if (next === 'saved') changed = true;
 							if (open?.key === at.key) status = next;
 						}}
 						onCreated={() => onCreated(at)}

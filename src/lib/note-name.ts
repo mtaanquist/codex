@@ -1,4 +1,4 @@
-import type { NoteOrigin } from './wire-types';
+import type { NoteOrigin } from './wire-types.ts';
 
 // How a list names a note and what it shows under the name: its title and the
 // start of its text, or, until it has a title, its first line and the rest.

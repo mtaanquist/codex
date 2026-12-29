@@ -411,6 +411,14 @@ export async function replayOutbox(
 			await store.dropCopy(copy);
 			continue;
 		}
+		// Never made, so there is no note to open: the words go with the notice.
+		if (outcome === 'refused' && 'create' in copy.data) {
+			const { title, bodyMd } = copy.data as NoteFields;
+			const text = [title, bodyMd].filter(Boolean).join('\n\n');
+			await store.notice(account, notice(UNMADE_NOTICE(named(copy)), text));
+			await store.dropCopy(copy);
+			continue;
+		}
 		// Not dropped: every field stays for the editor, whose restore and
 		// conflict choice handle it when the writer opens the item.
 		const parked = await store.park(copy);
@@ -443,6 +451,8 @@ const named = (copy: RecordCopy) =>
 	'name' in copy.data
 		? `“${copy.data.name || 'An entry'}”`
 		: `“${copy.data.title || 'Untitled note'}”`;
+const UNMADE_NOTICE = (named: string) =>
+	`${named}: your new note could not be saved, the server did not accept it (it may be too long). It is kept here: copy it into shorter notes.`;
 const RECORD_NOTICE = {
 	conflict: (named: string) =>
 		`${named} was also changed elsewhere. Your version is kept on this device: open it to compare the two and choose.`,

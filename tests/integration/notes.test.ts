@@ -34,7 +34,7 @@ import { createCheckpoint, listRevisions, restoreRevision } from '../../src/lib/
 import { getHistoryEntry, restoreRefusedEdit } from '../../src/lib/server/refused-edit-restore';
 import { deleteStoryWithin } from '../../src/lib/server/story-delete';
 import { purgeUniverseWithin } from '../../src/lib/server/universe-lifecycle';
-import { resolveAttachments } from '../../src/lib/server/llm/attachments';
+import { resolveAttachments, searchContext } from '../../src/lib/server/llm/attachments';
 import type { NewNote } from '../../src/lib/wire-types';
 import type { Database } from '../../src/lib/server/auth';
 import { noteFields, noteFieldsText } from '../../src/lib/record-fields';
@@ -528,6 +528,19 @@ describe('a note made in the notes card', () => {
 			name: 'Old name',
 			href: null
 		});
+	});
+
+	it('leaves nothing behind when its first save is refused', async () => {
+		const { id, result } = await make({}, { title: 'x'.repeat(10_001) });
+		expect(result).toMatchObject({ ok: false, code: 'invalid' });
+		expect(await row(id)).toBeNull();
+	});
+
+	it('is found by its first words to attach to a chat, until it has a title', async () => {
+		const { id } = await make({}, { bodyMd: 'Lantern oil\nCosts more in winter.' });
+		expect(await searchContext(db, ownerId, 'lantern')).toMatchObject([
+			{ kind: 'note', id, label: 'Lantern oil' }
+		]);
 	});
 
 	it('keeps text whose story is gone, foreign or in the trash, as a note with no story', async () => {

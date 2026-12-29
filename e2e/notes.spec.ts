@@ -159,6 +159,14 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 		'Ledger follow-up tomorrow'
 	);
 
+	// On the story's Review page too.
+	await gotoReady(page, `/stories/attached-${stamp}/review`);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: /Ledger follow-up tomorrow/ }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toHaveText(
+		'Ledger follow-up tomorrow'
+	);
+
 	// Taken out of the story, it opens in full among all notes.
 	await card.getByLabel('Belongs to').selectOption('No story');
 	await card.getByRole('button', { name: 'Open in full' }).click();
@@ -264,11 +272,18 @@ test('a new note saving leaves the cursor alone, and the plus starts another', a
 	await page.goForward();
 	await expect(page.locator('#main .cm-content')).toHaveText(`Second ${stamp} and more`);
 	await expect(card).toHaveCount(0);
+	// Opened while the page change is still loading, the card keeps the cursor.
+	await page.route('**/__data.json*', async (route) => {
+		await new Promise((done) => setTimeout(done, 600));
+		await route.continue();
+	});
 	await page.goBack();
-	await expect(page).toHaveURL('/notes');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(card.getByRole('combobox')).toBeFocused();
+	await expect(page.locator('#main .cm-content')).toHaveCount(0);
+	await expect(card.getByRole('combobox')).toBeFocused();
 
 	// Enter pressed before the matches came opens the first of them.
-	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
 	await page.keyboard.type(`First ${stamp}`);
 	await page.keyboard.press('Enter');
 	await expect(text).toHaveText(`First ${stamp}`);
@@ -299,6 +314,26 @@ test('the notes card asks before closing would lose text', async ({ page }) => {
 	await expect(page.locator('.note-row', { hasText: 'Only here.' }).first()).toBeVisible();
 });
 
+// Saved once, then the connection goes: leaving must not load the page again.
+test('leaving a note whose last words are not saved keeps the page', async ({ page }) => {
+	await gotoReady(page, '/');
+	const card = page.locator('.notes-card');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type(`Weigh the grain ${Date.now()}.`);
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await page.route('**/api/notes/**', (route) => route.abort());
+	await page.route('**/__data.json*', (route) => route.abort());
+	await page.evaluate(() => document.body.setAttribute('data-same-page', ''));
+	await page.keyboard.type(' Twice.');
+	await expect(card.getByRole('status')).not.toHaveText(/^(Saving\.\.\.|Saved|)$/);
+	await page.keyboard.press('Escape');
+	await expect(card.getByRole('combobox')).toBeFocused();
+	await page.waitForTimeout(500);
+	await expect(page.locator('body[data-same-page]')).toHaveCount(1);
+});
+
 // Written while the server cannot be reached and left: the outbox makes it later.
 test('a new note written offline is made once the server is back', async ({ page }) => {
 	await gotoReady(page, '/');
@@ -310,6 +345,14 @@ test('a new note written offline is made once the server is back', async ({ page
 	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
 	await page.keyboard.type(text);
 	await expect(card.getByRole('status')).not.toHaveText(/^(Saving\.\.\.|Saved|)$/);
+	// Back to the list: with nothing saved, the page is not loaded again, which
+	// would leave it when there is no connection.
+	await page.route('**/__data.json*', (route) => route.abort());
+	await page.evaluate(() => document.body.setAttribute('data-same-page', ''));
+	await page.keyboard.press('Escape');
+	await expect(card.getByRole('combobox')).toBeFocused();
+	await page.waitForTimeout(500);
+	await expect(page.locator('body[data-same-page]')).toHaveCount(1);
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	await page.reload();
 	await waitForHydration(page);
