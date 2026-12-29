@@ -167,8 +167,16 @@ async function readDirectory(file: string): Promise<Map<string, FileEntry>> {
 			const start = await read(4, 0);
 			throw new Error(start.readUInt32LE(0) === 0x04034b50 ? DAMAGED : NOT_A_LIBRARY);
 		}
-		const length = end.readUInt32LE(12);
-		const start = end.readUInt32LE(16);
+		let length = end.readUInt32LE(12);
+		let start = end.readUInt32LE(16);
+		// Zip64: over 4 GB, or very many images.
+		const locator = size < 42 ? null : await read(20, size - 42);
+		if (locator?.readUInt32LE(0) === 0x07064b50) {
+			const large = await read(56, Number(locator.readBigUInt64LE(8)));
+			if (large.readUInt32LE(0) !== 0x06064b50) throw new Error(DAMAGED);
+			length = Number(large.readBigUInt64LE(40));
+			start = Number(large.readBigUInt64LE(48));
+		}
 		if (start + length > size) throw new Error(DAMAGED);
 		const directory = await read(length, start);
 		const entries = new Map<string, FileEntry>();
@@ -176,12 +184,19 @@ async function readDirectory(file: string): Promise<Map<string, FileEntry>> {
 			if (at + 46 > length || directory.readUInt32LE(at) !== 0x02014b50) throw new Error(DAMAGED);
 			const nameLength = directory.readUInt16LE(at + 28);
 			const path = directory.toString('utf8', at + 46, at + 46 + nameLength);
-			const local = directory.readUInt32LE(at + 42);
+			// Those that do not fit follow the name, in this order.
+			let next = at + 46 + nameLength + 4;
+			const [, compressed, local] = [24, 20, 42].map((field) => {
+				const value = directory.readUInt32LE(at + field);
+				if (value !== 0xffffffff) return value;
+				next += 8;
+				return Number(directory.readBigUInt64LE(next - 8));
+			});
 			entries.set(path, {
 				path,
 				// The local record before the data has the name too, and no extra field.
 				offset: local + 30 + nameLength,
-				compressed: directory.readUInt32LE(at + 20),
+				compressed,
 				crc: directory.readUInt32LE(at + 16)
 			});
 			at += 46 + nameLength + directory.readUInt16LE(at + 30) + directory.readUInt16LE(at + 32);

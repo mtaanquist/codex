@@ -64,6 +64,9 @@ export default defineConfig({
 		// a many-core machine stays inside Postgres's default 100 connections.
 		environment: 'node',
 		maxWorkers: 4,
+		// For desktop/run-suite.js, whose database pauses for longer than the usual
+		// ten seconds. Vitest does not hand --hookTimeout on to projects.
+		hookTimeout: 60_000,
 		projects: [
 			{
 				extends: true,

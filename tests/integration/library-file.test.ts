@@ -124,12 +124,12 @@ async function seed(writer: string, prefix: string, other: string) {
 	`);
 }
 
-const save = (writer: string) =>
+const save = (writer: string, limits?: { entries: number; bytes: number }) =>
 	withLibraryEntries(
 		drizzle(source, { schema }),
 		writer,
 		async (ids) => ids.map((id) => inMemoryAsset(id, 'image/png', new Uint8Array([1, 2, 3]))),
-		async (entries: ZipEntry[]) => zipBytes(entries)
+		async (entries: ZipEntry[]) => zipBytes(entries, limits)
 	);
 
 const images = new Map<string, Buffer>();
@@ -258,6 +258,14 @@ describe('a library file', () => {
 	it('does not open into a library that has work in it', async () => {
 		await expect(openLibraryFile(file, NEW_LIBRARY_URL, store)).rejects.toThrow('already has work');
 	});
+
+	it('opens a file with Zip64 records, as one over 4 GB has', async () => {
+		await emptyLibrary();
+		const large = join(folder, 'large.codex');
+		writeFileSync(large, await save(WRITER, { entries: 5, bytes: 1000 }));
+		await openLibraryFile(large, NEW_LIBRARY_URL, store);
+		expect((await target.query('select title from stories')).rows).toHaveLength(1);
+	}, 60_000);
 
 	it('refuses a file that is cut off, changed or something else, and leaves the library empty', async () => {
 		await emptyLibrary();
