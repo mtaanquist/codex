@@ -24,23 +24,18 @@ permissions:
 
 concurrency:
   group: desktop-installers-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: ${{ matrix.os }}
+    name: repeat ${{ matrix.shard }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-24.04
-          - ubuntu-24.04-arm
-          - windows-latest
-          - windows-11-arm
-          - macos-15-intel
-          - macos-latest
+        os: [windows-latest]
+        shard: [1, 2, 3, 4, 5, 6]
     permissions:
       contents: write
     defaults:
@@ -67,41 +62,15 @@ jobs:
           # Apple silicon asks for.
           CSC_FOR_PULL_REQUEST: 'true'
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
-        run: npm run dist --prefix desktop -- -c.extraMetadata.version="${TAG#v}"
-      - name: Keep the installers, to try them before a release
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: installers-${{ matrix.os }}
-          path: |
-            desktop/dist/*.dmg
-            desktop/dist/*.exe
-            desktop/dist/*.deb
-            desktop/dist/*.AppImage
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - name: Check the signature
-        if: runner.os == 'macOS'
-        run: codesign --verify --deep --strict desktop/dist/mac*/*.app
-      - name: Install the package
-        # Ubuntu lets Chromium's sandbox start only for a program that came with
-        # a profile, which is part of what this tests.
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y ./desktop/dist/*.deb
-      - name: Test the packaged app
+        run: npm run dist --prefix desktop -- --dir -c.extraMetadata.version="${TAG#v}"
+      - name: Repeat the first start
         working-directory: desktop
+        timeout-minutes: 16
         run: |
-          shopt -s nullglob
-          apps=(/opt/Codex*/codex-writing dist/*unpacked/*Writing.exe dist/mac*/*.app/Contents/MacOS/*)
+          apps=(dist/*unpacked/*Writing.exe)
           export CODEX_APP="${apps[0]}"
-          echo "Testing $CODEX_APP"
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi
-      - name: Attach the installers to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: desktop/dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          shopt -s nullglob
-          gh release upload "$GITHUB_REF_NAME" --clobber *.dmg *.exe *.deb *.AppImage
+          # Half of them beside the other tests, as in the run that hung.
+          if [ $(( ${{ matrix.shard }} % 2 )) = 1 ]; then
+            (while true; do node --test database.test.js library.test.js > /dev/null 2>&1; done) &
+          fi
+          node repeat.tmp.mjs 600
