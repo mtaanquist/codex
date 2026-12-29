@@ -158,5 +158,9 @@ test('moves to a server, and says when an address is not one', async () => {
 	const again = await launch();
 	await again.page.getByRole('heading', { name: 'Sign in' }).waitFor();
 	assert.equal(new URL(again.page.url()).origin, codex);
+	// To confirm who they are, the account page sends the writer to their provider.
+	await again.page.goto(`${codex}/account/security`);
+	await again.page.evaluate((provider) => location.replace(provider), `${other}/authorize`);
+	await again.page.waitForURL(`${other}/authorize`);
 	await again.app.close();
 });
