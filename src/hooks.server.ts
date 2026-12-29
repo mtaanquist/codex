@@ -279,14 +279,6 @@ export const handle: Handle = async ({ event, resolve }) => {
 		setSecurityHeaders(headers, event.url);
 		return new Response(null, { status: 409, headers });
 	}
-	// Or Back can show the page as first loaded, with text older than what was
-	// saved since. Kit sends its data requests the same way.
-	if (
-		event.locals.user &&
-		response.headers.get('content-type')?.startsWith('text/html') &&
-		!response.headers.has('cache-control')
-	)
-		response.headers.set('cache-control', 'private, no-store');
 	setSecurityHeaders(response.headers, event.url);
 	return response;
 };

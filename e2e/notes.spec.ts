@@ -941,19 +941,6 @@ test('Open in full finds a note moved elsewhere meanwhile', async ({ page }) => 
 	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp}`);
 });
 
-test('Back after a full page load shows the note as it was saved', async ({ page }) => {
-	const stamp = Date.now();
-	const { row, own } = await twoNotes(page, stamp);
-	await gotoReady(page, (await row('Toll').getAttribute('href'))!);
-	await own.click();
-	await page.keyboard.press('ControlOrMeta+End');
-	await page.keyboard.type(' paid');
-	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
-	await gotoReady(page, '/account');
-	await page.goBack();
-	await expect(own).toHaveText(`Toll ${stamp} paid`);
-});
-
 // Written while the server cannot be reached and left: the outbox makes it later.
 test('a new note written offline is made once the server is back', async ({ page }) => {
 	await gotoReady(page, '/');
