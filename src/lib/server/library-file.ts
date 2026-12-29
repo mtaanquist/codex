@@ -347,11 +347,10 @@ export async function openLibraryFile(
 		// Where a file is read from and what it is served as: a file made by hand
 		// could name any file of the writer's, or a page with a script.
 		await client.query(`update assets set storage_key = 'codex-assets/' || id`);
-		const { rows: notImages } = await client.query(
-			'select 1 from assets where content_type <> all($1)',
+		await client.query(
+			`update assets set content_type = 'application/octet-stream' where content_type <> all($1)`,
 			[Object.keys(IMAGE_EXTENSIONS)]
 		);
-		if (notImages.length > 0) throw new Error(DAMAGED);
 		const { rows: users } = await client.query<{ email: string }>('select email from users');
 		if (users.length !== 1 || users[0].email !== WRITER_EMAIL) throw new Error(DAMAGED);
 		await client.query('set constraints all immediate');

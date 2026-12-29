@@ -72,7 +72,9 @@ boss.on('error', (error) => {
 	logEvent('error', 'pgboss.error', errorFields(error));
 });
 
-await removeLeftRows();
+await removeLeftRows().catch((error) => {
+	logEvent('warn', 'library.cleanup_failed', errorFields(error));
+});
 await boss.start();
 await boss.createQueue(MENTIONS_SCENE_QUEUE);
 await boss.createQueue(MENTIONS_UNIVERSE_QUEUE);
