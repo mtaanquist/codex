@@ -63,33 +63,39 @@ async function useComputer() {
 		writer: userInfo().username,
 		onCrash
 	});
-	home = library.origin;
+	const { origin } = library;
+	const [kept] = await session.defaultSession.cookies.get({ url: origin, name: 'session' });
+	// Out of date, or from before another library was opened from a file.
+	const refused = !kept || (await ask(origin, ''))?.status === 401;
 	// Good for another year from today.
-	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
-	await keepSession(home, kept?.value ?? (await library.signIn()));
-	await warmUp(home);
+	await keepSession(origin, refused ? await library.signIn() : kept.value);
+	await Promise.all(PAGES.map((path) => ask(origin, path)));
+	// Not before: the menu could leave for the start page meanwhile.
+	home = origin;
 	await openHome();
 	void backUpIfDue();
 }
 
 /**
- * The server loads the code of a page when it is first asked for, which a virus
- * scanner makes slow. So ask for each kind of page while the writer still waits;
- * nothing has to have the id x for that.
- * @param {string} origin
+ * One of each kind. The server loads the code of a page when it is first asked
+ * for, which a virus scanner makes slow, so the app asks while the writer still
+ * waits. Nothing has to have the id x for that.
  */
-const warmUp = (origin) =>
-	Promise.all(
-		['', 'account', 'stories/x', 'stories/x/plan', 'universes/x', 'universes/x/plan', 'docs'].map(
-			(path) =>
-				net
-					.fetch(`${origin}/${path}`, {
-						credentials: 'include',
-						signal: AbortSignal.timeout(30_000)
-					})
-					.catch(() => {})
-		)
-	);
+const PAGES = [
+	'',
+	'account',
+	'stories/x',
+	'stories/x/plan',
+	'universes/x',
+	'universes/x/plan',
+	'docs'
+];
+
+/** @param {string} origin @param {string} path */
+const ask = (origin, path) =>
+	net
+		.fetch(`${origin}/${path}`, { credentials: 'include', signal: AbortSignal.timeout(30_000) })
+		.catch(() => null);
 
 /** @param {string} url @param {string} value */
 const keepSession = (url, value) =>
