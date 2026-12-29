@@ -119,7 +119,9 @@ async function noteText(db: Database, userId: string, id: string) {
 			)
 		);
 	if (!row) return null;
-	const label = noteName({ title: row.title, excerpt: row.body.slice(0, NOTE_START) });
+	// The cut can land inside an emoji, as below.
+	const excerpt = row.body.slice(0, NOTE_START).replace(/[\uD800-\uDBFF]$/, '');
+	const label = noteName({ title: row.title, excerpt });
 	return { label, title: `Note "${label}"`, text: row.body };
 }
 

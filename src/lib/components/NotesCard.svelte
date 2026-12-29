@@ -147,7 +147,8 @@
 	// Lets the open note go: its last words are saved, then the lists that show
 	// it read again. The note's own editor finishes the save as it closes.
 	function leaveNote(): Promise<void> {
-		const saved = editor?.flushSave() ?? Promise.resolve();
+		const left = editor;
+		const saved = left?.flushSave() ?? Promise.resolve();
 		openSeq++;
 		// Already let go: its save may still be on the way.
 		if (!open) return lastSaves;
@@ -155,7 +156,9 @@
 		asked = null;
 		// With the ones before, so any of those notes opened again waits for its own.
 		return (lastSaves = Promise.all([saved, lastSaves]).then(() => {
-			if (!changed) return;
+			// Not while its last words wait: offline, reading the page again would
+			// reload it.
+			if (!changed || left?.isDirty()) return;
 			changed = false;
 			notesCard.changes++;
 			void refreshAll();
@@ -298,9 +301,10 @@
 
 	async function onEnter() {
 		// Pressed before the matches came: it means the first of them.
-		if (searching && query.trim()) {
+		const q = query.trim();
+		if (searching && q) {
 			await load();
-			if (searching || listFailed || notesCard.view !== 'list') return;
+			if (query.trim() !== q || searching || listFailed || notesCard.view !== 'list') return;
 		}
 		choose(selected);
 	}

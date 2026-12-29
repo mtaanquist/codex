@@ -314,6 +314,26 @@ test('the notes card asks before closing would lose text', async ({ page }) => {
 	await expect(page.locator('.note-row', { hasText: 'Only here.' }).first()).toBeVisible();
 });
 
+// Saved once, then the connection goes: leaving must not load the page again.
+test('leaving a note whose last words are not saved keeps the page', async ({ page }) => {
+	await gotoReady(page, '/');
+	const card = page.locator('.notes-card');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type(`Weigh the grain ${Date.now()}.`);
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await page.route('**/api/notes/**', (route) => route.abort());
+	await page.route('**/__data.json*', (route) => route.abort());
+	await page.evaluate(() => document.body.setAttribute('data-same-page', ''));
+	await page.keyboard.type(' Twice.');
+	await expect(card.getByRole('status')).not.toHaveText(/^(Saving\.\.\.|Saved|)$/);
+	await page.keyboard.press('Escape');
+	await expect(card.getByRole('combobox')).toBeFocused();
+	await page.waitForTimeout(500);
+	await expect(page.locator('body[data-same-page]')).toHaveCount(1);
+});
+
 // Written while the server cannot be reached and left: the outbox makes it later.
 test('a new note written offline is made once the server is back', async ({ page }) => {
 	await gotoReady(page, '/');
