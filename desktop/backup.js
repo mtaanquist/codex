@@ -8,7 +8,7 @@ const KEPT = 14;
 const NAME = /^codex-library-(\d{4}-\d{2}-\d{2})-\d{6}-([0-9a-f]{8})\.codex(\.part)?$/;
 
 /**
- * @typedef {{ folder?: string, id?: string, atQuit?: string, missing?: number, savedAt?: number, changed?: boolean, askedAt?: number, failedAt?: number }} BackupState
+ * @typedef {{ folder?: string, id?: string, atQuit?: { name: string, missing: number }, missing?: number, savedAt?: number, changed?: boolean, askedAt?: number, failedAt?: number }} BackupState
  * `id` tells this computer's backups from another's in the same folder, `atQuit` is
  * the last one made by quitting, `missing`
  * is how many images the last backup did not have, `savedAt` is the last backup,
@@ -51,11 +51,11 @@ export function deleteOldBackups(folder, id) {
 /**
  * Of the backups that quitting makes in a day only the last stays, or an app
  * opened and closed all day would fill the folder.
- * @param {string} folder @param {string | undefined} before @param {string} made
+ * @param {string} folder @param {string} before @param {string} made
  */
 export function replaceAtQuit(folder, before, made) {
 	const day = (/** @type {string} */ name) => NAME.exec(name)?.[1];
-	if (before && before !== made && day(before) === day(made)) {
+	if (before !== made && day(before) === day(made)) {
 		rmSync(join(folder, before), { force: true });
 	}
 }

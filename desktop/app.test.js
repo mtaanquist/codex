@@ -200,7 +200,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	await again.app.close();
 	assert.equal(saved(), 3);
 	const { atQuit } = JSON.parse(readFileSync(join(data, 'backup.json'), 'utf8'));
-	assert.ok(readdirSync(backups).includes(atQuit));
+	assert.ok(readdirSync(backups).includes(atQuit.name));
 });
 
 test('moves to a server, and says when an address is not one', async () => {

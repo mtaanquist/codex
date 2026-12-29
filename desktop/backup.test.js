@@ -40,7 +40,6 @@ test('keeps the newest backups, and every file that is not one', () => {
 	// Quitting again the same day replaces the one before, not another day's.
 	replaceAtQuit(folder, backup(16, 23), backup(16, 22));
 	replaceAtQuit(folder, backup(15), backup(16, 22));
-	replaceAtQuit(folder, undefined, backup(16, 22));
 	others.splice(others.indexOf(backup(16, 23)), 1);
 	deleteOldBackups(folder, '0000000a');
 	assert.deepEqual(readdirSync(folder).sort(), [...names.slice(2), ...others].sort());

@@ -205,10 +205,12 @@ async function backUp({ asked = false, quitting = false } = {}) {
 			savedAt: Date.now(),
 			failedAt: undefined,
 			changed: written,
-			...(quitting && { atQuit: name })
+			...(quitting && { atQuit: { name, missing } })
 		});
-		// With images missing, the one before may be the last to have them.
-		if (quitting && missing === 0) replaceAtQuit(folder, atQuit, name);
+		// With more images missing, the one before may be the last to have them.
+		if (quitting && atQuit && missing <= atQuit.missing) {
+			replaceAtQuit(folder, atQuit.name, name);
+		}
 	} catch (error) {
 		written = true;
 		keepChange();
