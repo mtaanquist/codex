@@ -201,7 +201,18 @@ export async function openLibrary({ writer, onCrash, ...library }) {
 		onCrash: (what) => opened && onCrash(what)
 	});
 	try {
-		await script('scripts/migrate.ts');
+		// Kept with the database it speaks of. Every version has its own journal,
+		// so an older app still gets to refuse a newer library.
+		const journal = readFileSync(join(library.server, 'drizzle/meta/_journal.json'), 'utf8');
+		const migrated = join(library.folder, 'database', 'codex-migrated.json');
+		if (!existsSync(migrated) || readFileSync(migrated, 'utf8') !== journal) {
+			await script('scripts/migrate.ts');
+			try {
+				writeFileSync(migrated, journal);
+			} catch {
+				// It only saves time: the next start runs the script again.
+			}
+		}
 		const app = keep('server', start('server.js'));
 		keep(
 			'worker',
