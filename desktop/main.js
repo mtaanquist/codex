@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
+import { isInstallerFor, isNewer } from './new-version.js';
 import { serverOrigin } from './server-address.js';
 
 /** @typedef {{ use: 'computer' } | { use: 'server', origin: string }} Choice */
@@ -23,6 +24,7 @@ const logPath = join(data, 'codex.log');
 let window = null;
 /** @type {Awaited<ReturnType<typeof openLibrary>> | null} */
 let library = null;
+const PRELOAD = join(import.meta.dirname, 'start-preload.cjs');
 /** The origin the window belongs to; null on the start page. @type {string | null} */
 let home = null;
 
@@ -40,7 +42,11 @@ async function showStart(query = {}) {
 		return;
 	}
 	home = null;
+	// They belong to what is left behind.
+	for (const other of otherWindows()) other.close();
 }
+
+const otherWindows = () => BrowserWindow.getAllWindows().filter((other) => other !== window);
 
 const librarySetup = () => ({
 	server: app.isPackaged ? join(process.resourcesPath, 'server') : join(import.meta.dirname, '..'),
@@ -58,9 +64,24 @@ async function useComputer() {
 		onCrash
 	});
 	home = library.origin;
+	// Good for another year from today.
+	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
+	if (kept) await keepSession(home, kept.value);
 	await openHome();
 	void backUpIfDue();
 }
+
+/** @param {string} url @param {string} value */
+const keepSession = (url, value) =>
+	session.defaultSession.cookies.set({
+		url,
+		name: 'session',
+		value,
+		httpOnly: true,
+		sameSite: 'lax',
+		// Chromium keeps none for much longer.
+		expirationDate: Date.now() / 1000 + 365 * 86_400
+	});
 
 /**
  * Makes a library file the library on this computer. The one there now is kept
@@ -84,6 +105,8 @@ async function useFile(file) {
 	// Whole from here on: a start after a crash goes on from this name.
 	rmSync(readyFolder, { recursive: true, force: true });
 	renameSync(filled, readyFolder);
+	// The new library gets a backup of its own today.
+	saveJson(backupPath, { ...backupState(), savedAt: undefined });
 	await useComputer();
 }
 
@@ -103,11 +126,14 @@ let backingUp = false;
 async function backUp(asked = false) {
 	const { folder, id, failedAt = 0, missing: before } = backupState();
 	if (!library || !folder || !id || backingUp) return;
+	const from = library;
 	backingUp = true;
 	try {
 		// First, so what a cut-off backup left cannot keep the disk full.
 		deleteOldBackups(folder, id);
 		const missing = await library.save(join(folder, backupName(id)));
+		// Another library was opened meanwhile, which needs a backup of its own.
+		if (library !== from) return;
 		saveJson(backupPath, { ...backupState(), missing, savedAt: Date.now(), failedAt: undefined });
 		if (missing > 0 && missing !== before && window) {
 			await dialog.showMessageBox(window, {
@@ -120,7 +146,7 @@ async function backUp(asked = false) {
 	} catch (error) {
 		// Closing the app stops a backup; the next start makes it. It is tried
 		// every hour, and said once a day.
-		if (library && (asked || Date.now() - failedAt >= 86_400_000)) {
+		if (library === from && (asked || Date.now() - failedAt >= 86_400_000)) {
 			saveJson(backupPath, { ...backupState(), failedAt: Date.now() });
 			dialog.showErrorBox('Your library was not backed up.', `${words(error)}\n\n${folder}`);
 		}
@@ -187,6 +213,9 @@ async function openHome() {
 /** @param {unknown} error */
 const words = (error) => (error instanceof Error ? error.message : String(error));
 
+/** An AppImage runs from a folder that is gone once it quits. */
+const relaunch = () => app.relaunch({ execPath: process.env.APPIMAGE });
+
 let crashed = false;
 /** @param {string} what */
 async function onCrash(what) {
@@ -201,7 +230,7 @@ async function onCrash(what) {
 		defaultId: 0,
 		cancelId: 1
 	});
-	if (response === 0) app.relaunch();
+	if (response === 0) relaunch();
 	app.quit();
 }
 
@@ -237,6 +266,8 @@ handleChoice('use-computer', async () => {
 
 handleChoice('open-file', async () => {
 	if (!window) return null;
+	// One can stay open over words that are not saved yet.
+	if (otherWindows().length > 0) return 'Close the other windows of Codex first.';
 	const { filePaths } = await dialog.showOpenDialog(window, {
 		title: 'Open a library file',
 		filters: [{ name: 'Codex library', extensions: ['codex'] }],
@@ -329,7 +360,13 @@ app.on('browser-window-created', (_, created) => {
 // outside may go on.
 app.on('web-contents-created', (_, contents) => {
 	contents.setWindowOpenHandler(({ url }) => {
-		if (isHome(url)) return { action: 'allow' };
+		if (isHome(url)) {
+			return {
+				action: 'allow',
+				outlivesOpener: true,
+				overrideBrowserWindowOptions: { webPreferences: { preload: PRELOAD } }
+			};
+		}
 		openOutside(url);
 		return { action: 'deny' };
 	});
@@ -339,11 +376,17 @@ app.on('web-contents-created', (_, contents) => {
 		openOutside(event.url);
 	});
 	contents.on('will-prevent-unload', (event) => {
+		// Nothing is left to save it. The page keeps it on this device, and sends it
+		// after the start.
+		if (crashed) return event.preventDefault();
 		// Typed a moment ago: the save is on its way, so close when it is in. Only
 		// a save that does not get through is worth a question.
 		const closing = closingSince.get(contents);
 		if (closing && Date.now() - closing < SAVE_WAIT_MS) {
-			setTimeout(() => BrowserWindow.fromWebContents(contents)?.close(), 200);
+			// A quit is called off by this, but the last window to close ends the app.
+			setTimeout(() => {
+				if (!contents.isDestroyed()) BrowserWindow.fromWebContents(contents)?.close();
+			}, 200);
 			return;
 		}
 		closingSince.delete(contents);
@@ -391,18 +434,60 @@ const PERMISSIONS = [
 	'persistent-storage'
 ];
 
+const toldPath = join(data, 'new-version.json');
+const RELEASES = 'mtaanquist/codex/releases/latest';
+/** Unsigned apps cannot update themselves on macOS, so the writer is told, once for each. */
+async function lookForNewVersion() {
+	if (!app.isPackaged || !window) return;
+	/** @type {{ tag_name: string, assets: { name: string }[] }} */
+	let release;
+	try {
+		const answer = await net.fetch(`https://api.github.com/repos/${RELEASES}`);
+		if (!answer.ok) return;
+		release = await answer.json();
+	} catch {
+		return; // No connection: the next look is tomorrow.
+	}
+	const tag = release.tag_name;
+	if (!isNewer(tag, app.getVersion())) return;
+	// The installers come some time after the release.
+	if (!release.assets.some(({ name }) => isInstallerFor(name, process.platform, process.arch)))
+		return;
+	if (existsSync(toldPath) && JSON.parse(readFileSync(toldPath, 'utf8')).tag === tag) return;
+	saveJson(toldPath, { tag });
+	const { response } = await dialog.showMessageBox(window, {
+		message: `Codex ${tag.slice(1)} is out.`,
+		detail: `You have ${app.getVersion()}. Download the new one, quit Codex, and install it over this one. Your library stays.`,
+		buttons: ['Open the download page', 'Later'],
+		defaultId: 0,
+		cancelId: 1
+	});
+	if (response === 0) openOutside(`https://github.com/${RELEASES}`);
+}
+
 let signedInAt = 0;
 
 function openWindow() {
-	window = new BrowserWindow({
-		width: 1280,
-		height: 860,
-		minWidth: 480,
-		minHeight: 480,
-		title: 'Codex',
-		webPreferences: { preload: join(import.meta.dirname, 'start-preload.cjs') }
+	useWindow(
+		new BrowserWindow({
+			width: 1280,
+			height: 860,
+			minWidth: 480,
+			minHeight: 480,
+			title: 'Codex',
+			webPreferences: { preload: PRELOAD }
+		})
+	);
+}
+
+/** The window for the start page and the questions. @param {BrowserWindow} next */
+function useWindow(next) {
+	window = next;
+	window.on('closed', () => {
+		window = null;
+		const [other] = otherWindows();
+		if (other) useWindow(other);
 	});
-	window.on('closed', () => (window = null));
 	const { webContents } = window;
 	webContents.on('did-navigate', async (_, url, status) => {
 		// The library has no sign-in page: it answers 401 and the app signs in.
@@ -411,15 +496,7 @@ function openWindow() {
 		if (Date.now() - signedInAt < 5_000) return;
 		signedInAt = Date.now();
 		try {
-			await session.defaultSession.cookies.set({
-				url: library.origin,
-				name: 'session',
-				value: await library.signIn(),
-				httpOnly: true,
-				sameSite: 'lax',
-				// The session itself runs out sooner, and answers 401 when it has.
-				expirationDate: Date.now() / 1000 + 365 * 86_400
-			});
+			await keepSession(library.origin, await library.signIn());
 			await webContents.loadURL(url).catch(() => {});
 		} catch (error) {
 			await showStart({ error: `Your library did not open. ${words(error)}` });
@@ -469,7 +546,13 @@ async function start() {
 	session.defaultSession.setPermissionRequestHandler((_, permission, answer, { requestingUrl }) =>
 		answer(PERMISSIONS.includes(permission) && isHome(requestingUrl))
 	);
+	// Also what a page may use without asking, which Electron allows by itself.
+	session.defaultSession.setPermissionCheckHandler(
+		(_, permission, origin) => PERMISSIONS.includes(permission) && isHome(origin)
+	);
 	openWindow();
+	setInterval(() => library && void backUpIfDue(), 3_600_000);
+	setInterval(() => void lookForNewVersion(), 86_400_000);
 	try {
 		const choice = savedChoice();
 		if (choice?.use === 'computer') {
@@ -477,30 +560,36 @@ async function start() {
 			await useComputer();
 		} else if (choice?.use === 'server') await useServer(choice.origin);
 		else await showStart();
-		setInterval(() => library && void backUpIfDue(), 3_600_000);
 	} catch (error) {
 		await showStart({
 			error: `Your library did not open. ${words(error)} Details are in ${logPath}.`
 		});
 	}
+	void lookForNewVersion();
 }
 
 // Two copies would open the same database twice.
 if (app.requestSingleInstanceLock()) {
 	app.on('second-instance', () => {
 		// Still closing the library.
-		if (!window) return app.relaunch();
+		if (!window) return relaunch();
 		if (window.isMinimized()) window.restore();
 		window.focus();
 	});
 	app.on('window-all-closed', () => app.quit());
 	// After the windows, so a page's last save reaches the server first.
+	let closing = false;
 	app.on('will-quit', (event) => {
-		if (!library) return;
+		if (!library && !closing) return;
 		event.preventDefault();
-		const closing = library;
+		if (closing || !library) return;
+		closing = true;
+		const { close } = library;
 		library = null;
-		void closing.close().finally(() => app.quit());
+		void close().finally(() => {
+			closing = false;
+			app.quit();
+		});
 	});
 	void app.whenReady().then(start);
 } else {

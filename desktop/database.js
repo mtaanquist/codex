@@ -77,6 +77,8 @@ const start = (folder) =>
 	PGlite.create({
 		fs: new FlushingFS(folder),
 		startParams,
+		// Names in the order they have on a server. For a new database only.
+		initDbStartParams: ['--locale-provider=icu', '--icu-locale=und'],
 		extensions: { citext, pg_trgm, vector }
 	});
 

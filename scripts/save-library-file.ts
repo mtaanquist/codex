@@ -27,7 +27,8 @@ try {
 			missing = ids.length - images.length;
 			return images;
 		},
-		(entries) => pipeline(zipChunks(entries), createWriteStream(partial, { flush: true }))
+		(entries) =>
+			pipeline(zipChunks(entries), createWriteStream(partial, { flush: true, mode: 0o600 }))
 	);
 	await rename(partial, path);
 	console.log(missing);

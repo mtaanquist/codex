@@ -5,26 +5,39 @@ import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { _electron } from '@playwright/test';
 import electron from 'electron';
 
+const { CODEX_APP } = process.env;
 const data = mkdtempSync(join(tmpdir(), 'codex-app-'));
 after(() => rmSync(data, { recursive: true, force: true }));
 
 async function launch() {
 	const app = await _electron.launch({
-		executablePath: /** @type {string} */ (/** @type {unknown} */ (electron)),
+		// CODEX_APP is a packaged app to test in place of the source.
+		executablePath: CODEX_APP
+			? resolve(CODEX_APP)
+			: /** @type {string} */ (/** @type {unknown} */ (electron)),
 		args: [
-			import.meta.dirname,
+			...(CODEX_APP ? [] : [import.meta.dirname]),
 			`--user-data-dir=${data}`,
 			// Chromium's sandbox does not run as root in a container.
 			...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])
 		]
 	});
 	// One left open by a failed test would keep the run from ending.
-	after(() => app.evaluate(({ app }) => app.exit()).catch(() => {}));
+	const child = app.process();
+	after(() => child.kill('SIGKILL'));
+	// A question while closing would wait for an answer for good.
+	child.stdout?.pipe(process.stdout);
+	await app.evaluate(({ dialog }) => {
+		dialog.showMessageBoxSync = (/** @type {any} */ { message }) => {
+			console.log('Asked:', message);
+			return 1;
+		};
+	});
 	const page = await app.firstWindow();
 	// Making a library takes half a minute on the slowest runners.
 	page.setDefaultTimeout(120_000);
@@ -59,13 +72,40 @@ test('what was typed last is there after quitting and starting again', async () 
 	await page.getByRole('button', { name: 'New chapter' }).click();
 	await page.getByRole('button', { name: 'New scene' }).click();
 	await page.locator('.cm-content').click();
+	// Without a network the library is still there: no page of it is offline.
+	const network = await page.context().newCDPSession(page);
+	const offline = (/** @type {boolean} */ offline) =>
+		network.send('Network.emulateNetworkConditions', {
+			offline,
+			latency: 0,
+			downloadThroughput: -1,
+			uploadThroughput: -1
+		});
+	await offline(true);
+	assert.equal(await page.evaluate(() => navigator.onLine), true);
+	await offline(false);
 	await page.keyboard.type('The tide came in.');
 	// Straight away, before the pause that autosave waits for.
 	await app.close();
 
+	// The same in a second window.
+	const twice = await launch();
+	await twice.page.getByRole('link', { name: 'Tides' }).first().click();
+	await twice.page.getByText('The tide came in.').first().waitFor();
+	const opened = twice.app.waitForEvent('window');
+	await twice.page.evaluate(() => void window.open(location.href));
+	const second = await opened;
+	await second.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
+	await second.context().setOffline(true);
+	assert.equal(await second.evaluate(() => navigator.onLine), true);
+	await second.context().setOffline(false);
+	await second.locator('.cm-content').click();
+	await second.keyboard.type(' It went out.');
+	await twice.app.close();
+
 	const again = await launch();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
-	await again.page.getByText('The tide came in.').first().waitFor();
+	await again.page.getByText('The tide came in. It went out.').first().waitFor();
 
 	// Backed up from the menu, and opened again from the file.
 	const backups = join(data, 'backups');

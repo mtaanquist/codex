@@ -115,8 +115,8 @@
 					</select>
 				</div>
 				<span class="field-hint">
-					The colour of the cover in your library and on your public shelf. Uploading a cover image
-					replaces it.
+					The colour of the cover in your library{data.local ? '' : ' and on your public shelf'}.
+					Uploading a cover image replaces it.
 				</span>
 			</div>
 		{/if}

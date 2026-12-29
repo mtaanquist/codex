@@ -11,9 +11,12 @@ const now = Date.now();
 test('backs up daily once there is a folder, and asks for one weekly', () => {
 	assert.equal(isDue({}), false);
 	assert.equal(isDue({ folder: '/b' }), true);
-	assert.equal(isDue({ folder: '/b', savedAt: now - DAY / 2 }, now), false);
-	assert.equal(isDue({ folder: '/b', savedAt: now - DAY }, now), true);
-	assert.equal(isDue({ folder: '/b', savedAt: now + 2 * DAY }, now), true);
+	const at = (/** @type {number} */ day, /** @type {number} */ hour) =>
+		new Date(2026, 11, day, hour).getTime();
+	assert.equal(isDue({ folder: '/b', savedAt: at(7, 8) }, at(7, 23)), false);
+	// Less than a day, for someone who writes in the evening.
+	assert.equal(isDue({ folder: '/b', savedAt: at(7, 21) }, at(8, 20)), true);
+	assert.equal(isDue({ folder: '/b', savedAt: at(9, 8) }, at(7, 8)), true);
 	assert.equal(shouldAsk({ folder: '/b' }), false);
 	assert.equal(shouldAsk({ askedAt: now - 6 * DAY }, now), false);
 	assert.equal(shouldAsk({ askedAt: now - 7 * DAY }, now), true);

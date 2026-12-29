@@ -32,6 +32,11 @@ describe('files in a folder', () => {
 		expect(await getObjectOrNull(store, 'p/a/one')).toBeNull();
 	});
 
+	it('does not leave the folder', async () => {
+		await expect(store.get('../outside')).rejects.toThrow('outside the folder');
+		await expect(store.remove('p/../../outside')).rejects.toThrow('outside the folder');
+	});
+
 	it('leaves the old file, and nothing half written, when an upload fails', async () => {
 		await store.put('p/b/two', Buffer.from('kept'), 'text/plain');
 		const failing = Readable.from(

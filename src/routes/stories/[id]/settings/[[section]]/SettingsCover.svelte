@@ -12,7 +12,9 @@
 
 <div class="admin-block-head">
 	<h2 class="admin-block-title">Cover</h2>
-	<p class="admin-block-sub">Shown on your public shelf and inside the EPUB.</p>
+	<p class="admin-block-sub">
+		Shown {data.local ? 'in your library' : 'on your public shelf'} and inside the EPUB.
+	</p>
 </div>
 <div class="settings-group">
 	{#if data.story.coverAssetId}

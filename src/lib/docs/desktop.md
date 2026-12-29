@@ -7,6 +7,18 @@ Codex is also an app for macOS, Windows and Linux. The first time you open it, i
 
 To choose again later, open the File menu and select "Change where you write". The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
 
+## Installing it
+
+Download the app from the [newest release](https://github.com/mtaanquist/codex/releases/latest). There is one for each system, for Intel and AMD processors (x64, on Linux also called amd64 or x86_64) and for ARM ones, such as Apple silicon (arm64).
+
+The app is not signed with a certificate that Apple or Microsoft know, so the first start takes a step more.
+
+- **macOS.** Open the .dmg file and drag Codex Library to Applications. When you open it, macOS says that it could not verify the app. Select "Done", not "Move to Trash". Then go to System Settings, Privacy & Security, scroll down, and select "Open Anyway". It is there for about an hour after you tried.
+- **Windows.** Run the .exe file. If a blue window says that Windows protected your PC, select "More info" and then "Run anyway". If there is no "Run anyway", Smart App Control is on, which lets no unsigned app through. Use Codex in a browser instead, on a server.
+- **Linux.** On Debian, Ubuntu and systems made from them, install the .deb file. On others, make the .AppImage file executable and run it.
+
+When it starts, and once a day after that, the app asks GitHub if there is a newer version, and tells you once when there is. Download it, quit Codex, and install it over the old one. Your library stays as it is. macOS and Windows may ask the same questions again.
+
 ## What is different on your computer
 
 A library on your computer has everything that is about writing: the editor, planning, History, the Assistant, import and export. What needs other people or a web address is not there: public pages, Browse, review links, and accounts.
@@ -21,7 +33,7 @@ You can take everything with you and go on writing without the website.
 2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, you find it under "Change where you write" in the File menu.
 3. Pick the file you downloaded.
 
-The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app.
+The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app. A library over 4 GB, images included, does not fit in a library file.
 
 Nothing on the website changes. What you write in the app from then on is only in the app. When you are sure everything came along, you can delete the account on the website.
 

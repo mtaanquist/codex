@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	truncateSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,7 +16,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as schema from '../../src/lib/server/db/schema';
 import { inMemoryAsset } from '../../src/lib/server/export';
 import { runMigrations } from '../../src/lib/server/db/migrate';
-import { openLibraryFile, withLibraryEntries } from '../../src/lib/server/library-file';
+import {
+	openLibraryFile,
+	removeLeftRows,
+	withLibraryEntries
+} from '../../src/lib/server/library-file';
 import { LEFT_OUT, LIBRARY_TABLES } from '../../src/lib/server/library-tables';
 import { zipBytes, type ZipEntry } from '../../src/lib/server/zip-stream';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -277,5 +288,20 @@ describe('a library file', () => {
 		writeFileSync(bad, await save('00000000-0000-4000-8000-00000000c001'));
 		await expect(openLibraryFile(bad, NEW_LIBRARY_URL, store)).rejects.toThrow('damaged');
 		expect((await target.query('select 1 from users')).rows).toHaveLength(0);
+
+		// Made by hand, with a page in place of an image: it opens, not as a page.
+		await source.query(`update assets set content_type = 'text/html' where owner_id = $1`, [
+			WRITER
+		]);
+		writeFileSync(bad, await save(WRITER));
+		await openLibraryFile(bad, NEW_LIBRARY_URL, store);
+		const { rows } = await target.query('select distinct content_type from assets');
+		expect(rows).toEqual([{ content_type: 'application/octet-stream' }]);
 	}, 60_000);
+
+	it('removes what a killed run left', async () => {
+		const left = mkdtempSync(join(tmpdir(), 'codex-library-rows-'));
+		await removeLeftRows();
+		expect(existsSync(left)).toBe(false);
+	});
 });

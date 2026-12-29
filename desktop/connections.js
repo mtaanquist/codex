@@ -223,10 +223,11 @@ export async function serve(db, password, holdMs = HOLD_MS) {
 		 * every save leaves the old text behind, in the table and in the log.
 		 */
 		async tidy() {
-			const release = await take();
-			await run(VACUUM);
-			await run(CHECKPOINT);
-			release();
+			for (const statement of [VACUUM, CHECKPOINT]) {
+				const release = await take();
+				await run(statement);
+				release();
+			}
 		},
 		async close() {
 			server.close();
