@@ -632,3 +632,24 @@ test('account usage: the sidebar opens the Usage page', async ({ page }) => {
 		'page'
 	);
 });
+
+test('a key for the desktop app signs in where it is opened', async ({
+	page,
+	browser,
+	baseURL
+}) => {
+	await gotoReady(page, '/account/security');
+	const block = page.locator('#security-link-app');
+	await block.getByLabel('Confirm your password').fill('e2e-password');
+	await block.getByRole('button', { name: 'Make a key' }).click();
+	const key = await block.getByLabel('Your key').inputValue();
+	expect(key.startsWith(`${baseURL}/login/link?token=`)).toBe(true);
+
+	const app = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+	const appPage = await app.newPage();
+	await appPage.goto(key);
+	await expect(appPage.getByText('e2e@example.com')).toBeVisible();
+	await appPage.getByRole('button', { name: 'Sign in' }).click();
+	await expect(appPage).toHaveURL('/');
+	await app.close();
+});

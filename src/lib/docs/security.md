@@ -82,6 +82,14 @@ the earlier link. If two-factor is on, you are still asked for a code. Your
 password stays the same. If you open the link while already signed in, sign out
 first and then open the link from the email again.
 
+## Link the desktop app
+
+"Link the desktop app" makes a key for the [desktop app](/docs/desktop). Paste it
+in the app, and it opens this site and signs you in, so you do not need the
+address or your password there. The key works once and for 15 minutes, and a new
+one replaces the last. Making it asks for your password, and if two-factor is on,
+the app asks for a code. Do not give a key to anyone: it signs in as you.
+
 ## Active sessions
 
 The sessions list shows where you are signed in. Revoke any one of them, or sign

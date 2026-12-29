@@ -14,9 +14,22 @@ say(params.get('error') ?? '', true);
 /** Only the spinner and what it is for, or the choices. @param {boolean} busy */
 function wait(busy) {
 	/** @type {NodeListOf<HTMLElement>} */
-	const parts = document.querySelectorAll('h1, section');
+	const parts = document.querySelectorAll('h1, section, nav');
 	parts.forEach((part) => (part.hidden = busy));
 	document.body.classList.toggle('busy', busy);
+}
+// Set when the writer came here from their library, which they can go back to.
+const now = params.get('now');
+if (now) {
+	const title = /** @type {HTMLElement} */ (document.querySelector('h1'));
+	title.textContent = 'Where should your library be stored?';
+	/** @type {HTMLElement} */ (document.getElementById('back')).hidden = false;
+	if (now === 'computer') document.getElementById('on-computer')?.remove();
+	else {
+		const current = /** @type {HTMLElement} */ (document.getElementById('current'));
+		current.textContent = `You are on ${now} now. You can go to another one.`;
+		current.hidden = false;
+	}
 }
 if (params.has('opening')) {
 	wait(true);
@@ -34,6 +47,9 @@ async function choose(working, choose) {
 	wait(false);
 }
 
+document
+	.getElementById('back')
+	?.addEventListener('click', () => choose('Opening your library.', bridge.goBack));
 document
 	.getElementById('computer')
 	?.addEventListener('click', () => choose('Setting up your library.', bridge.useComputer));

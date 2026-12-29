@@ -22,7 +22,10 @@ export const desktopApp = () => (browser ? window.codexApp : undefined);
 export const BACK_UP = { command: 'back-up', label: 'Back up now' };
 export const BACKUP_FOLDER = { command: 'backup-folder', label: 'Choose the backup folder' };
 export const LIBRARY_FOLDER = { command: 'library-folder', label: 'Show the library folder' };
-export const CHANGE_PLACE = { command: 'change-place', label: 'Change where you write' };
+export const CHANGE_PLACE = {
+	command: 'change-place',
+	label: 'Change where your library is stored'
+};
 export const QUIT = { command: 'quit', label: 'Quit' };
 
 /** Everything the app can do, for the command palette. */

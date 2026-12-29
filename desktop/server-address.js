@@ -10,3 +10,13 @@ export function serverOrigin(typed) {
 	const { protocol, origin } = new URL(address);
 	return protocol === 'https:' || protocol === 'http:' ? origin : null;
 }
+
+/**
+ * The page to open there: a key from the account page, or a sign-in link from an
+ * email, signs in.
+ * @param {string} typed
+ */
+export function serverPage(typed) {
+	const token = /\/login\/link\?token=([\w-]+)/.exec(typed)?.[1];
+	return token ? `/login/link?token=${token}` : '/';
+}

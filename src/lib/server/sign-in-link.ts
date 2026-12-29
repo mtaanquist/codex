@@ -3,6 +3,7 @@ import type { Database } from './auth.ts';
 import { users } from './db/schema.ts';
 import {
 	consumeToken,
+	issueToken,
 	lockAccount,
 	NO_USER,
 	peekToken,
@@ -49,6 +50,17 @@ export async function requestSignInLink(db: Database, email: string): Promise<st
 			? reserveToken(tx, user.id, 'sign_in', SIGN_IN_LINK_TTL_MINUTES)
 			: null;
 	});
+}
+
+// The key that opens the writer's account in the desktop app: a sign-in link,
+// shown to them instead of emailed. The caller asks who they are first.
+export async function createAppLink(db: Database, userId: string, origin: string): Promise<string> {
+	const token = await db.transaction(async (tx) => {
+		await lockAccount(tx, userId);
+		await revokeTokens(tx, userId, 'sign_in');
+		return issueToken(tx, userId, 'sign_in', SIGN_IN_LINK_TTL_MINUTES);
+	});
+	return `${origin}/login/link?token=${token}`;
 }
 
 // Checks a sign-in link without spending it and returns the email of the

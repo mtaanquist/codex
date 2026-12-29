@@ -51,6 +51,7 @@ import {
 	unlinkIdentity
 } from '#lib/server/oidc';
 import { formText } from '#lib/server/validation';
+import { createAppLink } from '#lib/server/sign-in-link';
 import { createPersonalToken, revokeGrant } from '#lib/server/mcp/oauth';
 import {
 	mcpAccountEnabled,
@@ -351,6 +352,16 @@ export const securityActions = {
 	},
 	// Revoking one session stays ungated on purpose, so a lost device can be
 	// signed out quickly. Signing out all others is password-gated below.
+	// The key signs in as the writer, so a signed-in browser alone is not enough.
+	// The app asks for the two-factor code when it uses it.
+	linkApp: async ({ request, locals, url, cookies }) => {
+		const refused = await reconfirm({ locals, cookies }, await request.formData(), 'link-app');
+		if (refused) return refused;
+		return {
+			scope: 'link-app',
+			key: await createAppLink(db, locals.user!.id, publicOrigin(url))
+		};
+	},
 	revokeSession: async ({ request, locals }) => {
 		const data = await request.formData();
 		const sessionId = formText(data, 'sessionId');

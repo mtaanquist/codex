@@ -105,6 +105,7 @@
 			{ id: 'security-passkeys', label: 'Passkeys' },
 			{ id: 'security-provider', label: 'Sign-in provider' },
 			{ id: 'security-sessions', label: 'Sessions' },
+			{ id: 'security-link-app', label: 'Link the desktop app' },
 			{ id: 'security-data', label: 'Your data' },
 			{ id: 'security-delete', label: 'Delete account' }
 		],
