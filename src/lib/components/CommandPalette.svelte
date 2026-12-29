@@ -9,6 +9,7 @@
 	import { flashActivity } from '#lib/activity.svelte';
 	import { closePalette, openPalette, palette } from '#lib/palette.svelte';
 	import { modal } from '#lib/modal';
+	import { appCommands, desktopApp } from '#lib/desktop-app';
 	import { focusMode } from '#lib/focus-mode.svelte';
 	import { assistantIntent } from '#lib/assistant.svelte';
 	import { openReviewModal } from '#lib/review-modal.svelte';
@@ -316,13 +317,35 @@
 		list.push(
 			{ label: 'Library', sublabel: null, kind: 'Go to', run: navigate(resolve('/')) },
 			{
-				label: 'Account settings',
+				label: page.data.local ? 'App settings' : 'Account settings',
 				sublabel: null,
 				kind: 'Go to',
 				run: navigate(resolve('/account/[[section]]', {}))
 			},
 			{ label: 'Help', sublabel: null, kind: 'Go to', run: navigate(resolve('/docs')) }
 		);
+		const app = desktopApp();
+		if (app) {
+			if (!page.data.local) {
+				list.push({
+					label: 'App settings',
+					sublabel: null,
+					kind: 'Go to',
+					run: navigate(resolve('/account/[[section]]', { section: 'app' }))
+				});
+			}
+			for (const { command, label } of appCommands(page.data.local)) {
+				list.push({
+					label,
+					sublabel: null,
+					kind: 'App',
+					run: () => {
+						closePalette();
+						void app.run(command);
+					}
+				});
+			}
+		}
 		// The admin sections, for the people who run the instance.
 		if (page.data.user?.isAdmin) {
 			list.push(

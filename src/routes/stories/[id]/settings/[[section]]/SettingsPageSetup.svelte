@@ -34,7 +34,7 @@
 	<h2 class="admin-block-title">Page setup</h2>
 	<p class="admin-block-sub">
 		How this story's print and PDF output is typeset. Anything left on "Use my account setting"
-		follows your account page.
+		follows your own settings.
 	</p>
 </div>
 <div class="settings-group">

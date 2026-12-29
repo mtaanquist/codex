@@ -6,7 +6,7 @@
 			http-equiv="Content-Security-Policy"
 			content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'"
 		/>
-		<title>Codex</title>
+		<title>Codex Writing</title>
 		<style>
 			:root {
 				color-scheme: light dark;
@@ -80,9 +80,6 @@
 				font: inherit;
 				font-weight: 600;
 			}
-			button:disabled {
-				opacity: 0.6;
-			}
 			:focus-visible {
 				outline: 2px solid var(--accent);
 				outline-offset: 2px;
@@ -90,6 +87,31 @@
 			#message {
 				min-height: 1.5em;
 				margin: 0;
+			}
+			.busy main {
+				text-align: center;
+			}
+			.busy main::before {
+				content: '';
+				display: block;
+				box-sizing: border-box;
+				margin: 0 auto 16px;
+				width: 32px;
+				height: 32px;
+				border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+				border-top-color: var(--accent);
+				border-radius: 50%;
+				animation: turn 1s linear infinite;
+			}
+			@media (prefers-reduced-motion: reduce) {
+				.busy main::before {
+					animation-duration: 6s;
+				}
+			}
+			@keyframes turn {
+				to {
+					transform: rotate(1turn);
+				}
 			}
 			#message.error {
 				color: var(--danger);

@@ -459,9 +459,7 @@
 					<div class="rm-progress">
 						{#if progress.state === 'failed'}
 							<p class="rm-phase">The review did not finish.</p>
-							<p class="rm-note">
-								Check the Assistant endpoint on your account page, then try again.
-							</p>
+							<p class="rm-note">Check the Assistant endpoint in your settings, then try again.</p>
 						{:else if progress.state === 'notstarted'}
 							<p class="rm-phase">
 								{progress.unconfirmed
