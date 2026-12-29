@@ -35,6 +35,7 @@
 	import { withRememberedAdult } from '#lib/browse';
 	import { browseAdultRemembered, syncBrowseAdult } from '#lib/browse-adult.svelte';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
+	import NotesCard from '#lib/components/NotesCard.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ActivityCenter from '#lib/components/ActivityCenter.svelte';
 	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
@@ -234,6 +235,7 @@
 <UpdatePrompt />
 {#if data.user}
 	<CommandPalette />
+	<NotesCard />
 {/if}
 <!-- Guests too: a review action of theirs that fails says so here. -->
 <ActivityCenter />

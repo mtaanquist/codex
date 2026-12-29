@@ -791,6 +791,13 @@ export async function buildAccountExport(
 		const uDir = `universes/${uName(slugify(universe.name, universe.id))}`;
 		docs.push(...(await gatherUniverseDocs(db, universe, uDir, loadReviews, userId)));
 	}
+	// Notes that belong to no story or universe.
+	const looseNotes = await db
+		.select({ id: notes.id, title: notes.title, bodyMd: notes.bodyMd })
+		.from(notes)
+		.where(and(eq(notes.ownerId, userId), isNull(notes.universeId)))
+		.orderBy(asc(notes.createdAt));
+	docs.push(...notebookDocs(looseNotes, 'notebook'));
 	return packDocs(docs, loadAssets, 'codex-export.zip');
 }
 

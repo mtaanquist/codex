@@ -22,6 +22,7 @@ test('write, persist, and pin a story note', async ({ page }) => {
 	// notes yet it offers the first one, landing on the Notes page.
 	await page.getByRole('tab', { name: 'Notes' }).click();
 	await expect(page.locator('.panel-body:not([hidden])')).toContainText('No notes in this story');
+	await page.getByRole('link', { name: 'All notes' }).click();
 	await page.getByRole('button', { name: 'New note', exact: true }).click();
 	await expect(page).toHaveURL(new RegExp(`/stories/logs-${stamp}/notes\\?note=`));
 
@@ -85,14 +86,13 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await page.getByRole('tab', { name: 'Notes' }).click();
 	await expect(page.locator('.panel-body:not([hidden])')).toContainText('No notes in this story');
 
-	// The action makes the note and opens it in Notes mode, where notes live.
+	// The action opens an empty note over the page, and the panel lists it with a
+	// count on the tab once it holds something.
+	const card = page.locator('.notes-card');
 	await page.getByRole('button', { name: 'New note on this scene' }).click();
-	await expect(page).toHaveURL(new RegExp(`/stories/attached-${stamp}/notes\\?note=`));
-	await page.getByPlaceholder('Untitled note').fill('Check the ledger count');
-	await expect(page.locator('.saved')).toHaveText(/Saved just now/);
-
-	// Back in Write, the scene's Notes panel lists it with a count on the tab.
-	await gotoReady(page, `/stories/attached-${stamp}`);
+	await card.getByLabel('Note title').fill('Check the ledger count');
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await card.getByRole('button', { name: 'Close' }).click();
 	const notesTab = page.getByRole('tab', { name: 'Notes' });
 	await expect(notesTab.locator('.seg-count')).toHaveText('1');
 	await notesTab.click();
@@ -107,33 +107,64 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	);
 	await expect(notesTab).toHaveAttribute('aria-selected', 'false');
 
-	// The quick-note jot: Ctrl+Alt+N over the editor, Ctrl+Enter to save. The
-	// note attaches to the open scene and the panel picks it up.
+	// The shortcut opens the list with New note highlighted, so Enter starts one.
+	// Esc goes back a level each time, and the cursor ends where it was.
+	const prose = page.getByRole('textbox', { name: 'Scene text' });
+	await prose.click();
 	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	const jot = page.locator('.quick-note');
-	await expect(jot).toBeVisible();
-	await expect(jot).toContainText('on this scene');
+	const search = card.getByRole('combobox', { name: 'Search all notes' });
+	await expect(search).toBeFocused();
+	await expect(card.getByRole('option', { selected: true })).toHaveText('New note');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
 	await page.keyboard.type('Ledger follow-up');
-	await page.keyboard.press('ControlOrMeta+Enter');
-	await expect(page.locator('.qn-saved')).toContainText('Saved.');
+	// Straight back, before the save went out: nothing typed is lost.
+	await page.keyboard.press('Escape');
+	await expect(search).toBeFocused();
+	await expect(card.getByRole('option', { selected: true })).toContainText('Ledger follow-up');
+	await expect(page.getByRole('button', { name: 'Notes, 2 made here' })).toBeVisible();
 	await expect(notesTab.locator('.seg-count')).toHaveText('2');
-	await notesTab.click();
-	await expect(page.locator('.panel-body:not([hidden])')).toContainText('Ledger follow-up');
 
-	// A thought typed as one long line outlives a reload, and is saved whole.
-	const thought = `${'The keeper lied about the bridge. '.repeat(6)}Ask him who paid.`;
+	// Opened again with the keys, the cursor is at the end, ready to add.
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type(' tomorrow');
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(card).toHaveCount(0);
+	await expect(prose).toBeFocused();
+
+	// An empty new note leaves nothing, and the arrows reach the others.
 	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	await jot.getByRole('textbox').fill(thought);
-	await page.reload();
-	await waitForHydration(page);
-	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	await expect(jot.getByRole('textbox')).toHaveValue(thought);
-	await page.keyboard.press('ControlOrMeta+Enter');
-	await page.locator('.qn-saved').getByRole('link', { name: 'Open the note' }).click();
-	await expect(page.locator('.cm-content')).toHaveText(thought);
-	await gotoReady(page, `/stories/attached-${stamp}`);
-	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	await expect(jot.getByRole('textbox')).toHaveValue('');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.press('Escape');
+	const here = card.getByRole('group', { name: 'On this scene' });
+	await expect(here.getByRole('option')).toHaveCount(2);
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(card.getByLabel('Note title')).toHaveValue('Check the ledger count');
+
+	// The card stays over the next page; search finds a note from anywhere.
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(page).toHaveURL('/');
+	await expect(card.getByLabel('Note title')).toHaveValue('Check the ledger count');
+	await card.getByRole('button', { name: 'Close' }).click();
+	await page.keyboard.press('ControlOrMeta+KeyK');
+	await page.getByRole('combobox', { name: 'Search everything' }).fill('up tomorrow');
+	await page.getByRole('option', { name: /Ledger follow-up tomorrow/ }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toHaveText(
+		'Ledger follow-up tomorrow'
+	);
+
+	// Taken out of the story, it opens in full among all notes.
+	await card.getByLabel('Belongs to').selectOption('No story');
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await expect(page).toHaveURL(/\/notes\?note=/);
+	await expect(page).not.toHaveURL(/stories/);
+	await expect(page.locator('main .cm-content')).toHaveText('Ledger follow-up tomorrow');
 });
 
 // New note is a plain form post, so the note opens on a full page load and its
@@ -195,44 +226,97 @@ test('keeping my text after a conflict keeps a rename made in another window', a
 	await expect(page.locator('.cm-content')).toContainText('Old text. Mine.');
 });
 
-// A slow save answered after the writer left and came back must not drop the
-// words added since, nor close the card they are typing in.
-test('a quick note saved late keeps words added since', async ({ page }) => {
-	await gotoReady(page, '/');
+// The first save lands while the writer is back in the page, and the plus starts
+// another note before the first was stored.
+test('a new note saving leaves the cursor alone, and the plus starts another', async ({ page }) => {
+	await gotoReady(page, '/notes');
 	const stamp = Date.now();
-	await pickFromLibraryMenu(page, 'New universe');
-	await page.getByLabel('New universe').fill(`Latejot ${stamp}`);
-	await page.getByRole('button', { name: 'Create universe' }).click();
-	await gotoReady(page, '/');
-	await startStoryInUniverse(page, `Latejot ${stamp}`);
-	await page.getByLabel('New story').fill(`Late ${stamp}`);
-	await page.getByRole('button', { name: 'Create story' }).click();
-	await expect(page).toHaveURL(`/stories/late-${stamp}`);
-	await waitForHydration(page);
-
-	let release!: () => void;
-	const gate = new Promise<void>((resolve) => (release = resolve));
-	await page.route('**/api/notes', async (route) => {
-		await gate;
-		await route.continue();
-	});
-	const box = page.locator('.quick-note').getByRole('textbox');
+	const card = page.locator('.notes-card');
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	const filter = page.getByPlaceholder('Filter by title or first words...');
 	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	await box.fill('Ask the miller.');
-	const saved = page.waitForResponse('**/api/notes');
-	await page.keyboard.press('ControlOrMeta+Enter');
-	await page.getByRole('link', { name: 'Library', exact: true }).click();
-	await expect(page).toHaveURL('/');
+	await page.keyboard.press('Enter');
+	await expect(text).toBeFocused();
+	await page.keyboard.type(`First ${stamp}`);
+	await card.getByRole('button', { name: 'New note' }).click();
+	await expect(text).toHaveText(/^Jot anything|^$/);
+	await expect(text).toBeFocused();
+	await page.keyboard.type(`Second ${stamp}`);
+	await filter.click();
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await expect(page.locator('.note-row', { hasText: String(stamp) })).toHaveCount(2);
+	await expect(filter).toBeFocused();
+
+	// Its own page takes over from the card, with what was just typed.
+	await text.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' and more');
+	await page.locator('.note-row', { hasText: `Second ${stamp}` }).click();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Second ${stamp} and more`);
+	await expect(card).toHaveCount(0);
+
+	// Back and forward keep working around it.
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
 	await page.goBack();
-	await expect(box).toHaveValue('Ask the miller.');
-	await box.fill('Ask the miller. And his son.');
-	release();
-	await saved;
-	await expect(box).toHaveValue('Ask the miller. And his son.');
+	await expect(page).toHaveURL('/notes');
+	await card.getByRole('option', { name: new RegExp(`Second ${stamp}`) }).click();
+	await expect(text).toHaveText(`Second ${stamp} and more`);
+	await page.goForward();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Second ${stamp} and more`);
+	await expect(card).toHaveCount(0);
+	await page.goBack();
+	await expect(page).toHaveURL('/notes');
+
+	// Enter pressed before the matches came opens the first of them.
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.type(`First ${stamp}`);
+	await page.keyboard.press('Enter');
+	await expect(text).toHaveText(`First ${stamp}`);
+});
+
+// Neither the server nor the device takes the text: closing asks first.
+test('the notes card asks before closing would lose text', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'indexedDB', { value: undefined });
+		// As on plain http, which has no crypto.randomUUID.
+		Object.defineProperty(crypto, 'randomUUID', { value: undefined });
+	});
+	await gotoReady(page, '/');
+	const card = page.locator('.notes-card');
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	await page.route('**/api/notes/**', (route) => route.abort());
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(text).toBeFocused();
+	await page.keyboard.type('Only here.');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await expect(text).toHaveText('Only here.');
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await card.getByRole('button', { name: 'Close' }).click();
+	await expect(card).toHaveCount(0);
+	await gotoReady(page, '/notes');
+	await expect(page.locator('.note-row', { hasText: 'Only here.' }).first()).toBeVisible();
+});
+
+// Written while the server cannot be reached and left: the outbox makes it later.
+test('a new note written offline is made once the server is back', async ({ page }) => {
+	await gotoReady(page, '/');
+	const text = `Ask the miller ${Date.now()}.`;
+	const card = page.locator('.notes-card');
+	await page.route('**/api/notes/**', (route) => route.abort());
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type(text);
+	await expect(card.getByRole('status')).not.toHaveText(/^(Saving\.\.\.|Saved|)$/);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	await page.reload();
 	await waitForHydration(page);
-	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	await expect(box).toHaveValue('Ask the miller. And his son.');
+	await expect(async () => {
+		await gotoReady(page, '/notes');
+		await expect(page.locator('.note-row', { hasText: text })).toHaveCount(1, { timeout: 1000 });
+	}).toPass();
 });
 
 test('undo after loading a newer version does not bring the replaced text back', async ({

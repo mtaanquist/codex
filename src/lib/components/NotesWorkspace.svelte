@@ -18,7 +18,7 @@
 
 	type SidebarProps = ComponentProps<typeof NotesSidebar>;
 
-	// The Notes view, shared by the story and universe scopes. The pages load
+	// The Notes view, shared by the story, universe and all-notes scopes. The pages load
 	// the notes and pass in the scope's crumbs and mode-strip links.
 	let {
 		title,
@@ -45,7 +45,7 @@
 		universeNotes?: SidebarProps['universeNotes'];
 		universeNotesPath?: ResolvedPathname;
 		notesPath: ResolvedPathname;
-		planHref: ResolvedPathname;
+		planHref?: ResolvedPathname;
 		writeHref?: ResolvedPathname;
 		reviewHref?: ResolvedPathname;
 		modeNote?: string;
