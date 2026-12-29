@@ -255,11 +255,48 @@ test('a new note saving leaves the cursor alone, and the plus starts another', a
 	await expect(page.locator('#main .cm-content')).toHaveText(`Second ${stamp} and more`);
 	await expect(card).toHaveCount(0);
 
+	// Back and forward keep working around it.
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.goBack();
+	await expect(page).toHaveURL('/notes');
+	await card.getByRole('option', { name: new RegExp(`Second ${stamp}`) }).click();
+	await expect(text).toHaveText(`Second ${stamp} and more`);
+	await page.goForward();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Second ${stamp} and more`);
+	await expect(card).toHaveCount(0);
+	await page.goBack();
+	await expect(page).toHaveURL('/notes');
+
 	// Enter pressed before the matches came opens the first of them.
 	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
 	await page.keyboard.type(`First ${stamp}`);
 	await page.keyboard.press('Enter');
 	await expect(text).toHaveText(`First ${stamp}`);
+});
+
+// Neither the server nor the device takes the text: closing asks first.
+test('the notes card asks before closing would lose text', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'indexedDB', { value: undefined });
+		// As on plain http, which has no crypto.randomUUID.
+		Object.defineProperty(crypto, 'randomUUID', { value: undefined });
+	});
+	await gotoReady(page, '/');
+	const card = page.locator('.notes-card');
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	await page.route('**/api/notes/**', (route) => route.abort());
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(text).toBeFocused();
+	await page.keyboard.type('Only here.');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await expect(text).toHaveText('Only here.');
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await card.getByRole('button', { name: 'Close' }).click();
+	await expect(card).toHaveCount(0);
+	await gotoReady(page, '/notes');
+	await expect(page.locator('.note-row', { hasText: 'Only here.' }).first()).toBeVisible();
 });
 
 // Written while the server cannot be reached and left: the outbox makes it later.

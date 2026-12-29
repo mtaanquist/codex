@@ -10,7 +10,8 @@
 	import { MAX_TITLE, noteFields, noteFieldsText, type NoteFields } from '#lib/record-fields';
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
-	import { guardConflictLeaving } from '#lib/conflict-leave';
+	import { conflictLeaveQuestion, guardConflictLeaving } from '#lib/conflict-leave';
+	import { askConfirm } from '#lib/confirm.svelte';
 	import type { NewNote } from '#lib/wire-types';
 
 	let {
@@ -122,6 +123,19 @@
 	}
 	export function isDirty(): boolean {
 		return autosave.hasUnsaved();
+	}
+
+	// For the card, as guardConflictLeaving does for a page: asks before text that
+	// is neither saved nor kept on this device goes.
+	export function mayClose(): true | Promise<boolean> {
+		return !autosave.hasUnsaved() || askToClose();
+	}
+	async function askToClose(): Promise<boolean> {
+		if (autosave.isDirty()) local.writeNow();
+		if (await local.kept()) return true;
+		await autosave.flush();
+		if (!autosave.hasUnsaved()) return true;
+		return askConfirm(conflictLeaveQuestion('note', 'kept', autosave.notSentReason()));
 	}
 
 	export function focusEnd() {

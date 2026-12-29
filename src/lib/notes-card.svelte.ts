@@ -1,4 +1,5 @@
 import { page } from '$app/state';
+import { newId } from '#lib/outbox';
 import type { NewNote, NoteOriginKind } from '#lib/wire-types';
 
 // The notes card (NotesCard, in the root layout) and what asks for it: the top
@@ -32,11 +33,26 @@ export function openNotes(): void {
 	notesCard.asks++;
 }
 
+// Whether the open note may go: set by the card, which asks the writer when that
+// would lose text neither saved nor kept on this device.
+export const leaving: { allowed: () => true | Promise<boolean> } = { allowed: () => true };
+
+export async function closeNotes(): Promise<void> {
+	if (await leaving.allowed()) notesCard.view = 'closed';
+}
+
 /** Opens a note by id, or 'new' for an empty one. */
-export function openNote(note: string, opts: { fromList?: boolean; forUniverse?: boolean } = {}) {
+export async function openNote(
+	note: string,
+	opts: { fromList?: boolean; forUniverse?: boolean } = {}
+) {
+	if (notesCard.view === 'note' && note !== notesCard.note) {
+		const allowed = leaving.allowed();
+		if (allowed !== true && !(await allowed)) return;
+	}
 	Object.assign(notesCard, {
 		view: 'note',
-		note: note === 'new' ? crypto.randomUUID() : note,
+		note: note === 'new' ? newId() : note,
 		isNew: note === 'new',
 		fromList: opts.fromList ?? false,
 		forUniverse: opts.forUniverse ?? false
@@ -49,7 +65,7 @@ export function openNote(note: string, opts: { fromList?: boolean; forUniverse?:
 export function openNoteOnClick(event: MouseEvent, id: string): void {
 	if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
 	event.preventDefault();
-	openNote(id);
+	void openNote(id);
 }
 
 // The chat the Assistant panel shows, kept here by the panel.

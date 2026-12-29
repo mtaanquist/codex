@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import Icon from './Icon.svelte';
 	import { altLabel, modLabel } from '#lib/keys';
-	import { notesCard, notesPlace, openNotes } from '#lib/notes-card.svelte';
+	import { closeNotes, notesCard, notesPlace, openNotes } from '#lib/notes-card.svelte';
 
 	// The top bar's way into the notes card, with the number of notes made on
 	// the open scene, Plan entry or chat. Grey: nothing here is unread.
@@ -41,7 +41,7 @@
 	aria-label={count > 0 ? `Notes, ${count} made here` : 'Notes'}
 	aria-expanded={open}
 	onmousedown={(event) => event.preventDefault()}
-	onclick={() => (open ? (notesCard.view = 'closed') : openNotes())}
+	onclick={() => (open ? void closeNotes() : openNotes())}
 >
 	<Icon name="note" size={16} />
 	{#if count > 0}
