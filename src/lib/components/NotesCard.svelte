@@ -14,6 +14,7 @@
 		cursorElsewhere,
 		leaving,
 		newNoteHere,
+		noteSaves,
 		notesCard,
 		notesPlace,
 		openNote,
@@ -77,10 +78,6 @@
 	// A change made in the open note was stored, so the page's own lists are old:
 	// read again once the note is left (see freshNotes).
 	let changed = false;
-	// Notes saved here since their own page was last gone to, each with its last
-	// save once it is left. Reading a note waits for that: before it, a note just
-	// left would come back as it was.
-	const saves: Record<string, Promise<unknown> | undefined> = {};
 	leaving.allowed = () => editor?.mayClose() ?? true;
 	// The ask the open note answers.
 	let asked: string | null = null;
@@ -160,12 +157,9 @@
 	// Lets the open note go: its last words are saved, and the lists that show
 	// it read again. The note's own editor finishes the save as it closes.
 	function leaveNote() {
-		const saved = editor?.flushSave() ?? Promise.resolve();
+		void editor?.flushSave();
 		openSeq++;
 		if (!open) return;
-		const { id } = open.note;
-		// With the one before, when it was left and opened again quickly.
-		saves[id] = Promise.all([saved, saves[id]]);
 		open = null;
 		asked = null;
 		if (changed) notesCard.changes++;
@@ -223,7 +217,9 @@
 			};
 			return;
 		}
-		await saves[id];
+		// The note left for this one goes first, and tells of its last save.
+		await tick();
+		await noteSaves[id];
 		const response = await fetch(`/api/notes/${id}?open`).catch(() => null);
 		const note = response?.ok
 			? ((await response.json().catch(() => null)) as
@@ -338,7 +334,9 @@
 	});
 
 	// Each time the cursor comes into the card, from wherever the writer was last.
-	function onCardFocus({ relatedTarget: from }: FocusEvent) {
+	function onCardFocus({ target, relatedTarget: from }: FocusEvent) {
+		// The card itself, such as after a dialog: the note is where to type.
+		if (target === card && open) editor?.focusText();
 		if (!(from instanceof HTMLElement)) return;
 		if (!card?.contains(from) && !from.closest('[aria-modal="true"]')) restoreTo = from;
 	}
@@ -466,7 +464,7 @@
 		const mine = ++navigations;
 		const note = to?.url.searchParams.get('note');
 		const here = notesCard.view === 'note' && note === notesCard.note;
-		if (willUnload || !to || !note || !(here || saves[note])) return;
+		if (willUnload || !to || !note || !(here || noteSaves[note])) return;
 		cancel();
 		const delta = navigation.type === 'popstate' ? navigation.delta : 0;
 		// Kit undoes a held Back or Forward press with a history step of its own.
@@ -477,11 +475,11 @@
 			closeFor();
 			await tick();
 		}
-		await saves[note];
+		await noteSaves[note];
 		await undone;
 		// The writer went somewhere else meanwhile.
 		if (mine !== navigations) return;
-		saves[note] = undefined;
+		noteSaves[note] = undefined;
 		// Kit may hold that page as it was, read when the pointer passed over a link
 		// to it. Both drop that; this one reads nothing again.
 		if (delta) {
@@ -705,7 +703,6 @@
 						create={at.create}
 						prefill={at.prefill}
 						onStatus={(next) => {
-							if (next === 'saving') saves[at.note.id] ??= Promise.resolve();
 							if (open?.key === at.key) {
 								status = next;
 								if (next === 'saved') changed = true;

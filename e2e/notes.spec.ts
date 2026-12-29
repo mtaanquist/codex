@@ -437,21 +437,63 @@ test('a slow note does not take the cursor from the command palette', async ({ p
 	await page.keyboard.type('the bell');
 	await expect(palette).toHaveValue('find the bell');
 	await expect(card.locator('.cm-content')).toHaveText(`Toll ${stamp}`);
+	// Out of the palette, the next words go to the note.
+	await page.keyboard.press('Escape');
+	await page.keyboard.type(' paid');
+	await expect(card.locator('.cm-content')).toHaveText(`Toll ${stamp} paid`);
+});
+
+test('a note left while its save is slow comes back with its last words', async ({ page }) => {
+	const stamp = Date.now();
+	const { card } = await sceneWithNote(page, stamp);
+	await gotoReady(page, '/notes');
+	const row = page.locator('.note-row', { hasText: `Toll ${stamp}` });
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	await expect(text).toBeFocused();
+
+	// From the card to its page: the first save fails, the last one is slow.
+	let tries = 0;
+	await page.route('**/api/notes/*', async (route) => {
+		if (route.request().method() !== 'PUT') return route.continue();
+		if (++tries === 1) return route.fulfill({ status: 503, body: '' });
+		await new Promise((done) => setTimeout(done, 1500));
+		await route.continue();
+	});
+	await page.keyboard.type(' one');
+	await card.getByRole('button', { name: 'Close' }).click();
+	await row.click();
+	const own = page.locator('#main .cm-content');
+	await expect(own).toHaveText(`Toll ${stamp} one`);
+
+	// From its page to the card.
+	await own.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' two');
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(page).toHaveURL('/');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	await expect(text).toHaveText(`Toll ${stamp} one two`);
+	await page.keyboard.type(' three');
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await expect(page.locator('.revision-banner')).toHaveCount(0);
 });
 
 test('Back to a note changed in the card shows the change', async ({ page }) => {
 	const stamp = Date.now();
 	const { card } = await sceneWithNote(page, stamp);
+	await card.getByRole('button', { name: 'New note' }).click();
+	await expect(card.getByLabel('Note title')).toHaveValue('');
+	await card.getByLabel('Note title').fill(`Other ${stamp}`);
+	await expect(card.getByRole('status')).toHaveText('Saved');
 	await gotoReady(page, '/notes');
 	const row = page.locator('.note-row', { hasText: `Toll ${stamp}` });
 	await row.click();
 	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp}`);
-	await page
-		.locator('.note-row')
-		.filter({ hasNotText: `Toll ${stamp}` })
-		.first()
-		.click();
-	await expect(page.locator('#main .cm-content')).not.toHaveText(`Toll ${stamp}`);
+	await page.locator('.note-row', { hasText: `Other ${stamp}` }).click();
+	await expect(page.locator('#main').getByLabel('Note title')).toHaveValue(`Other ${stamp}`);
 
 	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
 	await card.getByRole('option', { name: `Toll ${stamp}` }).click();

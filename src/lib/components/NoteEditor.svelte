@@ -11,7 +11,7 @@
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { conflictLeaveQuestion, guardConflictLeaving } from '#lib/conflict-leave';
-	import { cursorElsewhere } from '#lib/notes-card.svelte';
+	import { cursorElsewhere, noteSaves } from '#lib/notes-card.svelte';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import type { NewNote } from '#lib/wire-types';
 
@@ -139,6 +139,9 @@
 		return askConfirm(conflictLeaveQuestion('note', flow.holding() ?? 'kept', sent));
 	}
 
+	export function focusText() {
+		view?.focus();
+	}
 	export function focusEnd() {
 		if (!view) return;
 		view.focus();
@@ -159,6 +162,8 @@
 			parent: editorEl,
 			state: EditorState.create({
 				doc: prefill || note.bodyMd,
+				// In the card the writer adds to the note, also when it is focused later.
+				selection: { anchor: card ? (prefill || note.bodyMd).length : 0 },
 				extensions: proseExtensions({
 					label: 'Note text',
 					placeholder: 'Jot anything: ideas, threads to pull, things to remember...',
@@ -187,10 +192,14 @@
 			tornDown = true;
 			held.release();
 			// Last-chance flush so navigating away does not lose the tail edit.
-			void autosave.teardown().then(() => {
+			const gone = autosave.teardown().then(() => {
 				view?.destroy();
 				view = undefined;
 			});
+			if (autosave.edits() === 0) return;
+			// With the one before, when it was left and opened again quickly.
+			const before = noteSaves[note.id];
+			noteSaves[note.id] = Promise.all([before, gone, autosave.pageHideSettled(PAGE_HIDE_WAIT_MS)]);
 		};
 	});
 </script>
