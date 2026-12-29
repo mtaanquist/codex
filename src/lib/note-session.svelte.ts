@@ -33,7 +33,9 @@ type Opening = { account?: string; create: NewNote | null; prefill: string };
 
 const live: Record<string, NoteSession | undefined> = {};
 // What notes no longer live held last, for a page read before that was stored.
+// shortcut: the last 20, raise it if an older reading of one before them shows up.
 const stored: Record<string, (OpenedNote & { readAt: string }) | undefined> = {};
+const MAX_STORED = 20;
 
 /** The note to show: as this window has it, unless the server read it since. */
 export function openNoteSession(note: OpenedNote, opening: Opening): NoteSession {
@@ -297,7 +299,12 @@ export class NoteSession {
 		if (this.#dropped) return;
 		this.#dropped = true;
 		if (live[this.id] === this) delete live[this.id];
-		if (this.#created) stored[this.id] = { ...this.saver.saved(), id: this.id, readAt: this.asOf };
+		if (this.#created) {
+			delete stored[this.id];
+			stored[this.id] = { ...this.saver.saved(), id: this.id, readAt: this.asOf };
+			const ids = Object.keys(stored);
+			if (ids.length > MAX_STORED) delete stored[ids[0]];
+		}
 		this.held.release();
 		await this.autosave.teardown(false);
 	}

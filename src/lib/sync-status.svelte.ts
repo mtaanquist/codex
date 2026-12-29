@@ -82,10 +82,17 @@ export async function refreshSyncStatus(account: string): Promise<void> {
 	syncStatus.online = globalThis.navigator?.onLine !== false;
 }
 
-/** Sends what waits, then counts again; sent: whether anything went out. */
-export async function replayAndRefresh(
-	account: string
-): Promise<{ result: ReplayResult; sent: boolean }> {
+type Replayed = { result: ReplayResult; sent: boolean };
+let last: Promise<unknown> = Promise.resolve();
+
+/** Sends what waits, then counts again; sent: whether anything went out. One at
+ * a time in this tab, also where there are no Web Locks to see to it. */
+export function replayAndRefresh(account: string): Promise<Replayed> {
+	const next = last.then(() => replayOnce(account));
+	last = next.catch(() => {});
+	return next;
+}
+async function replayOnce(account: string): Promise<Replayed> {
 	await refreshSyncStatus(account);
 	const before = syncStatus.pending;
 	// Everything kept, parked copies too: parking one leaves it, and only a

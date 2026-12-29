@@ -892,6 +892,55 @@ test('a note left unsaved asks nothing, and says so when it is refused', async (
 	expect(asked).toBe(0);
 });
 
+test('the save status follows a note while a revision of it is open', async ({ page }) => {
+	const stamp = Date.now();
+	const { row, own } = await twoNotes(page, stamp);
+	await row('Toll').click();
+	await expect(own).toHaveText(`Toll ${stamp}`);
+	await page.getByRole('button', { name: 'Checkpoint now' }).click();
+	const preview = page.getByRole('link', { name: 'Preview' }).first();
+	await expect(preview).toBeVisible();
+	let refusing = true;
+	await page.route('**/api/notes/*', (route) =>
+		refusing && route.request().method() === 'PUT'
+			? route.fulfill({ status: 503, body: '' })
+			: route.continue()
+	);
+	await own.click();
+	await page.keyboard.type('Late. ');
+	await preview.click();
+	await expect(page.locator('.revision-banner-title')).toHaveText('Viewing a past revision');
+	const status = page.locator('.saved');
+	await expect(status).toHaveText(/Not saved/);
+	refusing = false;
+	await expect(status).toHaveText(/Saved just now/, { timeout: 15_000 });
+});
+
+test('Open in full finds a note moved elsewhere meanwhile', async ({ page }) => {
+	const stamp = Date.now();
+	const { card } = await sceneWithNote(page, stamp);
+	const row = card.getByRole('option', { name: `Toll ${stamp}` });
+	await card.getByRole('button', { name: 'Close' }).click();
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await row.click();
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	await expect(text).toBeFocused();
+	const id = await page.evaluate(async (stamp) => {
+		const { notes } = await (await fetch('/api/notes?of=all')).json();
+		const { id } = notes.find((note: unknown) => JSON.stringify(note).includes(`Toll ${stamp}`));
+		const answer = await fetch(`/api/notes/${id}`, {
+			method: 'PATCH',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ storyId: null, universeId: null })
+		});
+		return answer.ok ? id : null;
+	}, stamp);
+	expect(id).toBeTruthy();
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await expect(page).toHaveURL(`/notes?note=${id}`);
+	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp}`);
+});
+
 // Written while the server cannot be reached and left: the outbox makes it later.
 test('a new note written offline is made once the server is back', async ({ page }) => {
 	await gotoReady(page, '/');

@@ -12,7 +12,7 @@
 	import RevisionPreview from './RevisionPreview.svelte';
 	import AppBar from './AppBar.svelte';
 	import Icon from './Icon.svelte';
-	import type { SaveStatus } from './SceneEditor.svelte';
+	import type { NoteSession } from '#lib/note-session.svelte';
 	import { visiblePanels } from '#lib/panels';
 	import type { Crumb } from '#lib/chrome';
 
@@ -58,12 +58,12 @@
 		form: SidebarProps['form'];
 	} = $props();
 
-	let saveStatus = $state<SaveStatus>('idle');
 	let editor = $state<NoteEditor>();
 	const selectedId = $derived(selected?.id);
-	$effect(() => {
-		if (!selectedId) saveStatus = 'idle';
-	});
+	// Read from the note itself: a revision takes the editor's place while the
+	// note can still be saving.
+	let opened = $state.raw<NoteSession>();
+	const saveStatus = $derived(opened && opened.id === selectedId ? opened.status : 'idle');
 
 	const itemHref = $derived(selected ? withQuery(notesPath, { note: selected.id }) : notesPath);
 	const currentBody = $derived(selected?.bodyMd ?? '');
@@ -132,7 +132,7 @@
 					<NoteEditor
 						bind:this={editor}
 						note={selected}
-						onStatus={(status) => (saveStatus = status)}
+						onOpened={(session) => (opened = session)}
 					/>
 				{/key}
 			{:else}

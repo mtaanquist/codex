@@ -116,4 +116,17 @@ describe('replayAndRefresh', () => {
 		expect(syncStatus.pending).toBe(1);
 		expect(syncStatus.justSaved).toBe(false);
 	});
+
+	it('sends one at a time', async () => {
+		let sending = 0;
+		let most = 0;
+		device.replay = async () => {
+			most = Math.max(most, ++sending);
+			await new Promise((done) => setTimeout(done));
+			sending--;
+			return 'done';
+		};
+		await Promise.all([replayAndRefresh('a'), replayAndRefresh('a')]);
+		expect(most).toBe(1);
+	});
 });
