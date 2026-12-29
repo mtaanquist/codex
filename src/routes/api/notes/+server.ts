@@ -10,6 +10,12 @@ import {
 } from '#lib/server/notes';
 import { isUuid } from '#lib/slug';
 
+const LISTS = new Map([
+	['scene', listSceneNotes],
+	['story', listStoryNotes],
+	['universe', listUniverseNotes]
+]);
+
 // The notes card's list; with ?count the badge's number for one spot, and with
 // ?of one of the lists the pages show (see freshNotes).
 export const GET: RequestHandler = async ({ url, locals }) => {
@@ -24,9 +30,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 	}
 	const of = url.searchParams.get('of');
 	if (of === 'all') return Response.json({ notes: await listAllNotes(db, userId) });
-	const list = { scene: listSceneNotes, story: listStoryNotes, universe: listUniverseNotes }[
-		of ?? ''
-	];
+	const list = LISTS.get(of ?? '');
 	if (list) {
 		const listed = id('id');
 		return Response.json({ notes: listed ? await list(db, listed, userId) : [] });

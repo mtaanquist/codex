@@ -423,6 +423,52 @@ test('a slow note leaves the cursor in the scene the writer went back to', async
 	await expect(prose).toBeFocused();
 });
 
+test('a slow note does not take the cursor from the command palette', async ({ page }) => {
+	const stamp = Date.now();
+	const { card } = await sceneWithNote(page, stamp);
+	await card.getByRole('button', { name: 'Close' }).click();
+	await slowly(page, '**/api/notes/*?open');
+	await page.locator('.panel-body:not([hidden]) .r-line', { hasText: `Toll ${stamp}` }).click();
+	await page.keyboard.press('ControlOrMeta+KeyK');
+	const palette = page.getByRole('combobox', { name: 'Search everything' });
+	await expect(palette).toBeFocused();
+	await page.keyboard.type('find ');
+	await expect(card.getByLabel('Note title')).toBeAttached();
+	await page.keyboard.type('the bell');
+	await expect(palette).toHaveValue('find the bell');
+	await expect(card.locator('.cm-content')).toHaveText(`Toll ${stamp}`);
+});
+
+test('Back to a note changed in the card shows the change', async ({ page }) => {
+	const stamp = Date.now();
+	const { card } = await sceneWithNote(page, stamp);
+	await gotoReady(page, '/notes');
+	const row = page.locator('.note-row', { hasText: `Toll ${stamp}` });
+	await row.click();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp}`);
+	await page
+		.locator('.note-row')
+		.filter({ hasNotText: `Toll ${stamp}` })
+		.first()
+		.click();
+	await expect(page.locator('#main .cm-content')).not.toHaveText(`Toll ${stamp}`);
+
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	// Kit reads the note's page as the pointer passes over its link.
+	const read = page.waitForResponse(/__data\.json/);
+	await row.hover();
+	await read;
+	await page.keyboard.type(' again');
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await expect(card).toHaveCount(0);
+	await page.goBack();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp} again`);
+});
+
 test('the mark in the notes list stays on its note when the list is read again', async ({
 	page
 }) => {

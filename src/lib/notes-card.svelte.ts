@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import { page } from '$app/state';
 import { newId } from '#lib/outbox';
 import type { NewNote, NoteListItem, NoteOriginKind } from '#lib/wire-types';
@@ -38,11 +39,12 @@ export function openNotes(): void {
 export const leaving: { allowed: () => true | Promise<boolean> } = { allowed: () => true };
 
 // Whether the writer has put the cursor outside the card, also since `from` had
-// it. The card asks after every wait, and then leaves the cursor alone.
+// it. The card asks after every wait, and then leaves the cursor alone. A dialog
+// is elsewhere too: the writer may be typing in the command palette.
 export function cursorElsewhere(from?: Element | null): boolean {
 	const at = document.activeElement;
 	if (!at || at === document.body || at === from) return false;
-	return !at.closest('.notes-card, [aria-modal="true"]');
+	return !at.closest('.notes-card');
 }
 
 // A page's list of notes, read again on its own once the card has changed one.
@@ -90,7 +92,12 @@ export async function openNote(
 	if (notesCard.view === 'note' && note !== notesCard.note) {
 		const from = document.activeElement;
 		const allowed = leaving.allowed();
-		if (allowed !== true && (!(await allowed) || cursorElsewhere(from))) return;
+		if (allowed !== true) {
+			if (!(await allowed)) return;
+			// The question gives the cursor back as it goes.
+			await tick();
+			if (cursorElsewhere(from)) return;
+		}
 	}
 	Object.assign(notesCard, {
 		view: 'note',
