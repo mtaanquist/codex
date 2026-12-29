@@ -1,6 +1,9 @@
 <script lang="ts">
 	import type { ResolvedPathname } from '$app/types';
 	import { withQuery } from '#lib/href';
+	import NoteLine from './NoteLine.svelte';
+	import type { NoteListItem } from '#lib/wire-types';
+	import { openNote, openNoteOnClick } from '#lib/notes-card.svelte';
 
 	// One scope's notes in the Notes panel (a story's, or a universe's own),
 	// with that scope's New note and All notes, so a note's scope is the card
@@ -9,12 +12,15 @@
 		heading,
 		notes,
 		notesPath,
+		forUniverse = false,
 		emptyText
 	}: {
 		heading: string;
-		notes: { id: string; title: string | null }[];
+		notes: NoteListItem[];
 		// The scope's Notes page; its createNote action makes the new note.
 		notesPath: ResolvedPathname;
+		// A new note from here belongs to the universe, not the open story.
+		forUniverse?: boolean;
 		emptyText: string;
 	} = $props();
 
@@ -27,10 +33,12 @@
 <section class="r-card" aria-labelledby={headingId}>
 	<h5 id={headingId}>{heading}</h5>
 	{#each notes as note (note.id)}
-		<a class="r-line" href={withQuery(notesPath, { note: note.id })}>
-			<span class="r-line-left">
-				<span class="r-line-name">{note.title ?? 'Untitled note'}</span>
-			</span>
+		<a
+			class="r-line"
+			href={withQuery(notesPath, { note: note.id })}
+			onclick={(event) => openNoteOnClick(event, note.id)}
+		>
+			<NoteLine {note} />
 		</a>
 	{:else}
 		<div class="empty-state tight">
@@ -38,7 +46,14 @@
 		</div>
 	{/each}
 	<div class="note-list-actions">
-		<form method="POST" action="{notesPath}?/createNote">
+		<form
+			method="POST"
+			action="{notesPath}?/createNote"
+			onsubmit={(event) => {
+				event.preventDefault();
+				openNote('new', { forUniverse });
+			}}
+		>
 			<button class="btn btn-sm btn-secondary" type="submit" aria-label="New note {scope}">
 				New note
 			</button>

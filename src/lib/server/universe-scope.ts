@@ -83,10 +83,10 @@ export function inLiveStory(storyId: AnyPgColumn): SQL {
 	return sql`exists (select 1 from stories live_story join universes live_universe on live_universe.id = live_story.universe_id where live_story.id = ${storyId} and live_story.deleted_at is null and live_universe.deleted_at is null)`;
 }
 
-/** A where-clause condition for a query with notes in its FROM: the note's
- * universe is live and, for a story note, so is its story. */
+/** A where-clause condition for a query with notes in its FROM: the universe
+ * and the story the note belongs to, if any, are live. */
 export function noteIsLive(): SQL {
-	return sql`(${inLiveUniverse(notes.universeId)} and (${notes.storyId} is null or ${inLiveStory(notes.storyId)}))`;
+	return sql`((${notes.universeId} is null or ${inLiveUniverse(notes.universeId)}) and (${notes.storyId} is null or ${inLiveStory(notes.storyId)}))`;
 }
 
 /** A where-clause condition for a query with reviewInvitations in its FROM: the

@@ -68,7 +68,7 @@ import { clearMentionPin, setMentionPin } from '../../src/lib/server/mention-pin
 import { declareMembership } from '../../src/lib/server/membership';
 import { saveEntity } from '../../src/lib/server/entity-save';
 import { createRelationship, deleteRelationship } from '../../src/lib/server/relationships';
-import { createStoryNote, getNote, setNotePinned } from '../../src/lib/server/notes';
+import { createNote, getNote, setNotePinned } from '../../src/lib/server/notes';
 import { notifyReviewActivity } from '../../src/lib/server/notify';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -153,7 +153,7 @@ beforeEach(async () => {
 	reviewToken = invitation.token;
 	const reviewer = await ensureReviewer(db, invitation.id, { displayName: 'Guest' });
 	reviewerId = reviewer!.id;
-	noteId = await createStoryNote(db, ownerId, universeId, storyId);
+	noteId = await createNote(db, ownerId, { universeId, storyId }, 'Notes');
 	const [category] = await db
 		.insert(entityCategories)
 		.values({ universeId, ownerId, name: 'Lore', sortOrder: 0 })

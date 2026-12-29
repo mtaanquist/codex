@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull } from 'drizzle-orm';
-import { fail, redirect } from '@sveltejs/kit';
+import { redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { db } from '#lib/server/db';
 import { chapters, entityCategories, scenes } from '#lib/server/db/schema';
@@ -14,7 +14,7 @@ import { reviewMentionData } from '#lib/server/mention-entities';
 import { ownedStory } from '#lib/server/story-access';
 import { effectiveLanguage } from '#lib/writing-languages';
 import { readingPageRef } from '#lib/server/publish';
-import { createSceneNote, listSceneNotes, listStoryNotes } from '#lib/server/notes';
+import { listSceneNotes, listStoryNotes } from '#lib/server/notes';
 import { isUuid } from '#lib/slug';
 import { muteActions } from '#lib/server/assistant-mute';
 import { assistantLayout } from '#lib/server/llm/config';
@@ -24,7 +24,6 @@ import { loadAssistantChat } from '#lib/server/llm/chat-history';
 import { listTrashedScenes } from '#lib/server/scene-lifecycle';
 import { resumeScene } from '#lib/server/last-place';
 import { sceneManageActions } from '#lib/server/scene-manage-actions';
-import { formText } from '#lib/server/validation';
 import { listDrafts } from '#lib/server/story-drafts';
 import { storySeriesPlace } from '#lib/server/series';
 
@@ -280,29 +279,5 @@ export const actions: Actions = {
 	// the account again. Neither can light the Assistant up when the account is
 	// off (the master is the kill switch). The default enhance reloads the page,
 	// so the gate re-renders.
-	// "New note on this scene" from the Notes panel: makes the note and opens
-	// it in Notes mode, which is where notes are managed.
-	newSceneNote: async ({ request, params, locals }) => {
-		const { story, universe } = await ownedStory(params.id, locals.user!.id);
-		const sceneId = formText(await request.formData(), 'sceneId');
-		if (!isUuid(sceneId)) {
-			return fail(400, { scope: 'scene-note', message: 'Could not add a note to that scene.' });
-		}
-		const [scene] = await db
-			.select({ id: scenes.id, deletedAt: scenes.deletedAt })
-			.from(scenes)
-			.where(and(eq(scenes.id, sceneId), eq(scenes.storyId, story.id)));
-		if (!scene) {
-			return fail(400, { scope: 'scene-note', message: 'Could not add a note to that scene.' });
-		}
-		if (scene.deletedAt) {
-			return fail(409, {
-				scope: 'scene-note',
-				message: 'That scene is in the trash. Restore it to add a note to it.'
-			});
-		}
-		const noteId = await createSceneNote(db, locals.user!.id, universe.id, story.id, sceneId);
-		redirect(303, `/stories/${story.slug}/notes?note=${noteId}`);
-	},
 	...muteActions
 };

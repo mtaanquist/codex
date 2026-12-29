@@ -7,7 +7,7 @@ import { getHistoryEntry } from './refused-edit-restore';
 import { isUuid } from '#lib/slug';
 import { formText } from './validation';
 
-// The Notes page, shared by the story and universe scopes. Each route owns
+// The Notes page, shared by the story, universe and all-notes scopes. Each route owns
 // its access check and which notes it may open.
 
 type NotesScope = {
@@ -17,11 +17,11 @@ type NotesScope = {
 	createNote: () => Promise<string>;
 };
 
-// The structural slice of the route's RequestEvent the actions need; both
-// notes routes have an [id] param.
-type NotesEvent = {
+// The structural slice of the route's RequestEvent the actions need; the All
+// notes route has no [id] param.
+type NotesEvent<Params> = {
 	request: Request;
-	params: { id: string };
+	params: Params;
 	locals: App.Locals;
 };
 
@@ -52,14 +52,16 @@ export async function selectedNote(userId: string, url: URL, belongs: (note: Not
 }
 
 // resolveScope 404s on a foreign id and runs before anything else.
-export function notesActions(resolveScope: (event: NotesEvent) => Promise<NotesScope>) {
+export function notesActions<Params = { id: string }>(
+	resolveScope: (event: NotesEvent<Params>) => Promise<NotesScope>
+) {
 	return {
-		createNote: async (event: NotesEvent) => {
+		createNote: async (event: NotesEvent<Params>) => {
 			const scope = await resolveScope(event);
 			const id = await scope.createNote();
 			redirect(303, `${scope.notesPath}?note=${id}`);
 		},
-		setPinned: async (event: NotesEvent) => {
+		setPinned: async (event: NotesEvent<Params>) => {
 			const scope = await resolveScope(event);
 			const data = await event.request.formData();
 			const noteId = formText(data, 'noteId');
@@ -69,7 +71,7 @@ export function notesActions(resolveScope: (event: NotesEvent) => Promise<NotesS
 			}
 			redirect(303, `${scope.notesPath}?note=${noteId}`);
 		},
-		deleteNote: async (event: NotesEvent) => {
+		deleteNote: async (event: NotesEvent<Params>) => {
 			const scope = await resolveScope(event);
 			const noteId = formText(await event.request.formData(), 'noteId');
 			if (!isUuid(noteId) || !(await deleteNote(db, noteId, event.locals.user!.id))) {
