@@ -8,9 +8,11 @@ const KEPT = 14;
 const NAME = /^codex-library-(\d{4}-\d{2}-\d{2})-\d{6}-([0-9a-f]{8})\.codex(\.part)?$/;
 
 /**
- * @typedef {{ folder?: string, id?: string, missing?: number, savedAt?: number, askedAt?: number, failedAt?: number }} BackupState
- * `id` tells this computer's backups from another's in the same folder, `missing`
- * is how many images the last backup did not have, `savedAt` is the last backup, `askedAt` when the writer was last asked for a
+ * @typedef {{ folder?: string, id?: string, atQuit?: { name: string, missing: number }, missing?: number, savedAt?: number, changed?: boolean, askedAt?: number, failedAt?: number }} BackupState
+ * `id` tells this computer's backups from another's in the same folder, `atQuit` is
+ * the last one made by quitting, `missing`
+ * is how many images the last backup did not have, `savedAt` is the last backup,
+ * `changed` whether the library changed since, `askedAt` when the writer was last asked for a
  * folder, `failedAt` when they were last told of a failure since
  */
 
@@ -43,5 +45,17 @@ export function deleteOldBackups(folder, id) {
 	const kept = [...days].sort().slice(-KEPT);
 	for (const match of backups) {
 		if (match && (match[3] || !kept.includes(match[1]))) rmSync(join(folder, match[0]));
+	}
+}
+
+/**
+ * Of the backups that quitting makes in a day only the last stays, or an app
+ * opened and closed all day would fill the folder.
+ * @param {string} folder @param {string} before @param {string} made
+ */
+export function replaceAtQuit(folder, before, made) {
+	const day = (/** @type {string} */ name) => NAME.exec(name)?.[1];
+	if (before !== made && day(before) === day(made)) {
+		rmSync(join(folder, before), { force: true });
 	}
 }

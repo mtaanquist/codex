@@ -5,7 +5,7 @@ import { existsSync, openSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { backupName, deleteOldBackups, isDue, shouldAsk, stamp } from './backup.js';
+import { backupName, deleteOldBackups, isDue, replaceAtQuit, shouldAsk, stamp } from './backup.js';
 import { fillLibrary, openLibrary, saveJson } from './library.js';
 import { isInstallerFor, isNewer } from './new-version.js';
 import { serverOrigin, serverPage } from './server-address.js';
@@ -41,6 +41,7 @@ async function showStart(query = {}) {
 		// The writer stayed on the page for words that are not saved yet.
 		return;
 	}
+	if (window) leavingSince.delete(window.webContents);
 	home = null;
 	// They belong to what is left behind.
 	for (const other of otherWindows()) other.close();
@@ -73,7 +74,7 @@ async function useComputer() {
 	// Not before: the menu could leave for the start page meanwhile.
 	home = origin;
 	await openHome();
-	void backUpIfDue();
+	void backUpIfDue(true);
 }
 
 /**
@@ -132,7 +133,11 @@ async function useFile(file) {
 	rmSync(readyFolder, { recursive: true, force: true });
 	renameSync(filled, readyFolder);
 	// The new library gets a backup of its own today.
-	saveJson(backupPath, { ...backupState(), savedAt: undefined });
+	saveJson(backupPath, {
+		...backupState(),
+		savedAt: undefined,
+		atQuit: undefined
+	});
 	await useComputer();
 }
 
@@ -157,36 +162,87 @@ const backupState = () => {
 };
 
 let backingUp = false;
-async function backUp(asked = false) {
-	const { folder, id, failedAt = 0, missing: before } = backupState();
+/** Whether the library changed since the last backup began. */
+let written = false;
+function noteChange() {
+	if (written) return;
+	written = true;
+	keepChange();
+}
+
+/** For the next start, when the app ends without a backup. */
+function keepChange() {
+	try {
+		const state = backupState();
+		if (state.folder && !state.changed) saveJson(backupPath, { ...state, changed: true });
+	} catch {
+		// The backup at quitting does without it, and so does tomorrow's.
+	}
+}
+
+/** @param {{ asked?: boolean, quitting?: boolean }} [why] */
+async function backUp({ asked = false, quitting = false } = {}) {
+	const { folder, id, failedAt = 0, missing: before, atQuit } = backupState();
 	if (!library || !folder || !id || backingUp) return;
 	const from = library;
+	const name = backupName(id);
+	/** @type {number} */
+	let missing;
 	backingUp = true;
+	written = false;
 	try {
 		// First, so what a cut-off backup left cannot keep the disk full.
-		deleteOldBackups(folder, id);
-		const missing = await library.save(join(folder, backupName(id)));
+		// Not when quitting: a network folder that is gone would hold up the whole app.
+		if (!quitting) deleteOldBackups(folder, id);
+		missing = await library.save(join(folder, name));
 		// Another library was opened meanwhile, which needs a backup of its own.
 		if (library !== from) return;
-		saveJson(backupPath, { ...backupState(), missing, savedAt: Date.now(), failedAt: undefined });
-		if (missing > 0 && missing !== before && window) {
-			await dialog.showMessageBox(window, {
-				type: 'warning',
-				message: 'Some images are not in the backup.',
-				detail: `${missing} of your images are gone from ${join(libraryFolder, 'images')}. An older backup may still have them, so keep a copy of one.`
-			});
+		const lost = missing > 0 && missing !== before;
+		saveJson(backupPath, {
+			...backupState(),
+			// The next backup says it when there is no window left to.
+			missing: lost && !window ? before : missing,
+			savedAt: Date.now(),
+			failedAt: undefined,
+			changed: written,
+			...(quitting && { atQuit: { name, missing } })
+		});
+		// With more images missing, the one before may be the last to have them.
+		if (quitting && atQuit && missing <= atQuit.missing) {
+			replaceAtQuit(folder, atQuit.name, name);
 		}
-		return true;
 	} catch (error) {
+		written = true;
+		keepChange();
 		// Closing the app stops a backup; the next start makes it. It is tried
 		// every hour, and said once a day.
-		if (library === from && (asked || Date.now() - failedAt >= 86_400_000)) {
+		if (!quitting && library === from && (asked || Date.now() - failedAt >= 86_400_000)) {
 			saveJson(backupPath, { ...backupState(), failedAt: Date.now() });
 			dialog.showErrorBox('Your library was not backed up.', `${words(error)}\n\n${folder}`);
 		}
+		return;
 	} finally {
 		backingUp = false;
 	}
+	if (missing > 0 && missing !== before && window) {
+		await dialog.showMessageBox(window, {
+			type: 'warning',
+			message: 'Some images are not in the backup.',
+			detail: `${missing} of your images are gone from ${join(libraryFolder, 'images')}. An older backup may still have them, so keep a copy of one.`
+		});
+	}
+	return true;
+}
+
+// shortcut: a library that takes longer to back up than this gets its backup at
+// the next start, raise it when that is too seldom. A computer shutting down
+// does not wait much longer.
+const QUIT_BACKUP_MS = 30_000;
+let stopQuitBackup = () => {};
+async function backUpAtQuit() {
+	// The daily one may have begun before the last words.
+	while (backingUp) await new Promise((resolve) => setTimeout(resolve, 100));
+	await backUp({ quitting: true });
 }
 
 async function chooseBackupFolder() {
@@ -216,7 +272,7 @@ async function backUpNow() {
 		return;
 	}
 	if (!backupState().folder) return chooseBackupFolder();
-	if (await backUp(true)) {
+	if (await backUp({ asked: true })) {
 		await dialog.showMessageBox(window, {
 			message: 'Your library is backed up.',
 			detail: `${backupState().folder}\n\nCodex makes a new backup there every day it is open.`
@@ -224,9 +280,9 @@ async function backUpNow() {
 	}
 }
 
-async function backUpIfDue() {
+async function backUpIfDue(opened = false) {
 	const state = backupState();
-	if (isDue(state)) return void (await backUp());
+	if (isDue(state) || (opened && state.folder && state.changed)) return void (await backUp());
 	if (!shouldAsk(state) || !window) return;
 	saveJson(backupPath, { ...state, askedAt: Date.now() });
 	// Nothing to lose on the first day.
@@ -334,12 +390,13 @@ handleChoice('open-file', async () => {
 		});
 		if (response !== 0) return '';
 	}
+	const before = library;
 	try {
 		await useFile(filePaths[0]);
 		saveJson(choicePath, { use: 'computer' });
 		return null;
 	} catch (error) {
-		if (library) return words(error);
+		if (library || !before) return words(error);
 		// Closed for the new one: there is nothing to go back to.
 		await showStart({ error: words(error) });
 		return null;
@@ -398,13 +455,21 @@ function openOutside(url) {
 const isHome = (url) => home !== null && URL.canParse(url) && new URL(url).origin === home;
 
 const SAVE_WAIT_MS = 5_000;
-/** When a window was first asked to close. @type {WeakMap<import('electron').WebContents, number>} */
-const closingSince = new WeakMap();
+/**
+ * When a window was first asked to leave its page, and how to ask again.
+ * @type {WeakMap<import('electron').WebContents, { at: number, again: () => void, waiting?: boolean }>}
+ */
+const leavingSince = new WeakMap();
+/** @param {import('electron').WebContents} contents @param {() => void} again */
+function leaving(contents, again) {
+	const left = leavingSince.get(contents);
+	if (left) left.again = again;
+	else leavingSince.set(contents, { at: Date.now(), again });
+}
 app.on('browser-window-created', (_, created) => {
 	const contents = created.webContents;
-	created.on('close', () => {
-		if (!closingSince.has(contents)) closingSince.set(contents, Date.now());
-	});
+	const again = () => created.close();
+	created.on('close', () => leaving(contents, again));
 	created.on('page-title-updated', (event, title) => {
 		event.preventDefault();
 		created.setTitle(title.replace(/\bCodex$/, 'Codex Writing'));
@@ -440,17 +505,21 @@ app.on('web-contents-created', (_, contents) => {
 		// Nothing is left to save it. The page keeps it on this device, and sends it
 		// after the start.
 		if (crashed) return event.preventDefault();
-		// Typed a moment ago: the save is on its way, so close when it is in. Only
+		// Typed a moment ago: the save is on its way, so leave when it is in. Only
 		// a save that does not get through is worth a question.
-		const closing = closingSince.get(contents);
-		if (closing && Date.now() - closing < SAVE_WAIT_MS) {
+		const left = leavingSince.get(contents);
+		if (left && Date.now() - left.at < SAVE_WAIT_MS) {
 			// A quit is called off by this, but the last window to close ends the app.
+			if (left.waiting) return;
+			left.waiting = true;
 			setTimeout(() => {
-				if (!contents.isDestroyed()) BrowserWindow.fromWebContents(contents)?.close();
+				left.waiting = false;
+				// Not when they chose to stay meanwhile.
+				if (!contents.isDestroyed() && leavingSince.get(contents) === left) left.again();
 			}, 200);
 			return;
 		}
-		closingSince.delete(contents);
+		leavingSince.delete(contents);
 		const leave = dialog.showMessageBoxSync({
 			type: 'warning',
 			message: 'Some of what you wrote is not saved yet.',
@@ -587,6 +656,7 @@ function changePlace() {
 	const url = window.webContents.getURL();
 	// Not a sign-in provider's page.
 	leftPage = isHome(url) ? url : `${home}/`;
+	leaving(window.webContents, changePlace);
 	void showStart({ now: atLibrary() ? 'computer' : home });
 }
 const showLibraryFolder = () =>
@@ -673,6 +743,11 @@ async function start() {
 	session.defaultSession.setPermissionCheckHandler(
 		(_, permission, origin) => PERMISSIONS.includes(permission) && isHome(origin)
 	);
+	// What the writer changes is sent this way, and the place they were last at.
+	session.defaultSession.webRequest.onSendHeaders(({ method, url }) => {
+		if (method === 'GET' || url.endsWith('/last-place')) return;
+		if (library && new URL(url).origin === library.origin) noteChange();
+	});
 	openWindow();
 	setInterval(() => library && void backUpIfDue(), 3_600_000);
 	setInterval(() => void lookForNewVersion(), 86_400_000);
@@ -701,7 +776,10 @@ async function start() {
 if (app.requestSingleInstanceLock()) {
 	app.on('second-instance', () => {
 		// Still closing the library.
-		if (!window) return relaunch();
+		if (!window) {
+			stopQuitBackup();
+			return relaunch();
+		}
 		if (window.isMinimized()) window.restore();
 		window.focus();
 	});
@@ -714,11 +792,21 @@ if (app.requestSingleInstanceLock()) {
 		if (closing || !library) return;
 		closing = true;
 		const { close } = library;
-		library = null;
-		void close().finally(() => {
-			closing = false;
-			app.quit();
+		/** @type {Promise<void>} */
+		const longEnough = new Promise((resolve) => {
+			stopQuitBackup = resolve;
+			setTimeout(resolve, QUIT_BACKUP_MS);
 		});
+		const backup = written && !crashed ? backUpAtQuit().catch(() => {}) : undefined;
+		void Promise.race([backup, longEnough])
+			.then(() => {
+				library = null;
+				return close();
+			})
+			.finally(() => {
+				closing = false;
+				app.quit();
+			});
 	});
 	void app.whenReady().then(start);
 } else {
