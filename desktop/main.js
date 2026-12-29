@@ -372,6 +372,8 @@ app.on('web-contents-created', (_, contents) => {
 	});
 	contents.on('will-navigate', (event) => {
 		if (!isHome(contents.getURL()) || isHome(event.url)) return;
+		// These send the writer to their sign-in provider by script.
+		if (/^\/(account|logout)(\/|$)/.test(new URL(contents.getURL()).pathname)) return;
 		event.preventDefault();
 		openOutside(event.url);
 	});
@@ -486,7 +488,10 @@ function useWindow(next) {
 	window.on('closed', () => {
 		window = null;
 		const [other] = otherWindows();
-		if (other) useWindow(other);
+		if (!other) return;
+		// Null when the one that closed was on the start page.
+		home ??= new URL(other.webContents.getURL()).origin;
+		useWindow(other);
 	});
 	const { webContents } = window;
 	webContents.on('did-navigate', async (_, url, status) => {
