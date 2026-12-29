@@ -167,9 +167,17 @@ let written = false;
 function noteChange() {
 	if (written) return;
 	written = true;
-	// Kept, for when the app ends without a backup.
-	const state = backupState();
-	if (state.folder && !state.changed) saveJson(backupPath, { ...state, changed: true });
+	keepChange();
+}
+
+/** For the next start, when the app ends without a backup. */
+function keepChange() {
+	try {
+		const state = backupState();
+		if (state.folder && !state.changed) saveJson(backupPath, { ...state, changed: true });
+	} catch {
+		// The backup at quitting does without it, and so does tomorrow's.
+	}
 }
 
 /** @param {{ asked?: boolean, quitting?: boolean }} [why] */
@@ -184,7 +192,8 @@ async function backUp({ asked = false, quitting = false } = {}) {
 	written = false;
 	try {
 		// First, so what a cut-off backup left cannot keep the disk full.
-		deleteOldBackups(folder, id);
+		// Not when quitting: a network folder that is gone would hold up the whole app.
+		if (!quitting) deleteOldBackups(folder, id);
 		missing = await library.save(join(folder, name));
 		// Another library was opened meanwhile, which needs a backup of its own.
 		if (library !== from) return;
@@ -198,9 +207,11 @@ async function backUp({ asked = false, quitting = false } = {}) {
 			changed: written,
 			...(quitting && { atQuit: name })
 		});
-		if (quitting && !lost) replaceAtQuit(folder, atQuit, name);
+		// With images missing, the one before may be the last to have them.
+		if (quitting && missing === 0) replaceAtQuit(folder, atQuit, name);
 	} catch (error) {
 		written = true;
+		keepChange();
 		// Closing the app stops a backup; the next start makes it. It is tried
 		// every hour, and said once a day.
 		if (!quitting && library === from && (asked || Date.now() - failedAt >= 86_400_000)) {
@@ -444,13 +455,14 @@ const isHome = (url) => home !== null && URL.canParse(url) && new URL(url).origi
 const SAVE_WAIT_MS = 5_000;
 /**
  * When a window was first asked to leave its page, and how to ask again.
- * @type {WeakMap<import('electron').WebContents, { at: number, again: () => void }>}
+ * @type {WeakMap<import('electron').WebContents, { at: number, again: () => void, waiting?: boolean }>}
  */
 const leavingSince = new WeakMap();
 /** @param {import('electron').WebContents} contents @param {() => void} again */
 function leaving(contents, again) {
-	if (leavingSince.get(contents)?.again === again) return;
-	leavingSince.set(contents, { at: Date.now(), again });
+	const left = leavingSince.get(contents);
+	if (left) left.again = again;
+	else leavingSince.set(contents, { at: Date.now(), again });
 }
 app.on('browser-window-created', (_, created) => {
 	const contents = created.webContents;
@@ -496,8 +508,12 @@ app.on('web-contents-created', (_, contents) => {
 		const left = leavingSince.get(contents);
 		if (left && Date.now() - left.at < SAVE_WAIT_MS) {
 			// A quit is called off by this, but the last window to close ends the app.
+			if (left.waiting) return;
+			left.waiting = true;
 			setTimeout(() => {
-				if (!contents.isDestroyed()) left.again();
+				left.waiting = false;
+				// Not when they chose to stay meanwhile.
+				if (!contents.isDestroyed() && leavingSince.get(contents) === left) left.again();
 			}, 200);
 			return;
 		}
