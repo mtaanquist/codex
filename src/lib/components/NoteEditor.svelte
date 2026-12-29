@@ -64,13 +64,16 @@
 	export function mayClose(): true | Promise<boolean> {
 		return !autosave.hasUnsaved() || askToClose();
 	}
+	// The edits the writer agreed to lose. The note can still stay open, and more
+	// be typed.
+	let givenUp: number | null = null;
 	async function askToClose(): Promise<boolean> {
 		if (autosave.isDirty()) session.local.writeNow();
 		if (await session.local.kept()) return true;
 		const sent = (await autosave.settle()) || autosave.notSentReason();
 		if (!autosave.hasUnsaved()) return true;
 		const leave = await askConfirm(conflictLeaveQuestion('note', flow.holding() ?? 'kept', sent));
-		if (leave) session.drop();
+		if (leave) givenUp = autosave.edits();
 		return leave;
 	}
 
@@ -92,7 +95,10 @@
 			toEnd();
 			if (!cursorElsewhere()) view.focus();
 		}
-		return () => session.detach(shown);
+		return () => {
+			if (givenUp === autosave.edits()) session.drop();
+			session.detach(shown);
+		};
 	});
 </script>
 

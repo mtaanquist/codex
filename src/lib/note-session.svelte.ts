@@ -39,9 +39,10 @@ export function openNoteSession(note: OpenedNote, opening: Opening): NoteSession
 	if (!browser) return new NoteSession(note, opening);
 	const { id, readAt = '' } = note;
 	const session = live[id];
-	if (session && (session.unsettled() || readAt < session.asOf || session.shows(note)))
+	if (session) {
+		if (!session.unsaved() && readAt > session.asOf) session.adopt(note, readAt);
 		return session;
-	session?.drop();
+	}
 	const last = stored[id];
 	return (live[id] = new NoteSession(last && readAt < last.readAt ? last : note, opening));
 }
@@ -51,7 +52,11 @@ export const flushNotesOnPageHide = () => {
 	for (const session of Object.values(live)) session?.autosave.flushOnPageHide();
 };
 export const warnOfUnsavedNotes = (event: BeforeUnloadEvent) => {
-	for (const session of Object.values(live)) session?.autosave.warnBeforeUnload(event);
+	for (const session of Object.values(live)) {
+		// Refused for a change made elsewhere: the server keeps it, in History.
+		if (session && (session.shown || !session.flow.conflict))
+			session.autosave.warnBeforeUnload(event);
+	}
 };
 
 export class NoteSession {
@@ -69,6 +74,7 @@ export class NoteSession {
 	#state: EditorState;
 	#view: EditorView | undefined;
 	#onTaken: (() => void) | undefined;
+	#prefilled: boolean;
 	#restored = false;
 	#dropped = false;
 	// A save landed since the lists of notes were last told.
@@ -79,6 +85,7 @@ export class NoteSession {
 		this.title = note.title ?? '';
 		this.create = create;
 		this.#created = !create;
+		this.#prefilled = !!prefill;
 		this.#account = account;
 		this.#readAt = note.readAt ?? '';
 		this.#state = EditorState.create({
@@ -181,16 +188,25 @@ export class NoteSession {
 		this.onCreated?.();
 	}
 
+	get shown() {
+		return !!this.#view;
+	}
+	/** Not stored yet, or waiting for the writer to choose a version. */
 	unsaved = () => this.autosave.hasUnsaved() || this.flow.holding() !== null;
-	/** Shown, unsaved, or waiting for the writer to choose a version. */
-	unsettled = () => !!this.#view || this.unsaved();
 	/** The server's time this text is known to be as new as. */
 	get asOf() {
 		const landed = this.saver.landedAt();
 		return landed > this.#readAt ? landed : this.#readAt;
 	}
-	shows = (note: OpenedNote) =>
-		noteFieldsText(this.#fields()) === noteFieldsText(noteFields(note.title, note.bodyMd));
+	/** The server read the note after this text was stored: that stands. */
+	adopt(note: OpenedNote, readAt: string) {
+		this.#readAt = readAt;
+		const fields = noteFields(note.title, note.bodyMd);
+		if (noteFieldsText(fields) === noteFieldsText(this.saver.saved())) return;
+		this.saver.adopt(fields);
+		this.#show(fields);
+		this.autosave.discard();
+	}
 
 	/** Shows the note here, taking it over from where it was shown. */
 	attach(parent: HTMLElement, onTaken?: () => void): EditorView {
@@ -203,8 +219,9 @@ export class NoteSession {
 		// before hydration: its input event fired before the handler was attached.
 		// The field has autocomplete off, so browser form restoration cannot put
 		// stale text there to be saved.
-		if (!this.unsaved() && noteFieldsText(this.#fields()) !== noteFieldsText(this.saver.saved()))
-			this.autosave.schedule();
+		const typed = this.#prefilled || this.#fields().title !== this.saver.saved().title;
+		if (typed && !this.unsaved()) this.autosave.schedule();
+		this.#prefilled = false;
 		if (!this.#restored) {
 			this.#restored = true;
 			void restoreLocalCopy({

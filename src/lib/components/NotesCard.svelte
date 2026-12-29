@@ -476,11 +476,18 @@
 	onNavigate(() => {
 		const held = document.activeElement as HTMLElement | null;
 		if (!card?.contains(held)) return;
+		const title = held?.matches('.detail-title-input') ? (held as HTMLInputElement) : null;
+		const caret = title && ([title.selectionStart, title.selectionEnd] as const);
 		return () => {
 			if (cursorElsewhere()) return;
 			if (held?.isConnected) held.focus();
+			if (held?.isConnected || card) return;
 			// The page took over the note being typed in.
-			else if (!card) document.querySelector<HTMLElement>('#main .cm-content')?.focus();
+			const main = document.getElementById('main');
+			if (!caret) return main?.querySelector<HTMLElement>('.cm-content')?.focus();
+			const own = main?.querySelector<HTMLInputElement>('.detail-title-input');
+			own?.focus();
+			own?.setSelectionRange(...caret);
 		};
 	});
 	afterNavigate(() => {

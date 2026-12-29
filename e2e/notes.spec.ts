@@ -707,6 +707,106 @@ test('a save that never answers holds up nothing', async ({ page }) => {
 	await expect(row('Toll')).toContainText('kept');
 });
 
+test('a title being typed goes on in the title when the page takes the note over', async ({
+	page
+}) => {
+	const stamp = Date.now();
+	const { card, own } = await twoNotes(page, stamp);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await slowly(page, '**/__data.json*', 1000);
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await card.getByLabel('Note title').click();
+	await page.keyboard.type('Ab');
+	await page.keyboard.press('ArrowLeft');
+	await expect(card).toHaveCount(0);
+	await page.keyboard.type('xyz');
+	await expect(page.locator('#main').getByLabel('Note title')).toHaveValue('Axyzb');
+	await expect(own).toHaveText(`Toll ${stamp}`);
+});
+
+// Changes a note as another device would.
+const changeElsewhere = (page: Page, id: string, bodyMd: string) =>
+	page.evaluate(
+		([id, bodyMd]) =>
+			fetch(`/api/notes/${id}`, {
+				method: 'PUT',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ title: null, bodyMd })
+			}),
+		[id, bodyMd]
+	);
+
+test('the newest reading of a note is shown, wherever it was open', async ({ page }) => {
+	const stamp = Date.now();
+	const { card, row, own } = await twoNotes(page, stamp);
+	const id = new URL((await row('Toll').getAttribute('href'))!, page.url()).searchParams.get(
+		'note'
+	)!;
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	const openInCard = async () => {
+		await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+		await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+		await expect(text).toBeFocused();
+	};
+
+	// Open here and not touched, changed elsewhere, then its page opened.
+	await openInCard();
+	await changeElsewhere(page, id, `Toll ${stamp} elsewhere`);
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await expect(own).toHaveText(`Toll ${stamp} elsewhere`);
+
+	// The newer version loaded after a conflict, not the page read before it.
+	await gotoReady(page, '/notes');
+	await openInCard();
+	const read = page.waitForResponse(/__data\.json/);
+	await row('Toll').hover();
+	await read;
+	await changeElsewhere(page, id, `Toll ${stamp} again`);
+	await page.keyboard.type(' mine');
+	await card.getByRole('button', { name: 'Load newer version' }).click();
+	await expect(text).toHaveText(`Toll ${stamp} again`);
+	await card.locator('.revision-banner').getByRole('button', { name: 'Close' }).click();
+	await card.getByRole('button', { name: 'Close' }).click();
+	await row('Toll').click();
+	await expect(own).toHaveText(`Toll ${stamp} again`);
+});
+
+test('a note given up but still open goes on saving what is typed next', async ({ page }) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, 'indexedDB', { value: undefined });
+	});
+	await gotoReady(page, '/notes');
+	const stamp = Date.now();
+	const card = page.locator('.notes-card');
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	let refusing = true;
+	await page.route('**/api/notes/*', async (route) => {
+		if (route.request().method() !== 'PUT' || !refusing) return route.continue();
+		await new Promise((done) => setTimeout(done, 700));
+		await route.fulfill({ status: 503, body: '' });
+	});
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(text).toBeFocused();
+	await page.keyboard.type(`Barge ${stamp}`);
+	await card.getByRole('button', { name: 'New note' }).click();
+	await page.getByPlaceholder('Filter by title or first words...').click();
+	await page.getByRole('button', { name: 'Leave without them' }).click();
+	await expect(text).toHaveText(`Barge ${stamp}`);
+	await text.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	const failed = page.waitForResponse(
+		(response) => response.status() === 503 && !!response.request().postData()?.includes('and tow')
+	);
+	await page.keyboard.type(' and tow');
+	await failed;
+	refusing = false;
+	await expect(card.getByRole('status')).toHaveText('Saved', { timeout: 15_000 });
+	await expect(page.locator('.note-row', { hasText: `Barge ${stamp} and tow` })).toBeVisible();
+});
+
 // Written while the server cannot be reached and left: the outbox makes it later.
 test('a new note written offline is made once the server is back', async ({ page }) => {
 	await gotoReady(page, '/');

@@ -41,7 +41,8 @@ export type RecordSaver<F> = {
 	landed: (fields: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
-	// The server's time as it answered the last save that landed; '' before one.
+	// The server's time as it answered the last save that landed, or refused one
+	// for the version the writer then chose about; '' before that.
 	landedAt: () => string;
 	// What tells the fields the writer changed in this window: saved, or while
 	// a conflict is reported, what was saved when it was reported, so a save
@@ -68,6 +69,7 @@ export function createRecordSaver<F>(options: {
 	const bases = createSaveBases(text(options.initial));
 	let saved = options.initial;
 	let landedAt = '';
+	let refusedAt = '';
 	let overwrite = false;
 	// Bumped whenever the editor settles a conflict, so a refusal for an older
 	// save does not bring the notice back.
@@ -128,7 +130,7 @@ export function createRecordSaver<F>(options: {
 				bases.answered(hash, response.status);
 				if (response.status === 409) {
 					const answer = (await response.json().catch(() => null)) as
-						(F & { conflict?: boolean }) | null;
+						(F & { conflict?: boolean; readAt?: string }) | null;
 					// Without the stored version there is nothing to show the writer,
 					// so the save is tried again rather than held without a notice.
 					if (!answer?.conflict)
@@ -139,6 +141,8 @@ export function createRecordSaver<F>(options: {
 						throw new RetryConflictError('save refused before the base moved');
 					const stored = { ...answer };
 					delete stored.conflict;
+					delete stored.readAt;
+					refusedAt = answer.readAt ?? '';
 					report(stored as F);
 					throw new ConflictSaveError('changed somewhere else');
 				}
@@ -166,6 +170,7 @@ export function createRecordSaver<F>(options: {
 		},
 		adopt(stored) {
 			generation++;
+			if (conflictHash) landedAt = refusedAt;
 			bases.reset(text(stored));
 			saved = stored;
 			overwrite = false;
@@ -174,6 +179,7 @@ export function createRecordSaver<F>(options: {
 		keepMine(stored) {
 			generation++;
 			if (stored) {
+				landedAt = refusedAt;
 				bases.reset(text(stored));
 				saved = stored;
 			}

@@ -57,6 +57,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	checkProseLength(payload.bodyMd);
 	const order = parseSaveOrder(payload.order);
 	if (order === 'invalid') error(400, 'order must name the copy saving and number the save');
+	const readAt = new Date().toISOString();
 	const result = await saveNote(db, params.id, locals.user!.id, {
 		title: typeof payload.title === 'string' ? payload.title : null,
 		bodyMd: payload.bodyMd,
@@ -68,7 +69,7 @@ export const PUT: RequestHandler = async ({ params, request, locals }) => {
 	if (!result.ok && 'conflict' in result) {
 		// Changed in another tab or device since this editor last saw it; the
 		// editor offers the stored version or keeping its own.
-		return Response.json({ conflict: true, ...result.conflict }, { status: 409 });
+		return Response.json({ conflict: true, readAt, ...result.conflict }, { status: 409 });
 	}
 	if (!result.ok) throwActionError(result);
 	return Response.json({
