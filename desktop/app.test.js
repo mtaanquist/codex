@@ -3,7 +3,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -185,6 +193,10 @@ test('what was typed last is there after quitting and starting again', async () 
 	while (saved() < 2) await again.page.waitForTimeout(100);
 	await again.page.locator('.cm-content').click();
 	await again.page.keyboard.type('Later. ');
+	// Leaving the library waits for the save, as closing does.
+	await fromFileMenu(again.app, 'Change where your library is stored');
+	await open.getByRole('button', { name: 'Back to your library' }).click();
+	await open.getByText('Later.').first().waitFor();
 	await again.app.close();
 	assert.equal(saved(), 3);
 	const { atQuit } = JSON.parse(readFileSync(join(data, 'backup.json'), 'utf8'));
@@ -209,8 +221,15 @@ test('moves to a server, and says when an address is not one', async () => {
 	const codex = await site('1');
 	const moved = await site('', codex);
 
+	// The last run ended without the backup it owed: this start makes it.
+	const backupPath = join(data, 'backup.json');
+	const state = JSON.parse(readFileSync(backupPath, 'utf8'));
+	assert.equal(state.changed, false);
+	writeFileSync(backupPath, JSON.stringify({ ...state, changed: true }));
 	const { app, page } = await launch();
 	await page.getByRole('heading', { name: 'Your library' }).waitFor();
+	const saved = () => readdirSync(state.folder).filter((name) => name.endsWith('.codex')).length;
+	while (saved() < 4) await page.waitForTimeout(100);
 	await fromFileMenu(app, 'Change where your library is stored');
 	await page.getByLabel('Address').fill(other);
 	await page.getByRole('button', { name: 'Connect' }).click();

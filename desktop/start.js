@@ -11,12 +11,17 @@ function say(text, error) {
 	message.className = error ? 'error' : '';
 }
 say(params.get('error') ?? '', true);
+/** @type {Element | null} */
+let focused = null;
 /** Only the spinner and what it is for, or the choices. @param {boolean} busy */
 function wait(busy) {
 	/** @type {NodeListOf<HTMLElement>} */
 	const parts = document.querySelectorAll('h1, section, nav');
+	if (busy) focused = document.activeElement;
 	parts.forEach((part) => (part.hidden = busy));
 	document.body.classList.toggle('busy', busy);
+	// Hiding what had the focus dropped it.
+	if (!busy && focused instanceof HTMLElement) focused.focus();
 }
 // Set when the writer came here from their library, which they can go back to.
 const now = params.get('now');

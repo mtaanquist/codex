@@ -8,10 +8,11 @@ const KEPT = 14;
 const NAME = /^codex-library-(\d{4}-\d{2}-\d{2})-\d{6}-([0-9a-f]{8})\.codex(\.part)?$/;
 
 /**
- * @typedef {{ folder?: string, id?: string, atQuit?: string, missing?: number, savedAt?: number, askedAt?: number, failedAt?: number }} BackupState
+ * @typedef {{ folder?: string, id?: string, atQuit?: string, missing?: number, savedAt?: number, changed?: boolean, askedAt?: number, failedAt?: number }} BackupState
  * `id` tells this computer's backups from another's in the same folder, `atQuit` is
  * the last one made by quitting, `missing`
- * is how many images the last backup did not have, `savedAt` is the last backup, `askedAt` when the writer was last asked for a
+ * is how many images the last backup did not have, `savedAt` is the last backup,
+ * `changed` whether the library changed since, `askedAt` when the writer was last asked for a
  * folder, `failedAt` when they were last told of a failure since
  */
 

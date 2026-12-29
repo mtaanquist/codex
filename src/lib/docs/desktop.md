@@ -53,9 +53,9 @@ The sign-in page of a server, and all pages of one that runs an older Codex, do 
 
 A library on your computer is only on your computer. If it breaks or gets lost, so does your writing, unless you have a backup.
 
-Open App settings, then Appearance, Desktop app, and select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and again when you quit if you have written since. It keeps those of the newest 14 days. "Back up now" saves one at once.
+Open App settings, then Appearance, Desktop app, and select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and again when you quit if you have written since. It keeps those of the newest 14 days, and of those made by quitting the last of each day. "Back up now" saves one at once.
 
-Quitting waits at most 30 seconds for the backup. A very large library may take longer, and then gets only the daily one.
+Quitting waits at most 30 seconds for the backup. When it takes longer, or the computer shuts down with Codex open, the backup is made the next time you open Codex.
 
 To go back to a backup, or to move to another computer, choose "Open a library file" as above and pick the backup.
 
