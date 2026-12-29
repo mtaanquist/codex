@@ -55,10 +55,18 @@ async function freePort(port) {
  * @param {string} folder
  */
 async function librarySettings(folder) {
-	const path = join(folder, 'library.json');
-	if (existsSync(path)) return JSON.parse(readFileSync(path, 'utf8'));
+	// Twice, in case one is damaged: a new one would hide the words not sent yet.
+	const paths = ['library.json', 'library.copy.json'].map((name) => join(folder, name));
+	for (const path of paths.filter(existsSync)) {
+		try {
+			return JSON.parse(readFileSync(path, 'utf8'));
+		} catch (error) {
+			if (!(error instanceof SyntaxError)) throw error;
+		}
+	}
+	if (paths.some(existsSync)) throw new Error(`${paths[0]} is damaged.`);
 	const settings = { secret: randomBytes(32).toString('hex'), port: await freePort(anyPort()) };
-	saveJson(path, settings);
+	for (const path of paths) saveJson(path, settings);
 	return settings;
 }
 

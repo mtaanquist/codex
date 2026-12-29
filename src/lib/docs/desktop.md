@@ -3,7 +3,7 @@
 Codex is also an app for macOS, Windows and Linux. The first time you open it, it asks where you want to write.
 
 - **On this computer.** Your library is kept on this computer. There is no account and nothing to sign in to, and it works without the internet.
-- **On a Codex server.** The app opens the Codex you give the address of, and you sign in there as you would in a browser.
+- **On a Codex server.** The app opens the Codex you give the address of, and you sign in there with your password or your sign-in provider. Passkeys may not work in the app, and a sign-in link from an email opens in your browser instead.
 
 To choose again later, open the File menu and select "Change where you write". The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
 

@@ -10,6 +10,27 @@ version, date, branch or PR where it had one.
 
 ## Notes from the Open list
 
+Desktop app (v6.0.0, 2026-12-29, #850, #1760 to #1768, #2975, PRs #2973,
+#2974, #2976 to #2980, #2990, #2992). Electron starts the unchanged server and
+worker on PGlite, for a library on the computer, or opens a hosted server. The
+migrations and queries needed no change. PGlite has fsync off, so the app turns
+it on and flushes itself, or a power cut would lose confirmed saves. Its own
+socket package mixed up the messages of connections, so
+`desktop/connections.js` speaks the protocol. There is one real session: a
+query on the outer connection inside a transaction waits until the transaction
+is dropped after a minute, which
+`desktop/run-suite.js` would show. Moving away from a web instance (#2975,
+Mads) needed a file of its own: the account export is for reading. The library
+file is also the backup format, opens only into an empty library, and leaves
+out passwords, keys and publications. Builds are unsigned for now (Mads), so
+there is no automatic update, only a notice. The app is called Codex Library,
+since another app already installs as Codex. Four staging review rounds; what
+they changed most: a page at 127.0.0.1 counts as online, or new text without a
+network was kept apart from the library (#2982); and no quit from a window's
+`closed` event, which hung on macOS with two windows (#2988). Left open: a
+backup of a very large library holds up saves while it reads (#2986). Syncing
+a local library with a server is a design only, `docs/design/desktop-sync.md`.
+
 Staging review round 3 (v5.0.x, 2026-12-22, #2749). A landed answer with
 nothing taken back (the writer typed on) now makes the copy the saver's base,
 so the next save is not refused against the writer's own text; a held save

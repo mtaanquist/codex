@@ -119,8 +119,16 @@ function takeFilledLibrary() {
 }
 
 /** @returns {import('./backup.js').BackupState} */
-const backupState = () =>
-	existsSync(backupPath) ? JSON.parse(readFileSync(backupPath, 'utf8')) : {};
+const backupState = () => {
+	if (!existsSync(backupPath)) return {};
+	try {
+		return JSON.parse(readFileSync(backupPath, 'utf8'));
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+		// Damaged: ask for the folder again at once, or the backups stop unseen.
+		return { askedAt: 1 };
+	}
+};
 
 let backingUp = false;
 async function backUp(asked = false) {
@@ -171,7 +179,14 @@ async function chooseBackupFolder() {
 }
 
 async function backUpNow() {
-	if (!library || !window) return;
+	if (!window) return;
+	if (!library || home !== library.origin) {
+		await dialog.showMessageBox(window, {
+			message: 'Open the library on this computer first.',
+			detail: 'Only that is backed up here, not what is on a server.'
+		});
+		return;
+	}
 	if (!backupState().folder) return chooseBackupFolder();
 	if (await backUp(true)) {
 		await dialog.showMessageBox(window, {
@@ -395,7 +410,7 @@ app.on('web-contents-created', (_, contents) => {
 		const leave = dialog.showMessageBoxSync({
 			type: 'warning',
 			message: 'Some of what you wrote is not saved yet.',
-			detail: 'Wait a moment and try again, or leave without it.',
+			detail: 'Wait a moment and try again. If you leave now, the last words may be lost.',
 			buttons: ['Stay', 'Leave'],
 			defaultId: 0,
 			cancelId: 0
@@ -558,6 +573,12 @@ async function start() {
 	openWindow();
 	setInterval(() => library && void backUpIfDue(), 3_600_000);
 	setInterval(() => void lookForNewVersion(), 86_400_000);
+	try {
+		// A copy of the writing, when opening a library file was cut off.
+		rmSync(`${libraryFolder}.new`, { recursive: true, force: true });
+	} catch {
+		// The last run may still be letting go of it. The next start tries again.
+	}
 	try {
 		const choice = savedChoice();
 		if (choice?.use === 'computer') {
