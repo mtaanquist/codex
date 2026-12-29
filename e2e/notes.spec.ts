@@ -844,9 +844,9 @@ test('a note given up but still open goes on saving what is typed next', async (
 test('a note left unsaved asks nothing, and says so when it is refused', async ({ page }) => {
 	const stamp = Date.now();
 	const { card, row } = await twoNotes(page, stamp);
-	const id = new URL((await row('Toll').getAttribute('href'))!, page.url()).searchParams.get(
-		'note'
-	)!;
+	const idOf = async (name: string) =>
+		new URL((await row(name).getAttribute('href'))!, page.url()).searchParams.get('note')!;
+	const ids = [await idOf('Toll'), await idOf('Other')];
 	const other = await page.context().newPage();
 	await gotoReady(other, '/account');
 	let away = true;
@@ -869,15 +869,24 @@ test('a note left unsaved asks nothing, and says so when it is refused', async (
 	};
 
 	await writeAndLeave('Toll');
-	await changeElsewhere(other, id, `Toll ${stamp} elsewhere`);
+	await writeAndLeave('Other');
+	for (const id of ids) await changeElsewhere(other, id, `${stamp} elsewhere`);
 	away = false;
-	await expect(page.getByRole('button', { name: 'Changed elsewhere' })).toBeVisible({
-		timeout: 30_000
-	});
+	await page.evaluate(() => window.dispatchEvent(new Event('online')));
+	// One notice for each, also with both let go at once.
+	const notices = page.getByRole('button', { name: 'Changed elsewhere' });
+	await expect(notices).toContainText('(2)', { timeout: 30_000 });
+	await page.waitForTimeout(1000);
+	await expect(notices).toContainText('(2)');
 
 	await gotoReady(page, '/notes');
 	away = true;
-	await writeAndLeave('Other');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type('Third');
+	await expect(card.getByRole('status')).toHaveText('Offline, kept on this device');
+	await card.getByRole('button', { name: 'Close' }).click();
 	await page.waitForTimeout(500);
 	await page.reload();
 	expect(asked).toBe(0);

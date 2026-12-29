@@ -5,6 +5,7 @@ import { proseExtensions, showNewerText } from './editor';
 import { createAutosave, PAGE_HIDE_WAIT_MS, type SaveStatus } from './autosave';
 import { localCopyKeeper, type LocalKeeper } from './local-copies';
 import { notesCard } from './notes-card.svelte';
+import { syncLock } from './offline-copy';
 import { createRecordSaver, restoreLocalCopy } from './record-saver';
 import { replayAndRefresh } from './sync-status.svelte';
 import { noteFields, noteFieldsText, type NoteFields } from './record-fields';
@@ -279,8 +280,12 @@ export class NoteSession {
 		const refused = this.autosave.notSentReason() === 'refused' && this.onDevice;
 		if (unsaved && !this.flow.conflict && !refused) return;
 		await this.drop();
-		// The outbox takes the copy from here, and tells the writer.
-		if (unsaved && this.onDevice && this.#account) void replayAndRefresh(this.#account);
+		const account = this.#account;
+		if (!unsaved || !this.onDevice || !account) return;
+		// The outbox takes the copy from here, and tells the writer. In the lock
+		// every sync takes, so nothing is sent twice.
+		const replay = () => replayAndRefresh(account);
+		void (navigator.locks ? navigator.locks.request(syncLock(account), replay) : replay());
 	}
 	#tellLists() {
 		if (this.#changed) notesCard.changes++;
