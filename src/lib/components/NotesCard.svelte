@@ -1,20 +1,24 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { afterNavigate, beforeNavigate, goto, invalidate, onNavigate } from '$app/navigation';
+	import { afterNavigate, goto, onNavigate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { navigating, page } from '$app/state';
+	import { page } from '$app/state';
 	import type { ResolvedPathname } from '$app/types';
 	import Icon from './Icon.svelte';
 	import NoteEditor from './NoteEditor.svelte';
 	import NoteLine from './NoteLine.svelte';
 	import type { SaveStatus } from '#lib/autosave';
+	import {
+		flushNotesOnPageHide,
+		warnOfUnsavedNotes,
+		type OpenedNote
+	} from '#lib/note-session.svelte';
 	import type { NewNote, NoteCardItem, NoteListItem } from '#lib/wire-types';
 	import {
 		closeNotes,
 		cursorElsewhere,
 		leaving,
 		newNoteHere,
-		noteSaves,
 		notesCard,
 		notesPlace,
 		openNote,
@@ -31,7 +35,9 @@
 	type OpenNote = {
 		// Bumped per opening, so each gets an editor of its own.
 		key: number;
-		note: { id: string; title: string | null; bodyMd: string };
+		note: OpenedNote;
+		// Its own page; none yet for a new note, or since it was moved.
+		href: string | null;
 		create: NewNote | null;
 		prefill: string;
 		origin: { label: string; href: string | null } | null;
@@ -75,9 +81,6 @@
 	let listSeq = 0;
 	let openSeq = 0;
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
-	// A change made in the open note was stored, so the page's own lists are old:
-	// read again once the note is left (see freshNotes).
-	let changed = false;
 	leaving.allowed = () => editor?.mayClose() ?? true;
 	// The ask the open note answers.
 	let asked: string | null = null;
@@ -154,16 +157,11 @@
 		searchTimer = setTimeout(() => void load(), 150);
 	}
 
-	// Lets the open note go: its last words are saved, and the lists that show
-	// it read again. The note's own editor finishes the save as it closes.
+	// Lets the open note go; it finishes its saves on its own (see note-session).
 	function leaveNote() {
-		void editor?.flushSave();
 		openSeq++;
-		if (!open) return;
 		open = null;
 		asked = null;
-		if (changed) notesCard.changes++;
-		changed = false;
 	}
 
 	async function showList() {
@@ -189,8 +187,14 @@
 		return NO_STORY;
 	}
 
+	// The note is open on its own page: it is shown in one place at a time.
+	function toItsPage(focus = !cursorElsewhere()) {
+		closeFor();
+		if (focus) document.querySelector<HTMLElement>('#main .cm-content')?.focus();
+	}
+
 	async function show(id: string, isNew: boolean, forUniverse: boolean) {
-		if (open) leaveNote();
+		leaveNote();
 		const seq = ++openSeq;
 		message = '';
 		status = 'idle';
@@ -210,6 +214,7 @@
 			open = {
 				key: seq,
 				note: { id, title: null, bodyMd: '' },
+				href: null,
 				create,
 				prefill: left ?? '',
 				origin: { label: originLabel(create.origin), href: null },
@@ -217,15 +222,14 @@
 			};
 			return;
 		}
-		// The note left for this one goes first, and tells of its last save.
-		await tick();
-		await noteSaves[id];
 		const response = await fetch(`/api/notes/${id}?open`).catch(() => null);
 		const note = response?.ok
 			? ((await response.json().catch(() => null)) as
-					(Omit<NoteListItem, 'updatedAt'> & { bodyMd: string }) | null)
+					(NoteListItem & { bodyMd: string; readAt: string }) | null)
 			: null;
 		if (seq !== openSeq || notesCard.view !== 'note') return;
+		// Its page opened meanwhile.
+		if (page.data.selected?.id === id) return toItsPage();
 		if (!note) {
 			message = response
 				? await apiErrorMessage(response, 'That note could not be opened. Try again.')
@@ -235,7 +239,8 @@
 		asked = id;
 		open = {
 			key: seq,
-			note: { id: note.id, title: note.title, bodyMd: note.bodyMd },
+			note,
+			href: note.href,
 			create: null,
 			prefill: '',
 			origin: note.origin && { label: originLabel(note.origin), href: note.origin.href },
@@ -281,13 +286,8 @@
 				if (opening) void load();
 			} else if (note === asked && open) {
 				if (!active?.closest('.nc-note :is(input, .cm-editor)')) editor?.focusEnd();
-			} else if (note && navigating.to?.url.searchParams.get('note') === note) {
-				// Its own page is on the way.
-				closeFor();
 			} else if (note && page.data.selected?.id === note) {
-				// Open on its own page already: two editors of one note would conflict.
-				closeFor();
-				document.querySelector<HTMLElement>('#main .cm-content')?.focus();
+				toItsPage(true);
 			} else if (note) {
 				void show(note, isNew, forUniverse);
 			}
@@ -362,22 +362,26 @@
 	}
 
 	async function expand() {
-		const id = open?.note.id;
-		const from = navigations;
-		await editor?.flushSave();
-		// Read again: the note may have been made, or moved, since it opened.
-		const note = await fetch(`/api/notes/${id}?open`)
-			.then((response) => (response.ok ? response.json() : null))
-			.catch(() => null);
-		// The writer went somewhere else meanwhile.
-		if (open?.note.id !== id || from !== navigations) return;
-		if (!note) {
-			message = 'That note is not saved yet, so its page cannot open.';
-			return;
+		const at = open;
+		if (!at) return;
+		let { href } = at;
+		if (!href) {
+			const from = document.activeElement;
+			await editor?.flushSave();
+			const note = await fetch(`/api/notes/${at.note.id}?open`)
+				.then((response) => (response.ok ? response.json() : null))
+				.catch(() => null);
+			// The writer went on with something else meanwhile.
+			if (open?.key !== at.key || cursorElsewhere(from)) return;
+			if (!note) {
+				message = 'That note is not saved yet, so its page cannot open.';
+				return;
+			}
+			href = note.href;
 		}
-		// beforeNavigate saves and closes the card first, as for any way there. The
-		// server builds the address as an app path.
-		await goto(note.href as ResolvedPathname);
+		// The page takes the note over from the card as it opens. The server builds
+		// the address as an app path.
+		await goto(href as ResolvedPathname);
 	}
 
 	// What the note can belong to from here, and what it belongs to now.
@@ -421,7 +425,10 @@
 			};
 		} else {
 			const ok = await sendMove(at.note.id, to);
-			if (ok) notesCard.changes++;
+			if (ok) {
+				at.href = null;
+				notesCard.changes++;
+			}
 			if (open?.key === at.key) {
 				if (ok) {
 					open = { ...open, belongs: to };
@@ -443,7 +450,7 @@
 			open = { ...open, belongs: movedFrom };
 			message = 'The note could not be moved. Try again.';
 		}
-		notesCard.changes++;
+		if (movedFrom) notesCard.changes++;
 	}
 
 	// Beside the right pane, so the Assistant's message box stays free, until
@@ -456,39 +463,6 @@
 		// Not where that leaves too little room for the card.
 		right = window.innerWidth - beside > 420 ? beside + 18 : 12;
 	}
-	// Going to the page of the note open here, or on its way: saved and closed
-	// first, or that page would load the text from before.
-	let navigations = 0;
-	beforeNavigate(async (navigation) => {
-		const { to, willUnload, cancel } = navigation;
-		const mine = ++navigations;
-		const note = to?.url.searchParams.get('note');
-		const here = notesCard.view === 'note' && note === notesCard.note;
-		if (willUnload || !to || !note || !(here || noteSaves[note])) return;
-		cancel();
-		const delta = navigation.type === 'popstate' ? navigation.delta : 0;
-		// Kit undoes a held Back or Forward press with a history step of its own.
-		const undone =
-			delta && new Promise((done) => window.addEventListener('popstate', done, { once: true }));
-		if (here) {
-			if (!(await leaving.allowed())) return;
-			closeFor();
-			await tick();
-		}
-		await noteSaves[note];
-		await undone;
-		// The writer went somewhere else meanwhile.
-		if (mine !== navigations) return;
-		noteSaves[note] = undefined;
-		// Kit may hold that page as it was, read when the pointer passed over a link
-		// to it. Both drop that; this one reads nothing again.
-		if (delta) {
-			await invalidate(() => false);
-			return history.go(delta);
-		}
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- where the writer was going
-		await goto(to.url, { refreshAll: true });
-	});
 	$effect(() => {
 		void page.url;
 		const pane = notesCard.view !== 'closed' && document.querySelector('.pane.right');
@@ -502,8 +476,18 @@
 	onNavigate(() => {
 		const held = document.activeElement as HTMLElement | null;
 		if (!card?.contains(held)) return;
+		const title = held?.matches('.detail-title-input') ? (held as HTMLInputElement) : null;
+		const caret = title && ([title.selectionStart, title.selectionEnd] as const);
 		return () => {
-			if (held?.isConnected && !cursorElsewhere()) held.focus();
+			if (cursorElsewhere()) return;
+			if (held?.isConnected) held.focus();
+			if (held?.isConnected || card) return;
+			// The page took over the note being typed in.
+			const main = document.getElementById('main');
+			if (!caret) return main?.querySelector<HTMLElement>('.cm-content')?.focus();
+			const own = main?.querySelector<HTMLInputElement>('.detail-title-input');
+			own?.focus();
+			own?.setSelectionRange(...caret);
 		};
 	});
 	afterNavigate(() => {
@@ -540,7 +524,12 @@
 	}
 </script>
 
-<svelte:window onkeydown={onWindowKey} onresize={onResize} />
+<svelte:window
+	onkeydown={onWindowKey}
+	onresize={onResize}
+	onpagehide={flushNotesOnPageHide}
+	onbeforeunload={warnOfUnsavedNotes}
+/>
 
 {#snippet grip()}
 	<button
@@ -692,7 +681,7 @@
 			</div>
 		{:else if open}
 			<!-- An each, not a key block: its item keeps its value after it is removed, and
-			     the editor still reads its props for the last save then. -->
+			     a first save can still land then (onCreated). -->
 			{#each [open] as at (at.key)}
 				<div class="nc-note">
 					{@render grip()}
@@ -703,12 +692,10 @@
 						create={at.create}
 						prefill={at.prefill}
 						onStatus={(next) => {
-							if (open?.key === at.key) {
-								status = next;
-								if (next === 'saved') changed = true;
-							} else if (next === 'saved') notesCard.changes++;
+							if (open?.key === at.key) status = next;
 						}}
 						onCreated={() => onCreated(at)}
+						onTaken={closeFor}
 						tools={noteTools}
 					/>
 				</div>

@@ -38,11 +38,6 @@ export function openNotes(): void {
 // would lose text neither saved nor kept on this device.
 export const leaving: { allowed: () => true | Promise<boolean> } = { allowed: () => true };
 
-// Notes changed since their own page was last gone to, each with its last save.
-// Reading a note, in the card or on its page, waits for that: before it, a note
-// just left would come back as it was. Set by NoteEditor as it goes.
-export const noteSaves: Record<string, Promise<unknown> | undefined> = {};
-
 // Whether the writer has put the cursor outside the card, also since `from` had
 // it. The card asks after every wait, and then leaves the cursor alone. A dialog
 // is elsewhere too: the writer may be typing in the command palette.

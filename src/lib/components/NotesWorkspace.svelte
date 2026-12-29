@@ -62,8 +62,7 @@
 	let editor = $state<NoteEditor>();
 	const selectedId = $derived(selected?.id);
 	$effect(() => {
-		void selectedId;
-		saveStatus = 'idle';
+		if (!selectedId) saveStatus = 'idle';
 	});
 
 	const itemHref = $derived(selected ? withQuery(notesPath, { note: selected.id }) : notesPath);
