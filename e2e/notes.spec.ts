@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
@@ -117,11 +117,13 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await expect(card.getByRole('option', { selected: true })).toHaveText('New note');
 	await page.keyboard.press('Enter');
 	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
-	await page.keyboard.type('Ledger follow-up');
+	await page.keyboard.type(`Ledger follow-up ${stamp}`);
 	// Straight back, before the save went out: nothing typed is lost.
 	await page.keyboard.press('Escape');
 	await expect(search).toBeFocused();
-	await expect(card.getByRole('option', { selected: true })).toContainText('Ledger follow-up');
+	await expect(card.getByRole('option', { selected: true })).toContainText(
+		`Ledger follow-up ${stamp}`
+	);
 	await expect(page.getByRole('button', { name: 'Notes, 2 made here' })).toBeVisible();
 	await expect(notesTab.locator('.seg-count')).toHaveText('2');
 
@@ -153,18 +155,18 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await expect(card.getByLabel('Note title')).toHaveValue('Check the ledger count');
 	await card.getByRole('button', { name: 'Close' }).click();
 	await page.keyboard.press('ControlOrMeta+KeyK');
-	await page.getByRole('combobox', { name: 'Search everything' }).fill('up tomorrow');
-	await page.getByRole('option', { name: /Ledger follow-up tomorrow/ }).click();
+	await page.getByRole('combobox', { name: 'Search everything' }).fill(`${stamp} tomorrow`);
+	await page.getByRole('option', { name: `Ledger follow-up ${stamp} tomorrow` }).click();
 	await expect(card.getByRole('textbox', { name: 'Note text' })).toHaveText(
-		'Ledger follow-up tomorrow'
+		`Ledger follow-up ${stamp} tomorrow`
 	);
 
 	// On the story's Review page too.
 	await gotoReady(page, `/stories/attached-${stamp}/review`);
 	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
-	await card.getByRole('option', { name: /Ledger follow-up tomorrow/ }).click();
+	await card.getByRole('option', { name: `Ledger follow-up ${stamp} tomorrow` }).click();
 	await expect(card.getByRole('textbox', { name: 'Note text' })).toHaveText(
-		'Ledger follow-up tomorrow'
+		`Ledger follow-up ${stamp} tomorrow`
 	);
 
 	// Taken out of the story, it opens in full among all notes.
@@ -172,7 +174,7 @@ test('a note on the open scene, from the Notes panel in Write', async ({ page })
 	await card.getByRole('button', { name: 'Open in full' }).click();
 	await expect(page).toHaveURL(/\/notes\?note=/);
 	await expect(page).not.toHaveURL(/stories/);
-	await expect(page.locator('main .cm-content')).toHaveText('Ledger follow-up tomorrow');
+	await expect(page.locator('main .cm-content')).toHaveText(`Ledger follow-up ${stamp} tomorrow`);
 });
 
 // New note is a plain form post, so the note opens on a full page load and its
@@ -287,6 +289,20 @@ test('a new note saving leaves the cursor alone, and the plus starts another', a
 	await page.keyboard.type(`First ${stamp}`);
 	await page.keyboard.press('Enter');
 	await expect(text).toHaveText(`First ${stamp}`);
+	await page.unrouteAll({ behavior: 'wait' });
+
+	// Changed in the card after the pointer passed over the link to its page, which
+	// Kit read then: the page still opens with the new words.
+	const first = page.locator('.note-row', { hasText: `First ${stamp}` });
+	await first.hover();
+	await page.waitForTimeout(500);
+	await text.focus();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' again');
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await card.getByRole('button', { name: 'Close' }).dispatchEvent('click');
+	await first.dispatchEvent('click');
+	await expect(page.locator('#main .cm-content')).toHaveText(`First ${stamp} again`);
 });
 
 // Neither the server nor the device takes the text: closing asks first.
@@ -332,6 +348,188 @@ test('leaving a note whose last words are not saved keeps the page', async ({ pa
 	await expect(card.getByRole('combobox')).toBeFocused();
 	await page.waitForTimeout(500);
 	await expect(page.locator('body[data-same-page]')).toHaveCount(1);
+});
+
+// Everything below holds the network back, so the writer always acts first.
+const slowly = (page: Page, url: string, ms = 700) =>
+	page.route(url, async (route) => {
+		await new Promise((done) => setTimeout(done, ms));
+		await route.continue().catch(() => {});
+	});
+
+// A scene to write in, with one note made on it.
+async function sceneWithNote(page: Page, stamp: number) {
+	await gotoReady(page, '/');
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(`Slow ${stamp}`);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await gotoReady(page, '/');
+	await startStoryInUniverse(page, `Slow ${stamp}`);
+	await page.getByLabel('New story').fill(`Slowly ${stamp}`);
+	await page.getByRole('button', { name: 'Create story' }).click();
+	await page.getByRole('button', { name: 'New chapter' }).click();
+	await expect(page.locator('.chapter-name')).toHaveText('Untitled chapter');
+	await page.getByRole('button', { name: 'New scene' }).click();
+	await expect(page).toHaveURL(/scene=/);
+	await page.getByRole('tab', { name: 'Notes' }).click();
+	const card = page.locator('.notes-card');
+	await page.getByRole('button', { name: 'New note on this scene' }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type(`Toll ${stamp}`);
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	const prose = page.getByRole('textbox', { name: 'Scene text' });
+	return { card, prose, option: card.getByRole('option', { name: `Toll ${stamp}` }) };
+}
+
+test('a slow note leaves the cursor in the scene the writer went back to', async ({ page }) => {
+	const stamp = Date.now();
+	const { card, prose, option } = await sceneWithNote(page, stamp);
+
+	// The page's own list follows without the page being read again.
+	const reads: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('__data.json')) reads.push(request.url());
+	});
+	await card.getByRole('button', { name: 'Close' }).click();
+	const listed = page.locator('.panel-body:not([hidden]) .r-line', { hasText: `Toll ${stamp}` });
+	await expect(listed).toBeVisible();
+	expect(reads).toEqual([]);
+
+	// Opened from the page, then back to the scene while it is on its way.
+	await slowly(page, '**/api/notes/*?open');
+	await listed.click();
+	await expect(card.getByRole('status')).toHaveText('Opening...');
+	await prose.click();
+	await page.keyboard.type('The bell ');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toHaveText(`Toll ${stamp}`);
+	await page.keyboard.type('rang.');
+	await expect(prose).toHaveText('The bell rang.');
+
+	// The card's own Close button gives the cursor back to the scene.
+	await card.getByRole('button', { name: 'Close' }).click();
+	await expect(prose).toBeFocused();
+
+	// Enter in a search still on its way opens nothing over the scene either.
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(option).toBeVisible();
+	await slowly(page, /\/api\/notes\?q=/);
+	await page.keyboard.type(`Toll ${stamp}`);
+	await page.keyboard.press('Enter');
+	// Not its middle, which the card can cover.
+	await prose.click({ position: { x: 4, y: 4 } });
+	await expect(option).toHaveAttribute('aria-selected', 'true');
+	await page.waitForTimeout(300);
+	await expect(card.getByRole('combobox')).toBeVisible();
+	await expect(prose).toBeFocused();
+});
+
+test('the mark in the notes list stays on its note when the list is read again', async ({
+	page
+}) => {
+	const stamp = Date.now();
+	const { card, option } = await sceneWithNote(page, stamp);
+	// Back to the list and out, then in again before the list has been read.
+	await slowly(page, /\/api\/notes\?/);
+	await page.keyboard.type(' and tax');
+	await card.getByRole('button', { name: 'Back to the list' }).click();
+	await expect(card.getByRole('combobox')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(option).toBeVisible();
+	await page.waitForTimeout(1500);
+	await expect(card.getByRole('option', { selected: true })).toHaveText('New note');
+	await page.keyboard.press('ArrowDown');
+	await expect(option).toHaveAttribute('aria-selected', 'true');
+
+	// Another note goes above it: the mark moves along.
+	await page.evaluate(async (title) => {
+		const url = new URL(location.href);
+		await fetch(`/api/notes/${crypto.randomUUID()}`, {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				title,
+				bodyMd: 'Above.',
+				create: {
+					storyId: null,
+					universeId: null,
+					origin: { kind: 'scene', id: url.searchParams.get('scene'), name: 'Scene' }
+				}
+			})
+		});
+	}, `Newer ${stamp}`);
+	await page.getByRole('link', { name: 'Library', exact: true }).click();
+	await expect(card.getByRole('option', { name: `Newer ${stamp}` })).toBeVisible();
+	await expect(option).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a note opened in full takes along what is typed meanwhile', async ({ page }) => {
+	const stamp = Date.now();
+	const { card } = await sceneWithNote(page, stamp);
+	await slowly(page, '**/api/notes/**');
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await card.getByRole('textbox', { name: 'Note text' }).click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' paid twice');
+	await expect(page).toHaveURL(/notes\?note=/);
+	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp} paid twice`);
+	await expect(card).toHaveCount(0);
+	await expect(page.locator('.revision-banner')).toHaveCount(0);
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a note on its way to the card is not also open on its page', async ({ page }) => {
+	const stamp = Date.now();
+	await sceneWithNote(page, stamp);
+	await gotoReady(page, '/notes');
+	const card = page.locator('.notes-card');
+	const row = page.locator('.note-row', { hasText: `Toll ${stamp}` });
+	const option = card.getByRole('option', { name: `Toll ${stamp}` });
+
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await slowly(page, '**/api/notes/*?open');
+	await option.click();
+	await row.click();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp}`);
+	await page.waitForTimeout(1000);
+	await expect(card).toHaveCount(0);
+
+	// The other way round: its page is on the way, and the card is asked for it.
+	await gotoReady(page, '/notes');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await expect(option).toBeVisible();
+	await slowly(page, '**/__data.json*');
+	await row.click();
+	await option.click();
+	await expect(page.locator('#main .cm-content')).toHaveText(`Toll ${stamp}`);
+	await expect(card).toHaveCount(0);
+});
+
+test('a note first saved while a page loads is in the list on that page', async ({ page }) => {
+	await gotoReady(page, '/');
+	const text = `Oats ${Date.now()}`;
+	const card = page.locator('.notes-card');
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	// The page's data is read before the note is made, and arrives after it.
+	await page.route('**/notes/__data.json*', async (route) => {
+		const response = await route.fetch();
+		await new Promise((done) => setTimeout(done, 2000));
+		await route.fulfill({ response });
+	});
+	const asked = page.waitForRequest(/\/notes\/__data\.json/);
+	await page.evaluate(() => {
+		const link = Object.assign(document.createElement('a'), { href: '/notes' });
+		document.body.append(link);
+		link.click();
+		link.remove();
+	});
+	await asked;
+	await page.keyboard.type(text);
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await expect(page).toHaveURL('/notes');
+	await expect(page.locator('.note-row', { hasText: text })).toHaveCount(1);
 });
 
 // Written while the server cannot be reached and left: the outbox makes it later.

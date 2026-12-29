@@ -11,6 +11,7 @@
 	import { RecordConflict } from '#lib/record-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { conflictLeaveQuestion, guardConflictLeaving } from '#lib/conflict-leave';
+	import { cursorElsewhere } from '#lib/notes-card.svelte';
 	import { askConfirm } from '#lib/confirm.svelte';
 	import type { NewNote } from '#lib/wire-types';
 
@@ -171,7 +172,7 @@
 		// handler was attached, so nothing scheduled a save for it. The field has autocomplete off, so
 		// browser form restoration cannot put stale text there to be saved.
 		if (title !== (note.title ?? '') || prefill) scheduleSave();
-		if (card) focusEnd();
+		if (card && !cursorElsewhere()) focusEnd();
 		void restoreLocalCopy({
 			local,
 			saver,

@@ -1,6 +1,6 @@
 import { page } from '$app/state';
 import { newId } from '#lib/outbox';
-import type { NewNote, NoteOriginKind } from '#lib/wire-types';
+import type { NewNote, NoteListItem, NoteOriginKind } from '#lib/wire-types';
 
 // The notes card (NotesCard, in the root layout) and what asks for it: the top
 // bar, the shortcut, the command palette and the Notes tabs.
@@ -15,7 +15,7 @@ export const notesCard = $state<{
 	fromList: boolean;
 	// Counts the asks, so asking again for what is open still moves the cursor there.
 	asks: number;
-	// Counts the changes the card saved, for the badge.
+	// Counts the changes the card saved, for the badge and the page's lists.
 	changes: number;
 }>({
 	view: 'closed',
@@ -37,6 +37,47 @@ export function openNotes(): void {
 // would lose text neither saved nor kept on this device.
 export const leaving: { allowed: () => true | Promise<boolean> } = { allowed: () => true };
 
+// Whether the writer has put the cursor outside the card, also since `from` had
+// it. The card asks after every wait, and then leaves the cursor alone.
+export function cursorElsewhere(from?: Element | null): boolean {
+	const at = document.activeElement;
+	if (!at || at === document.body || at === from) return false;
+	return !at.closest('.notes-card, [aria-modal="true"]');
+}
+
+// A page's list of notes, read again on its own once the card has changed one.
+// Not by reading the page again: a failed read there makes Kit load the whole
+// page, and a good one can write over what is typed in an autosaving form.
+export function freshNotes(
+	fromPage: () => NoteListItem[],
+	of: 'scene' | 'story' | 'universe' | 'all',
+	id: () => string | undefined = () => undefined
+) {
+	let read = $state.raw<{ instead: NoteListItem[]; notes: NoteListItem[] } | null>(null);
+	// Derived, so other news in the page's data does not read the list again.
+	const listed = $derived(fromPage());
+	const query = $derived(`of=${of}&id=${id() ?? ''}`);
+	$effect(() => {
+		const instead = listed;
+		const url = `/api/notes?${query}`;
+		// Also for a page that was loading while the card saved.
+		if (notesCard.changes === 0) return;
+		let current = true;
+		fetch(url)
+			.then((response) => (response.ok ? response.json() : null))
+			.catch(() => null)
+			.then((data: { notes: NoteListItem[] } | null) => {
+				if (current && data) read = { instead, notes: data.notes };
+			});
+		return () => (current = false);
+	});
+	return {
+		get notes() {
+			return read?.instead === listed ? read.notes : listed;
+		}
+	};
+}
+
 export async function closeNotes(): Promise<void> {
 	if (await leaving.allowed()) notesCard.view = 'closed';
 }
@@ -47,8 +88,9 @@ export async function openNote(
 	opts: { fromList?: boolean; forUniverse?: boolean } = {}
 ) {
 	if (notesCard.view === 'note' && note !== notesCard.note) {
+		const from = document.activeElement;
 		const allowed = leaving.allowed();
-		if (allowed !== true && !(await allowed)) return;
+		if (allowed !== true && (!(await allowed) || cursorElsewhere(from))) return;
 	}
 	Object.assign(notesCard, {
 		view: 'note',

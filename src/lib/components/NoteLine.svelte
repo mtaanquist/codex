@@ -13,7 +13,7 @@
 		origin = true,
 		belongs = false
 	}: {
-		note: Omit<NoteListItem, 'updatedAt'> & { updatedAt: Date | string };
+		note: NoteListItem;
 		// Off under a heading that names where the notes were made.
 		origin?: boolean;
 		// Also names the story or universe, in a list that mixes them.

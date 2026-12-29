@@ -10,7 +10,8 @@ export type NoteListItem = {
 	id: string;
 	title: string | null;
 	pinned: boolean;
-	updatedAt: Date;
+	// Text once it has been through /api/notes.
+	updatedAt: Date | string;
 	// The start of the text, for the list line under the title.
 	excerpt: string;
 	// What the note belongs to; all null for one that belongs to no story.
