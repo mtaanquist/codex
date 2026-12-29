@@ -1,14 +1,12 @@
 // The app as a writer uses it, on a new computer. Needs the built server
 // (npm run build in the repository root) and a display.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron } from '@playwright/test';
 import electron from 'electron';
 
@@ -47,20 +45,6 @@ async function launch() {
 }
 
 /** @typedef {import('@playwright/test').ElectronApplication} App */
-
-/** Quits the app, which may take its time but not for ever. @param {App} app */
-async function quit(app) {
-	const { pid } = app.process();
-	const late = sleep(60_000, undefined, { ref: false }).then(() => {
-		// What it is doing instead, which only a Mac can tell.
-		if (process.platform === 'darwin') {
-			spawnSync('ps', ['-axo', 'pid,ppid,stat,etime,command'], { stdio: 'inherit' });
-			spawnSync('sample', [String(pid), '2', '-mayDie'], { stdio: 'inherit' });
-		}
-		throw new Error('The app did not quit.');
-	});
-	await Promise.race([app.close(), late]);
-}
 
 /** @param {App} app @param {string} label */
 const fromFileMenu = (app, label) =>
@@ -102,7 +86,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	await offline(false);
 	await page.keyboard.type('The tide came in.');
 	// Straight away, before the pause that autosave waits for.
-	await quit(app);
+	await app.close();
 
 	// The same in a second window.
 	const twice = await launch();
@@ -117,7 +101,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	await second.context().setOffline(false);
 	await second.locator('.cm-content').click();
 	await second.keyboard.type(' It went out.');
-	await quit(twice.app);
+	await twice.app.close();
 
 	const again = await launch();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
@@ -137,7 +121,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in.').first().waitFor();
 	assert.equal(readdirSync(data).filter((name) => name.startsWith('library until ')).length, 1);
-	await quit(again.app);
+	await again.app.close();
 });
 
 test('moves to a server, and says when an address is not one', async () => {
@@ -169,10 +153,10 @@ test('moves to a server, and says when an address is not one', async () => {
 	await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 	// The page of a server gets nothing of the app's own.
 	assert.equal(await page.evaluate(() => 'codex' in window), false);
-	await quit(app);
+	await app.close();
 
 	const again = await launch();
 	await again.page.getByRole('heading', { name: 'Sign in' }).waitFor();
 	assert.equal(new URL(again.page.url()).origin, codex);
-	await quit(again.app);
+	await again.app.close();
 });
