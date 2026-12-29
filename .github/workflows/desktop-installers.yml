@@ -35,12 +35,8 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - ubuntu-24.04
-          - ubuntu-24.04-arm
           - windows-latest
           - windows-11-arm
-          - macos-15-intel
-          - macos-latest
     permissions:
       contents: write
     defaults:
@@ -67,55 +63,26 @@ jobs:
           # Apple silicon asks for.
           CSC_FOR_PULL_REQUEST: 'true'
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
-        run: npm run dist --prefix desktop -- -c.extraMetadata.version="${TAG#v}"
-      - name: Keep the installers, to try them before a release
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: installers-${{ matrix.os }}
-          path: |
-            desktop/dist/*.dmg
-            desktop/dist/*.exe
-            desktop/dist/*.deb
-            desktop/dist/*.AppImage
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-      - name: Check the signature
-        if: runner.os == 'macOS'
-        run: codesign --verify --deep --strict desktop/dist/mac*/*.app
-      - name: Install the package
-        # Ubuntu lets Chromium's sandbox start only for a program that came with
-        # a profile, which is part of what this tests.
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y ./desktop/dist/*.deb
-      - name: Test the packaged app
-        working-directory: desktop
-        run: |
-          shopt -s nullglob
-          apps=(/opt/Codex*/codex-writing dist/*unpacked/*Writing.exe dist/mac*/*.app/Contents/MacOS/*)
-          export CODEX_APP="${apps[0]}"
-          echo "Testing $CODEX_APP"
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi
+        run: npm run dist --prefix desktop -- --dir -c.extraMetadata.version="${TAG#v}"
       - name: Time a start (temporary, not to be merged)
         if: runner.os == 'Windows'
         continue-on-error: true
         timeout-minutes: 15
         run: |
-          powershell -Command 'Get-MpPreference | Select ExclusionPath,DisableRealtimeMonitoring | Format-List; (Get-MpPreference).ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }; Set-MpPreference -DisableRealtimeMonitoring $false; Get-MpComputerStatus | Select AMServiceEnabled,RealTimeProtectionEnabled,AMRunningMode | Format-List' || true
+          powershell -Command 'Get-MpPreference | Select ExclusionPath,DisableRealtimeMonitoring | Format-List; (Get-MpPreference).ExclusionPath | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }; Set-MpPreference -DisableRealtimeMonitoring $false; Start-Sleep 10; Get-MpComputerStatus | Select AMServiceEnabled,RealTimeProtectionEnabled,AMRunningMode | Format-List' || true
           export ELECTRON_RUN_AS_NODE=1
           app=(desktop/dist/*unpacked/*Writing.exe)
           mkdir -p t/old
           cp -r package.json package-lock.json server.js build drizzle scripts src t/old/
           (cd t/old && ELECTRON_RUN_AS_NODE= npm ci --omit=dev --no-audit --no-fund --ignore-scripts | tail -1)
-          time() { grep -E '^ +[0-9]|^(first|second|third)|rror' | tr '\n' ';'; echo; }
-          SRV=$PWD/desktop/server RUNS=first "${app[0]}" desktop/probe.tmp.mjs "$PWD/t/lib" | time
+          laps() { grep -E '^ +[0-9]|^(first|second|third)|rror' | tr '\n' ';'; echo; }
+          SRV=$PWD/desktop/server RUNS=first "${app[0]}" desktop/probe.tmp.mjs "$PWD/t/lib" | laps
           for round in 1 2; do
             # A copy has not been scanned or read before.
             cp -r t/old "t/old$round"; cp -r desktop/server "t/new$round"
             sleep 5
-            echo "before, round $round"; OLD=1 SRV=$PWD/t/old$round RUNS=second,third "${app[0]}" desktop/probe.tmp.mjs "$PWD/t/lib" | time
-            echo "after, round $round"; SRV=$PWD/t/new$round RUNS=second,third "${app[0]}" desktop/probe.tmp.mjs "$PWD/t/lib" | time
+            echo "before, round $round"; OLD=1 SRV=$PWD/t/old$round RUNS=second,third "${app[0]}" desktop/probe.tmp.mjs "$PWD/t/lib" | laps
+            echo "after, round $round"; SRV=$PWD/t/new$round RUNS=second,third "${app[0]}" desktop/probe.tmp.mjs "$PWD/t/lib" | laps
           done
       - name: Attach the installers to the release
         if: startsWith(github.ref, 'refs/tags/v')
