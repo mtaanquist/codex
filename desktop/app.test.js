@@ -1,6 +1,7 @@
 // The app as a writer uses it, on a new computer. Needs the built server
 // (npm run build in the repository root) and a display.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -49,12 +50,14 @@ async function launch() {
 
 /** Quits the app, which may take its time but not for ever. @param {App} app */
 async function quit(app) {
-	const windows = () =>
-		app.evaluate(({ BrowserWindow }) =>
-			BrowserWindow.getAllWindows().map((window) => window.webContents.getURL())
-		);
-	const late = sleep(60_000, undefined, { ref: false }).then(async () => {
-		throw new Error(`The app did not quit. Its windows: ${await windows()}`);
+	const { pid } = app.process();
+	const late = sleep(60_000, undefined, { ref: false }).then(() => {
+		// What it is doing instead, which only a Mac can tell.
+		if (process.platform === 'darwin') {
+			spawnSync('ps', ['-axo', 'pid,ppid,stat,etime,command'], { stdio: 'inherit' });
+			spawnSync('sample', [String(pid), '2', '-mayDie'], { stdio: 'inherit' });
+		}
+		throw new Error('The app did not quit.');
 	});
 	await Promise.race([app.close(), late]);
 }
