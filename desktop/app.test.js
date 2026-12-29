@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron } from '@playwright/test';
 import electron from 'electron';
 
@@ -29,6 +30,14 @@ async function launch() {
 	});
 	// One left open by a failed test would keep the run from ending.
 	after(() => app.evaluate(({ app }) => app.exit()).catch(() => {}));
+	// A question while closing would wait for an answer for good.
+	app.process().stdout?.pipe(process.stdout);
+	await app.evaluate(({ dialog }) => {
+		dialog.showMessageBoxSync = (/** @type {any} */ { message }) => {
+			console.log('Asked:', message);
+			return 1;
+		};
+	});
 	const page = await app.firstWindow();
 	// Making a library takes half a minute on the slowest runners.
 	page.setDefaultTimeout(120_000);
@@ -36,6 +45,18 @@ async function launch() {
 }
 
 /** @typedef {import('@playwright/test').ElectronApplication} App */
+
+/** Quits the app, which may take its time but not for ever. @param {App} app */
+async function quit(app) {
+	const windows = () =>
+		app.evaluate(({ BrowserWindow }) =>
+			BrowserWindow.getAllWindows().map((window) => window.webContents.getURL())
+		);
+	const late = sleep(60_000, undefined, { ref: false }).then(async () => {
+		throw new Error(`The app did not quit. Its windows: ${await windows()}`);
+	});
+	await Promise.race([app.close(), late]);
+}
 
 /** @param {App} app @param {string} label */
 const fromFileMenu = (app, label) =>
@@ -77,7 +98,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	await offline(false);
 	await page.keyboard.type('The tide came in.');
 	// Straight away, before the pause that autosave waits for.
-	await app.close();
+	await quit(app);
 
 	// The same in a second window.
 	const twice = await launch();
@@ -88,9 +109,8 @@ test('what was typed last is there after quitting and starting again', async () 
 	const second = await opened;
 	await second.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
 	await second.locator('.cm-content').click();
-	await second.keyboard.press('ControlOrMeta+End');
 	await second.keyboard.type(' It went out.');
-	await twice.app.close();
+	await quit(twice.app);
 
 	const again = await launch();
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
@@ -110,7 +130,7 @@ test('what was typed last is there after quitting and starting again', async () 
 	await again.page.getByRole('link', { name: 'Tides' }).first().click();
 	await again.page.getByText('The tide came in.').first().waitFor();
 	assert.equal(readdirSync(data).filter((name) => name.startsWith('library until ')).length, 1);
-	await again.app.close();
+	await quit(again.app);
 });
 
 test('moves to a server, and says when an address is not one', async () => {
@@ -142,10 +162,10 @@ test('moves to a server, and says when an address is not one', async () => {
 	await page.getByRole('heading', { name: 'Sign in' }).waitFor();
 	// The page of a server gets nothing of the app's own.
 	assert.equal(await page.evaluate(() => 'codex' in window), false);
-	await app.close();
+	await quit(app);
 
 	const again = await launch();
 	await again.page.getByRole('heading', { name: 'Sign in' }).waitFor();
 	assert.equal(new URL(again.page.url()).origin, codex);
-	await again.app.close();
+	await quit(again.app);
 });
