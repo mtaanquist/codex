@@ -243,6 +243,7 @@
 					heading="In this universe"
 					notes={data.universeNotes}
 					notesPath={universeNotesPath}
+					forUniverse
 					emptyText="No notes in this universe yet. Select New note to add one."
 				/>
 			{/snippet}

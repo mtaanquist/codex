@@ -29,6 +29,8 @@ function visibleText(body: string): string {
 	let out = '';
 	for (let i = 0; i < body.length; i++) {
 		if (body[i] === '<') {
+			// Always shows the note's name (see note-name.ts).
+			if (body.startsWith('<NoteLine', i)) out += 'NoteLine';
 			const end = tagEnd(body, i);
 			if (end < 0) break;
 			i = end;

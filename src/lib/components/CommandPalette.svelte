@@ -4,7 +4,7 @@
 	import { goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { deserialize, type ActionResult } from '$app/forms';
 	import { flashActivity } from '#lib/activity.svelte';
 	import { closePalette, openPalette, palette } from '#lib/palette.svelte';
@@ -13,7 +13,7 @@
 	import { focusMode } from '#lib/focus-mode.svelte';
 	import { assistantIntent } from '#lib/assistant.svelte';
 	import { openReviewModal } from '#lib/review-modal.svelte';
-	import { openQuickNote } from '#lib/quick-note.svelte';
+	import { openNote, openNotes } from '#lib/notes-card.svelte';
 	import { openFindReplace } from '#lib/find-replace.svelte';
 	import { openNarrate } from '#lib/narrate-modal.svelte';
 	import { startSummariesJob } from '#lib/assistant-actions';
@@ -71,8 +71,16 @@
 		character: 'Character',
 		place: 'Place',
 		lore: 'Lore',
+		note: 'Note',
 		passage: 'In the text'
 	};
+
+	// Once the palette has handed focus back, so what opens next can too.
+	async function afterClose(open: () => void): Promise<void> {
+		closePalette();
+		await tick();
+		open();
+	}
 
 	function navigate(href: ResolvedPathname): () => Promise<void> {
 		return async () => {
@@ -120,6 +128,26 @@
 		const list: Item[] = [];
 		const storyMatch = path.match(/^\/stories\/([^/]+)/);
 		const universeMatch = path.match(/^\/universes\/([^/]+)/);
+		list.push(
+			{
+				label: 'New note',
+				sublabel: 'Jot something down without leaving this page',
+				kind: 'Command',
+				run: () => afterClose(() => openNote('new'))
+			},
+			{
+				label: 'Notes',
+				sublabel: 'Find or add a note on top of this page',
+				kind: 'Command',
+				run: () => afterClose(openNotes)
+			},
+			{
+				label: 'All notes',
+				sublabel: 'Every note, whatever it belongs to',
+				kind: 'Go to',
+				run: navigate(resolve('/notes'))
+			}
+		);
 		// Focus mode only exists on the write page itself.
 		if (/^\/stories\/[^/]+$/.test(path)) {
 			list.push({
@@ -129,15 +157,6 @@
 				run: () => {
 					focusMode.on = !focusMode.on;
 					closePalette();
-				}
-			});
-			list.push({
-				label: 'Quick note',
-				sublabel: 'Jot a note without leaving the editor',
-				kind: 'Command',
-				run: () => {
-					closePalette();
-					openQuickNote();
 				}
 			});
 			list.push({
@@ -435,11 +454,13 @@
 			// A text match carries the search along, so the editor can select
 			// the occurrence it lands on.
 			// The search endpoint builds each href as an app path.
-			run: navigate(
-				result.type === 'passage'
-					? withQuery(result.href as ResolvedPathname, { find: query.trim() })
-					: (result.href as ResolvedPathname)
-			)
+			run: result.id
+				? () => afterClose(() => openNote(result.id!))
+				: navigate(
+						result.type === 'passage'
+							? withQuery(result.href as ResolvedPathname, { find: query.trim() })
+							: (result.href as ResolvedPathname)
+					)
 		}))
 	]);
 

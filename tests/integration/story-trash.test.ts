@@ -28,7 +28,7 @@ const { loadStoryScope, universeSkeleton } =
 const { createReviewInvitation, ensureReviewer, invitationByToken, reviewerAccess } =
 	await import('../../src/lib/server/review');
 const { createChapter, createScene } = await import('../../src/lib/server/scene-lifecycle');
-const { createStoryNote, getNote } = await import('../../src/lib/server/notes');
+const { createNote, getNote } = await import('../../src/lib/server/notes');
 const { publicEdition, publicShelf } = await import('../../src/lib/server/publish');
 const { storyProgress } = await import('../../src/lib/server/insights');
 const { universeContents } = await import('../../src/lib/server/categories');
@@ -117,7 +117,7 @@ beforeEach(async () => {
 		bodyMd: 'The gulls wheeled.'
 	});
 	sceneId = scene.id;
-	noteId = await createStoryNote(db, ownerId, universeId, storyId);
+	noteId = await createNote(db, ownerId, { universeId, storyId }, 'Notes');
 	const invitation = await createReviewInvitation(db, { storyId, createdBy: ownerId });
 	reviewToken = invitation.token;
 	reviewerId = (await ensureReviewer(db, invitation.id, { displayName: 'Guest' }))!.id;

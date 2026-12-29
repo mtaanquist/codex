@@ -104,6 +104,7 @@
 	import AssistantContextPicker from './AssistantContextPicker.svelte';
 	import type { IconName } from './Icon.svelte';
 	import { dismiss } from '#lib/dismiss';
+	import { openChat as notesChat } from '#lib/notes-card.svelte';
 
 	let {
 		scope,
@@ -311,6 +312,11 @@
 		nextChatMayExist = false;
 	}
 	const currentTitle = $derived(chats.find((c) => c.id === chatId)?.title || 'New chat');
+	// For notes made while this chat is open.
+	$effect(() => {
+		Object.assign(notesChat, { id: chatId, title: currentTitle });
+		return () => (notesChat.id = null);
+	});
 	// The model and effort this chat runs on, from the model chip; empty runs on
 	// the default. Sent with every message, and stored on the chat by the server.
 	// svelte-ignore state_referenced_locally

@@ -389,6 +389,17 @@ describe('deletes, renames and moves', () => {
 		expect(await events()).toEqual([]);
 	});
 
+	it('keeps a note that belongs to no story open to its page', async () => {
+		const [note] = await db
+			.insert(notes)
+			.values({ ownerId, title: 'Prices', bodyMd: '' })
+			.returning({ id: notes.id });
+		await saveNote(db, note.id, ownerId, { title: 'Ferry prices', bodyMd: '' });
+		expect(await events()).toMatchObject([{ action: 'renamed', itemKind: 'note', live: true }]);
+		await deleteNote(db, note.id, ownerId);
+		expect((await events()).every((row) => !row.live)).toBe(true);
+	});
+
 	it('logs a real rename made a few minutes after a first title', async () => {
 		await db.update(scenes).set({ title: null }).where(eq(scenes.id, sceneId));
 		const save = (title: string) =>

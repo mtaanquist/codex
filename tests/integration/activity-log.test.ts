@@ -354,6 +354,26 @@ describe('accountActivity', () => {
 		]);
 	});
 
+	it('shows a note that belongs to no story or universe', async () => {
+		const [loose] = await db
+			.insert(notes)
+			.values({ ownerId, title: 'Loose', bodyMd: 'One two.' })
+			.returning();
+		await db.insert(revisions).values({
+			entityType: 'note',
+			entityId: loose.id,
+			bodyMd: 'One two.',
+			wordCount: 2,
+			createdAt: daysAgo(0)
+		});
+		const { rows } = await accountActivity(db, ownerId, 'UTC');
+		expect(rows.find((row) => row.name === 'Loose')).toMatchObject({
+			context: null,
+			storySlug: null,
+			universeSlug: null
+		});
+	});
+
 	it('leaves out an empty first save', async () => {
 		const [empty] = await db
 			.insert(notes)
