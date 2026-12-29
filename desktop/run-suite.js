@@ -54,7 +54,6 @@ if (mine.length > 0) {
 			// The database is vacuumed after ten minutes, all lanes at once, which
 			// takes a slow runner's disk most of half a minute.
 			'--testTimeout=60000',
-			'--hookTimeout=60000',
 			'-t',
 			process.env.SUITE_ONLY ?? '',
 			...mine
