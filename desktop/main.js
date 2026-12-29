@@ -68,6 +68,8 @@ async function useComputer() {
 	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
 	if (kept) await keepSession(home, kept.value);
 	await openHome();
+	// The first look at the settings would wait for the server to load its code.
+	void net.fetch(`${home}/account`, { credentials: 'include' }).catch(() => {});
 	void backUpIfDue();
 }
 
@@ -178,9 +180,11 @@ async function chooseBackupFolder() {
 	await backUpNow();
 }
 
+const atLibrary = () => library !== null && home === library.origin;
+
 async function backUpNow() {
 	if (!window) return;
-	if (!library || home !== library.origin) {
+	if (!atLibrary()) {
 		await dialog.showMessageBox(window, {
 			message: 'Open the library on this computer first.',
 			detail: 'Only that is backed up here, not what is on a server.'
@@ -368,6 +372,10 @@ app.on('browser-window-created', (_, created) => {
 	created.on('close', () => {
 		if (!closingSince.has(contents)) closingSince.set(contents, Date.now());
 	});
+	created.on('page-title-updated', (event, title) => {
+		event.preventDefault();
+		created.setTitle(title.replace(/\bCodex$/, 'Codex Writing'));
+	});
 });
 
 // Every window: links that leave Codex open in the browser. A server may send
@@ -379,7 +387,10 @@ app.on('web-contents-created', (_, contents) => {
 			return {
 				action: 'allow',
 				outlivesOpener: true,
-				overrideBrowserWindowOptions: { webPreferences: { preload: PRELOAD } }
+				overrideBrowserWindowOptions: {
+					autoHideMenuBar: true,
+					webPreferences: { preload: PRELOAD }
+				}
 			};
 		}
 		openOutside(url);
@@ -491,7 +502,9 @@ function openWindow() {
 			height: 860,
 			minWidth: 480,
 			minHeight: 480,
-			title: 'Codex',
+			title: 'Codex Writing',
+			// Alt shows it. The pages of an older server have no app options.
+			autoHideMenuBar: true,
 			webPreferences: { preload: PRELOAD }
 		})
 	);
@@ -534,6 +547,58 @@ function useWindow(next) {
 	});
 }
 
+const changePlace = () => void (home && showStart());
+const showLibraryFolder = () =>
+	void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data);
+
+/** @typedef {import('electron').WebContents} WebContents */
+/** What a page of Codex can ask the app to do. @type {Record<string, (contents: WebContents) => unknown>} */
+const COMMANDS = {
+	'change-place': changePlace,
+	'zoom-in': (contents) => contents.setZoomLevel(contents.getZoomLevel() + 0.5),
+	'zoom-out': (contents) => contents.setZoomLevel(contents.getZoomLevel() - 0.5),
+	'zoom-reset': (contents) => contents.setZoomLevel(0),
+	'full-screen': (contents) => {
+		const page = BrowserWindow.fromWebContents(contents);
+		page?.setFullScreen(!page.isFullScreen());
+	},
+	quit: () => app.quit()
+};
+/** The same, only for the library on this computer. @type {Record<string, () => unknown>} */
+const LIBRARY_COMMANDS = {
+	'back-up': backUpNow,
+	'backup-folder': chooseBackupFolder,
+	'library-folder': showLibraryFolder
+};
+
+/**
+ * Answers the pages of the library or the server the app is on, and not the
+ * other sites a sign-in goes through.
+ * @param {string} name
+ * @param {(contents: WebContents, argument: unknown) => unknown} answer
+ */
+function handlePage(name, answer) {
+	ipcMain.handle(name, (event, argument) =>
+		isHome(event.senderFrame?.url ?? '') ? answer(event.sender, argument) : undefined
+	);
+}
+handlePage('app-run', async (contents, name) => {
+	const command = String(name);
+	if (Object.hasOwn(COMMANDS, command)) await COMMANDS[command](contents);
+	else if (atLibrary() && Object.hasOwn(LIBRARY_COMMANDS, command)) {
+		await LIBRARY_COMMANDS[command]();
+	}
+});
+handlePage('app-settings', (contents) => ({
+	zoom: Math.round(contents.getZoomFactor() * 100),
+	backupFolder: (atLibrary() && backupState().folder) || null
+}));
+// Chromium keeps it for each address.
+handlePage('app-zoom', (contents, percent) => {
+	const factor = Number(percent) / 100;
+	if (factor >= 0.5 && factor <= 3) contents.setZoomFactor(factor);
+});
+
 function setMenu() {
 	const mac = process.platform === 'darwin';
 	Menu.setApplicationMenu(
@@ -542,14 +607,11 @@ function setMenu() {
 			{
 				label: 'File',
 				submenu: [
-					{ label: 'Change where you write', click: () => home && void showStart() },
+					{ label: 'Change where you write', click: changePlace },
 					{ type: 'separator' },
 					{ label: 'Back up now', click: () => void backUpNow() },
 					{ label: 'Choose the backup folder', click: () => void chooseBackupFolder() },
-					{
-						label: 'Show the library folder',
-						click: () => void shell.openPath(existsSync(libraryFolder) ? libraryFolder : data)
-					},
+					{ label: 'Show the library folder', click: showLibraryFolder },
 					{ type: 'separator' },
 					{ role: mac ? 'close' : 'quit' }
 				]

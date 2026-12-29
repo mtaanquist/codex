@@ -5,7 +5,7 @@ Codex is also an app for macOS, Windows and Linux. The first time you open it, i
 - **On this computer.** Your library is kept on this computer. There is no account and nothing to sign in to, and it works without the internet.
 - **On a Codex server.** The app opens the Codex you give the address of, and you sign in there with your password or your sign-in provider. Passkeys may not work in the app, and a sign-in link from an email opens in your browser instead.
 
-To choose again later, open the File menu and select "Change where you write". The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
+To choose again later, select "Change where you write" in the menu at the top right of any page. The two are separate: a library on your computer is not sent to a server, and what is on a server is not copied to your computer.
 
 ## Installing it
 
@@ -30,7 +30,7 @@ The Assistant, search by meaning, and listening with a voice service use a model
 You can take everything with you and go on writing without the website.
 
 1. On the website, open your account page, go to Security, and find "Move to the desktop app". Prepare a library file and download it.
-2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, you find it under "Change where you write" in the File menu.
+2. Open the desktop app and choose "Open a library file". If you already write somewhere in the app, select "Change where you write" in the menu at the top right first.
 3. Pick the file you downloaded.
 
 The library file has all your writing, worldbuilding, notes, History and images. Published pages, passwords, and the keys of the services you connected are not in it, so enter those keys again in the app.
@@ -41,11 +41,19 @@ If the app already has a library, it asks before it opens the one from the file,
 
 If the app says that the file is from a newer Codex, install the newest version of the app and try again.
 
+## Settings of the app
+
+With a library on your computer, the menu at the top right has App settings in place of Account settings. On a server it has both.
+
+Under Appearance, Desktop app has what only the app can do: the zoom, full screen, where you write, and backups. The same is in the search: press Ctrl+K (Cmd+K on macOS) and type "zoom" or "back up", for example.
+
+If the server runs an older Codex, its pages do not have these. On Windows and Linux, press Alt to show a menu bar with them. On macOS they are in the File and View menus at the top of the screen.
+
 ## Backups
 
 A library on your computer is only on your computer. If it breaks or gets lost, so does your writing, unless you have a backup.
 
-In the File menu, select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and keeps those of the newest 14 days. "Back up now" saves one at once.
+Open App settings, then Appearance, Desktop app, and select "Choose the backup folder". Best is a folder on another disk, or one that a service such as Dropbox or iCloud keeps in sync. Codex then saves a library file there every day that you open it, and keeps those of the newest 14 days. "Back up now" saves one at once.
 
 To go back to a backup, or to move to another computer, choose "Open a library file" as above and pick the backup.
 
@@ -53,4 +61,4 @@ Do not put the library itself in a synced folder, and do not copy it while Codex
 
 ## Where your library is
 
-"Show the library folder" in the File menu opens it. It is one folder with the database and your images. Removing the app does not remove the library.
+"Show the library folder", in the same place, opens it. It is one folder with the database and your images. Removing the app does not remove the library.
