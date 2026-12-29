@@ -1,7 +1,7 @@
 {
-	"name": "codex-library",
-	"productName": "Codex Library",
-	"desktopName": "codex-library.desktop",
+	"name": "codex-writing",
+	"productName": "Codex Writing",
+	"desktopName": "codex-writing.desktop",
 	"private": true,
 	"license": "MIT",
 	"version": "0.0.0",
@@ -59,7 +59,7 @@
 				]
 			}
 		],
-		"artifactName": "codex-library-${version}-${os}-${arch}.${ext}",
+		"artifactName": "codex-writing-${version}-${os}-${arch}.${ext}",
 		"mac": {
 			"target": [
 				"dmg"
@@ -79,7 +79,7 @@
 				"AppImage"
 			],
 			"category": "Office",
-			"executableName": "codex-library",
+			"executableName": "codex-writing",
 			"syncDesktopName": true
 		},
 		"publish": null
