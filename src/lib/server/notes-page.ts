@@ -31,10 +31,12 @@ export async function selectedNote(userId: string, url: URL, belongs: (note: Not
 	// Guard the uuid casts: a tampered query value would throw in Postgres
 	// and 500 instead of being ignored.
 	const noteId = url.searchParams.get('note');
-	let selected: Note | null = null;
+	let selected: (Note & { readAt: string }) | null = null;
 	if (noteId && isUuid(noteId)) {
+		// Before the read: see note-session.
+		const readAt = new Date().toISOString();
 		const note = await getNote(db, noteId, userId);
-		if (note && belongs(note)) selected = note;
+		if (note && belongs(note)) selected = { ...note, readAt };
 	}
 
 	let revisionRows: RevisionRow[] = [];

@@ -41,6 +41,8 @@ export type RecordSaver<F> = {
 	landed: (fields: F) => void;
 	// The fields the server last confirmed it holds for this editor.
 	saved: () => F;
+	// The server's time as it answered the last save that landed; '' before one.
+	landedAt: () => string;
 	// What tells the fields the writer changed in this window: saved, or while
 	// a conflict is reported, what was saved when it was reported, so a save
 	// forced out since (Load newer version sends the edits first) does not
@@ -65,6 +67,7 @@ export function createRecordSaver<F>(options: {
 	const { url, text, onConflict } = options;
 	const bases = createSaveBases(text(options.initial));
 	let saved = options.initial;
+	let landedAt = '';
 	let overwrite = false;
 	// Bumped whenever the editor settles a conflict, so a refusal for an older
 	// save does not bring the notice back.
@@ -142,7 +145,11 @@ export function createRecordSaver<F>(options: {
 				if (!response.ok) throw saveFailure(response.status);
 				// A later save of this editor's landed first; this one changed
 				// nothing, so the server does not hold its fields.
-				const answer = (await response.json().catch(() => ({}))) as { superseded?: boolean };
+				const answer = (await response.json().catch(() => ({}))) as {
+					superseded?: boolean;
+					savedAt?: string;
+				};
+				landedAt = answer.savedAt ?? landedAt;
 				if (answer.superseded) return;
 			} finally {
 				clearTimeout(timer);
@@ -192,6 +199,7 @@ export function createRecordSaver<F>(options: {
 			if (!bases.knows(hash)) bases.resume([...bases.current(), hash]);
 		},
 		saved: () => saved,
+		landedAt: () => landedAt,
 		base: () => conflictSaved ?? saved,
 		position: () => ({ baseHashes: bases.current(), order: { source, seq } }),
 		resume(position) {

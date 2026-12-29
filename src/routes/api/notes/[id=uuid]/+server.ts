@@ -18,9 +18,10 @@ import { isUuid } from '#lib/slug';
 // whole note, for the notes card.
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	if (url.searchParams.has('open')) {
+		const readAt = new Date().toISOString();
 		const note = await openCardNote(db, params.id, locals.user!.id);
 		if (!note) error(404, 'That note does not exist.');
-		return Response.json(note, { headers: { 'cache-control': 'no-store' } });
+		return Response.json({ ...note, readAt }, { headers: { 'cache-control': 'no-store' } });
 	}
 	const [row] = await db
 		.select({ landedSaves: notes.landedSaves, title: notes.title, bodyMd: notes.bodyMd })

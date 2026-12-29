@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu, startStoryInUniverse } from './library';
 
@@ -618,6 +618,93 @@ test('a note first saved while a page loads is in the list on that page', async 
 	await expect(card.getByRole('status')).toHaveText('Saved');
 	await expect(page).toHaveURL('/notes');
 	await expect(page.locator('.note-row', { hasText: text })).toHaveCount(1);
+});
+
+// The note of sceneWithNote, and another, on the All notes page.
+async function twoNotes(page: Page, stamp: number) {
+	const { card } = await sceneWithNote(page, stamp);
+	await card.getByRole('button', { name: 'New note' }).click();
+	await expect(card.getByLabel('Note title')).toHaveValue('');
+	await card.getByLabel('Note title').fill(`Other ${stamp}`);
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await gotoReady(page, '/notes');
+	const row = (name: string) => page.locator('.note-row', { hasText: `${name} ${stamp}` });
+	return { card, row, own: page.locator('#main .cm-content') };
+}
+
+test('Back goes one page, with unsaved text here and the note there changed in the card', async ({
+	page
+}) => {
+	const stamp = Date.now();
+	const { card, row, own } = await twoNotes(page, stamp);
+	await row('Toll').click();
+	await expect(own).toHaveText(`Toll ${stamp}`);
+	await row('Other').click();
+	await expect(page.locator('#main').getByLabel('Note title')).toHaveValue(`Other ${stamp}`);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	await page.keyboard.type(' paid');
+	await expect(card.getByRole('status')).toHaveText('Saved');
+	await card.getByRole('button', { name: 'Close' }).click();
+	await own.click();
+	await page.keyboard.type('Unsaved.');
+	await page.goBack();
+	await expect(own).toHaveText(`Toll ${stamp} paid`);
+	await page.waitForTimeout(500);
+	await expect(page).toHaveURL(/note=/);
+	await page.goForward();
+	await expect(own).toHaveText('Unsaved.');
+});
+
+test('a note opened in full while another page loads is open once', async ({ page }) => {
+	const stamp = Date.now();
+	const { card, row, own } = await twoNotes(page, stamp);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	const text = card.getByRole('textbox', { name: 'Note text' });
+	await expect(text).toBeFocused();
+	await slowly(page, '**/__data.json*', 1000);
+	await row('Other').click();
+	await card.getByRole('button', { name: 'Open in full' }).click();
+	await text.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' to');
+	await expect(card).toHaveCount(0);
+	// The page took it over, cursor and all.
+	await expect(own).toBeFocused();
+	await page.keyboard.type(' the last');
+	await expect(own).toHaveText(`Toll ${stamp} to the last`);
+	await page.keyboard.press('ControlOrMeta+KeyZ');
+	await expect(own).not.toHaveText(`Toll ${stamp} to the last`);
+	await expect(page.locator('.revision-banner')).toHaveCount(0);
+});
+
+test('a save that never answers holds up nothing', async ({ page }) => {
+	const stamp = Date.now();
+	const { card, row, own } = await twoNotes(page, stamp);
+	await page.keyboard.press('ControlOrMeta+Alt+KeyN');
+	await card.getByRole('option', { name: `Toll ${stamp}` }).click();
+	await expect(card.getByRole('textbox', { name: 'Note text' })).toBeFocused();
+	const held: Route[] = [];
+	let answers = false;
+	await page.route('**/api/notes/*', (route) => {
+		if (route.request().method() === 'PUT' && !answers) held.push(route);
+		else void route.continue();
+	});
+	await page.keyboard.type(' kept');
+	await card.getByRole('button', { name: 'Close' }).click();
+	await row('Toll').click();
+	await expect(own).toHaveText(`Toll ${stamp} kept`, { timeout: 3000 });
+	await row('Other').click();
+	await expect(page.locator('#main').getByLabel('Note title')).toHaveValue(`Other ${stamp}`, {
+		timeout: 3000
+	});
+	// Its row follows once the save lands, though the note was left long before.
+	await expect(row('Toll')).not.toContainText('kept');
+	answers = true;
+	for (const route of held) await route.continue();
+	await expect(row('Toll')).toContainText('kept');
 });
 
 // Written while the server cannot be reached and left: the outbox makes it later.
