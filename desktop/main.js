@@ -66,15 +66,30 @@ async function useComputer() {
 	home = library.origin;
 	// Good for another year from today.
 	const [kept] = await session.defaultSession.cookies.get({ url: home, name: 'session' });
-	if (kept) await keepSession(home, kept.value);
+	await keepSession(home, kept?.value ?? (await library.signIn()));
+	await warmUp(home);
 	await openHome();
-	warmSettings();
 	void backUpIfDue();
 }
 
-/** The first look at the settings would wait for the server to load its code. */
-const warmSettings = () =>
-	void net.fetch(`${home}/account`, { credentials: 'include' }).catch(() => {});
+/**
+ * The server loads the code of a page when it is first asked for, which a virus
+ * scanner makes slow. So ask for each kind of page while the writer still waits;
+ * nothing has to have the id x for that.
+ * @param {string} origin
+ */
+const warmUp = (origin) =>
+	Promise.all(
+		['', 'account', 'stories/x', 'stories/x/plan', 'universes/x', 'universes/x/plan', 'docs'].map(
+			(path) =>
+				net
+					.fetch(`${origin}/${path}`, {
+						credentials: 'include',
+						signal: AbortSignal.timeout(30_000)
+					})
+					.catch(() => {})
+		)
+	);
 
 /** @param {string} url @param {string} value */
 const keepSession = (url, value) =>
@@ -534,8 +549,6 @@ function useWindow(next) {
 		try {
 			await keepSession(library.origin, await library.signIn());
 			await webContents.loadURL(url).catch(() => {});
-			// Refused before this in a new library.
-			warmSettings();
 		} catch (error) {
 			await showStart({ error: `Your library did not open. ${words(error)}` });
 		}
