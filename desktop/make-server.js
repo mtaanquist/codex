@@ -2,7 +2,7 @@
 // `npm run build`. Each program is packed into one file with all it imports: a
 // start then opens a few dozen files instead of thousands, each of which a
 // virus scanner may read first.
-import { cpSync, globSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, globSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { build } from 'vite';
 
@@ -52,10 +52,23 @@ for (const path of [
 			ssr: join(root, path),
 			outDir: folder,
 			emptyOutDir: false,
-			license: { fileName: `${packed}.licenses.md` },
 			rolldownOptions: { output: { entryFileNames: packed, codeSplitting: false } }
 		}
 	});
 	// Under the name it has in the source, where everything looks for it.
 	if (packed !== basename(path)) writeFileSync(join(server, path), `import './${packed}';\n`);
+}
+
+// The licences of the packages in it, whose own files are no longer there.
+const { packages } = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+for (const [path, { dev, version }] of Object.entries(packages)) {
+	if (!path || dev) continue;
+	for (const file of globSync(`${path}/{LICENSE,LICENCE,License,license,licence,NOTICE,COPYING}*`, {
+		cwd: root
+	})) {
+		appendFileSync(
+			join(server, 'THIRD-PARTY-LICENSES.txt'),
+			`${path.split('node_modules/').at(-1)} ${version}\n\n${readFileSync(join(root, file), 'utf8')}\n\n`
+		);
+	}
 }

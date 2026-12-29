@@ -207,7 +207,11 @@ export async function openLibrary({ writer, onCrash, ...library }) {
 		const migrated = join(library.folder, 'database', 'codex-migrated.json');
 		if (!existsSync(migrated) || readFileSync(migrated, 'utf8') !== journal) {
 			await script('scripts/migrate.ts');
-			writeFileSync(migrated, journal);
+			try {
+				writeFileSync(migrated, journal);
+			} catch {
+				// It only saves time: the next start runs the script again.
+			}
 		}
 		const app = keep('server', start('server.js'));
 		keep(
