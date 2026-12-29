@@ -93,7 +93,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 		: null;
 	return {
 		story: { id: story.id, slug: story.slug, title: story.title, universeId: story.universeId },
-		universe: { slug: universe.slug, name: universe.name },
+		universe: { id: universe.id, slug: universe.slug, name: universe.name },
 		reading: await readingPageRef(db, story.id),
 		chapters: content.chapters,
 		scenes,

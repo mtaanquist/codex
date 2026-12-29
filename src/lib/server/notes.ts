@@ -473,6 +473,11 @@ export async function saveNote(
 	if (!save.create && !(await getNote(db, noteId, userId)))
 		return { ok: false, code: 'not_found', reason: 'That note does not exist.' };
 	const next = noteFields(save.title, save.bodyMd);
+	// Before the note is made: refused after, it would stay behind empty.
+	if (save.create && !save.overwrite && titleTooLong(next.title, null)) {
+		if (!(await getNote(db, noteId, userId)))
+			return { ok: false, code: 'invalid', reason: TITLE_TOO_LONG };
+	}
 	return await db.transaction(async (tx) => {
 		if (save.create) await insertNewNote(tx, noteId, userId, save.create);
 		// Read under the row lock, so two tabs cannot both pass the check.
