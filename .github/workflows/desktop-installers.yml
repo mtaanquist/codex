@@ -2,7 +2,8 @@ name: Desktop installers
 
 # Builds the desktop app for each system on a runner of that system, tries the
 # packaged app there, and attaches the installers to the release. The Release
-# workflow dispatches this at the new tag; a pull request only builds and tests.
+# workflow dispatches this at the new tag; a pull request builds, tests
+# and keeps the installers for a week.
 on:
   pull_request:
     paths:
@@ -67,6 +68,19 @@ jobs:
           CSC_FOR_PULL_REQUEST: 'true'
           TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
         run: npm run dist --prefix desktop -- -c.extraMetadata.version="${TAG#v}"
+      - name: Keep the installers, to try them before a release
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+            desktop/dist/*.deb
+            desktop/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Check the signature
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict desktop/dist/mac*/*.app
