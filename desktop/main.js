@@ -123,7 +123,8 @@ const backupState = () => {
 	if (!existsSync(backupPath)) return {};
 	try {
 		return JSON.parse(readFileSync(backupPath, 'utf8'));
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
 		// Damaged: ask for the folder again at once, or the backups stop unseen.
 		return { askedAt: 1 };
 	}
@@ -179,9 +180,10 @@ async function chooseBackupFolder() {
 
 async function backUpNow() {
 	if (!window) return;
-	if (!library) {
+	if (!library || home !== library.origin) {
 		await dialog.showMessageBox(window, {
-			message: 'Only a library on this computer is backed up here.'
+			message: 'Open the library on this computer first.',
+			detail: 'Only that is backed up here, not what is on a server.'
 		});
 		return;
 	}
@@ -574,6 +576,10 @@ async function start() {
 	try {
 		// A copy of the writing, when opening a library file was cut off.
 		rmSync(`${libraryFolder}.new`, { recursive: true, force: true });
+	} catch {
+		// The last run may still be letting go of it. The next start tries again.
+	}
+	try {
 		const choice = savedChoice();
 		if (choice?.use === 'computer') {
 			await showStart({ opening: '1' });

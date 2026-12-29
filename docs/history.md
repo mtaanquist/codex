@@ -17,7 +17,8 @@ migrations and queries needed no change. PGlite has fsync off, so the app turns
 it on and flushes itself, or a power cut would lose confirmed saves. Its own
 socket package mixed up the messages of connections, so
 `desktop/connections.js` speaks the protocol. There is one real session: a
-query on the outer connection inside a transaction waits for ever, which
+query on the outer connection inside a transaction waits until the transaction
+is dropped after a minute, which
 `desktop/run-suite.js` would show. Moving away from a web instance (#2975,
 Mads) needed a file of its own: the account export is for reading. The library
 file is also the backup format, opens only into an empty library, and leaves

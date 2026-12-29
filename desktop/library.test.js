@@ -40,8 +40,9 @@ test('opens at the same address with the same writer the second time', async () 
 		await second.close();
 	}
 
-	// Without its settings file the writing still opens.
+	// The same when the settings file is damaged.
 	writeFileSync(join(folder, 'library.json'), '');
 	const third = await open();
 	await third.close();
+	assert.equal(third.origin, first.origin);
 });
