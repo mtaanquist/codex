@@ -454,13 +454,14 @@
 			// A text match carries the search along, so the editor can select
 			// the occurrence it lands on.
 			// The search endpoint builds each href as an app path.
-			run: result.id
-				? () => afterClose(() => openNote(result.id!))
-				: navigate(
-						result.type === 'passage'
-							? withQuery(result.href as ResolvedPathname, { find: query.trim() })
-							: (result.href as ResolvedPathname)
-					)
+			run:
+				result.type === 'note'
+					? () => afterClose(() => openNote(result.id!))
+					: navigate(
+							result.type === 'passage'
+								? withQuery(result.href as ResolvedPathname, { find: query.trim() })
+								: (result.href as ResolvedPathname)
+						)
 		}))
 	]);
 

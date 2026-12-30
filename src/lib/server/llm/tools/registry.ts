@@ -121,7 +121,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'search_text',
 		description:
-			'Search the stories, scenes, entities, and prose in this universe by substring (prose is searched only for queries of three or more characters). Returns labelled results with links, at most five of each type; moreOf names the types that had more, so search for something narrower. A character, place or lore result has its id, and a character or place the stories it is added to (empty when it is in the universe only). Two entries can share a name: the one added to a story is the one the scenes of that story refer to.',
+			'Search the stories, scenes, entities, and prose in this universe by substring (prose is searched only for queries of three or more characters). Returns labelled results with links, at most five of each type; moreOf names the types that had more, so search for something narrower. A character, place or lore result has its id, and a character or place the stories it is added to (empty when it is in none, or only in stories you may not read). Two entries can share a name: the one added to a story is the one the scenes of that story refer to.',
 		parameters: obj({ query: str('The text to search for.') }, ['query'])
 	},
 	{
