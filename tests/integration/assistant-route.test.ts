@@ -207,9 +207,12 @@ describe('assistantSseResponse', () => {
 			const response = sse(new Request('http://localhost/api/assistant/chat', { method: 'POST' }));
 			expect(response.headers.get('x-accel-buffering')).toBe('no');
 			const reader = response.body!.getReader();
-			vi.advanceTimersByTime(15_000);
-			const first = await reader.read();
-			expect(new TextDecoder().decode(first.value)).toBe(': wait\n\n');
+			// At once, which sends the headers, and again while it stays silent.
+			for (const wait of [0, 15_000]) {
+				vi.advanceTimersByTime(wait);
+				const { value } = await reader.read();
+				expect(new TextDecoder().decode(value)).toBe(': wait\n\n');
+			}
 			answer();
 			let rest = '';
 			for (;;) {
@@ -243,6 +246,8 @@ describe('assistantSseResponse', () => {
 			})
 		);
 		const reader = response.body!.getReader();
+		// The comment that sends the headers.
+		await reader.read();
 		const first = await reader.read();
 		expect(parseFrames(new TextDecoder().decode(first.value))).toEqual([
 			{ type: 'token', text: 'A partial ' }
