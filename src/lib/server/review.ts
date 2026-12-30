@@ -46,6 +46,7 @@ export {
 	isOwnNote,
 	isOwnThread,
 	followUpExists,
+	listOthersNotes,
 	listOwnNotes,
 	getOwnNote,
 	updateAssistantSuggestion,

@@ -1078,6 +1078,182 @@ export async function listOwnNotes(
 	};
 }
 
+type NoteAuthor = 'writer' | 'guest reviewer' | 'Assistant' | 'app';
+export type OthersNotes = {
+	notes: {
+		id: string;
+		from: NoteAuthor;
+		sceneId: string;
+		sceneTitle: string | null;
+		// The words it is about; null for a note on the whole scene.
+		passage: string | null;
+		text: string;
+		resolved: boolean;
+		createdAt: Date;
+		lastReply?: { from: NoteAuthor; text: string };
+	}[];
+	edits: {
+		id: string;
+		from: NoteAuthor;
+		sceneId: string;
+		sceneTitle: string | null;
+		status: 'pending' | 'accepted' | 'rejected';
+		withdrawn?: true;
+		original: string;
+		replacement: string;
+		reason: string | null;
+		createdAt: Date;
+	}[];
+	truncated: boolean;
+};
+
+const OTHERS_NOTES_LISTED = 50;
+const OTHERS_NOTE_TEXT = 600;
+
+// Who wrote it, by kind only: a guest reviewer's name is never given.
+function authorKind(row: {
+	userId: string | null;
+	assistant: boolean;
+	clientHost: string | null;
+}): NoteAuthor {
+	if (row.userId) return 'writer';
+	if (row.assistant) return 'Assistant';
+	return row.clientHost !== null ? 'app' : 'guest reviewer';
+}
+
+// The notes and suggested edits on a story that this program did not write, open ones
+// first and then the newest, to read only: nothing here can be answered or revised by it.
+export async function listOthersNotes(
+	db: Database,
+	storyId: string,
+	author: MachineAuthor,
+	sceneId?: string
+): Promise<OthersNotes> {
+	const byOthers = (table: typeof reviewComments | typeof reviewSuggestions) =>
+		sql`not coalesce(${writtenBy(table, author)}, false)`;
+	const noteRows = await db
+		.select({
+			id: reviewThreads.id,
+			userId: reviewComments.authorUserId,
+			assistant: reviewComments.assistant,
+			clientHost: reviewComments.clientHost,
+			sceneId: reviewThreads.sceneId,
+			sceneTitle: scenes.title,
+			anchorStart: reviewThreads.anchorStart,
+			anchorEnd: reviewThreads.anchorEnd,
+			baseBody: revisions.bodyMd,
+			text: reviewComments.bodyMd,
+			resolvedAt: reviewThreads.resolvedAt,
+			createdAt: reviewThreads.createdAt
+		})
+		.from(reviewThreads)
+		.innerJoin(reviewComments, eq(reviewComments.threadId, reviewThreads.id))
+		.innerJoin(scenes, eq(reviewThreads.sceneId, scenes.id))
+		.leftJoin(revisions, eq(reviewThreads.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewThreads.storyId, storyId),
+				sceneId ? eq(reviewThreads.sceneId, sceneId) : undefined,
+				isNull(reviewThreads.suggestionId),
+				isNull(scenes.deletedAt),
+				byOthers(reviewComments),
+				IS_OPENING_COMMENT
+			)
+		)
+		.orderBy(sql`${reviewThreads.resolvedAt} is not null`, desc(reviewThreads.createdAt))
+		.limit(OTHERS_NOTES_LISTED + 1);
+	const editRows = await db
+		.select({
+			id: reviewSuggestions.id,
+			userId: reviewSuggestions.authorUserId,
+			assistant: reviewSuggestions.assistant,
+			clientHost: reviewSuggestions.clientHost,
+			sceneId: reviewSuggestions.sceneId,
+			sceneTitle: scenes.title,
+			status: reviewSuggestions.status,
+			withdrawnAt: reviewSuggestions.withdrawnAt,
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			baseBody: revisions.bodyMd,
+			replacement: reviewSuggestions.replacement,
+			proposedReplacement: reviewSuggestions.proposedReplacement,
+			reason: reviewSuggestions.reason,
+			createdAt: reviewSuggestions.createdAt
+		})
+		.from(reviewSuggestions)
+		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.storyId, storyId),
+				sceneId ? eq(reviewSuggestions.sceneId, sceneId) : undefined,
+				isNull(scenes.deletedAt),
+				byOthers(reviewSuggestions)
+			)
+		)
+		.orderBy(sql`${reviewSuggestions.status} <> 'pending'`, desc(reviewSuggestions.createdAt))
+		.limit(OTHERS_NOTES_LISTED + 1);
+	const notes = noteRows.slice(0, OTHERS_NOTES_LISTED);
+	const replyRows = notes.length
+		? await db
+				.selectDistinctOn([reviewComments.threadId], {
+					id: reviewComments.id,
+					threadId: reviewComments.threadId,
+					userId: reviewComments.authorUserId,
+					assistant: reviewComments.assistant,
+					clientHost: reviewComments.clientHost,
+					text: reviewComments.bodyMd
+				})
+				.from(reviewComments)
+				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
+				.where(
+					and(
+						inArray(
+							reviewComments.threadId,
+							notes.map((note) => note.id)
+						),
+						sql`not (${IS_OPENING_COMMENT})`
+					)
+				)
+				.orderBy(reviewComments.threadId, desc(reviewComments.createdAt))
+		: [];
+	const lastReplies = new Map(replyRows.map((row) => [row.threadId, row]));
+	return {
+		notes: notes.map((note) => {
+			const reply = lastReplies.get(note.id);
+			return {
+				id: note.id,
+				from: authorKind(note),
+				sceneId: note.sceneId,
+				sceneTitle: note.sceneTitle,
+				passage:
+					note.anchorStart !== null && note.anchorEnd !== null && note.baseBody !== null
+						? clipped(note.baseBody.slice(note.anchorStart, note.anchorEnd), LISTED_TEXT)
+						: null,
+				text: clipped(note.text, OTHERS_NOTE_TEXT),
+				resolved: note.resolvedAt !== null,
+				createdAt: note.createdAt,
+				...(reply && {
+					lastReply: { from: authorKind(reply), text: clipped(reply.text, OTHERS_NOTE_TEXT) }
+				})
+			};
+		}),
+		edits: editRows.slice(0, OTHERS_NOTES_LISTED).map((edit) => ({
+			id: edit.id,
+			from: authorKind(edit),
+			sceneId: edit.sceneId,
+			sceneTitle: edit.sceneTitle,
+			status: edit.status,
+			...(edit.withdrawnAt !== null ? { withdrawn: true as const } : {}),
+			original: clipped(edit.baseBody.slice(edit.rangeStart, edit.rangeEnd), LISTED_TEXT),
+			replacement: clipped(shownReplacement(edit), LISTED_TEXT),
+			reason: edit.reason && clipped(edit.reason, LISTED_TEXT),
+			createdAt: edit.createdAt
+		})),
+		truncated: noteRows.length > OTHERS_NOTES_LISTED || editRows.length > OTHERS_NOTES_LISTED
+	};
+}
+
 type OwnEditView = {
 	id: string;
 	sceneId: string;

@@ -181,7 +181,13 @@ async function runTool(
 				staged: false
 			};
 		case 'list_review_notes':
-			return { result: await listReviewNotes(ctx, asString(args.storyId)), staged: false };
+			return {
+				result: await listReviewNotes(ctx, asString(args.storyId), {
+					everyone: args.everyone === true,
+					sceneId: asString(args.sceneId)
+				}),
+				staged: false
+			};
 		case 'get_review_note':
 			return { result: await getReviewNote(ctx, asString(args.noteId)), staged: false };
 		case 'suggest_edit':

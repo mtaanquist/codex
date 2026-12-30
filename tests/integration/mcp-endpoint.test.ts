@@ -1,3 +1,4 @@
+import { openOthersNotes } from '../../src/lib/server/llm/scene-review-notes';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -2906,6 +2907,88 @@ describe('list_review_notes', () => {
 		otherEdits: { id: string; writerRepliedLast: boolean }[];
 	};
 	const listed = async () => JSON.parse((await list(alice, alice.storyId)).text) as Listed;
+
+	it('lists what others left on request, by kind of author and never by name (#3067)', async () => {
+		await setBody(alice, PARAGRAPHS);
+		const mine = idIn((await comment(alice)).text);
+		const [invitation] = await db
+			.insert(reviewInvitations)
+			.values({ storyId: alice.storyId, createdBy: alice.userId, tokenHash: 'guest-hash' })
+			.returning();
+		const [guest] = await db
+			.insert(reviewers)
+			.values({ invitationId: invitation.id, displayName: 'Gwendolen Guest' })
+			.returning();
+		const thread = async (author: Parameters<typeof createThread>[1]['author'], body: string) => {
+			const made = await createThread(db, {
+				storyId: alice.storyId,
+				sceneId: alice.sceneId,
+				anchor: null,
+				author,
+				body
+			});
+			if (!made.ok) throw new Error(made.reason);
+			return made.threadId;
+		};
+		const guests = await thread({ reviewerId: guest.id }, 'Who holds the lamp?');
+		await writerSays(alice, guests, 'Nobody, on purpose.');
+		await thread({ userId: alice.userId }, 'Check the tide.');
+		await thread({ assistant: true }, 'The dark is told twice.');
+		const second = await connect(alice.userId, 'Second');
+		await edit({ ...alice, token: second }, { original: 'open', replacement: 'shut' });
+
+		expect(JSON.parse((await list(alice, alice.storyId)).text)).not.toHaveProperty('others');
+		const all = async (args: Record<string, unknown> = {}) =>
+			(
+				await call(alice, 'list_review_notes', {
+					universeId: alice.universeId,
+					storyId: alice.storyId,
+					everyone: true,
+					...args
+				})
+			).text;
+		const text = await all();
+		expect(text).not.toContain('Gwendolen');
+		const { notes, others } = JSON.parse(text);
+		expect(notes.map((note: { id: string }) => note.id)).toEqual([mine]);
+		expect(others.notes).toHaveLength(3);
+		expect(others.notes).toContainEqual(
+			expect.objectContaining({
+				id: guests,
+				from: 'guest reviewer',
+				text: 'Who holds the lamp?',
+				lastReply: { from: 'writer', text: 'Nobody, on purpose.' }
+			})
+		);
+		expect(others.notes.map((note: { from: string }) => note.from).sort()).toEqual([
+			'Assistant',
+			'guest reviewer',
+			'writer'
+		]);
+		expect(others.edits).toEqual([
+			expect.objectContaining({ from: 'app', original: 'open', replacement: 'shut' })
+		]);
+		expect(await all({ sceneId: bob.sceneId })).toContain('No scene with that id');
+		// Read only: none of them can be answered.
+		expect(
+			(
+				await call(alice, 'reply_in_thread', {
+					universeId: alice.universeId,
+					threadId: guests,
+					comment: 'x'
+				})
+			).text
+		).toContain('No thread with that id');
+
+		// A review pass in the app is told of them too.
+		const carried = await openOthersNotes(db, alice.storyId, alice.sceneId);
+		expect(carried.map((note) => note.from)).toEqual([
+			'an app',
+			'a guest reviewer',
+			'the writer',
+			'an app'
+		]);
+	});
 
 	it('lists the apps own notes with what became of their edits', async () => {
 		await setBody(alice, PARAGRAPHS);

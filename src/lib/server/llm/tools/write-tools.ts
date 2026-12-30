@@ -16,6 +16,7 @@ import {
 	getOwnNote,
 	isOwnNote,
 	isOwnThread,
+	listOthersNotes,
 	listOwnNotes,
 	listSuggestions,
 	MAX_COMMENT_LENGTH,
@@ -388,7 +389,11 @@ function passLink(
 }
 
 // The caller's own notes on one story of the universe (see listOwnNotes).
-export async function listReviewNotes(ctx: ToolContext, storyId: string): Promise<string> {
+export async function listReviewNotes(
+	ctx: ToolContext,
+	storyId: string,
+	opts: { everyone?: boolean; sceneId?: string } = {}
+): Promise<string> {
 	const [story] = isUuid(storyId)
 		? await ctx.db
 				.select({ id: stories.id })
@@ -407,11 +412,28 @@ export async function listReviewNotes(ctx: ToolContext, storyId: string): Promis
 		return 'No story with that id.';
 	}
 	const listed = await listOwnNotes(ctx.db, storyId, stagingAuthor(ctx));
+	// A review reply lands where guests read it, so it is not handed the others' notes.
+	const everyone = opts.everyone && !ctx.scope?.storyOnly;
+	if (everyone && opts.sceneId && !(await loadScene(ctx, opts.sceneId))) {
+		return 'No scene with that id in this story.';
+	}
+	const others = everyone
+		? await listOthersNotes(ctx.db, storyId, stagingAuthor(ctx), opts.sceneId)
+		: null;
 	return JSON.stringify({
 		notes: listed.notes,
 		// Suggested edits that belong to no note.
 		otherEdits: listed.edits,
-		...(listed.truncated ? { truncated: 'Only the newest are listed.' } : {})
+		...(listed.truncated ? { truncated: 'Only the newest are listed.' } : {}),
+		...(others && {
+			others: {
+				notes: others.notes,
+				edits: others.edits,
+				...(others.truncated
+					? { truncated: 'Only some are listed. Pass a sceneId to see the ones on one scene.' }
+					: {})
+			}
+		})
 	});
 }
 

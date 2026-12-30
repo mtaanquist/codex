@@ -87,6 +87,7 @@ import {
 import {
 	turnedDownAssistantNotes,
 	openAssistantNotes,
+	openOthersNotes,
 	priorNotesBudget
 } from './scene-review-notes.ts';
 export { countAssistantNotes, TURNED_DOWN_CAP, priorNotesBudget } from './scene-review-notes.ts';
@@ -259,11 +260,14 @@ export async function reviewOneScene(
 		}
 	}
 	const own = await openAssistantNotes(db, opts.scene.id);
+	const others = await openOthersNotes(db, opts.storyId, opts.scene.id);
 	// Within their own share of the model's window (see priorNotesBudget), so a
 	// long run of stopped passes cannot crowd the scene out of the request. The
 	// chapter pattern notes go last, as the newest.
 	const prior = newestNotesWithin(
 		priorForPass(categories, [
+			// First, so the Assistant's own are kept when they do not all fit.
+			...others,
 			...own,
 			...(opts.extraPrior ?? []).filter(
 				(note) => !own.some((o) => o.kind === note.kind && o.body === note.body)
