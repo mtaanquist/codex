@@ -49,7 +49,7 @@ Names from your world are underlined as you write. Hover over one to see its sum
 
 To make a new entry from a name in the text, select the name, right-click it, and choose "New character", "New place", or a lore category.
 
-If two entries have the same name, it gets a dotted underline. Hover over it to pick which one the story means.
+If two entries have the same name (a straight or curly apostrophe makes no difference), it gets a dotted underline. Hover over it to pick which one the story means.
 
 ## TODOs
 

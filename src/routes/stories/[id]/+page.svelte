@@ -435,6 +435,7 @@
 
 	// The editor's create-from-selection menu; the refreshed page data
 	// reconfigures the underlines, so the new name lights up in place.
+	let askedAboutName = '';
 	async function createEntity(
 		type: 'character' | 'place' | 'lore_entry',
 		name: string,
@@ -443,8 +444,15 @@
 		const response = await fetch(`/api/stories/${data.story.id}/entities`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ type, name, ...(categoryId ? { categoryId } : {}) })
+			body: JSON.stringify({
+				type,
+				name,
+				...(categoryId ? { categoryId } : {}),
+				...(askedAboutName === name ? { sameName: true } : {})
+			})
 		});
+		// The name is taken: choosing again makes the second entry.
+		askedAboutName = response.status === 409 ? name : '';
 		if (!response.ok) {
 			return await apiErrorMessage(response, 'Could not create it.');
 		}

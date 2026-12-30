@@ -3,6 +3,7 @@ import { Decoration, EditorView, keymap, ViewPlugin, WidgetType } from '@codemir
 import { Prec, type Extension } from '@codemirror/state';
 import type { ViewUpdate, DecorationSet } from '@codemirror/view';
 import type { MentionEntity } from './editor-mentions';
+import { foldQuotes, nameKey } from './fold-quotes';
 import { entityLetter } from './entity-color';
 import { badgeBackground, badgeImageSrc, letterFill } from './entity-badge';
 
@@ -12,7 +13,7 @@ const MIN_PREFIX = 2;
 // How far back from the cursor a name being typed can start.
 const LOOKBEHIND = 50;
 
-// Every way an entity can be written, deduplicated case-insensitively.
+// Every way an entity can be written, deduplicated by nameKey.
 function candidateNames(entities: MentionEntity[]): string[] {
 	const seen = new Set<string>();
 	const names: string[] = [];
@@ -20,7 +21,7 @@ function candidateNames(entities: MentionEntity[]): string[] {
 		for (const name of [entity.name, ...entity.aliases]) {
 			const trimmed = name.trim();
 			if (!trimmed) continue;
-			const key = trimmed.toLowerCase();
+			const key = nameKey(trimmed);
 			if (seen.has(key)) continue;
 			seen.add(key);
 			names.push(trimmed);
@@ -33,9 +34,9 @@ function candidateNames(entities: MentionEntity[]): string[] {
 // matches case-insensitively and a fully typed name is no longer offered.
 export function completionCandidates(entities: MentionEntity[], prefix: string): string[] {
 	if (prefix.length < MIN_PREFIX) return [];
-	const lower = prefix.toLowerCase();
+	const lower = foldQuotes(prefix).toLowerCase();
 	return candidateNames(entities).filter(
-		(name) => name.length > prefix.length && name.toLowerCase().startsWith(lower)
+		(name) => name.length > prefix.length && foldQuotes(name).toLowerCase().startsWith(lower)
 	);
 }
 
@@ -46,14 +47,15 @@ export function completionEntries(
 	prefix: string
 ): { label: string; entity: MentionEntity }[] {
 	if (prefix.length < MIN_PREFIX) return [];
-	const lower = prefix.toLowerCase();
+	const lower = foldQuotes(prefix).toLowerCase();
 	const seen = new Set<string>();
 	const entries: { label: string; entity: MentionEntity }[] = [];
 	for (const entity of entities) {
 		for (const raw of [entity.name, ...entity.aliases]) {
 			const name = raw.trim();
-			if (name.length <= prefix.length || !name.toLowerCase().startsWith(lower)) continue;
-			const key = `${entity.id}\n${name.toLowerCase()}`;
+			if (name.length <= prefix.length || !foldQuotes(name).toLowerCase().startsWith(lower))
+				continue;
+			const key = `${entity.id}\n${nameKey(name)}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
 			entries.push({ label: name, entity });

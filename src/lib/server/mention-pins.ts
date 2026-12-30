@@ -1,6 +1,8 @@
 // Per-story mention pins: the author's pick when a name belongs to more
 // than one entity. Runs in the worker too (the index rebuild reads them).
-import { and, eq } from 'drizzle-orm';
+import { and, eq, ne } from 'drizzle-orm';
+import { foldQuotes } from '../fold-quotes.ts';
+import { foldedSql } from './sql-like.ts';
 import type { Database } from './auth.ts';
 import { mentionPins, stories } from './db/schema.ts';
 import { entityInUniverse } from './entity-lookups.ts';
@@ -36,6 +38,16 @@ export async function setMentionPin(
 	if (!(await entityInUniverse(db, story.universeId, targetType, targetId))) {
 		return { ok: false, code: 'not_found', reason: 'That entry does not exist.' };
 	}
+	// One pick per name: an earlier one for the name in another quote style goes.
+	await db
+		.delete(mentionPins)
+		.where(
+			and(
+				eq(mentionPins.storyId, story.id),
+				eq(foldedSql(mentionPins.name), foldQuotes(trimmed)),
+				ne(mentionPins.name, trimmed)
+			)
+		);
 	await db
 		.insert(mentionPins)
 		.values({ storyId: story.id, name: trimmed, targetType, targetId })
@@ -59,7 +71,12 @@ export async function clearMentionPin(
 	if (!story) return false;
 	const deleted = await db
 		.delete(mentionPins)
-		.where(and(eq(mentionPins.storyId, story.id), eq(mentionPins.name, name.trim())))
+		.where(
+			and(
+				eq(mentionPins.storyId, story.id),
+				eq(foldedSql(mentionPins.name), foldQuotes(name.trim()))
+			)
+		)
 		.returning({ id: mentionPins.id });
 	return deleted.length > 0;
 }

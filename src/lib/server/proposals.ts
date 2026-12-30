@@ -2,12 +2,12 @@ import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { createStoryEntity } from './create-entity.ts';
+import { entryNamed } from './entity-lookups.ts';
+import { foldedSql } from './sql-like.ts';
+import { nameKey } from '../fold-quotes.ts';
 import {
 	assistantDrafts,
-	characters,
 	entityProposals,
-	loreEntries,
-	places,
 	sceneSplitProposals,
 	scenes,
 	stories,
@@ -63,37 +63,6 @@ function appColumns(author: AppAuthor) {
 	};
 }
 
-const folded = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-
-// Whether the universe already has an entry of this name, or one that lists
-// it as an alias or keyword, whatever its kind. Compared without case.
-async function nameTaken(db: Database, universeId: string, name: string): Promise<boolean> {
-	const wanted = folded(name);
-	const taken = (
-		table: typeof characters | typeof places | typeof loreEntries,
-		label: typeof characters.name | typeof places.name | typeof loreEntries.title,
-		tags: typeof characters.aliases | typeof places.aliases | typeof loreEntries.keywords
-	) =>
-		db
-			.select({ id: table.id })
-			.from(table)
-			.where(
-				and(
-					eq(table.universeId, universeId),
-					sql`(lower(${label}) = ${wanted} or exists (select 1 from unnest(${tags}) as tag where lower(tag) = ${wanted}))`
-				)
-			)
-			.limit(1);
-	// One after another: inside a transaction they share one connection, which
-	// takes one query at a time.
-	const found = [
-		await taken(characters, characters.name, characters.aliases),
-		await taken(places, places.name, places.aliases),
-		await taken(loreEntries, loreEntries.title, loreEntries.keywords)
-	];
-	return found.some((rows) => rows.length > 0);
-}
-
 // Stages a suggested new entry. The caller has checked the universe is the
 // owner's. Refused for a name the universe already has (as a name, an alias
 // or a keyword), one already waiting, and one the writer dismissed before, so
@@ -119,7 +88,7 @@ export async function stageEntityProposal(
 	if (name.length > MAX_TITLE) {
 		return { ok: false, reason: 'That name is too long.' };
 	}
-	if (await nameTaken(db, input.universeId, name)) {
+	if (await entryNamed(db, input.universeId, name)) {
 		return {
 			ok: false,
 			nameRefused: true,
@@ -132,7 +101,7 @@ export async function stageEntityProposal(
 		.where(
 			and(
 				eq(entityProposals.universeId, input.universeId),
-				sql`lower(${entityProposals.name}) = ${folded(name)}`
+				sql`lower(${foldedSql(entityProposals.name)}) = ${nameKey(name)}`
 			)
 		);
 	const waitingAlready = {
@@ -495,7 +464,7 @@ export async function decideEntityProposal(
 			return { ok: true, entityId: null };
 		}
 		// The name may have been taken since it was suggested.
-		if (await nameTaken(tx, proposal.universeId, proposal.name)) {
+		if (await entryNamed(tx, proposal.universeId, proposal.name)) {
 			return {
 				ok: false,
 				code: 'conflict',
