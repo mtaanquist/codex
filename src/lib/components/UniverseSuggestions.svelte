@@ -155,7 +155,7 @@
 								</a>
 							</div>
 							<div class="list-sub">{what}. Suggested by {change.from}.</div>
-							<SuggestedChange {change} />
+							<div id="change-{change.id}"><SuggestedChange {change} /></div>
 						</div>
 						<form method="POST" action="?/decideChange" class="list-actions" use:enhance={decide}>
 							<input type="hidden" name="id" value={change.id} />
@@ -164,6 +164,7 @@
 								name="decision"
 								value="accept"
 								class="btn btn-primary btn-sm"
+								aria-describedby="change-{change.id}"
 								aria-label="Accept the change to {change.name}: {what}"
 							>
 								Accept
@@ -173,6 +174,7 @@
 								name="decision"
 								value="dismiss"
 								class="btn btn-ghost btn-sm"
+								aria-describedby="change-{change.id}"
 								aria-label="Dismiss the change to {change.name}: {what}"
 							>
 								Dismiss

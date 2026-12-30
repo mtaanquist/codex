@@ -336,9 +336,9 @@ export async function suggestEntityChange(
 		author: stagingAuthor(ctx)
 	});
 	if (!staged.ok) {
-		// As in suggestEntity, what the writer turned down is theirs to know.
+		// As in suggestEntity, that it waits or was turned down is the writer's to know.
 		const result =
-			ctx.external && staged.turnedDown ? 'That change cannot be suggested.' : staged.reason;
+			ctx.external && staged.repeat ? 'That change cannot be suggested.' : staged.reason;
 		return { result, staged: false };
 	}
 	const result = `Suggested the change to "${staged.name}" to the writer. The entry stays as it is until they accept it here: ${suggestionsLink(ctx)}`;

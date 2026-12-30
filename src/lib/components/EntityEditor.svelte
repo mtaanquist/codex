@@ -301,7 +301,7 @@
 			view?.dispatch({ changes: { from, to, insert: s.value } });
 		} else if (s.field === 'detail' && s.replaces !== null) {
 			const at = details.findIndex(
-				(d) => nameKey(d.label) === nameKey(s.label ?? '') && d.value === s.replaces
+				(d) => nameKey(d.label) === nameKey(s.label ?? '') && d.value.trim() === s.replaces
 			);
 			if (at !== -1) details[at].value = s.value;
 		} else if (s.field === 'detail') {
@@ -883,7 +883,7 @@
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
-					<div class="assist-value">
+					<div class="assist-value" id="suggestion-{s.id}">
 						<SuggestedChange change={s} />
 						{#if s.from}<div class="field-hint">Suggested by {s.from}.</div>{/if}
 					</div>
@@ -891,6 +891,7 @@
 						<button
 							class="btn btn-primary btn-sm"
 							type="button"
+							aria-describedby="suggestion-{s.id}"
 							disabled={flow.conflict !== null}
 							onclick={() => decideSuggestion(s, 'accept')}
 						>
@@ -899,6 +900,7 @@
 						<button
 							class="btn btn-secondary btn-sm"
 							type="button"
+							aria-describedby="suggestion-{s.id}"
 							onclick={() => decideSuggestion(s, 'reject')}
 						>
 							Reject
