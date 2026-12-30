@@ -575,7 +575,7 @@
 		const to = name.trim();
 		if (!universeRef || !to || to === from) return;
 		const response = await fetch(
-			`/api/universes/${universeRef}/prose-replace?q=${encodeURIComponent(from)}`
+			`/api/universes/${universeRef}/prose-replace?q=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
 		);
 		if (!response.ok) return;
 		const counts = (await response.json()) as { scenes: number; occurrences: number };

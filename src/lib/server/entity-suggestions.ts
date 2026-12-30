@@ -359,8 +359,7 @@ export async function stageEntityChange(
 			.from(entitySuggestions)
 			.where(
 				and(
-					eq(entitySuggestions.universeId, entity.universeId),
-					eq(entitySuggestions.status, 'pending'),
+					changesWaiting(ownerId, entity.universeId),
 					client
 						? eq(entitySuggestions.clientId, client.id)
 						: sql`${entitySuggestions.fromName} is null`

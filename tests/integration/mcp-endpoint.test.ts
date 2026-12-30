@@ -20,6 +20,7 @@ import {
 	loreEntries,
 	oauthClients,
 	oauthGrants,
+	entitySuggestions,
 	places,
 	reviewComments,
 	reviewInvitations,
@@ -34,6 +35,7 @@ import {
 } from '../../src/lib/server/db/schema';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase } from './test-db';
+import { trashEntity } from '../../src/lib/server/entity-trash';
 
 // The MCP endpoint against a real database, through the route an outside app
 // calls. The rule under test throughout: a credential reaches the data of the
@@ -3009,6 +3011,23 @@ describe('list_review_notes', () => {
 			.set({ resolvedAt: new Date() })
 			.where(eq(reviewThreads.id, longNote));
 
+		// A guest's reply under the app's own note is read there, and is not the writer's.
+		await writerSays(alice, mine, 'Why?');
+		await addComment(db, {
+			storyId: alice.storyId,
+			threadId: mine,
+			author: { reviewerId: guest.id },
+			body: 'I wondered too.'
+		});
+		const own = await read(mine);
+		expect(JSON.parse(own).note.comments.map((reply: { from: string }) => reply.from)).toEqual([
+			'you',
+			'writer',
+			'guest reviewer'
+		]);
+		expect(own).not.toContain('Gwendolen');
+		expect(JSON.parse(await all()).notes[0].writerRepliedLast).toBe(true);
+
 		// Read only: none of them can be answered.
 		expect(
 			(
@@ -3228,6 +3247,7 @@ describe('get_review_note', () => {
 		expect(said(got.note!.comments)).toEqual([
 			['you', PATTERN],
 			['writer', 'Why this one?'],
+			['guest reviewer', 'A guest aside.'],
 			['you', 'Because it repeats.']
 		]);
 		expect(got.edits).toHaveLength(2);
@@ -3549,6 +3569,26 @@ describe('suggest_entity_change', () => {
 		expect((await entry()).aliases).toContain('The Quiet One');
 	});
 
+	it('does not count those on an entry in the trash against the limit', async () => {
+		await suggest();
+		await db.update(entitySuggestions).set({ status: 'accepted' });
+		const [row] = await db.select().from(entitySuggestions);
+		const more = Array.from({ length: 50 }, (_, n) => ({
+			...row,
+			id: undefined,
+			status: 'pending' as const,
+			value: `grey ${n}`
+		}));
+		await db.insert(entitySuggestions).values(more);
+		expect(await suggest({ value: 'one more' })).toContain('waiting for the writer');
+		const [place] = await db
+			.insert(places)
+			.values({ universeId: alice.universeId, ownerId: alice.userId, name: 'Pier' })
+			.returning();
+		await trashEntity(db, alice.userId, alice.universeId, alice.characterId);
+		expect(await suggest({ entityId: place.id })).toContain('Suggested the change');
+	});
+
 	it('is the Assistants tool too, staged in its name', async () => {
 		const outcome = await dispatchToolCall(
 			{ db, userId: alice.userId, universeId: alice.universeId },
@@ -3686,6 +3726,8 @@ describe('suggest_scene_summary', () => {
 		).toEqual({ ok: true });
 		expect((await scene()).summaryMd).toBeNull();
 		expect(await waiting()).toEqual([]);
+		expect(await suggest('The lantern goes out.')).toBe('That summary cannot be suggested.');
+		expect(await suggest('The lantern gutters out.')).toContain('Suggested the summary');
 	});
 
 	it('is the Assistants tool too, staged in its name', async () => {

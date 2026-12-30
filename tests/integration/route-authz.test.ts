@@ -1052,7 +1052,7 @@ describe('opening an emailed link does not spend it', () => {
 describe('universe routes refuse another user', () => {
 	it('GET /api/universes/[id]/prose-replace', async () => {
 		const params = { id: s.universeA.id };
-		const path = '/api/universes/x/prose-replace?q=Alpha';
+		const path = '/api/universes/x/prose-replace?q=Alpha&to=Omega';
 		await expectRefused(proseReplaceRoute.GET, event(B, { method: 'GET', params, path }));
 		await expectAllowed(proseReplaceRoute.GET, event(A, { method: 'GET', params, path }));
 	});

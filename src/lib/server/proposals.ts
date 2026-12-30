@@ -248,7 +248,7 @@ export async function stageSummaryProposal(
 		version: string;
 		author: MachineAuthor;
 	}
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<{ ok: true } | { ok: false; reason: string; turnedDown?: true }> {
 	const summary = toLf(input.summary).trim();
 	if (!summary) return { ok: false, reason: 'Give the text of the summary.' };
 	if (summary.length > SUMMARY_MAX) {
@@ -277,13 +277,32 @@ export async function stageSummaryProposal(
 					'The text of the scene is not the one with that version. Read it again with get_scene and give the version it shows.'
 			};
 		}
-		const mine = and(
+		const fromAuthor = and(
 			eq(sceneSummaryProposals.ownerId, input.ownerId),
-			eq(sceneSummaryProposals.status, 'pending'),
 			client
 				? eq(sceneSummaryProposals.clientId, client.id)
 				: isNull(sceneSummaryProposals.fromName)
 		);
+		const [dismissed] = await tx
+			.select({ id: sceneSummaryProposals.id })
+			.from(sceneSummaryProposals)
+			.where(
+				and(
+					fromAuthor,
+					eq(sceneSummaryProposals.sceneId, input.sceneId),
+					eq(sceneSummaryProposals.status, 'dismissed'),
+					eq(sceneSummaryProposals.summaryMd, summary)
+				)
+			)
+			.limit(1);
+		if (dismissed) {
+			return {
+				ok: false,
+				reason: 'The writer has turned that summary down before. Do not suggest it again.',
+				turnedDown: true
+			};
+		}
+		const mine = and(fromAuthor, eq(sceneSummaryProposals.status, 'pending'));
 		await tx
 			.delete(sceneSummaryProposals)
 			.where(and(mine, eq(sceneSummaryProposals.sceneId, input.sceneId)));

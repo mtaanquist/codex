@@ -170,9 +170,12 @@ describe('searchAll', () => {
 				.filter((result) => result.type === 'character')
 				.map((result) => [result.id === twin.id, result.sublabel, result.stories]);
 		expect((await found()).sort()).toEqual([
-			[false, 'The Ashlands - in no story', []],
+			[false, 'The Ashlands', []],
 			[true, 'The Ashlands - Book of Ash', [{ id: story.id, title: 'Book of Ash' }]]
 		]);
+
+		const shown = (await searchAll(db, ownerId, 'marra')).map((result) => result.sublabel);
+		expect(shown).toContain('The Ashlands - in no story');
 
 		// A story the Assistant is turned off for is not named to it.
 		await db.update(stories).set({ llmConfig: { enabled: false } });

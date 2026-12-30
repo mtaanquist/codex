@@ -366,7 +366,12 @@ export async function suggestSceneSummary(
 		version,
 		author: stagingAuthor(ctx)
 	});
-	if (!staged.ok) return { result: staged.reason, staged: false };
+	if (!staged.ok) {
+		// As in suggestEntityChange, what the writer decided is theirs to know.
+		const result =
+			ctx.external && staged.turnedDown ? 'That summary cannot be suggested.' : staged.reason;
+		return { result, staged: false };
+	}
 	const result = `Suggested the summary to the writer. The scene keeps its current one until they accept it here: ${suggestionsLink(ctx)}`;
 	if (ctx.external) return { result, staged: true };
 	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };

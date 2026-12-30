@@ -4,24 +4,34 @@ import {
 	matchContext,
 	replaceMatches,
 	replaceWholeWord,
-	wholeWordMatches
+	nameMatches
 } from './prose-replace';
 
-describe('wholeWordMatches', () => {
+describe('nameMatches', () => {
+	const starts = (body: string, find: string, replace = 'Mara') =>
+		nameMatches(body, find, replace).map((match) => match.start);
+
+	it('finds a name in either style of apostrophe, but not where it already is the new one', () => {
+		const body = "T’ren saw T'ren.";
+		expect(starts(body, "T'ren")).toEqual([0, 10]);
+		expect(starts(body, "T'ren", 'T’ren')).toEqual([10]);
+		expect(replaceWholeWord(body, "T'ren", 'Mara').body).toBe('Mara saw Mara.');
+	});
+
 	it('matches whole words only, case-sensitively', () => {
-		expect(wholeWordMatches('Alice met alice in Alicester.', 'Alice')).toEqual([0]);
+		expect(starts('Alice met alice in Alicester.', 'Alice')).toEqual([0]);
 	});
 
 	it('matches through possessives and punctuation', () => {
-		expect(wholeWordMatches("Alice's coat. (Alice!) Alice,", 'Alice')).toEqual([0, 15, 23]);
+		expect(starts("Alice's coat. (Alice!) Alice,", 'Alice')).toEqual([0, 15, 23]);
 	});
 
 	it('matches multi-word names with regex metacharacters', () => {
-		expect(wholeWordMatches('She saw Mrs. Fenwick wave.', 'Mrs. Fenwick')).toEqual([8]);
+		expect(starts('She saw Mrs. Fenwick wave.', 'Mrs. Fenwick')).toEqual([8]);
 	});
 
 	it('returns nothing for an empty needle', () => {
-		expect(wholeWordMatches('anything', '')).toEqual([]);
+		expect(starts('anything', '')).toEqual([]);
 	});
 });
 
