@@ -61,7 +61,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'list_entities',
 		description:
-			"List every character, place and lore entry in this universe, by kind and then by name: each one's id, kind, name, aliases (a lore entry's keywords), the start of its summary, its category, and for a character or place the stories it is added to (empty when it is in the universe only). Returns up to 100 at a time with the total; when there are more, nextOffset is where to go on. Read an entry in full with get_entity.",
+			"List every character, place and lore entry in this universe, by kind and then by name: each one's id, kind, name, aliases (a lore entry's keywords), the start of its summary, its category, and for a character or place the stories it is added to (empty when it is in none, or only in stories you may not read). Returns up to 100 at a time with the total; when there are more, nextOffset is where to go on. Read an entry in full with get_entity.",
 		parameters: obj(
 			{
 				kind: {
@@ -75,7 +75,8 @@ export const TOOLS: ToolDef[] = [
 				offset: {
 					type: 'integer',
 					minimum: 0,
-					description: 'Optional: how many entries to skip, from nextOffset. The default is 0.'
+					description:
+						'Optional: how many entries to skip, from nextOffset. The default is 0. Start again if entries were added or renamed meanwhile.'
 				}
 			},
 			[]
@@ -121,7 +122,7 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'search_text',
 		description:
-			'Search the stories, scenes, entities, and prose in this universe by substring (prose is searched only for queries of three or more characters). Returns labelled results with links, at most five of each type; moreOf names the types that had more, so search for something narrower. A character, place or lore result has its id, and a character or place the stories it is added to (empty when it is in the universe only). Two entries can share a name: the one added to a story is the one the scenes of that story refer to.',
+			'Search the stories, scenes, entities, and prose in this universe by substring (prose is searched only for queries of three or more characters). Returns labelled results with links, at most five of each type; moreOf names the types that had more, so search for something narrower. A character, place or lore result has its id, and a character or place the stories it is added to (empty when it is in none, or only in stories you may not read). Two entries can share a name: the one added to a story is the one the scenes of that story refer to.',
 		parameters: obj({ query: str('The text to search for.') }, ['query'])
 	},
 	{

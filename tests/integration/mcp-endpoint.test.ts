@@ -1251,6 +1251,12 @@ describe('list_entities', () => {
 
 		const lore: Page = JSON.parse(await list({ kind: 'lore' }));
 		expect(lore.entities.every((entry) => entry.kind === 'lore' && !entry.stories)).toBe(true);
+		// Long entries end a page early, so it is never cut in the middle.
+		await db.update(characters).set({ aliases: ['a'.repeat(3000)] });
+		const long: Page = JSON.parse(await list({ kind: 'character' }));
+		expect(long.entities.length).toBeLessThan(50);
+		expect(long.nextOffset).toBe(long.entities.length);
+
 		expect(await list({ kind: 'dragon' })).toContain('kind must be');
 	});
 });
