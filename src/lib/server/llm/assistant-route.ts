@@ -182,13 +182,16 @@ export function assistantSseResponse(options: {
 			const proposals: SplitProposal[] = [];
 			let suggested: { count: number; href: string } | undefined;
 			let stopped: 'context' | 'budget' | undefined;
-			const waiting = setInterval(() => {
+			const keepAlive = () => {
 				try {
 					controller.enqueue(encoder.encode(': wait\n\n'));
 				} catch {
 					// already closed by a client disconnect
 				}
-			}, KEEP_ALIVE_MS);
+			};
+			// At once too: Node holds the headers back until the first bytes.
+			keepAlive();
+			const waiting = setInterval(keepAlive, KEEP_ALIVE_MS);
 			try {
 				let messages: ChatMessage[];
 				if (typeof options.messages === 'function') {
