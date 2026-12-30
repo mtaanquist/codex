@@ -161,10 +161,11 @@ describe('an out-of-date scene summary', () => {
 						arguments: JSON.stringify({ sceneId })
 					})
 				).result
-			).summary;
-		expect(await read(staleId)).toBe(labelled);
-		expect(await read(currentId)).toBe(CURRENT);
-		expect(await read(mineId)).toBe(MINE);
+			);
+		expect(await read(staleId)).toMatchObject({ summary: labelled, summaryOutOfDate: true });
+		expect((await read(currentId)).summary).toBe(CURRENT);
+		expect(await read(mineId)).not.toHaveProperty('summaryOutOfDate');
+		expect((await read(mineId)).summary).toBe(MINE);
 	});
 
 	it('loses the label once the summary is current again', async () => {

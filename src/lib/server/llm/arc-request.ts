@@ -32,8 +32,8 @@ export function sampleEvenly<T>(items: T[], max: number): T[] {
 
 // storyIds are the stories whose scenes the request draws on.
 // staleSummaryStories are the titles of the stories with a scene read from its
-// passage because the summary the Assistant wrote for it is out of date: a
-// summaries pass in them would change the request.
+// passage because it has no summary, or one the Assistant wrote that is out of
+// date: a summaries pass in them would change the request.
 export type ArcRequest = {
 	messages: ChatMessage[];
 	input: string;
@@ -165,7 +165,7 @@ async function arcScenes(
 			storyTitle: row.storyTitle,
 			sceneTitle: row.sceneTitle,
 			text,
-			staleSummary: !summary && !!row.summaryMd?.trim()
+			staleSummary: !summary
 		});
 	}
 	return found;
