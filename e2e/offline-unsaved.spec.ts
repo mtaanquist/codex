@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { gotoReady } from './navigate';
 import { newStory } from './library';
 import { savedWith } from './saves';
@@ -108,3 +108,66 @@ test('a copy read while the scene is leaving stays for the next open', async ({
 	await expect(next).toHaveURL(sceneUrl);
 	await expect(next.getByRole('textbox', { name: 'Scene text' })).toContainText('Written offline.');
 });
+
+// The editor must not open on the text from before them: the writer's next words
+// would meet these as a change made elsewhere.
+const editorOf = (page: Page) => page.getByRole('textbox', { name: 'Scene text' });
+for (const answered of ['before', 'after'])
+	test(`unsent words that land as their scene opens, answered ${answered} it is open, show`, async ({
+		page,
+		context
+	}) => {
+		test.slow();
+		const storyPath = await newStory(page, `Unsent ${Date.now()}`);
+		const sceneId = new URL(page.url()).searchParams.get('scene');
+		await context.setOffline(true);
+		await editorOf(page).click();
+		await page.keyboard.type('Kept through the crash.');
+		await expect(page.locator('.saved')).toHaveText(/Offline, kept on this device/);
+		const crashed = page.waitForEvent('crash');
+		void (await context.newCDPSession(page)).send('Page.crash').catch(() => {});
+		await crashed;
+		await page.close();
+		await context.setOffline(false);
+
+		// The library sends the words, and the story's data is read before they land.
+		const next = await context.newPage();
+		let land!: () => void;
+		const landing = new Promise<void>((resolve) => (land = resolve));
+		let hasLanded!: () => void;
+		const landed = new Promise<void>((resolve) => (hasLanded = resolve));
+		let answer!: () => void;
+		const answering = new Promise<void>((resolve) => (answer = resolve));
+		await next.route(
+			(url) => url.pathname === `/api/scenes/${sceneId}`,
+			async (route) => {
+				if (route.request().method() !== 'PUT') return route.continue();
+				await landing;
+				const response = await route.fetch();
+				hasLanded();
+				await answering;
+				await route.fulfill({ response });
+			}
+		);
+		const sending = next.waitForRequest((r) => r.method() === 'PUT');
+		await gotoReady(next, '/');
+		await sending;
+		await next.route(
+			/__data\.json\?.*scene=/,
+			async (route) => {
+				const response = await route.fetch();
+				land();
+				await landed;
+				if (answered === 'before') {
+					answer();
+					// The page takes the answer in and drops its copy.
+					await next.waitForTimeout(500);
+				}
+				await route.fulfill({ response });
+			},
+			{ times: 1 }
+		);
+		await next.locator(`a[href^="${storyPath}"]`).first().click();
+		await expect(editorOf(next)).toHaveText('Kept through the crash.');
+		answer();
+	});

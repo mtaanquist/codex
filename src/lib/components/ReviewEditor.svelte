@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
+	import { refreshAll } from '$app/navigation';
 	import { localCopyKeeper, storedScene, unedited } from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
 	import { EditorView } from '@codemirror/view';
@@ -270,6 +271,8 @@
 			local.writeNow();
 		}
 		local.drop(copy);
+		// It may have landed after this page read the text.
+		if (landed) void refreshAll();
 	}
 
 	function keepMine() {

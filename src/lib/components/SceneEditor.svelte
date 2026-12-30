@@ -24,6 +24,7 @@
 	import { page } from '$app/state';
 	import { editedFields, localCopyKeeper, storedScene } from '#lib/local-copies';
 	import { keepSavedScene } from '#lib/offline-copy';
+	import { syncStatus } from '#lib/sync-status.svelte';
 	import { EditorView, keymap } from '@codemirror/view';
 	import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 	import {
@@ -395,6 +396,8 @@
 			local.writeNow();
 		}
 		local.drop(copy);
+		// A save of it landed, maybe after this page read the text.
+		if (stored?.landed || stored?.titleLanded) checkStored();
 	}
 
 	// An edit after a hand-over (keepOnDevice) is not on the device yet.
@@ -990,7 +993,8 @@
 			}
 		});
 		checkStored = () => void watcher.check();
-		void restoreLocalCopy();
+		restoring = true;
+		void restoreLocalCopy().finally(() => (restoring = false));
 		return () => {
 			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
@@ -1000,6 +1004,14 @@
 				view = undefined;
 			});
 		};
+	});
+
+	// Words this device still had went out while this page was opening or open,
+	// maybe after it read the scene. Below onMount, which sets the check. Not
+	// while a copy is put back, which gives up on text that changed meanwhile.
+	let restoring = $state(false);
+	$effect(() => {
+		if (syncStatus.sends > 0 && !restoring) untrack(checkStored);
 	});
 </script>
 
