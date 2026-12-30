@@ -10,6 +10,7 @@
 	import EntityBadge from './EntityBadge.svelte';
 	import ModeSwitcher from './ModeSwitcher.svelte';
 	import { MAX_TITLE } from '#lib/record-fields';
+	import { nameKey } from '#lib/fold-quotes';
 
 	// A character or place row: its category colour plus any per-entity badge
 	// override (colour or uploaded image).
@@ -83,6 +84,9 @@
 			message?: string;
 			categoryId?: string;
 			memberKind?: string;
+			// An entry already goes by the name; adding it again makes a second.
+			name?: string;
+			existingId?: string;
 		} | null;
 		// Universe entities not in the story yet: browsable below the members,
 		// and picking one in the select declares it a member. Story scope only.
@@ -98,9 +102,9 @@
 	// The filter narrows every list by name; while it is active the create
 	// forms step aside and the folded lists open to show their matches.
 	let query = $state('');
-	const q = $derived(query.trim().toLowerCase());
+	const q = $derived(nameKey(query));
 	function nameMatch(name: string) {
-		return name.toLowerCase().includes(q);
+		return nameKey(name).includes(q);
 	}
 	const visibleCharacters = $derived(
 		q === '' ? characters : characters.filter((row) => nameMatch(row.name))
@@ -199,10 +203,17 @@
 				name="name"
 				maxlength={MAX_TITLE}
 				{placeholder}
+				value={errorKey === key ? form?.name : undefined}
 				required
 				autofocus
 			/>
 			<FormStatus error={errorFor(key)} block />
+			{#if errorKey === key && form?.existingId}
+				<input type="hidden" name="sameName" value={form.name} />
+				<a class="field-hint" href={withQuery(planPath, { entity: form.existingId })}>
+					Open the entry you have
+				</a>
+			{/if}
 			<button class="outline-add" type="submit">
 				<Icon name="plus" size={13} />
 				{label}

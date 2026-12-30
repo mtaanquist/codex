@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { SelectedFields } from 'drizzle-orm/pg-core';
 import type { SelectResultFields } from 'drizzle-orm/query-builders/select.types';
 import type { Database } from './auth.ts';
@@ -12,6 +12,8 @@ import {
 	stories
 } from './db/schema.ts';
 import { inLiveUniverse } from './universe-scope.ts';
+import { foldedSql } from './sql-like.ts';
+import { nameKey } from '../fold-quotes.ts';
 
 // The one map from an entity type to its table, and the lookups shared by the
 // entity modules, split out so none has to import the others.
@@ -50,6 +52,39 @@ export function entityNaming(
 	tags: string[]
 ): Record<string, unknown> {
 	return type === 'lore_entry' ? { title: name, keywords: tags } : { name, aliases: tags };
+}
+
+/** The entry of this universe that already goes by a name, as its name or as an
+ * alias or keyword, whatever its kind; one with it as its name comes first.
+ * See nameKey for what counts as the same name. */
+export async function entryNamed(
+	db: Database,
+	universeId: string,
+	name: string
+): Promise<{ id: string; name: string; type: EntityType } | null> {
+	const wanted = nameKey(name);
+	let byAlias: { id: string; name: string; type: EntityType } | null = null;
+	// One after another: inside a transaction they share one connection, which
+	// takes one query at a time.
+	for (const type of ENTITY_TYPES) {
+		const table = entityTable(type);
+		const label = entityNameColumn(table);
+		const isName = sql<boolean>`lower(${foldedSql(label)}) = ${wanted}`;
+		const [row] = await db
+			.select({ id: table.id, name: label, isName })
+			.from(table)
+			.where(
+				and(
+					eq(table.universeId, universeId),
+					sql`(${isName} or exists (select 1 from unnest(${entityAliasColumn(table)}) as tag where lower(${foldedSql(sql`tag`)}) = ${wanted}))`
+				)
+			)
+			.orderBy(desc(isName))
+			.limit(1);
+		if (row?.isName) return { id: row.id, name: row.name, type };
+		if (row) byAlias ??= { id: row.id, name: row.name, type };
+	}
+	return byAlias;
 }
 
 /** A where-clause condition: the row is this user's entity and its universe

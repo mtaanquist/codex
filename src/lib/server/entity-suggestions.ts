@@ -17,6 +17,7 @@ import {
 	type EntityDetail,
 	type EntityKind
 } from '#lib/entity-snapshot';
+import { nameKey } from '#lib/fold-quotes';
 
 // The Assistant's staged enrichments for an entity: a new alias, a quick detail,
 // or a drafted summary. Nothing here touches an entity until the writer accepts;
@@ -170,15 +171,14 @@ export async function stageEntitySuggestions(
 		);
 	const pending = earlier.filter((p) => p.status === 'pending');
 	const rejected = earlier.filter((p) => p.status === 'rejected');
-	const lower = (s: string) => s.trim().toLowerCase();
-	const detailKey = (label: string, value: string) => `${lower(label)}\u0000${lower(value)}`;
+	const detailKey = (label: string, value: string) => `${nameKey(label)}\u0000${nameKey(value)}`;
 	const aliasSet = new Set([
-		...entity.aliases.map(lower),
-		...earlier.filter((p) => p.field === 'alias').map((p) => lower(p.value))
+		...entity.aliases.map(nameKey),
+		...earlier.filter((p) => p.field === 'alias').map((p) => nameKey(p.value))
 	]);
 	const labelSet = new Set([
-		...entity.details.map((d) => lower(d.label)),
-		...pending.filter((p) => p.field === 'detail').map((p) => lower(p.label ?? ''))
+		...entity.details.map((d) => nameKey(d.label)),
+		...pending.filter((p) => p.field === 'detail').map((p) => nameKey(p.label ?? ''))
 	]);
 	const rejectedDetails = new Set(
 		rejected.filter((p) => p.field === 'detail').map((p) => detailKey(p.label ?? '', p.value))
@@ -189,16 +189,16 @@ export async function stageEntitySuggestions(
 	for (const p of proposals) {
 		if (p.field === 'alias') {
 			const value = p.value.trim();
-			if (!value || aliasSet.has(lower(value))) continue;
-			aliasSet.add(lower(value));
+			if (!value || aliasSet.has(nameKey(value))) continue;
+			aliasSet.add(nameKey(value));
 			toInsert.push({ field: 'alias', label: null, value });
 		} else if (p.field === 'detail') {
 			// As long as a save keeps, so the writer sees all of what they accept.
 			const label = p.label.trim().slice(0, MAX_DETAIL_LABEL);
 			const value = p.value.trim().slice(0, MAX_DETAIL_VALUE);
-			if (!label || !value || labelSet.has(lower(label))) continue;
+			if (!label || !value || labelSet.has(nameKey(label))) continue;
 			if (rejectedDetails.has(detailKey(label, value))) continue;
-			labelSet.add(lower(label));
+			labelSet.add(nameKey(label));
 			toInsert.push({ field: 'detail', label, value });
 		} else {
 			const value = p.value.trim();

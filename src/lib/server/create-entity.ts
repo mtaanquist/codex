@@ -12,6 +12,17 @@ import {
 import type { EntityType } from './entity-lookups.ts';
 import { titleTooLong } from '../record-fields.ts';
 
+const KIND_NOUN: Record<EntityType, string> = {
+	character: 'a character',
+	place: 'a place',
+	lore_entry: 'a lore entry'
+};
+
+/** What the writer is told before they make a second entry of a name. */
+export function nameTakenMessage(existing: { name: string; type: EntityType }): string {
+	return `This universe already has ${KIND_NOUN[existing.type]} that goes by that name: "${existing.name}". Add it again to have both.`;
+}
+
 type Scope = { universeId: string; ownerId: string; storyId?: string };
 
 /**

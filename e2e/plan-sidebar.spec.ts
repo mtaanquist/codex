@@ -56,6 +56,22 @@ test('plan sidebar add rows open one field at a time', async ({ page }) => {
 	await expect(page).toHaveURL(/entity=/);
 	await expect(sidebar.locator('.ent-row', { hasText: 'Maren' })).toHaveCount(1);
 
+	// A name already taken is asked about once, whatever its apostrophe style.
+	const maren = () => sidebar.locator('.ent-row', { hasText: /Mar'en|Mar\u2019en/ });
+	await sidebar.getByRole('button', { name: 'Add character' }).click();
+	await sidebar.getByLabel('Character name').fill("Mar'en");
+	await sidebar.getByLabel('Character name').press('Enter');
+	await expect(maren()).toHaveCount(1);
+	await sidebar.getByRole('button', { name: 'Add character' }).click();
+	await sidebar.getByLabel('Character name').fill('Mar\u2019en');
+	await sidebar.getByLabel('Character name').press('Enter');
+	await expect(sidebar.getByRole('alert')).toContainText('already has a character');
+	await expect(sidebar.getByRole('link', { name: 'Open the entry you have' })).toBeVisible();
+	await expect(maren()).toHaveCount(1);
+	await expect(sidebar.getByLabel('Character name')).toHaveValue('Mar\u2019en');
+	await sidebar.getByLabel('Character name').press('Enter');
+	await expect(maren()).toHaveCount(2);
+
 	// The message and its field are in the server render, so they show
 	// before scripts load.
 	const planUrl = new URL(page.url());
