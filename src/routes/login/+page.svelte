@@ -157,7 +157,8 @@
 	{/if}
 
 	{#snippet aside()}
-		Running Codex yourself? This is the same page on your own computer. The handbook covers
-		<a href={resolve('/docs/[topic]', { topic: 'selfhosting' })}>self-hosting</a>.
+		You can also write on your own computer with
+		<a href={resolve('/docs/[topic]', { topic: 'desktop' })}>the desktop app</a>. It needs no
+		account.
 	{/snippet}
 </AuthShell>

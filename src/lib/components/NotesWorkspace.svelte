@@ -75,7 +75,7 @@
 </script>
 
 <div class="app">
-	<AppBar {crumbs} {saveStatus} helpTopic="planning" helpLabel="notes" />
+	<AppBar {crumbs} {saveStatus} helpTopic="notes" helpLabel="notes" />
 	<div class="body" class:no-right={panels.length === 0}>
 		<NotesSidebar
 			{notes}

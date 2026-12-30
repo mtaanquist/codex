@@ -414,10 +414,12 @@
 			helpTopic={active === 'export'
 				? 'getting-started'
 				: active === 'preferences' || active === 'stylesheet'
-					? 'reviewing'
+					? 'assistant-review'
 					: active === 'voice'
-						? 'editor'
-						: 'planning'}
+						? 'listening'
+						: active === 'assistant'
+							? 'assistant-setup'
+							: 'planning'}
 			helpLabel="universe settings"
 		/>
 	{/snippet}
@@ -887,7 +889,7 @@
 			<div class="admin-block" id="search-index">
 				<div class="admin-block-head">
 					<h2 class="admin-block-title">
-						Search index <HelpLink topic="account" label="the search index" />
+						Search index <HelpLink topic="search-by-meaning" label="the search index" />
 					</h2>
 					<p class="admin-block-sub">
 						Index this universe to search your stories here by what a scene is about, not only by

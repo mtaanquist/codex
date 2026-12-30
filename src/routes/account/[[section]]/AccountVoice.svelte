@@ -126,7 +126,7 @@
 		Codex can read your writing aloud. Your device's own voice works with no setup. To use voices
 		from a voice service instead, pick a Narration connection, which holds the service and your own
 		API key. The text you listen to is then sent to that service, and it charges you for it.
-		<HelpLink topic="account" label="voice settings" />
+		<HelpLink topic="listening" label="voice settings" />
 	</p>
 </div>
 

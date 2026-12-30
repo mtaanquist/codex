@@ -38,12 +38,15 @@
 			<div class="side-head">
 				<div>
 					<div class="side-head-title">Help</div>
-					<div class="side-head-sub">Short guides to the parts of Codex</div>
+					<div class="side-head-sub">How things work in Codex</div>
 				</div>
 			</div>
 			<div class="left-scroll">
 				<nav class="side-nav" aria-label="Help topics">
-					{#each topics as topic (topic.slug)}
+					{#each topics as topic, index (topic.slug)}
+						{#if topic.assistant && !topics[index - 1]?.assistant}
+							<div class="side-nav-label">If you use the Assistant</div>
+						{/if}
 						<a
 							href={resolve('/docs/[topic]', { topic: topic.slug })}
 							aria-current={topic.slug === active?.slug ? 'page' : undefined}

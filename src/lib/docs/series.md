@@ -1,31 +1,20 @@
 # Series
 
-A series is a group of stories in one universe that are read in order, such as the books of a trilogy. A universe can hold several series, and stories that are not in any series sit beside them. A story can be in one series at a time.
+A series is a group of stories in one universe with a reading order, such as a trilogy. A story can be in one series at a time. Standalone stories cannot be in a series.
 
 ## Making a series
 
-In your library, select "Settings" on the universe. Universe settings opens on its Details page; the Series section is below the universe's name and description, before Contents. Select "New series" at the top of the section and pick "New series", type its title, and select "Create series".
+1. In the library, select "Settings" on the universe.
+2. In the Series section of the Details page, select "New series" and pick "New series".
+3. Type a title and select "Create series".
+4. Pick a story under the series and select "Add to series". It is added at the end.
 
-To rename a series or give it a description, select "Edit" beside it, make your changes, and select "Save series". Press Escape in the title box to close the form without saving. The description shows on the series' public page once a story in the series is public. Markdown is fine, but images in it do not show to readers.
+Use the arrows beside a story to change the order, and "Remove" to take a story out. Select "Edit" to rename the series or give it a description.
 
-## Adding stories
+Deleting a series does not delete its stories.
 
-In the Series section of the universe's settings, pick a story under the series and select "Add to series". The list offers the stories in this universe that are not in a series yet.
+## Where a series shows
 
-A story you add goes to the end of the series. To take a story out, select "Remove" beside it in the series. The story itself is not changed.
+The library groups the stories by series and shows each one's book number. The number also shows in the story's sidebar. Stories in your deleted list are not counted. Restoring one puts it back in its place.
 
-Standalone stories cannot be put in a series. To group stories into a series, create them in a universe.
-
-## Reading order
-
-Each story in a series has a number, shown as "Book 1 of ...", "Book 2 of ...", and so on. To change the order, use the up and down arrows beside a story in the Series section. The arrows work with the keyboard too: press Tab to reach one and Enter to move the story.
-
-Stories in your deleted list do not count towards the numbers. If you restore one, it goes back to its old place in the series. If you changed the order while it was deleted, it goes after the books that were in the series when you last changed the order, and before any you added since.
-
-## Where series show
-
-In your library, the stories of each universe are grouped by series, in reading order, with the stories outside any series after them. Each card in a series shows its book number, and the table view has a Book column. In the editor, the top of the left sidebar shows "Book 2 of ..." under the story's title, and the Details page of the story's settings shows the same, with a link to the Series section of the universe's settings.
-
-## Deleting a series
-
-Select "Delete" beside the series and confirm. The stories in it are not deleted: they stay in the universe, outside any series.
+If you publish the stories, the series gets a public page. See [Publishing your work](/docs/publishing).

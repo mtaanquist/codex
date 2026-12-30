@@ -7,27 +7,42 @@ describe('docTopics', () => {
 		expect(topics.map((t) => t.slug)).toEqual([
 			'getting-started',
 			'editor',
-			'offline',
-			'desktop',
-			'drafts',
+			'notes',
 			'planning',
 			'series',
-			'established-settings',
-			'publishing',
+			'drafts',
 			'reviewing',
-			'connecting-apps',
+			'publishing',
+			'listening',
+			'offline',
+			'desktop',
 			'account',
-			'connections',
 			'security',
-			'sign-in-provider',
+			'connections',
+			'connecting-apps',
 			'shortcuts',
-			'selfhosting'
+			'assistant',
+			'assistant-setup',
+			'assistant-review',
+			'search-by-meaning',
+			'established-settings'
 		]);
 		for (const topic of topics) {
 			// Title comes from the article's heading, so a missing file shows here.
 			expect(topic.title).not.toBe('Help');
 			expect(topic.title.length).toBeGreaterThan(0);
 			expect(topic.summary.length).toBeGreaterThan(0);
+		}
+	});
+});
+
+describe('article links', () => {
+	it('point at articles that exist', () => {
+		for (const topic of docTopics()) {
+			const links = docArticle(topic.slug)!.body.matchAll(/\]\(\/docs\/([^)]+)\)/g);
+			for (const [, slug] of links) {
+				expect(docArticle(slug), `${topic.slug} links to ${slug}`).not.toBeNull();
+			}
 		}
 	});
 });

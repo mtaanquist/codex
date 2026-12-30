@@ -51,7 +51,7 @@
 	const docs = resolve('/docs');
 	const shortcuts = resolve('/docs/[topic]', { topic: 'shortcuts' });
 	const publishing = resolve('/docs/[topic]', { topic: 'publishing' });
-	const selfhosting = resolve('/docs/[topic]', { topic: 'selfhosting' });
+	const desktop = resolve('/docs/[topic]', { topic: 'desktop' });
 </script>
 
 <div class="public-surface">
@@ -202,7 +202,7 @@
 							The <a href={docs}>handbook</a> is open before you sign in: the
 							<a href={shortcuts}>keyboard shortcuts</a>, how
 							<a href={publishing}>reading pages</a>
-							work, and how to <a href={selfhosting}>run Codex yourself</a>.
+							work, and how to get <a href={desktop}>the desktop app</a>.
 						</p>
 						<span class="cta">
 							<a class="btn btn-primary" href={resolve('/login')}>Sign in</a>

@@ -107,9 +107,9 @@ test('the public shell carries the brand, the tools and the footer', async ({ pa
 	// No path: a signed-out visitor is not anywhere in the library.
 	await expect(page.getByRole('navigation', { name: 'Where you are' })).toHaveCount(0);
 
-	await page.getByRole('link', { name: 'run Codex yourself' }).click();
-	await expect(page).toHaveURL('/docs/selfhosting');
-	await expect(page.getByRole('heading', { name: 'Running Codex yourself' })).toBeVisible();
+	await page.getByRole('link', { name: 'the desktop app' }).click();
+	await expect(page).toHaveURL('/docs/desktop');
+	await expect(page.getByRole('heading', { name: 'The desktop app' })).toBeVisible();
 
 	// The footer brand is a lockup linking home, from any signed-out page.
 	await gotoReady(page, '/login');

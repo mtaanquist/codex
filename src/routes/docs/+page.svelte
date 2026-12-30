@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import DocsShell from '#lib/components/DocsShell.svelte';
+	import type { DocTopic } from '#lib/docs';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -10,15 +11,9 @@
 	<title>Help - Codex</title>
 </svelte:head>
 
-<DocsShell topics={data.topics}>
-	<div class="page-header">
-		<div>
-			<h1 class="page-title">Help</h1>
-			<p class="page-subtitle">Short guides to the parts of Codex. Pick a topic to get started.</p>
-		</div>
-	</div>
+{#snippet list(topics: DocTopic[])}
 	<ul class="topics">
-		{#each data.topics as topic (topic.slug)}
+		{#each topics as topic (topic.slug)}
 			<li>
 				<a href={resolve('/docs/[topic]', { topic: topic.slug })}>
 					<span class="topic-title">{topic.title}</span>
@@ -27,6 +22,21 @@
 			</li>
 		{/each}
 	</ul>
+{/snippet}
+
+<DocsShell topics={data.topics}>
+	<div class="page-header">
+		<div>
+			<h1 class="page-title">Help</h1>
+			<p class="page-subtitle">How things work in Codex.</p>
+		</div>
+	</div>
+	{@render list(data.topics.filter((topic) => !topic.assistant))}
+	<h2 class="group-title">The Assistant</h2>
+	<p class="group-note">
+		These pages only apply if you have turned on the Assistant. Codex works without it.
+	</p>
+	{@render list(data.topics.filter((topic) => topic.assistant))}
 </DocsShell>
 
 <style>
@@ -36,6 +46,14 @@
 		margin: 0;
 		display: grid;
 		gap: 0.75rem;
+	}
+	.group-title {
+		margin: var(--space-8) 0 0.25rem;
+		font-size: 1.2rem;
+	}
+	.group-note {
+		margin: 0 0 0.75rem;
+		color: var(--text-muted);
 	}
 	.topics a {
 		display: block;

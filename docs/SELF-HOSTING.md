@@ -642,6 +642,35 @@ Email relay section and send yourself a test message from there. The panel
 stores the password encrypted (this needs `APP_SECRET`), and its settings win
 over the environment seed.
 
+## Settings in Site admin
+
+- **Who can sign up:** Users & access. Open to anyone, with approval, by
+  invitation only, or closed.
+- **The front page:** Site settings, Site type. It is short by default;
+  "Public service" shows the full introduction to signed-out visitors.
+- **Limits:** set the number of universes and stories, image storage, and the
+  size of one image (never more than 10 MB) on a plan under Plans, then pick
+  the plan for an account under Usage & storage.
+- **Saved audio:** Usage & storage. Paragraphs read by a voice service are
+  saved in the image storage. Leave the limit empty for no limit, or enter 0 to
+  save none. A nightly job deletes audio nobody has played for 90 days, and
+  after a week when the paragraph has changed or the voice is no longer used.
+- **Connected apps:** AI, "Access for other apps".
+
+### Model and voice servers on your network
+
+Codex refuses connections to private and local addresses, so that it cannot be
+used to reach other machines on your network. To let writers use a model or
+voice server there, such as Ollama, open AI in Site admin and change Outbound
+connections:
+
+- **Only allow the hosts listed below:** list each host name or address, such as
+  `kokoro.lan` or `192.168.1.20`. Codex then reaches nothing else, so also list
+  the public services your writers use, such as `api.openai.com`.
+- **Allow any address:** only if you trust everyone with an account.
+
+When a writer is refused, the message names the host to add.
+
 ## Backups and restore
 
 With the `BACKUP_S3_*` variables set, the worker dumps the database on the
