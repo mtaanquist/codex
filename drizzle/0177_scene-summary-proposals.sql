@@ -16,4 +16,6 @@ ALTER TABLE "scene_summary_proposals" ADD CONSTRAINT "scene_summary_proposals_sc
 ALTER TABLE "scene_summary_proposals" ADD CONSTRAINT "scene_summary_proposals_client_id_oauth_clients_id_fk" FOREIGN KEY ("client_id") REFERENCES "public"."oauth_clients"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "scene_summary_proposals_owner_idx" ON "scene_summary_proposals" USING btree ("owner_id","status");--> statement-breakpoint
 CREATE INDEX "scene_summary_proposals_scene_idx" ON "scene_summary_proposals" USING btree ("scene_id");--> statement-breakpoint
-CREATE INDEX "scene_summary_proposals_client_idx" ON "scene_summary_proposals" USING btree ("client_id");
+CREATE INDEX "scene_summary_proposals_client_idx" ON "scene_summary_proposals" USING btree ("client_id");--> statement-breakpoint
+-- The unused-image sweep reads every table, and stops while one lacks this.
+CREATE TRIGGER "clear_asset_marks" AFTER INSERT OR UPDATE ON "scene_summary_proposals" FOR EACH ROW EXECUTE FUNCTION "clear_asset_marks"();
