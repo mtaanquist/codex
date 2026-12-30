@@ -4,7 +4,7 @@
 	// message. A story opens its own list: its outline, the whole book (with its
 	// size, and its price where the endpoint reports one), or one of its chapters
 	// or scenes. Focus stays in the search field, which drives the list.
-	import { foldQuotes } from '$lib/fold-quotes';
+	import { foldQuotes } from '#lib/fold-quotes';
 	import type { AttachmentEntityType, AttachmentKind, ChatAttachment } from '#lib/assistant-chat';
 	import { formatNumber, spentPhrase } from '#lib/format';
 	import Icon from './Icon.svelte';
