@@ -149,6 +149,13 @@ describe('mentionSnippet', () => {
 		expect(mentionSnippet('Alice waits.', 0, 5)).toBe('Alice waits.');
 	});
 
+	it('keeps the text around a name in a language written without spaces', () => {
+		const kana = 'あ'.repeat(60);
+		expect(mentionSnippet(`${kana}。 Alice ${kana}`, 62, 5)).toBe(
+			`...${'あ'.repeat(38)}。 Alice ${'あ'.repeat(39)}...`
+		);
+	});
+
 	it('leaves out a word the cut goes through (#3064)', () => {
 		const body = 'Unhappily Alice said it was Westerhaven to blame.';
 		expect(mentionSnippet(body, 10, 5, 17)).toBe('Unhappily Alice said it was ...');

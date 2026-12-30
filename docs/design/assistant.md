@@ -2135,7 +2135,7 @@ scene summary is itself only current while its scene has not changed
 summary only while it is usable (`usableSceneSummary` in
 `summary-currency.ts`: the writer's own, or the Assistant's while current).
 For an arc the paragraph around the first mention stands in, marked "passage
-only" (at most 300 characters either side, cut between words); for a chapter
+only" (at most about 350 characters either side, cut between words); for a chapter
 the scene is left out. An edit to a scene therefore puts what was written from
 its summary out of date at once, without waiting for a summaries pass. The
 pass rewrites scene summaries first and chapters from the result, so it

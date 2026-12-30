@@ -20,8 +20,8 @@ import { mentionPassage } from '../../mention-detect.ts';
 // context builders can check an arc without loading the gateway.
 
 const MAX_ARC_SCENES = 60;
-// The most text read on either side of a mention's snippet.
-const PASSAGE_REACH = 300;
+// How much text is read on either side of a mention.
+const PASSAGE_REACH = 350;
 
 // Up to max items spread evenly from first to last, so a long-running
 // character keeps their opening and their latest scene. Exported for unit
@@ -115,6 +115,7 @@ async function arcScenes(
 		.selectDistinctOn([entityMentions.targetId, entityMentions.sourceId], {
 			characterId: entityMentions.targetId,
 			sceneId: entityMentions.sourceId,
+			position: entityMentions.position,
 			snippet: entityMentions.surroundingText
 		})
 		.from(entityMentions)
@@ -131,17 +132,12 @@ async function arcScenes(
 			asc(entityMentions.position)
 		)
 		.as('first_mention');
-	// Found by the snippet, not the stored position: that counts UTF-16 units and Postgres
-	// counts characters. Not read for a scene whose summary is used.
-	const body = sql`(E'\\n' || ${scenes.bodyMd} || E'\\n')`;
-	const snippet = sql`regexp_replace(${first.snippet}, '^\\.\\.\\.|\\.\\.\\.$', '', 'g')`;
-	const at = sql`strpos(${body}, ${snippet})`;
-	const start = sql`greatest(${at} - ${PASSAGE_REACH}::int, 1)`;
+	// A window of the text around the mention, in which mentionPassage finds the snippet. The
+	// stored position counts UTF-16 units and substr counts characters, so emoji before it
+	// move the window a little. Not read for a scene whose summary is used.
 	const window = sql<string | null>`case
-		when btrim(coalesce(${scenes.summaryMd}, '')) <> ''
-			and coalesce(${scenes.summaryGeneratedAt} >= ${scenes.updatedAt}, true) then null
-		when ${at} > 0
-			then substr(${body}, ${start}, ${at} - ${start} + length(${snippet}) + ${PASSAGE_REACH}::int)
+		when btrim(coalesce(${scenes.summaryMd}, '')) = '' or ${scenes.summaryGeneratedAt} < ${scenes.updatedAt}
+			then substr(E'\\n' || ${scenes.bodyMd} || E'\\n', greatest(${first.position} - ${PASSAGE_REACH}::int, 1), ${2 * PASSAGE_REACH}::int)
 	end`;
 	const rows = await db
 		.select({

@@ -186,15 +186,16 @@ export function mentionSnippet(
 	const end = Math.min(body.length, position + length + radius);
 	let before = body.slice(start, position);
 	let after = body.slice(position + length, end);
-	// A word the cut goes through is dropped: half a name reads as another name.
-	if (start > 0 && /\S/.test(body[start - 1])) before = before.replace(/^\S+(?=\s)/, '');
-	if (end < body.length && /\S/.test(body[end])) after = after.replace(/(?<=\s)\S+$/, '');
+	// A word the cut goes through is dropped: half a name reads as another name. Not a long
+	// run, which is a whole phrase in a language written without spaces.
+	if (start > 0 && /\S/.test(body[start - 1])) before = before.replace(/^\S{1,30}(?=\s)/, '');
+	if (end < body.length && /\S/.test(body[end])) after = after.replace(/(?<=\s)\S{1,30}$/, '');
 	const prefix = start > 0 ? '...' : '';
 	const suffix = end < body.length ? '...' : '';
 	return `${prefix}${before}${body.slice(position, position + length)}${after}${suffix}`;
 }
 
-// The paragraph around a mention (two when its snippet runs into the next), from a window of the scene text that holds its stored
+// The paragraph around a mention (and any its snippet reaches into), from a window of the scene text that holds its stored
 // snippet. An edge of the window with no line break before it is a cut, so the word
 // there is dropped. The snippet itself when the window does not hold it.
 export function mentionPassage(window: string | null, snippet: string): string {
@@ -206,8 +207,8 @@ export function mentionPassage(window: string | null, snippet: string): string {
 	const end = window.indexOf('\n', at + found.length - 1);
 	let before = window.slice(start + 1, Math.max(at, start + 1));
 	let after = window.slice(at + found.length, end < 0 ? undefined : end);
-	if (start < 0) before = `...${before.replace(/^\S+(?=\s)/, '').trimStart()}`;
-	if (end < 0) after = `${after.replace(/(?<=\s)\S+$/, '').trimEnd()}...`;
+	if (start < 0) before = `...${before.replace(/^\S{1,30}(?=\s)/, '').trimStart()}`;
+	if (end < 0) after = `${after.replace(/(?<=\s)\S{1,30}$/, '').trimEnd()}...`;
 	return tidy(`${before}${found}${after}`);
 }
 
