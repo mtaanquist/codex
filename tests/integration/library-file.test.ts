@@ -124,9 +124,13 @@ async function seed(writer: string, prefix: string, other: string) {
 	`);
 }
 
-const save = (writer: string, limits?: { entries: number; bytes: number }) =>
+const save = (
+	writer: string,
+	limits?: { entries: number; bytes: number },
+	db = drizzle(source, { schema })
+) =>
 	withLibraryEntries(
-		drizzle(source, { schema }),
+		db,
 		writer,
 		async (ids) => ids.map((id) => inMemoryAsset(id, 'image/png', new Uint8Array([1, 2, 3]))),
 		async (entries: ZipEntry[]) => zipBytes(entries, limits)
@@ -265,6 +269,37 @@ describe('a library file', () => {
 		writeFileSync(large, await save(WRITER, { entries: 5, bytes: 1000 }));
 		await openLibraryFile(large, NEW_LIBRARY_URL, store);
 		expect((await target.query('select title from stories')).rows).toHaveLength(1);
+	}, 60_000);
+
+	it('has the History of one moment, also when it changes while it is read', async () => {
+		await emptyLibrary();
+		const entries = `insert into revisions (entity_type, entity_id, body_md)
+			select 'scene', entity_id, unnest(array['Kept.', 'Changed.', 'Deleted.'])
+			from revisions where body_md = 'Mara.' and id::text like '%a114'`;
+		await source.query(entries);
+		// The History is read before the transaction that reads the rest.
+		const db = drizzle(source, { schema });
+		const transaction = db.transaction.bind(db);
+		db.transaction = async (...args) => {
+			await source.query(
+				`update revisions set body_md = 'Changed since.' where body_md = 'Changed.'`
+			);
+			await source.query(`delete from revisions where body_md = 'Deleted.'`);
+			await source.query(entries.replace(/array\[.*\]/, `array['New.']`));
+			return transaction(...args);
+		};
+		const changing = join(folder, 'changing.codex');
+		writeFileSync(changing, await save(WRITER, undefined, db));
+		await openLibraryFile(changing, NEW_LIBRARY_URL, store);
+		const history = LIBRARY_TABLES.find(({ name }) => name === 'revisions')!;
+		const rows = await rowsOf(target, history);
+		expect(rows).toEqual(await rowsOf(source, history));
+		expect(rows.map((row) => JSON.parse(row).body_md).sort()).toEqual([
+			'Changed since.',
+			'Kept.',
+			'Mara.',
+			'New.'
+		]);
 	}, 60_000);
 
 	it('refuses a file that is cut off, changed or something else, and leaves the library empty', async () => {

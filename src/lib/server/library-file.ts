@@ -2,7 +2,7 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import { cp, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Transform, type Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { crc32, createInflateRaw } from 'node:zlib';
 import { sql } from 'drizzle-orm';
@@ -48,24 +48,33 @@ async function columnsOf(run: Run, table: string): Promise<string[]> {
 // Few, since a row can be a whole story: a saved draft is one.
 const FETCH_ROWS = 10;
 
-// One table's rows as JSON text, a line each. A cursor, so the History of a
-// large library is not in memory at once.
-async function writeRows(
+// Reads a table's rows as JSON text, and the columns in `also`.
+async function rowsQuery(
 	run: Run,
 	{ name, where, set = {} }: LibraryTable,
-	writer: string,
-	file: string
-): Promise<void> {
+	also = ''
+): Promise<string> {
 	const columns = await columnsOf(run, name);
 	for (const column of Object.keys(set)) {
 		if (!columns.includes(column)) throw new Error(`${name} has no column ${column}`);
 	}
 	const list = columns.map((column) => `${set[column] ?? quoted(column)} as ${quoted(column)}`);
-	const query = `select to_jsonb(row)::text as row from (
+	return `select ${also} to_jsonb(row)::text as row from (
 		select ${list.join(', ')} from ${quoted(name)} where ${where}) row`;
-	await run(
-		`declare library_rows no scroll cursor for ${query.replaceAll(':writer', `'${writer}'::uuid`)}`
-	);
+}
+
+const forWriter = (text: string, writer: string) => text.replaceAll(':writer', `'${writer}'::uuid`);
+
+// One table's rows, a line each. A cursor, so a large table is not in memory at
+// once.
+async function writeRows(
+	run: Run,
+	table: LibraryTable,
+	writer: string,
+	file: string
+): Promise<void> {
+	const query = forWriter(await rowsQuery(run, table), writer);
+	await run(`declare library_rows no scroll cursor for ${query}`);
 	await pipeline(async function* () {
 		while (true) {
 			const { rows } = await run<{ row: string }>(`fetch ${FETCH_ROWS} from library_rows`);
@@ -74,6 +83,37 @@ async function writeRows(
 		}
 	}, createWriteStream(file));
 	await run('close library_rows');
+}
+
+// Nearly all of a large library is its History. The desktop database runs one
+// transaction at a time, so reading that inside the one for the whole file would
+// hold up every save. It is read before, a few entries at a time, and inside
+// only what changed since is read again.
+const HISTORY = LIBRARY_TABLES.find(({ name }) => name === 'revisions')!;
+
+/** The writer's entries, each with the transaction that wrote it last. */
+async function historyVersions(run: Run, writer: string): Promise<Map<string, string>> {
+	const { rows } = await run<{ id: string; version: string }>(
+		forWriter(`select id, xmin::text as version from revisions where ${HISTORY.where}`, writer)
+	);
+	return new Map(rows.map(({ id, version }) => [id, version]));
+}
+
+/** Writes entries to the file, and returns their ids in the order of its lines. */
+async function writeHistory(run: Run, ids: string[], file: string): Promise<string[]> {
+	const written: string[] = [];
+	const query = await rowsQuery(run, { ...HISTORY, where: 'id in (:some)' }, 'id,');
+	await pipeline(async function* () {
+		for (let at = 0; at < ids.length; at += FETCH_ROWS) {
+			const some = ids.slice(at, at + FETCH_ROWS).map((id) => `'${id}'`);
+			const { rows } = await run<{ id: string; row: string }>(query.replace(':some', some.join()));
+			for (const { id, row } of rows) {
+				written.push(id);
+				yield `${row}\n`;
+			}
+		}
+	}, createWriteStream(file));
+	return written;
 }
 
 const ROWS_FOLDER = 'codex-library-rows-';
@@ -87,7 +127,7 @@ export async function removeLeftRows(): Promise<void> {
 
 /**
  * Hands the entries of the writer's library file to `use`, and cleans up after
- * it. The rows are read first, from one moment, so nothing waits on the images.
+ * it. The rows are read first, as of one moment, so nothing waits on the images.
  */
 export async function withLibraryEntries<T>(
 	db: Database,
@@ -97,12 +137,18 @@ export async function withLibraryEntries<T>(
 ): Promise<T> {
 	if (!isUuid(writer)) throw new Error('not an account id');
 	const folder = await mkdtemp(join(tmpdir(), ROWS_FOLDER));
+	const runOn =
+		(on: Pick<Database, 'execute'>): Run =>
+		async (text) => ({ rows: (await on.execute(sql.raw(text))).rows as never });
+	const early = join(folder, 'early');
+	const late = join(folder, 'late');
 	try {
-		const { migration, imageIds } = await db.transaction(
+		// Before the entries, so one that changes meanwhile has another version below.
+		const before = await historyVersions(runOn(db), writer);
+		const written = await writeHistory(runOn(db), [...before.keys()], early);
+		const { migration, imageIds, history } = await db.transaction(
 			async (tx) => {
-				const run: Run = async (text) => ({
-					rows: (await tx.execute(sql.raw(text))).rows as never
-				});
+				const run = runOn(tx);
 				const applied = await run<{ when: string }>(
 					'select max(created_at)::text as when from drizzle.__drizzle_migrations'
 				);
@@ -111,19 +157,38 @@ export async function withLibraryEntries<T>(
 				);
 				if (!last) throw new Error('The database is not at a migration of this version.');
 				for (const table of LIBRARY_TABLES) {
-					await writeRows(run, table, writer, join(folder, table.name));
+					if (table !== HISTORY) await writeRows(run, table, writer, join(folder, table.name));
 				}
+				const history = await historyVersions(run, writer);
+				const changed = [...history].filter(([id, version]) => before.get(id) !== version);
+				await writeHistory(
+					run,
+					changed.map(([id]) => id),
+					late
+				);
+				for (const [id] of changed) history.delete(id);
 				const images = await run<{ id: string }>(
 					`select id from assets where owner_id = '${writer}' order by id`
 				);
-				return { migration: last.tag, imageIds: images.rows.map((row) => row.id) };
+				return { migration: last.tag, imageIds: images.rows.map((row) => row.id), history };
 			},
 			{ isolationLevel: 'repeatable read', accessMode: 'read only' }
 		);
+		async function* historyRows() {
+			let line = 0;
+			// Without those changed or deleted since they were read.
+			for await (const row of linesOf(createReadStream(early))) {
+				if (history.has(written[line++])) yield Buffer.from(`${row}\n`);
+			}
+			yield* createReadStream(late);
+		}
 		const entries = [
 			...LIBRARY_TABLES.map(({ name }): ZipEntry => ({
 				path: `rows/${name}.ndjson`,
-				data: async () => createReadStream(join(folder, name)),
+				data: async () =>
+					name === HISTORY.name
+						? Readable.from(historyRows())
+						: createReadStream(join(folder, name)),
 				compress: true
 			})),
 			...(await loadAssets(imageIds)).map((image): ZipEntry => ({
