@@ -1127,8 +1127,10 @@ export async function listOthersNotes(
 	db: Database,
 	storyId: string,
 	author: MachineAuthor,
-	sceneId?: string
+	// id: the one note or edit with that id, its texts in full.
+	{ sceneId, id }: { sceneId?: string; id?: string } = {}
 ): Promise<OthersNotes> {
+	const listed = (text: string, max: number) => (id ? text : clipped(text, max));
 	const byOthers = (table: typeof reviewComments | typeof reviewSuggestions) =>
 		sql`not coalesce(${writtenBy(table, author)}, false)`;
 	const noteRows = await db
@@ -1154,6 +1156,7 @@ export async function listOthersNotes(
 			and(
 				eq(reviewThreads.storyId, storyId),
 				sceneId ? eq(reviewThreads.sceneId, sceneId) : undefined,
+				id ? eq(reviewThreads.id, id) : undefined,
 				isNull(reviewThreads.suggestionId),
 				isNull(scenes.deletedAt),
 				byOthers(reviewComments),
@@ -1187,6 +1190,7 @@ export async function listOthersNotes(
 			and(
 				eq(reviewSuggestions.storyId, storyId),
 				sceneId ? eq(reviewSuggestions.sceneId, sceneId) : undefined,
+				id ? eq(reviewSuggestions.id, id) : undefined,
 				isNull(scenes.deletedAt),
 				byOthers(reviewSuggestions)
 			)
@@ -1228,9 +1232,9 @@ export async function listOthersNotes(
 				sceneTitle: note.sceneTitle,
 				passage:
 					note.anchorStart !== null && note.anchorEnd !== null && note.baseBody !== null
-						? clipped(note.baseBody.slice(note.anchorStart, note.anchorEnd), LISTED_TEXT)
+						? listed(note.baseBody.slice(note.anchorStart, note.anchorEnd), LISTED_TEXT)
 						: null,
-				text: clipped(note.text, OTHERS_NOTE_TEXT),
+				text: listed(note.text, OTHERS_NOTE_TEXT),
 				resolved: note.resolvedAt !== null,
 				createdAt: note.createdAt,
 				...(reply && {
@@ -1245,12 +1249,44 @@ export async function listOthersNotes(
 			sceneTitle: edit.sceneTitle,
 			status: edit.status,
 			...(edit.withdrawnAt !== null ? { withdrawn: true as const } : {}),
-			original: clipped(edit.baseBody.slice(edit.rangeStart, edit.rangeEnd), LISTED_TEXT),
-			replacement: clipped(shownReplacement(edit), LISTED_TEXT),
-			reason: edit.reason && clipped(edit.reason, LISTED_TEXT),
+			original: listed(edit.baseBody.slice(edit.rangeStart, edit.rangeEnd), LISTED_TEXT),
+			replacement: listed(shownReplacement(edit), LISTED_TEXT),
+			reason: edit.reason && listed(edit.reason, LISTED_TEXT),
 			createdAt: edit.createdAt
 		})),
 		truncated: noteRows.length > OTHERS_NOTES_LISTED || editRows.length > OTHERS_NOTES_LISTED
+	};
+}
+
+// One note or suggested edit this program did not write, in full, with the replies under
+// it in order. Null when there is none with that id.
+export async function getOthersNote(
+	db: Database,
+	storyId: string,
+	author: MachineAuthor,
+	id: string
+) {
+	const { notes, edits } = await listOthersNotes(db, storyId, author, { id });
+	if (!notes[0] && !edits[0]) return null;
+	const replies = await db
+		.select({
+			userId: reviewComments.authorUserId,
+			assistant: reviewComments.assistant,
+			clientHost: reviewComments.clientHost,
+			text: reviewComments.bodyMd
+		})
+		.from(reviewComments)
+		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
+		.where(
+			notes[0]
+				? and(eq(reviewThreads.id, id), sql`not (${IS_OPENING_COMMENT})`)
+				: eq(reviewThreads.suggestionId, id)
+		)
+		.orderBy(asc(reviewComments.createdAt));
+	return {
+		// The replies hold the last one.
+		...(notes[0] ? { note: { ...notes[0], lastReply: undefined } } : { edit: edits[0] }),
+		replies: replies.map((reply) => ({ from: authorKind(reply), text: reply.text }))
 	};
 }
 

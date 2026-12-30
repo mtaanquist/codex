@@ -173,7 +173,7 @@ export async function openOthersNotes(
 	storyId: string,
 	sceneId: string
 ): Promise<PriorNote[]> {
-	const { notes, edits } = await listOthersNotes(db, storyId, { assistant: true }, sceneId);
+	const { notes, edits } = await listOthersNotes(db, storyId, { assistant: true }, { sceneId });
 	return [
 		...notes
 			.filter((note) => !note.resolved)
@@ -181,7 +181,9 @@ export async function openOthersNotes(
 				kind: 'comment' as const,
 				from: AUTHOR[note.from],
 				quote: note.passage ?? undefined,
-				body: note.text,
+				body: note.lastReply
+					? `${note.text} (last reply, from ${AUTHOR[note.lastReply.from]}: ${note.lastReply.text})`
+					: note.text,
 				at: note.createdAt.getTime()
 			})),
 		...edits
