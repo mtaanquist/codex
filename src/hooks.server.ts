@@ -265,11 +265,18 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	const order = event.locals.user ? await readSaveOrder(event.request) : null;
+	// Lets the script in app.html load the page again when Back finds it outdated.
+	// Not one that answers a form, which would be sent again, nor a signed-out
+	// one, where the browser puts back what was typed.
+	const mark = event.locals.user && event.request.method === 'GET';
+	const answer = () =>
+		resolve(event, {
+			transformPageChunk: ({ html }) =>
+				mark ? html.replace('<html lang="en"', '<html lang="en" data-ask-again') : html
+		});
 	const response = order
-		? await inSaveOrder(event.locals.user!.id, order, () => resolve(event), {
-				signal: event.request.signal
-			})
-		: await resolve(event);
+		? await inSaveOrder(event.locals.user!.id, order, answer, { signal: event.request.signal })
+		: await answer();
 	if (!response) {
 		// An autosave out of order, or one that waited too long (see inSaveOrder).
 		// Either way the form's page reads this empty answer as an error and

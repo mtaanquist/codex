@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { isRedirect } from '@sveltejs/kit';
+import type { ResolveOptions } from '@sveltejs/kit/hooks';
 
 // The hook only touches the database to validate a session cookie; these
 // requests carry none (or a stale one), so the session check is stubbed.
@@ -159,6 +161,23 @@ describe('handle without a session', () => {
 		expect(response.status).toBe(303);
 		expect(cookies.set).toHaveBeenCalledWith('codex-signed-out', 's1', expect.anything());
 		expect(response.headers.get('set-cookie')).toMatch(/codex-signed-out=s1/);
+	});
+
+	it('has Back load a kept page again only when signed in and not an answered form', async () => {
+		const page = readFileSync('src/app.html', 'utf8');
+		const marked = async (method: string, signedIn = true) => {
+			if (signedIn)
+				vi.mocked(validateSession).mockResolvedValueOnce({ user: {}, session: {} } as never);
+			const { event, resolve } = request('/', 'token', undefined, { method });
+			await handle({ event, resolve } as never);
+			const [, options] = resolve.mock.calls[0] as unknown as [unknown, ResolveOptions];
+			return String(await options.transformPageChunk!({ html: page, done: true })).includes(
+				'<html lang="en" data-ask-again>'
+			);
+		};
+		expect(await marked('GET')).toBe(true);
+		expect(await marked('POST')).toBe(false);
+		expect(await marked('GET', false)).toBe(false);
 	});
 
 	it('passes a sign-out of an ended session to its route', async () => {

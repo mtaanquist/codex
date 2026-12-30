@@ -5,6 +5,21 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
 		<script nonce="%sveltekit.nonce%">
+			// Back to a page the browser no longer has alive shows the HTML it kept,
+			// with the text as it was then: ask the server instead. hooks.server.ts
+			// says on which pages. A no-store header would do it too, but keeps every
+			// page from being brought back alive, with what was typed in it.
+			(function () {
+				var load = performance.getEntriesByType('navigation')[0];
+				if (
+					'askAgain' in document.documentElement.dataset &&
+					load &&
+					load.type === 'back_forward' &&
+					!load.transferSize &&
+					navigator.onLine
+				)
+					location.reload();
+			})();
 			// Set the theme before first paint to avoid a flash. The theme
 			// picker (applyAppearance) writes the same localStorage key.
 			(function () {
