@@ -9,6 +9,7 @@ import {
 	apiTokens,
 	assistantDrafts,
 	characters,
+	characterStoryMemberships,
 	assets,
 	entityCategories,
 	entityGalleryImages,
@@ -505,7 +506,7 @@ describe('the protocol', () => {
 
 		// Ordinary calls still work for a client of either generation.
 		const listed = await answer(await modern(alice.token, 'tools/list'));
-		expect(listed.result?.tools).toHaveLength(19);
+		expect(listed.result?.tools).toHaveLength(20);
 		const called = await answer(
 			await modern(alice.token, 'tools/call', { name: 'list_universes', arguments: {} })
 		);
@@ -538,6 +539,7 @@ describe('the protocol', () => {
 			'get_entity_image',
 			'get_review_note',
 			'get_scene',
+			'list_entities',
 			'list_review_notes',
 			'list_scenes',
 			'list_stories',
@@ -577,7 +579,7 @@ describe('the protocol', () => {
 			'suggest_entity',
 			'update_suggestion'
 		]);
-		expect(tools).toHaveLength(19);
+		expect(tools).toHaveLength(20);
 		const required = (name: string) =>
 			tools.find((tool) => tool.name === name)!.inputSchema.required;
 		expect(required('reply_in_thread')).toEqual(['universeId', 'threadId', 'comment']);
@@ -1192,6 +1194,63 @@ describe('search_entity_images', () => {
 			query: 'lantern'
 		});
 		expect(JSON.parse(other.text)).toEqual([]);
+	});
+});
+
+describe('list_entities', () => {
+	it('gives one not-found for any universe that is not the writers own live one', async () => {
+		await expectNoUniverse('list_entities', {});
+	});
+
+	it('pages through every entry, and narrows by kind and story', async () => {
+		const added = await db
+			.insert(characters)
+			.values(
+				Array.from({ length: 120 }, (_, i) => ({
+					universeId: alice.universeId,
+					ownerId: alice.userId,
+					name: `Keeper ${String(i).padStart(3, '0')}`,
+					summaryMd: 'x'.repeat(400)
+				}))
+			)
+			.returning({ id: characters.id });
+		const [{ storyId: mutedStoryId }] = await db
+			.select({ storyId: scenes.storyId })
+			.from(scenes)
+			.where(eq(scenes.id, alice.mutedSceneId));
+		await db.insert(characterStoryMemberships).values([
+			{ characterId: added[0].id, storyId: alice.storyId },
+			{ characterId: added[0].id, storyId: mutedStoryId }
+		]);
+		const list = async (args: Record<string, unknown>) =>
+			(await call(alice, 'list_entities', { universeId: alice.universeId, ...args })).text;
+		type Page = {
+			total: number;
+			nextOffset?: number;
+			entities: { id: string; kind: string; name: string; summary: string; stories?: object[] }[];
+		};
+		const first: Page = JSON.parse(await list({}));
+		expect(first.entities).toHaveLength(100);
+		expect(first.nextOffset).toBe(100);
+		const second: Page = JSON.parse(await list({ offset: 100 }));
+		expect(second.nextOffset).toBeUndefined();
+		const everyId = [...first.entities, ...second.entities].map((entry) => entry.id);
+		expect(new Set(everyId).size).toBe(first.total);
+		expect(everyId).toHaveLength(first.total);
+		expect(JSON.stringify([first, second])).not.toContain('Bob');
+
+		const inStory: Page = JSON.parse(await list({ storyId: alice.storyId, kind: 'character' }));
+		const keeper = inStory.entities.find((entry) => entry.id === added[0].id)!;
+		expect(inStory.entities.some((entry) => entry.id === added[1].id)).toBe(false);
+		expect(keeper.summary).toBe(`${'x'.repeat(300)}...`);
+		// The story the Assistant is turned off for is neither named nor listed.
+		expect(keeper.stories).toHaveLength(1);
+		expect(await list({ storyId: mutedStoryId })).toContain('No story with that id');
+		expect(await list({ storyId: bob.storyId })).toContain('No story with that id');
+
+		const lore: Page = JSON.parse(await list({ kind: 'lore' }));
+		expect(lore.entities.every((entry) => entry.kind === 'lore' && !entry.stories)).toBe(true);
+		expect(await list({ kind: 'dragon' })).toContain('kind must be');
 	});
 });
 
@@ -3852,6 +3911,7 @@ describe('with a personal access token', () => {
 		list_stories: { names: [], args: () => ({}) },
 		list_scenes: { names: [], args: () => ({}) },
 		search_text: { names: [], args: () => ({ query: 'lantern' }) },
+		list_entities: { names: ['storyId'], args: ({ storyId }) => ({ storyId }) },
 		get_scene: { names: ['sceneId'], args: ({ sceneId }) => ({ sceneId }) },
 		get_entity: { names: ['entityId'], args: ({ entityId }) => ({ entityId }) },
 		find_appearances: { names: ['entityId'], args: ({ entityId }) => ({ entityId }) },

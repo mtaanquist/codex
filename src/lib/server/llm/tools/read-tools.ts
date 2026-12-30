@@ -1,11 +1,27 @@
 // The read tools: what the Assistant may look up across the universe.
-import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { reviewMentionData } from '../../mention-entities.ts';
 import { liveSceneIds } from '../context/sources.ts';
 import type { Database } from '../../auth.ts';
-import { characters, scenes, series, stories, universes } from '../../db/schema.ts';
+import {
+	characters,
+	entityCategories,
+	scenes,
+	series,
+	stories,
+	universes
+} from '../../db/schema.ts';
 import { seriesField, seriesPlaces, storyReadingOrder } from '../../series.ts';
-import { entryStories, resolveOwnedEntity } from '../../entity-lookups.ts';
+import {
+	addedToStory,
+	ENTITY_TYPES,
+	entityAliasColumn,
+	entityNameColumn,
+	entityTable,
+	entryStories,
+	resolveOwnedEntity,
+	type EntityType
+} from '../../entity-lookups.ts';
 import { storyAssistantOn } from '../../universe-scope.ts';
 import { entityAppearances, getEntityCard } from '../../plan-data.ts';
 import { PER_TYPE, searchAll } from '../../search.ts';
@@ -256,6 +272,24 @@ export async function getScene(ctx: ToolContext, sceneId: string): Promise<strin
 
 export const NO_STORY = 'No story with that id in this universe.';
 
+// Whether the id is a live story of this universe the Assistant is on for.
+async function readableStory(ctx: ToolContext, storyId: string): Promise<boolean> {
+	if (!isUuid(storyId)) return false;
+	const [story] = await ctx.db
+		.select({ id: stories.id })
+		.from(stories)
+		.where(
+			and(
+				eq(stories.id, storyId),
+				eq(stories.universeId, ctx.universeId),
+				eq(stories.ownerId, ctx.userId),
+				isNull(stories.deletedAt),
+				storyAssistantOn()
+			)
+		);
+	return !!story;
+}
+
 // A storyId the Assistant is turned off for reads as missing, like a trashed
 // one. A character comes with the arc the Assistant wrote for them: for the focus
 // story of an in-app session, or else (an outside app has none) storyId, the
@@ -271,21 +305,7 @@ export async function getEntity(
 	// An in-app session's open story decides; the argument is for outside apps.
 	if (ctx.storyId) storyId = ctx.storyId;
 	else if (storyId) {
-		const [story] = isUuid(storyId)
-			? await ctx.db
-					.select({ id: stories.id })
-					.from(stories)
-					.where(
-						and(
-							eq(stories.id, storyId),
-							eq(stories.universeId, ctx.universeId),
-							eq(stories.ownerId, ctx.userId),
-							isNull(stories.deletedAt),
-							storyAssistantOn()
-						)
-					)
-			: [];
-		if (!story) return NO_STORY;
+		if (!(await readableStory(ctx, storyId))) return NO_STORY;
 	}
 	// A review reply (storyOnly) lands where guests read it, so it reaches only
 	// the entries its quick cards show, and their links among them (#2564).
@@ -325,6 +345,80 @@ export async function getEntity(
 			? { arc: await characterArc(ctx, card.id, storyId || undefined) }
 			: {}),
 		gallery: ((await galleryImagesFor(ctx.db, [card.id])).get(card.id) ?? []).map(galleryEntry)
+	});
+}
+
+// About 60,000 characters at most with every field long, so a page fits an outside app's
+// length limit.
+const ENTITIES_PER_PAGE = 100;
+const SUMMARY_CLIP = 300;
+
+export async function listEntities(
+	ctx: ToolContext,
+	kind: string,
+	storyId: string,
+	offset: unknown
+): Promise<string> {
+	const types = ENTITY_TYPES.filter((type) => !kind || ENTITY_KIND[type] === kind);
+	if (types.length === 0) return 'The kind must be character, place or lore.';
+	if (storyId && !(await readableStory(ctx, storyId))) return NO_STORY;
+	const all: { type: EntityType; id: string; name: string }[] = [];
+	for (const type of types) {
+		if (storyId && type === 'lore_entry') continue;
+		const table = entityTable(type);
+		const name = entityNameColumn(table);
+		const rows = await ctx.db
+			.select({ id: table.id, name })
+			.from(table)
+			.where(
+				and(
+					eq(table.universeId, ctx.universeId),
+					eq(table.ownerId, ctx.userId),
+					storyId ? addedToStory(type, table.id, storyId) : undefined
+				)
+			)
+			.orderBy(asc(sql`lower(${name})`), asc(table.id));
+		all.push(...rows.map((row) => ({ type, ...row })));
+	}
+	const start = typeof offset === 'number' && offset > 0 ? Math.floor(offset) : 0;
+	const page = all.slice(start, start + ENTITIES_PER_PAGE);
+	const found = new Map<string, object>();
+	for (const type of types) {
+		const ids = page.filter((entry) => entry.type === type).map((entry) => entry.id);
+		if (ids.length === 0) continue;
+		const table = entityTable(type);
+		const rows = await ctx.db
+			.select({
+				id: table.id,
+				aliases: entityAliasColumn(table),
+				summary: sql<string | null>`left(${table.summaryMd}, ${SUMMARY_CLIP + 1})`,
+				category: entityCategories.name
+			})
+			.from(table)
+			.leftJoin(entityCategories, eq(entityCategories.id, table.categoryId))
+			.where(inArray(table.id, ids));
+		const inStories = await entryStories(ctx.db, type, ids, true);
+		for (const { id, summary, ...row } of rows) {
+			found.set(id, {
+				...row,
+				summary:
+					summary && summary.length > SUMMARY_CLIP
+						? `${summary.slice(0, SUMMARY_CLIP).trimEnd()}...`
+						: summary,
+				...(type !== 'lore_entry' && { stories: inStories.get(id) ?? [] })
+			});
+		}
+	}
+	const next = start + page.length;
+	return JSON.stringify({
+		total: all.length,
+		entities: page.map(({ type, id, name }) => ({
+			id,
+			kind: ENTITY_KIND[type],
+			name,
+			...found.get(id)
+		})),
+		...(page.length > 0 && next < all.length && { nextOffset: next })
 	});
 }
 
