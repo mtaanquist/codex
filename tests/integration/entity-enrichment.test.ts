@@ -213,6 +213,19 @@ describe('stageEntitySuggestions', () => {
 			proposals: [{ field: 'summary', value: 'A different summary.' }]
 		});
 		expect(again).toEqual([]);
+		// A turned-down correction to a few words of one does not count.
+		await db
+			.update(schema.entitySuggestions)
+			.set({ replaces: 'weary' })
+			.where(eq(schema.entitySuggestions.id, first.id));
+		expect(
+			await stageEntitySuggestions(db, {
+				ownerId,
+				kind: 'character',
+				entityId: id,
+				proposals: [{ field: 'summary', value: 'A different summary.' }]
+			})
+		).toHaveLength(1);
 	});
 });
 

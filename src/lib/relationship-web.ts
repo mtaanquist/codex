@@ -54,7 +54,14 @@ export function buildWeb(
 	filter: WebFilter = {}
 ): { nodes: WebNode[]; links: WebLink[] } {
 	const categories = filter.categories ?? new Set<string>();
-	let kept = links.filter((link) => categories.size === 0 || categories.has(linkCategory(link)));
+	// A link to an entry in the trash has no node to end at.
+	const known = new Set(entities.map((entity) => entity.id));
+	let kept = links.filter(
+		(link) =>
+			known.has(link.fromId) &&
+			known.has(link.toId) &&
+			(categories.size === 0 || categories.has(linkCategory(link)))
+	);
 	if (filter.focusId) {
 		kept = kept.filter((link) => link.fromId === filter.focusId || link.toId === filter.focusId);
 	}

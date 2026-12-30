@@ -21,8 +21,9 @@ function cleanTerm(value: unknown): string | null {
 export const GET: RequestHandler = async ({ params, url, locals }) => {
 	const universe = await ownedUniverse(params.id, locals.user!.id);
 	const find = cleanTerm(url.searchParams.get('q'));
-	if (!find) error(400, 'q must be a non-empty name');
-	return Response.json(await countProseMatches(db, universe.id, find));
+	const replace = cleanTerm(url.searchParams.get('to'));
+	if (!find || !replace) error(400, 'q and to must be non-empty names');
+	return Response.json(await countProseMatches(db, universe.id, find, replace));
 };
 
 export const POST: RequestHandler = async ({ params, request, locals }) => {

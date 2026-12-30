@@ -1,12 +1,12 @@
-import { and, eq, isNull, like } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Database } from './auth';
 import { scenes, stories } from './db/schema';
 import { queueSceneMentions } from './jobs';
 import { writeReplacement } from './story-replace';
 import { inLiveStory } from './universe-scope.ts';
-import { replaceWholeWord, wholeWordMatches } from '#lib/prose-replace';
+import { nameMatches, replaceWholeWord } from '#lib/prose-replace';
 import { toLf } from '#lib/line-endings';
-import { likePattern } from './sql-like';
+import { containsText } from './sql-like';
 
 // Renaming an entity can sweep the old name out of the prose: count first
 // so the offer says what it will touch, then replace through find and
@@ -24,7 +24,7 @@ async function candidateScenes(db: Database, universeId: string, find: string) {
 				eq(stories.universeId, universeId),
 				isNull(stories.deletedAt),
 				isNull(scenes.deletedAt),
-				like(scenes.bodyMd, likePattern(find))
+				containsText(scenes.bodyMd, find)
 			)
 		);
 }
@@ -34,13 +34,14 @@ export type ProseMatchCount = { scenes: number; occurrences: number };
 export async function countProseMatches(
 	db: Database,
 	universeId: string,
-	find: string
+	find: string,
+	replace: string
 ): Promise<ProseMatchCount> {
 	const rows = await candidateScenes(db, universeId, find);
 	let scenesMatched = 0;
 	let occurrences = 0;
 	for (const row of rows) {
-		const found = wholeWordMatches(row.bodyMd, find).length;
+		const found = nameMatches(row.bodyMd, find, replace).length;
 		if (found > 0) {
 			scenesMatched += 1;
 			occurrences += found;

@@ -125,7 +125,7 @@ const reading = (universeId: string) =>
 	].join('\n');
 
 const STAGES_ONLY =
-	"You cannot change the writer's text. suggest_edit, leave_comment and leave_pattern_note only stage notes that wait in the writer's review in Codex, where the writer accepts or rejects each one. When you are done, tell the writer what you left and that it is waiting in Review.";
+	"You cannot change the writer's text. suggest_edit, leave_comment and leave_pattern_note only stage notes that wait in the writer's review in Codex, where the writer accepts or rejects each one. Before you leave any, call list_review_notes on the story with everyone: true, and do not repeat a point someone has made. When you are done, tell the writer what you left and that it is waiting in Review.";
 
 const NOT_STORED =
 	'Nothing you write here is put into Codex; the writer copies in what they want to keep.';

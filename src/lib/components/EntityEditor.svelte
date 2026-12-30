@@ -533,7 +533,7 @@
 	const deleteEntry: SubmitFunction = async ({ cancel }) => {
 		const sure = await askConfirm({
 			title: `Delete "${name.trim() || entity.name}"?`,
-			body: "It goes to the trash with its details, relationships, pictures, story notes and History. You can restore it from the universe's settings.",
+			body: "It leaves every story of this universe and goes to the trash with its details, relationships, pictures, story notes and History. You can restore it from the universe's settings.",
 			confirmLabel: `Delete ${noun}`,
 			danger: true
 		});
@@ -575,7 +575,7 @@
 		const to = name.trim();
 		if (!universeRef || !to || to === from) return;
 		const response = await fetch(
-			`/api/universes/${universeRef}/prose-replace?q=${encodeURIComponent(from)}`
+			`/api/universes/${universeRef}/prose-replace?q=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
 		);
 		if (!response.ok) return;
 		const counts = (await response.json()) as { scenes: number; occurrences: number };

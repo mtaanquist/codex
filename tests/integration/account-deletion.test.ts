@@ -12,6 +12,7 @@ import {
 	entityCategories,
 	entityMentions,
 	entityRelationships,
+	entitySuggestions,
 	loreEntries,
 	notes,
 	notifications,
@@ -273,6 +274,17 @@ describe('purgeAccount', () => {
 				.values({ userId, issuer: 'https://id.example.com', subject: `sub-${userId}` });
 		}
 
+		// What a details read suggested; it belongs to no universe.
+		for (const ownerId of [victim, bystander]) {
+			await db.insert(entitySuggestions).values({
+				ownerId,
+				entityKind: 'character',
+				entityId: crypto.randomUUID(),
+				field: 'alias',
+				value: 'Al'
+			});
+		}
+
 		// What a device synced: a deletion to tell, an offline change applied.
 		for (const userId of [victim, bystander]) {
 			await db
@@ -311,6 +323,9 @@ describe('purgeAccount', () => {
 			expect(await db.select().from(table).where(eq(table.ownerId, victim))).toHaveLength(0);
 			expect(await db.select().from(table).where(eq(table.ownerId, bystander))).toHaveLength(1);
 		}
+		expect((await db.select().from(entitySuggestions)).map((row) => row.ownerId)).toEqual([
+			bystander
+		]);
 		expect(await db.select().from(users).where(eq(users.id, victim))).toHaveLength(0);
 		expect(
 			await db.select().from(userIdentities).where(eq(userIdentities.userId, victim))

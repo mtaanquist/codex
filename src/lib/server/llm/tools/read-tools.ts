@@ -386,7 +386,8 @@ export async function listEntities(
 			.orderBy(asc(sql`lower(${name})`), asc(table.id));
 		all.push(...rows.map((row) => ({ type, ...row })));
 	}
-	const start = typeof offset === 'number' && offset > 0 ? Math.floor(offset) : 0;
+	// Some models send a number as text.
+	const start = Math.max(0, Math.floor(Number(offset)) || 0);
 	const page = all.slice(start, start + ENTITIES_PER_PAGE);
 	const found = new Map<string, object>();
 	for (const type of types) {

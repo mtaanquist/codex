@@ -791,8 +791,8 @@ export function placeAcceptedEdit(
 // ---- a program reading back its own notes ----
 // The Assistant and a connected app can look at what became of the notes they
 // left: what the writer decided, what the text says now, and what the writer
-// answered. Only their own notes, and of the replies only the writer's and
-// their own: a guest reviewer's comments are not theirs to read.
+// answered. Replies from anyone else are marked by the kind of author, and a
+// guest reviewer is never named.
 
 // How far each side of an accepted edit a follow-up to it may reach, in
 // paragraphs.
@@ -804,11 +804,6 @@ const OWN_NOTES_LISTED = 200;
 const LISTED_TEXT = 200;
 // The longest "paragraph as it now stands" returned with an edit.
 const PARAGRAPH_NOW_MAX = 4000;
-
-// A reply the program may read: the writer's or its own.
-function readableBy(author: MachineAuthor): SQL {
-	return or(isNotNull(reviewComments.authorUserId), writtenBy(reviewComments, author))!;
-}
 
 // Whether this standalone thread was opened by this program, on a scene that
 // is not in the trash.
@@ -881,12 +876,12 @@ export async function followUpExists(
 }
 
 type OwnNoteReply = {
-	from: 'you' | 'writer';
+	from: 'you' | NoteAuthor;
 	body: string;
 	at: Date;
 };
 
-// The readable replies of each thread, oldest first.
+// The replies of each thread, oldest first.
 async function repliesByThread(
 	db: Database,
 	threadIds: string[],
@@ -897,17 +892,20 @@ async function repliesByThread(
 	const rows = await db
 		.select({
 			threadId: reviewComments.threadId,
-			authorUserId: reviewComments.authorUserId,
+			userId: reviewComments.authorUserId,
+			assistant: reviewComments.assistant,
+			clientHost: reviewComments.clientHost,
+			yours: sql<boolean>`coalesce(${writtenBy(reviewComments, author)}, false)`,
 			body: reviewComments.bodyMd,
 			at: reviewComments.createdAt
 		})
 		.from(reviewComments)
-		.where(and(inArray(reviewComments.threadId, threadIds), readableBy(author)))
+		.where(inArray(reviewComments.threadId, threadIds))
 		.orderBy(asc(reviewComments.createdAt));
 	for (const row of rows) {
 		const list = replies.get(row.threadId) ?? [];
 		list.push({
-			from: row.authorUserId ? 'writer' : 'you',
+			from: row.yours ? 'you' : authorKind(row),
 			body: row.body,
 			at: row.at
 		});
@@ -916,7 +914,9 @@ async function repliesByThread(
 	return replies;
 }
 
-const writerWroteLast = (replies: OwnNoteReply[] | undefined) => replies?.at(-1)?.from === 'writer';
+// Between the program and the writer: a guest's reply after the writer's changes nothing.
+const writerWroteLast = (replies: OwnNoteReply[] | undefined) =>
+	replies?.findLast(({ from }) => from === 'you' || from === 'writer')?.from === 'writer';
 
 const clipped = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max)}...` : text;
@@ -1510,7 +1510,13 @@ export async function updateAssistantSuggestion(
 				})
 				.from(reviewComments)
 				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-				.where(eq(reviewThreads.suggestionId, own.id))
+				.where(
+					and(
+						eq(reviewThreads.suggestionId, own.id),
+						// A guest's or another program's reply does not hide the writer's.
+						or(isNotNull(reviewComments.authorUserId), writtenBy(reviewComments, author))
+					)
+				)
 				.orderBy(desc(reviewComments.createdAt))
 				.limit(1);
 			if (!last?.authorUserId) {

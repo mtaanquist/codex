@@ -209,12 +209,15 @@ export async function searchAll(
 			const shared = rows.some(
 				(other) => other !== row && nameKey(other.name) === nameKey(row.name)
 			);
-			const where = inStories.map((story) => story.title).join(', ') || 'in no story';
+			// The Assistant may be off for the story it is in, so "in no story" is not said to it.
+			const where =
+				inStories.map((story) => story.title).join(', ') || (opts?.assistant ? '' : 'in no story');
 			return {
 				type,
 				id: row.id,
 				label: row.name,
-				sublabel: shared && type !== 'lore' ? `${row.universeName} - ${where}` : row.universeName,
+				sublabel:
+					shared && where && type !== 'lore' ? `${row.universeName} - ${where}` : row.universeName,
 				href: `/universes/${row.universeSlug}/plan?entity=${row.id}`,
 				...(type !== 'lore' && { stories: inStories })
 			};

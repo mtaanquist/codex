@@ -97,7 +97,7 @@ async function noteRows(
 			>`case when ${originScene.deletedAt} is null and ${originStory.deletedAt} is null and ${inLiveUniverse(originStory.universeId)} then ${originStory.slug} end`,
 			originPlan: sql<
 				string | null
-			>`case when ${originUniverse.deletedAt} is null then ${originUniverse.slug} end`,
+			>`case when ${originUniverse.deletedAt} is null and coalesce(${originCharacter.deletedAt}, ${originPlace.deletedAt}, ${originLore.deletedAt}) is null then ${originUniverse.slug} end`,
 			group: (opts.group ?? sql<number>`0`).mapWith(Number)
 		})
 		.from(notes)

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
 	import { withQuery } from '#lib/href';
+	import { leaveGuard } from '#lib/saved-form.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SuggestedChange from './SuggestedChange.svelte';
 	import type { listProposals } from '#lib/server/proposals';
@@ -59,6 +60,17 @@
 			target?.focus();
 		};
 	};
+
+	// A summary changed here is kept only by accepting it. By slot, so the writer's
+	// words stay when a newer suggestion takes the place of the one they changed.
+	let edited = $state<Record<string, string>>({});
+	const changed = (item: Proposals['summaries'][number]) =>
+		(edited[item.slot] ?? item.summary) !== item.summary;
+	const holdsLeaving = leaveGuard(() => ({ unsaved: summaries.some(changed), saving: false }), {
+		// This stays mounted behind the other settings sections.
+		onLeave: () => (edited = {})
+	});
+	beforeNavigate((navigation) => void holdsLeaving(navigation));
 
 	const KIND: Record<Proposals['entities'][number]['kind'], string> = {
 		character: 'Character',
@@ -209,13 +221,23 @@
 	{:else}
 		<div class="admin-card tight">
 			<div class="attn-list">
-				{#each summaries as item (item.id)}
+				{#each summaries as item (item.slot)}
 					{@const sceneName = item.sceneTitle ?? 'Untitled scene'}
 					<form
 						method="POST"
 						action="?/decideSummary"
 						class="list-row summary-row"
-						use:enhance={decide}
+						use:enhance={(input) => {
+							const { slot } = item;
+							const after = decide(input);
+							return async (outcome) => {
+								await (
+									await after
+								)?.(outcome);
+								// After the update, whose form reset writes to the box.
+								if (outcome.result.type === 'success') delete edited[slot];
+							};
+						}}
 					>
 						<div class="list-main">
 							<div class="list-title">
@@ -244,9 +266,21 @@
 							<input type="hidden" name="replaces" value={item.current} />
 							<input type="hidden" name="replacesOwn" value={item.writersOwn} />
 							<label class="field-label" for="summary-{item.id}">New summary of {sceneName}</label>
-							<textarea class="input" id="summary-{item.id}" name="summary" rows="3"
-								>{item.summary}</textarea
-							>
+							<textarea
+								class="input"
+								id="summary-{item.id}"
+								name="summary"
+								rows="3"
+								bind:value={
+									() => edited[item.slot] ?? item.summary,
+									(value) => {
+										if (value === item.summary) delete edited[item.slot];
+										else edited[item.slot] = value;
+									}
+								}></textarea>
+							{#if changed(item)}
+								<div class="list-sub keep-lines">As suggested: {item.summary}</div>
+							{/if}
 						</div>
 						<div class="list-actions">
 							<button

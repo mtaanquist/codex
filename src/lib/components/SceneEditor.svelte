@@ -61,6 +61,7 @@
 	import { SceneConflictFlow } from '#lib/scene-conflict.svelte';
 	import ConflictBanner from './ConflictBanner.svelte';
 	import { guardConflictLeaving } from '#lib/conflict-leave';
+	import { foldQuotes } from '#lib/fold-quotes';
 	import FormStatus from './FormStatus.svelte';
 	import SelectionMenu from './SelectionMenu.svelte';
 	import type { ViewItem } from './ViewMenu.svelte';
@@ -782,7 +783,9 @@
 	// with, so the match is visible rather than somewhere off-screen.
 	function applyFind() {
 		if (!findText || !view) return;
-		const at = view.state.doc.toString().toLowerCase().indexOf(findText.toLowerCase());
+		const at = foldQuotes(view.state.doc.toString())
+			.toLowerCase()
+			.indexOf(foldQuotes(findText).toLowerCase());
 		if (at < 0) return;
 		view.dispatch({
 			selection: { anchor: at, head: at + findText.length },

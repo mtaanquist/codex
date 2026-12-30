@@ -1,4 +1,4 @@
-import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { createStoryEntity } from './create-entity.ts';
@@ -248,7 +248,7 @@ export async function stageSummaryProposal(
 		version: string;
 		author: MachineAuthor;
 	}
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<{ ok: true } | { ok: false; reason: string; turnedDown?: true }> {
 	const summary = toLf(input.summary).trim();
 	if (!summary) return { ok: false, reason: 'Give the text of the summary.' };
 	if (summary.length > SUMMARY_MAX) {
@@ -277,28 +277,53 @@ export async function stageSummaryProposal(
 					'The text of the scene is not the one with that version. Read it again with get_scene and give the version it shows.'
 			};
 		}
-		const mine = and(
+		const fromAuthor = and(
 			eq(sceneSummaryProposals.ownerId, input.ownerId),
-			eq(sceneSummaryProposals.status, 'pending'),
 			client
 				? eq(sceneSummaryProposals.clientId, client.id)
 				: isNull(sceneSummaryProposals.fromName)
 		);
-		await tx
-			.delete(sceneSummaryProposals)
-			.where(and(mine, eq(sceneSummaryProposals.sceneId, input.sceneId)));
+		const [dismissed] = await tx
+			.select({ id: sceneSummaryProposals.id })
+			.from(sceneSummaryProposals)
+			.where(
+				and(
+					fromAuthor,
+					eq(sceneSummaryProposals.sceneId, input.sceneId),
+					eq(sceneSummaryProposals.status, 'dismissed'),
+					eq(sceneSummaryProposals.summaryMd, summary)
+				)
+			)
+			.limit(1);
+		if (dismissed) {
+			return {
+				ok: false,
+				reason: 'The writer has turned that summary down before. Do not suggest it again.',
+				turnedDown: true
+			};
+		}
+		const mine = and(fromAuthor, eq(sceneSummaryProposals.status, 'pending'));
 		const [waiting] = await tx
 			.select({ n: count() })
 			.from(sceneSummaryProposals)
 			.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
 			.innerJoin(stories, eq(scenes.storyId, stories.id))
-			.where(and(mine, summaryWaiting(input.ownerId, scene.universeId)));
+			.where(
+				and(
+					mine,
+					ne(sceneSummaryProposals.sceneId, input.sceneId),
+					summaryWaiting(input.ownerId, scene.universeId)
+				)
+			);
 		if (waiting.n >= MAX_SUMMARY_PROPOSALS_WAITING) {
 			return {
 				ok: false,
 				reason: `This universe already has ${waiting.n} of your suggested summaries waiting for the writer. Suggest no more until they have decided on some.`
 			};
 		}
+		await tx
+			.delete(sceneSummaryProposals)
+			.where(and(mine, eq(sceneSummaryProposals.sceneId, input.sceneId)));
 		await tx.insert(sceneSummaryProposals).values({
 			ownerId: input.ownerId,
 			sceneId: input.sceneId,
@@ -338,7 +363,10 @@ const listSummaryProposals = (db: Database, ownerId: string, universeId: string)
 			current: sql<string>`coalesce(${scenes.summaryMd}, '')`,
 			writersOwn: writersOwnSummary,
 			sceneChanged: sql<boolean>`${scenes.updatedAt} > ${sceneSummaryProposals.sceneUpdatedAt}`,
-			from: sceneSummaryProposals.fromName
+			from: sceneSummaryProposals.fromName,
+			// The same for a newer suggestion that takes this one's place: a program has
+			// one waiting per scene. An app that is gone sends no more, so its id does.
+			slot: sql<string>`concat(${scenes.id}, ' ', coalesce(${sceneSummaryProposals.clientId}, case when ${sceneSummaryProposals.fromName} is not null then ${sceneSummaryProposals.id} end))`
 		})
 		.from(sceneSummaryProposals)
 		.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
