@@ -9,7 +9,7 @@ An admin has to turn on publishing for your account. Then open Profile on your a
 ## Publishing a story
 
 1. Open the story's settings, then Publish.
-2. Choose who can find the story:
+2. Choose who can find the story, and select "Save visibility":
    - **Private**: only you.
    - **Unlisted**: anyone with the link.
    - **Public**: also listed on your public page.
@@ -17,7 +17,7 @@ An admin has to turn on publishing for your account. Then open Profile on your a
 
 To publish a [saved draft](/docs/drafts) instead of the current text, pick it under "What to publish".
 
-To take a story down, set it to private.
+To take a story down, set it to private and select "Save visibility".
 
 ## Describing the story
 

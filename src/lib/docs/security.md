@@ -22,7 +22,7 @@ If you lose both the app and the codes, ask the site's admin to reset two-factor
 
 ## Passkeys
 
-A passkey lets you sign in with a fingerprint, your face, or a PIN instead of a password. Select "Add a passkey", follow the steps in your browser, and give it a name.
+A passkey lets you sign in with a fingerprint, your face, or a PIN instead of a password. Type a name for it, select "Add passkey", and follow the steps in your browser.
 
 To use one, select "Use a passkey instead" on the sign-in page. You are not asked for a two-factor code.
 

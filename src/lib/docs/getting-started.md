@@ -27,7 +27,7 @@ Press Ctrl+K, or select Search in the top bar. Type to find a universe, story, s
 ## Deleting and restoring
 
 - **Scenes** go to "Deleted scenes" in the story's sidebar. They stay there until you restore them or delete them forever.
-- **Stories** are deleted from the Danger zone in their settings, and **universes** from theirs. Both stay in a list on the library for 30 days, where you can restore them.
+- **Stories** are deleted from the Danger zone in their settings, and **universes** from theirs. Both stay in a list on the library for 30 days, where you can restore them. After that they are gone for good, with their notes and saved drafts.
 
 A deleted story is hidden everywhere, and its public page and review links stop working. Restoring it brings them back.
 

@@ -6,7 +6,7 @@ This needs a web address that starts with `https://`. On other sites your unsave
 
 ## What you can do offline
 
-- **Write**: edit scenes, add scenes and chapters, and rename, move, or delete them.
+- **Write**: edit scenes, add, rename, and move scenes and chapters, and delete scenes.
 - **Review**: reply to comments, resolve them, and accept or reject suggested edits.
 - **Plan**: read your scenes' titles, status, and summaries.
 

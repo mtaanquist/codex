@@ -12,6 +12,8 @@ If you use the Assistant, it can review a story too. See [Reviews by the Assista
 
 Make one link for each person, so you can see who said what. To stop a link from working, revoke it. The comments stay.
 
+Reviewers always see the story as it is now. They also see everyone's comments, including yours and the Assistant's.
+
 ## What a reviewer can do
 
 A reviewer can only see this story, and cannot change your text. They can:

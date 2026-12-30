@@ -36,7 +36,7 @@ The Assistant and voice services still need a connection if they run on the inte
 ## Moving from a website to the app
 
 1. On the website, open your account page, then Security, and find "Move to the desktop app". Prepare a library file and download it.
-2. In the app, choose "Open a library file" and pick it.
+2. In the app, find "Open a library file" on the start page, select "Choose a file", and pick it. If you already use the app, select "Change where your library is stored" first to get to that page.
 
 The file has all your writing, notes, History, and images. Published pages, passwords, and the keys of connected services are not included, so enter those keys again.
 
@@ -51,7 +51,7 @@ A library on your computer is not stored anywhere else, so set up a backup:
 
 Codex saves a backup there each day you use it, and when you quit after writing. It keeps the last 14 days. "Back up now" saves one at once.
 
-To restore a backup or move to another computer, choose "Open a library file" and pick the backup.
+To restore a backup or move to another computer, open the backup the same way.
 
 Do not put the library itself in a synced folder. That can damage it. "Show the library folder" shows where it is.
 

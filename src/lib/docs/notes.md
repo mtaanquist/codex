@@ -9,7 +9,7 @@ A note is for anything you want to write down that is not part of a scene: an id
 3. Write. The note saves as you type.
 4. Press Esc to go back to the list, and Esc again to close the card.
 
-The card stays open while you write, plan, or move to another page. Drag it by the dots in its corner to move it. A note does not need a title: without one, lists show its first line. An empty note is not kept.
+The card stays open while you write, plan, or move to another page. Drag it by the dots in its corner to move it. A note does not need a title: without one, lists show its first line.
 
 ## Find a note
 
@@ -27,9 +27,9 @@ The number on the notes button is how many notes were made on what you have open
 
 A note belongs to a story, to a universe, or to neither. One you make while working in a story belongs to that story. To change it, use the menu at the bottom of the card.
 
-- **A story's notes** show in that story only.
-- **A universe's notes** show in every story in the universe.
-- **No story** keeps the note when a story is deleted.
+- **A story's notes** show in that story's Notes panel and page. They are deleted with the story.
+- **A universe's notes** show in every story in the universe. They are deleted with the universe.
+- **No story** keeps the note even if you delete the story or universe.
 
 A note also remembers where you made it, and links back to it. That does not change when you move the note.
 

@@ -26,7 +26,7 @@ Most settings save when you change them. On the Assistant and Voice pages, press
 
 Your **pen name** is what readers and reviewers see. Without one, they see your display name.
 
-Under "Public page" you can claim a handle, write a bio, add links, and show whether you take commissions. You can only claim a handle once. Turn on the public profile when you want visitors to see the page.
+Under "Public page" you can claim a handle, write a bio, add links, and show whether you take commissions. You can only claim a handle once. Turn on "Visibility" to show your picture, bio, links, and commissions. Your name and your public stories show on the page either way.
 
 **Native language** helps the Assistant look for slips that speakers of that language tend to make, when you write in another one.
 

@@ -49,12 +49,11 @@ Names from your world are underlined as you write. Hover over one to see its sum
 
 To make a new entry from a name in the text, select the name, right-click it, and choose "New character", "New place", or a lore category.
 
-- **Two entries with the same name** get a dotted underline. Hover over it to pick which one the story means.
-- **A common word that is also a name** can be left alone: open the entry in Plan and turn off automatic detection.
+If two entries have the same name, it gets a dotted underline. Hover over it to pick which one the story means.
 
 ## TODOs
 
-Write a line that starts with `TODO:`, or select some text and press Ctrl+Alt+M. Your TODOs are listed in the Reference panel on the right. Tick one off when it is done, or delete the line.
+Write a line that starts with `TODO:`, or select some text and press Ctrl+Alt+M. Your TODOs are listed in the Reference panel on the right. Tick off one you made from a selection when it is done. For a `TODO:` line, delete the line.
 
 ## Reading the whole story
 
@@ -80,7 +79,7 @@ If you change the same scene in two tabs or on two devices, the editor stops sav
 - **Keep mine** saves what you see here.
 - **Load newer version** shows the other version. "Put my edits back" undoes this.
 
-The version you do not choose is kept in History, so nothing is lost. A version you have not decided on yet is also listed under "Scenes with two versions" at the top of Write.
+The version you do not choose is kept in History. Your own set-aside edits stay there for up to 90 days. A version you have not decided on yet is also listed under "Scenes with two versions" at the top of Write.
 
 Notes, characters, places, and lore entries work the same way.
 

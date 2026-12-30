@@ -36,6 +36,8 @@ Select the slash button, or type `/` at the start of a message.
 - `/copyedit` checks the open scene, or the whole story if none is open.
 - `/continuity-review` looks for contradictions.
 
+`/copyedit` and `/continuity-review` start straight away without showing the cost, and so do `/summaries` and `/enrich` below. To see the cost first, use `/review`.
+
 **Looking things up**
 
 - `/who` shows a short sheet on a character or place.
