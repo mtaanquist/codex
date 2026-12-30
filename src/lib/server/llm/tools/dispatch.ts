@@ -25,6 +25,7 @@ import {
 	listScenes,
 	getScene,
 	getEntity,
+	listEntities,
 	getEntityImage,
 	searchEntityImages,
 	findAppearances,
@@ -153,6 +154,11 @@ async function runTool(
 			return { result: await listScenes(ctx), staged: false };
 		case 'get_scene':
 			return { result: await getScene(ctx, asString(args.sceneId)), staged: false };
+		case 'list_entities':
+			return {
+				result: await listEntities(ctx, asString(args.kind), asString(args.storyId), args.offset),
+				staged: false
+			};
 		case 'get_entity':
 			return {
 				result: await getEntity(ctx, asString(args.entityId), asString(args.storyId)),

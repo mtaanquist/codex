@@ -2936,6 +2936,10 @@ calls the gateway, which proxies through the egress guard.
   call past the limit, so using exactly the limit and then answering is not
   flagged as cut short. The frontend only renders the staged results (the
   `isAssistant` suggestions/comments).
+- [built] `list_entities` (#3068) lists every character, place and lore entry of
+  the universe, 100 at a time, with the stories each is added to; optionally one
+  kind or one story's. Not offered to a review reply, which reaches only the
+  entries on its quick cards.
 - [built] `search_passages` (#1788) finds passages by meaning from the search
   index, offered only where the universe has a current index (see "Passage
   search tool" above); under `toolScope.storyOnly` it searches the thread's

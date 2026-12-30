@@ -1,4 +1,15 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNull,
+	or,
+	sql,
+	type AnyColumn,
+	type SQL
+} from 'drizzle-orm';
 import type { SelectedFields } from 'drizzle-orm/pg-core';
 import type { SelectResultFields } from 'drizzle-orm/query-builders/select.types';
 import type { Database } from './auth.ts';
@@ -54,6 +65,13 @@ export function entityNaming(
 	tags: string[]
 ): Record<string, unknown> {
 	return type === 'lore_entry' ? { title: name, keywords: tags } : { name, aliases: tags };
+}
+
+/** A where-clause condition: the character or place is added to the story. */
+export function addedToStory(type: EntityType, id: AnyColumn, storyId: string): SQL {
+	return type === 'character'
+		? sql`exists (select 1 from ${characterStoryMemberships} where ${characterStoryMemberships.characterId} = ${id} and ${characterStoryMemberships.storyId} = ${storyId})`
+		: sql`exists (select 1 from ${placeStoryMemberships} where ${placeStoryMemberships.placeId} = ${id} and ${placeStoryMemberships.storyId} = ${storyId})`;
 }
 
 /** The live stories each of these characters or places is added to, by entry id. Lore is
