@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { openLibrary } from './library.js';
 
@@ -29,6 +30,13 @@ test('a process that cannot start is a failed start, not a wait without end', as
 	} finally {
 		process.execPath = execPath;
 	}
+});
+
+test('one given up while its database starts has let go of the library', async () => {
+	await assert.rejects(open(root, 500), /took too long to set up/);
+	const lock = new DatabaseSync(join(folder, 'database.lock'));
+	lock.exec('begin exclusive');
+	lock.close();
 });
 
 // Before the test below, which goes on with what is left of it.
