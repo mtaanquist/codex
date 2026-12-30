@@ -234,7 +234,7 @@ export async function stageEntitySuggestions(
 }
 
 // The most undecided changes one program may have waiting in a universe.
-export const MAX_ENTITY_CHANGES_WAITING = 50;
+const MAX_ENTITY_CHANGES_WAITING = 50;
 const CHANGE_VALUE_MAX = 10_000;
 const SEEN_IN_MAX = 500;
 
