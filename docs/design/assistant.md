@@ -1880,6 +1880,7 @@ suggested edits the caller did not write, each marked by kind (writer, guest
 reviewer, Assistant, app), read only. Mads decided that guest reviewers'
 notes are included without their names. A review pass in the app is given the
 open ones on its scene the same way, within its budget for carried notes.
+`get_review_note` reads one of them in full with its replies (`yours: false`).
 `writerRepliedLast` in the listing marks a note the writer wrote last on, on
 the note or under one of the caller's own edits. Talk under an edit someone
 else linked to the note (the Assistant's follow-up on an app's note) is left

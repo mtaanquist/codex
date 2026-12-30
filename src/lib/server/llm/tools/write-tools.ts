@@ -13,6 +13,7 @@ import {
 	FOLLOW_UP_EXISTS,
 	FOLLOW_UP_NEIGHBOURS,
 	followUpExists,
+	getOthersNote,
 	getOwnNote,
 	isOwnNote,
 	isOwnThread,
@@ -415,6 +416,9 @@ function passLink(
 	return `${ctx.external.origin}/stories/${storyId}/review?scene=${sceneId}&pass=${noteId}`;
 }
 
+// Where a listing of notes ends, in characters, so it fits an outside app's length limit.
+const LISTING_CHARS = 130_000;
+
 // The caller's own notes on one story of the universe (see listOwnNotes).
 export async function listReviewNotes(
 	ctx: ToolContext,
@@ -441,23 +445,41 @@ export async function listReviewNotes(
 	const listed = await listOwnNotes(ctx.db, storyId, stagingAuthor(ctx));
 	// A review reply lands where guests read it, so it is not handed the others' notes.
 	const everyone = opts.everyone && !ctx.scope?.storyOnly;
-	if (everyone && opts.sceneId && !(await loadScene(ctx, opts.sceneId))) {
+	if (everyone && opts.sceneId && (await loadScene(ctx, opts.sceneId))?.storyId !== storyId) {
 		return 'No scene with that id in this story.';
 	}
 	const others = everyone
-		? await listOthersNotes(ctx.db, storyId, stagingAuthor(ctx), opts.sceneId)
+		? await listOthersNotes(ctx.db, storyId, stagingAuthor(ctx), { sceneId: opts.sceneId })
 		: null;
-	return JSON.stringify({
+	const own = {
 		notes: listed.notes,
 		// Suggested edits that belong to no note.
 		otherEdits: listed.edits,
-		...(listed.truncated ? { truncated: 'Only the newest are listed.' } : {}),
+		...(listed.truncated ? { truncated: 'Only the newest are listed.' } : {})
+	};
+	if (others) {
+		// The caller's own come first; the others' that no longer fit an outside app's length
+		// limit are left out, from the end of the longer list, where the older ones are.
+		let room = LISTING_CHARS - JSON.stringify(own).length;
+		for (const row of [...others.notes, ...others.edits]) room -= JSON.stringify(row).length + 1;
+		while (room < 0 && others.notes.length + others.edits.length > 0) {
+			const longer = others.notes.length >= others.edits.length ? others.notes : others.edits;
+			room += JSON.stringify(longer.pop()).length + 1;
+			others.truncated = true;
+		}
+	}
+	return JSON.stringify({
+		...own,
 		...(others && {
 			others: {
 				notes: others.notes,
 				edits: others.edits,
 				...(others.truncated
-					? { truncated: 'Only some are listed. Pass a sceneId to see the ones on one scene.' }
+					? {
+							truncated: opts.sceneId
+								? 'Only some are listed.'
+								: 'Only some are listed. Pass a sceneId to see the ones on one scene.'
+						}
 					: {})
 			}
 		})
@@ -465,8 +487,8 @@ export async function listReviewNotes(
 }
 
 // One of the caller's own notes, by the id of the note or of one of its own
-// edits. The id is checked like any target an app names (reachableStory), and
-// the note must be the caller's: anything else is the same miss.
+// edits, or someone else's to read only. The id is checked like any target an
+// app names (reachableStory).
 export async function getReviewNote(ctx: ToolContext, noteId: string): Promise<string> {
 	const storyId =
 		(await reachableStory(ctx, reviewThreads, noteId)) ??
@@ -481,6 +503,10 @@ export async function getReviewNote(ctx: ToolContext, noteId: string): Promise<s
 				ctx.external ? { diffBudget: APP_DIFF_BUDGET } : undefined
 			)
 		: null;
+	if (storyId && !view && !ctx.scope?.storyOnly) {
+		const others = await getOthersNote(ctx.db, storyId, stagingAuthor(ctx), noteId);
+		if (others) return JSON.stringify({ storyId, yours: false, ...others });
+	}
 	if (!storyId || !view) return NO_REVIEW_NOTE;
 	const pending = view.edits.some((edit) => edit.status === 'pending');
 	const link =
