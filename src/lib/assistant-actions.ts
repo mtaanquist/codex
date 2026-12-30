@@ -256,15 +256,20 @@ export async function startContinuityReview(opts: {
 }
 
 // Kicks off the background summary pass and tracks it to completion in the
-// activity center; the writer is also notified when it ends.
-export async function startSummariesJob(storyId: string): Promise<void> {
+// activity center; the writer is also notified when it ends. With a scene, only
+// that one's summary is written, again if need be; resolves when the job settles.
+export async function startSummariesJob(
+	storyId: string,
+	scene?: { id: string; label: string }
+): Promise<void> {
+	const labels = jobLabels('summaries', 'full', scene?.label);
 	await launchJob({
 		url: '/api/assistant/summaries-job',
-		payload: { storyId },
+		payload: { storyId, sceneId: scene?.id },
 		kind: 'summaries',
-		failLabel: 'Could not update summaries',
+		failLabel: labels.failedLabel,
 		startFallback: 'Could not start the summary pass.',
-		track: { ...jobLabels('summaries', 'full'), scope: { storyId } }
+		track: { ...labels, scope: { storyId } }
 	});
 }
 

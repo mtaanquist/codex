@@ -1187,7 +1187,9 @@ Same vein, worth specifying:
 - Summary maintenance: the Assistant drafts and refreshes scene and chapter
   `summary_md`. A virtuous cycle, since better summaries directly improve
   co-author context and the recap. Probably the highest-leverage background
-  job.
+  job. "Scene summary" on a scene's menu shows the stored summary and has the
+  Assistant write that one again, changed or not (#3099); the writer's own is
+  shown but never rewritten.
 - Unknown-name nudge: the Assistant notices a proper noun in prose that is
   not a known entity and offers to create a character/place/lore entry.
   Bridges prose to the worldbuilding graph; distinct from the lookup-based

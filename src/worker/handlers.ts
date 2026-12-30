@@ -166,7 +166,8 @@ export type AssistantReviewData = {
 	startOver?: true;
 };
 
-export type AssistantSummariesData = { userId: string; storyId: string };
+// sceneId set: a new summary of that scene alone.
+export type AssistantSummariesData = { userId: string; storyId: string; sceneId?: string };
 
 // characterId set: rewrite that character's arc instead of the enrichment pass.
 // read set: a full-text read of one entity (the "Suggest details" button),
@@ -862,7 +863,7 @@ export function createHandlers(deps: WorkerDeps) {
 		// job, the gateway is called directly with no HTTP hop.
 		async assistantSummaries(jobs: JobWithMetadata<AssistantSummariesData>[]) {
 			for (const job of jobs) {
-				const { userId, storyId } = job.data;
+				const { userId, storyId, sceneId } = job.data;
 				const [story] = await db
 					.select({
 						ownerId: schema.stories.ownerId,
@@ -882,12 +883,13 @@ export function createHandlers(deps: WorkerDeps) {
 					services.summariseStory(db, {
 						userId,
 						storyId,
+						sceneId,
 						jobId: job.id,
 						signal
 					})
 				);
 				const written = result.scenes + result.chapters;
-				const href = `/stories/${storyId}`;
+				const href = `/stories/${storyId}${sceneId ? `?scene=${sceneId}` : ''}`;
 				const after =
 					written > 0 ? `, after ${written} ${written === 1 ? 'summary' : 'summaries'}` : '';
 				let title: string;

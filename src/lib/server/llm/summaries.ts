@@ -125,6 +125,9 @@ export async function summariseStory(
 	opts: {
 		userId: string;
 		storyId: string;
+		// Only this scene, whose Assistant summary is written again though nothing
+		// changed: the writer asked. Its chapter's follows on the next whole pass.
+		sceneId?: string;
 		meter?: SpendMeter;
 		// The queued job's id, so a retry carries on from what it already spent.
 		jobId?: string;
@@ -132,7 +135,7 @@ export async function summariseStory(
 	},
 	deps: GatewayDeps = {}
 ): Promise<SummaryResult> {
-	const { userId, storyId, signal } = opts;
+	const { userId, storyId, sceneId, signal } = opts;
 	const ownMeter = !opts.meter;
 	const meter = opts.meter ?? (await jobSpendMeter(db, { userId, jobId: opts.jobId }));
 	let written = 0;
@@ -187,6 +190,7 @@ export async function summariseStory(
 		.where(
 			and(
 				eq(scenes.storyId, storyId),
+				sceneId ? eq(scenes.id, sceneId) : undefined,
 				eq(stories.ownerId, userId),
 				storyIsLive(),
 				isNull(scenes.deletedAt)
@@ -219,7 +223,7 @@ export async function summariseStory(
 			continue;
 		}
 		const changedSince = scene.summaryGeneratedAt
-			? !summaryIsCurrent(scene.summaryGeneratedAt, scene.updatedAt)
+			? !!sceneId || !summaryIsCurrent(scene.summaryGeneratedAt, scene.updatedAt)
 			: false;
 		if (
 			!needsSummary({
@@ -238,7 +242,7 @@ export async function summariseStory(
 		];
 		try {
 			const mark = unusableReplyMark(requestHash(messages), await replySettings());
-			if (scene.summaryUnusable === mark) {
+			if (scene.summaryUnusable === mark && !sceneId) {
 				unusable += 1;
 				continue;
 			}
@@ -325,7 +329,7 @@ export async function summariseStory(
 		}
 	}
 
-	for (const chapter of noModel || disabled || stoppedFailing ? [] : chapterRows) {
+	for (const chapter of sceneId || noModel || disabled || stoppedFailing ? [] : chapterRows) {
 		if (signal?.aborted) break;
 		if (meter.capReached) {
 			capped = true;

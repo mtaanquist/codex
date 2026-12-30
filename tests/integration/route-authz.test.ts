@@ -3,6 +3,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, eq, isNull } from 'drizzle-orm';
 import { isHttpError } from '@sveltejs/kit';
 import type pg from 'pg';
+import { saveAccountLlmConfig } from './llm-seed';
 import {
 	assets,
 	chapters,
@@ -1117,6 +1118,27 @@ describe('Assistant job and generation routes refuse another user', () => {
 		['summaries-job', summariesJobRoute.POST, () => ({ storyId: s.storyA.id })]
 	])('%s', async (_name, handler, body) => {
 		await expectRefused(handler as Handler, event(B, { body: body() }));
+	});
+
+	it('summaries-job, one scene: not another user, nor a scene of another story', async () => {
+		const storyId = s.storyA.id;
+		const read = (user: typeof B, sceneId: string) =>
+			event(user, { path: `/?${new URLSearchParams({ storyId, sceneId })}`, method: 'GET' });
+		await saveAccountLlmConfig(db, A.id, {
+			enabled: true,
+			assistantName: '',
+			persona: 'balanced',
+			endpoint: 'https://api.example.com/v1',
+			models: { chat: 'm' },
+			toolCallBudget: 8
+		});
+		expect(await statusOf(summariesJobRoute.GET as Handler, read(A, s.sceneA1.id))).toBe(200);
+		await expectRefused(summariesJobRoute.GET as Handler, read(B, s.sceneA1.id));
+		await expectRefused(summariesJobRoute.GET as Handler, read(A, s.sceneB1.id));
+		await expectRefused(
+			summariesJobRoute.POST as Handler,
+			event(A, { body: { storyId, sceneId: s.sceneB1.id } })
+		);
 	});
 });
 
