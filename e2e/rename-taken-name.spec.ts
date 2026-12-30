@@ -23,9 +23,10 @@ test('renaming to a taken name says so', async ({ page }) => {
 	const notice = page.getByText('This universe already has an entry named "Ta\'len"');
 	await expect(name).toHaveValue('Bryn');
 	await expect(notice).toHaveCount(0);
+	const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.ok());
 	await name.fill('ta’len');
 	await expect(notice).toBeVisible();
-	await expect(page.locator('.ent-row', { hasText: 'ta’len' })).toBeVisible();
+	await saved;
 	await expect(notice).toBeVisible();
 	await name.fill('Bryn');
 	await expect(notice).toHaveCount(0);
