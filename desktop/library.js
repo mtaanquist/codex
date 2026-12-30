@@ -158,7 +158,15 @@ async function startDatabase({ folder, server, version, log, onCrash, signal, on
 			stdio: ['ignore', log, log, 'ipc']
 		}
 	);
-	const started = await Promise.race([once(database, 'message'), once(database, 'exit')]);
+	let started;
+	try {
+		started = await Promise.race([once(database, 'message'), once(database, 'exit')]);
+	} catch (error) {
+		// Ended by the signal. It holds the library until it is gone, and trying
+		// again would find it open.
+		if (database.pid) await stop(database);
+		throw error;
+	}
 	if (database.exitCode !== null || database.signalCode !== null) {
 		throw new Error('The database did not start.');
 	}
