@@ -66,7 +66,10 @@
 	let edited = $state<Record<string, string>>({});
 	const changed = (item: Proposals['summaries'][number]) =>
 		(edited[item.slot] ?? item.summary) !== item.summary;
-	const holdsLeaving = leaveGuard(() => ({ unsaved: summaries.some(changed), saving: false }));
+	const holdsLeaving = leaveGuard(() => ({ unsaved: summaries.some(changed), saving: false }), {
+		// This stays mounted behind the other settings sections.
+		onLeave: () => (edited = {})
+	});
 	beforeNavigate((navigation) => void holdsLeaving(navigation));
 
 	const KIND: Record<Proposals['entities'][number]['kind'], string> = {
@@ -225,12 +228,14 @@
 						action="?/decideSummary"
 						class="list-row summary-row"
 						use:enhance={(input) => {
+							const { slot } = item;
 							const after = decide(input);
 							return async (outcome) => {
-								if (outcome.result.type === 'success') delete edited[item.slot];
 								await (
 									await after
 								)?.(outcome);
+								// After the update, whose form reset writes to the box.
+								if (outcome.result.type === 'success') delete edited[slot];
 							};
 						}}
 					>

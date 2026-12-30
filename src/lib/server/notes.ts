@@ -105,9 +105,12 @@ async function noteRows(
 		.leftJoin(universes, eq(universes.id, notes.universeId))
 		.leftJoin(originScene, eq(originScene.id, originId))
 		.leftJoin(originStory, eq(originStory.id, originScene.storyId))
-		.leftJoin(originCharacter, eq(originCharacter.id, originId))
-		.leftJoin(originPlace, eq(originPlace.id, originId))
-		.leftJoin(originLore, eq(originLore.id, originId))
+		.leftJoin(
+			originCharacter,
+			and(eq(originCharacter.id, originId), isNull(originCharacter.deletedAt))
+		)
+		.leftJoin(originPlace, and(eq(originPlace.id, originId), isNull(originPlace.deletedAt)))
+		.leftJoin(originLore, and(eq(originLore.id, originId), isNull(originLore.deletedAt)))
 		.leftJoin(
 			originUniverse,
 			sql`${originUniverse.id} = coalesce(${originCharacter.universeId}, ${originPlace.universeId}, ${originLore.universeId})`

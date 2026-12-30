@@ -658,6 +658,13 @@ describe('a note made in the notes card', () => {
 			expect((await listCardNotes(db, ownerId, at, q)).map((note) => note.id)).toEqual([other]);
 		expect(await searchNotes(db, strangerId, 'ferry', 5)).toEqual([]);
 		expect(await listAllNotes(db, ownerId)).toHaveLength(5);
+
+		// An entry in the trash is named, but there is no page to open.
+		await db.update(characters).set({ deletedAt: new Date() }).where(eq(characters.id, hero.id));
+		expect((await openCardNote(db, spot, ownerId))?.origin).toMatchObject({
+			name: 'Orrin',
+			href: null
+		});
 	});
 
 	it('moves only to a story or universe of the user', async () => {

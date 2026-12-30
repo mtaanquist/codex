@@ -212,6 +212,26 @@ test('a writer edits and accepts a suggested scene summary', async ({ page }) =>
 		await expect(page.getByText('No suggested summaries are waiting.')).toBeVisible();
 		const stored = await pool.query('select summary_md from scenes where id = $1', [rows[0].id]);
 		expect(stored.rows[0].summary_md).toBe('The lamp goes out.');
+
+		// The next one for the same scene shows its own text, on the page still open.
+		await pool.query(
+			`insert into scene_summary_proposals (owner_id, scene_id, summary_md, scene_updated_at)
+			 select st.owner_id, sc.id, 'The lamp fails.', sc.updated_at
+			 from scenes sc join stories st on st.id = sc.story_id where sc.id = $1`,
+			[rows[0].id]
+		);
+		const sections = page.getByRole('navigation', { name: 'Universe settings' });
+		await sections.getByRole('link').first().click();
+		await expect(page.getByText('Suggested scene summaries')).toBeHidden();
+		await sections.getByRole('link', { name: /^Suggestions/ }).click();
+		await expect(row.getByLabel('New summary of')).toHaveValue('The lamp fails.');
+		// Leaving without a changed one drops the change, and does not ask again.
+		await row.getByLabel('New summary of').fill('Not this.');
+		await sections.getByRole('link').first().click();
+		await page.getByRole('alertdialog').locator('.confirm-ok').click();
+		await expect(page.getByText('Suggested scene summaries')).toBeHidden();
+		await sections.getByRole('link', { name: /^Suggestions/ }).click();
+		await expect(row.getByLabel('New summary of')).toHaveValue('The lamp fails.');
 	} finally {
 		await pool.end();
 	}
