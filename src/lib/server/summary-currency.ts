@@ -38,6 +38,11 @@ export function usableSceneSummary(scene: SceneSummarySource): string | null {
 	return summaryIsCurrent(scene.summaryGeneratedAt, scene.updatedAt) ? text : null;
 }
 
+// Whether a scene has a summary, but one the Assistant wrote before it last changed.
+export function sceneSummaryOutOfDate(scene: SceneSummarySource): boolean {
+	return !!scene.summaryMd?.trim() && !usableSceneSummary(scene);
+}
+
 // Put before a scene summary the Assistant wrote before the scene last changed.
 export const OUT_OF_DATE_SCENE_SUMMARY_NOTE =
 	'(Out of date: written before the scene last changed, so it may no longer match the scene text.)';

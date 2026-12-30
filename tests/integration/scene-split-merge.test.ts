@@ -137,6 +137,22 @@ describe('splitScene', () => {
 		]);
 	});
 
+	it("drops the Assistant's summary of the whole scene, and keeps the writer's (#3066)", async () => {
+		const text = 'First half stays. Second half moves.';
+		const summaryAfterSplit = async (position: number, summaryGeneratedAt: Date | null) => {
+			const scene = await makeScene(position, text);
+			await db
+				.update(scenes)
+				.set({ summaryMd: 'Both halves.', summaryGeneratedAt })
+				.where(eq(scenes.id, scene.id));
+			expect((await splitScene(db, ownerId, scene.id, 18)).ok).toBe(true);
+			const [row] = await db.select().from(scenes).where(eq(scenes.id, scene.id));
+			return [row.summaryMd, row.summaryGeneratedAt];
+		};
+		expect(await summaryAfterSplit(1, new Date())).toEqual([null, null]);
+		expect(await summaryAfterSplit(5, null)).toEqual(['Both halves.', null]);
+	});
+
 	it('writes nothing to the chapter when the new scene joins it', async () => {
 		const chapter = await makeChapter();
 		const [scene] = await db

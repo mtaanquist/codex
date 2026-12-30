@@ -286,7 +286,7 @@ describe('summariseCharacterArc', () => {
 			messages: bramMessages,
 			input: requestHash(bramMessages as ChatMessage[]),
 			storyIds: [firstStoryId, secondStoryId],
-			staleSummaryStories: []
+			staleSummaryStories: ['The Tide Below', 'The Salt Road']
 		});
 		expect(requests.get(isolde.id)!.storyIds).toEqual([firstStoryId]);
 		// A scene with a summary is told by it, whichever mention came first.
@@ -298,7 +298,7 @@ describe('summariseCharacterArc', () => {
 		);
 	});
 
-	it('names the stories whose out-of-date scene summaries a refresh would read around (#1322)', async () => {
+	it('names the stories whose missing or out-of-date scene summaries a refresh would read around (#1322)', async () => {
 		const bram = await makeCharacter();
 		const sceneId = await sceneMentioning(firstStoryId, bram.id, {
 			position: 1,
@@ -325,12 +325,12 @@ describe('summariseCharacterArc', () => {
 		);
 		expect(await planArcOf()).toMatchObject({
 			stale: true,
-			staleSummaryStories: ['The Tide Below']
+			staleSummaryStories: ['The Tide Below', 'The Salt Road']
 		});
 
 		reply = 'Bram sails.';
 		await summariseStory(db, { userId: ownerId, storyId: firstStoryId }, deps);
-		expect((await planArcOf()).staleSummaryStories).toEqual([]);
+		expect((await planArcOf()).staleSummaryStories).toEqual(['The Salt Road']);
 	});
 
 	it('leaves out a story the Assistant is muted on', async () => {

@@ -100,7 +100,10 @@ export async function splitScene(
 			.set({
 				bodyMd: head,
 				wordCount: wordCount(head),
-				textsSinceRestructure: textForms(head)
+				textsSinceRestructure: textForms(head),
+				// The Assistant's summary tells the whole scene, so it would place what
+				// moved out in the first half. The writer's own is theirs to change.
+				...(scene.summaryGeneratedAt && { summaryMd: null, summaryGeneratedAt: null })
 			})
 			.where(eq(scenes.id, scene.id));
 		// A waiting copy of the text it now holds is no conflict.

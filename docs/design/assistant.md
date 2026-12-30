@@ -2169,9 +2169,11 @@ the arc and chapter back to current. The other readers of scene summaries
 an attached story outline, `list_scenes` and `get_scene`, which MCP clients
 share, and the review survey) send an out-of-date Assistant summary with a
 note in front saying so (`sceneSummaryToSend`, the one source of that note),
-as an out-of-date arc is sent (#1321). The summaries pass clears an Assistant
-summary whose scene has been emptied, under the same compare-and-set as a
-write; the writer's own summary is never labelled or cleared.
+as an out-of-date arc is sent (#1321); `list_scenes` and `get_scene` also set
+`summaryOutOfDate`. The summaries pass clears an Assistant summary whose scene
+has been emptied, under the same compare-and-set as a write, and splitting a
+scene clears it at once (#3066); the writer's own summary is never labelled or
+cleared.
 
 So a save runs no Assistant bookkeeping and takes no Assistant lock, the same
 request is never paid for twice, and a change that is undone reads as current
