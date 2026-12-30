@@ -23,6 +23,7 @@ import { isUniqueViolation } from './db-errors';
 import { rewriteAssetReferences } from '../markdown';
 import { shortList } from '../import-document-structure';
 import { titleTooLong } from '../record-fields';
+import { nameKey } from '../fold-quotes';
 import { wordCount } from '../word-count';
 import { chapterNumbers } from '../chapter-role';
 import { clampDraftWords, MAX_DRAFT_BRIEF_CHARS } from '../scene-draft';
@@ -109,7 +110,7 @@ async function resolveNotes(
 	const byName = (rows: { id: string; name: string }[]) => {
 		const map = new Map<string, { id: string; name: string }[]>();
 		for (const row of rows) {
-			const key = row.name.trim().toLowerCase();
+			const key = nameKey(row.name);
 			const same = map.get(key);
 			if (same) same.push(row);
 			else map.set(key, [row]);
@@ -129,7 +130,7 @@ async function resolveNotes(
 		{ resolution: NoteResolution; entityName: string; texts: string[] }
 	>();
 	for (const note of notes) {
-		const candidates = maps[note.kind].get(note.name.trim().toLowerCase()) ?? [];
+		const candidates = maps[note.kind].get(nameKey(note.name)) ?? [];
 		if (candidates.length === 0) {
 			resolutions.push({ ...note, outcome: 'create', entityId: null });
 		} else if (candidates.length > 1) {
@@ -266,19 +267,17 @@ async function scenePeopleFinder(
 			.select({ id: table.id, name: table.name })
 			.from(table)
 			.where(eq(table.universeId, universeId));
-		// Spaces count once: creating a character or place collapses them.
-		const keyOf = (name: string) => name.replace(/\s+/g, ' ').trim().toLowerCase();
 		for (const { id, name } of rows) {
-			const key = keyOf(name);
+			const key = nameKey(name);
 			ids.set(key, ids.has(key) ? null : id);
 		}
 		for (const note of coming) {
-			const key = keyOf(note.name);
+			const key = nameKey(note.name);
 			if (note.kind === kind && !titleTooLong(key)) ids.set(key, ids.has(key) ? null : 'new');
 		}
 		return (name: string | undefined) => {
 			if (!name) return null;
-			const id = ids.get(keyOf(name)) ?? null;
+			const id = ids.get(nameKey(name)) ?? null;
 			if (!id) unknown.add(name);
 			return id;
 		};

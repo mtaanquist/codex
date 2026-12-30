@@ -119,6 +119,28 @@ describe('searchAll', () => {
 		expect(passages[0].href).toMatch(/^\/stories\/book-of-ash\?scene=[0-9a-f-]{36}$/);
 	});
 
+	it('finds names, aliases and prose whatever the style of an apostrophe', async () => {
+		const [story] = await db.select({ id: stories.id }).from(stories);
+		await db.insert(characters).values([
+			{ universeId, ownerId, name: "T'ren", aliases: ['the Fen\u2019s heir'] },
+			{ universeId, ownerId, name: 'T\u2019ren' },
+			{ universeId, ownerId, name: 'Thren' }
+		]);
+		await db.insert(scenes).values({
+			storyId: story.id,
+			globalPosition: 4,
+			bodyMd: 'Rain fell on the lower road all night. Then T\u2019ren came down the stairs.'
+		});
+		for (const query of ["t'ren", 'T\u2019ren']) {
+			const results = await searchAll(db, ownerId, query);
+			expect(results.map((result) => result.type)).toEqual(['passage', 'character', 'character']);
+			expect(results[0].label).toContain('T\u2019ren came down');
+		}
+		expect((await searchAll(db, ownerId, "fen's")).map((result) => result.label)).toEqual([
+			"T'ren"
+		]);
+	});
+
 	it('skips prose passages for queries shorter than three characters', async () => {
 		// "ob" is inside "obsidian" but too short to search prose with.
 		const results = await searchAll(db, ownerId, 'ob');

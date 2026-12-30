@@ -1,10 +1,11 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { db } from './db';
-import { createStoryEntity } from './create-entity';
-import type { EntityType } from './entity-lookups';
+import { createStoryEntity, nameTakenMessage } from './create-entity';
+import { entryNamed, type EntityType } from './entity-lookups';
 import { queueUniverseMentions } from './jobs';
 import { formText } from './validation';
 import { isUuid } from '../slug';
+import { nameKey } from '../fold-quotes';
 import { TITLE_TOO_LONG, titleTooLong } from '../record-fields';
 
 type PlanScope = {
@@ -42,6 +43,21 @@ export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScop
 		if (titleTooLong(name)) return refuse(TITLE_TOO_LONG);
 		if (categoryId !== undefined && !isUuid(categoryId)) {
 			return refuse('That category does not exist.');
+		}
+		// Two entries may share a name on purpose, so this only asks once. The form
+		// comes back holding the name it asked about.
+		const existing =
+			nameKey(formText(data, 'sameName')) === nameKey(name)
+				? null
+				: await entryNamed(db, scope.universeId, name);
+		if (existing) {
+			return fail(409, {
+				kind: type === 'lore_entry' ? 'lore' : type,
+				categoryId,
+				message: nameTakenMessage(existing),
+				name,
+				existingId: existing.id
+			});
 		}
 		const created = await createStoryEntity(db, scope, type, name, { categoryId });
 		if (!created.ok) return refuse(created.reason);

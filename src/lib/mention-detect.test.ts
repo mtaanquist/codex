@@ -46,6 +46,39 @@ describe('detectMentions', () => {
 	});
 });
 
+describe('apostrophe and quote styles', () => {
+	const straight: MentionTarget = { id: 's', type: 'character', names: ["T'ren"] };
+	const curly: MentionTarget = { id: 'c', type: 'character', names: ['T\u2019ren'] };
+
+	it('finds a name written in either style, and reports the text as written', () => {
+		for (const target of [straight, curly]) {
+			const found = detectMentions("T\u2019ren ran after T'ren.", [target]);
+			expect(found.map((m) => [m.text, m.position, m.length])).toEqual([
+				['T\u2019ren', 0, 5],
+				["T'ren", 16, 5]
+			]);
+		}
+	});
+
+	it('treats two entries that differ only in style as sharing the name', () => {
+		const [found] = detectMentions('T\u2019ren ran.', [straight, curly], {
+			storyMembers: new Set(['s'])
+		});
+		expect(found.targetId).toBe('s');
+		expect(found.candidates).toHaveLength(2);
+		// With neither in the story, the spelling as written decides.
+		expect(detectMentions('T\u2019ren ran.', [straight, curly])[0].targetId).toBe('c');
+		expect(detectMentions("T'ren ran.", [straight, curly])[0].targetId).toBe('s');
+	});
+
+	it('applies a pin made in the other style, the exact one first', () => {
+		const pins = new Map([["T'ren", 'c']]);
+		expect(detectMentions('T\u2019ren', [straight, curly], { pins })[0].targetId).toBe('c');
+		pins.set('T\u2019ren', 's');
+		expect(detectMentions('T\u2019ren', [straight, curly], { pins })[0].targetId).toBe('s');
+	});
+});
+
 describe('shared names', () => {
 	const will: MentionTarget = { id: 'c1', type: 'character', names: ['Will'] };
 	const willPlace: MentionTarget = { id: 'p1', type: 'place', names: ['Will'] };
@@ -89,6 +122,17 @@ describe('shared names', () => {
 		const doubled: MentionTarget = { id: 'c3', type: 'character', names: ['Ash', 'Ash'] };
 		const found = detectMentions('Ash falls.', [doubled]);
 		expect(found[0].candidates).toBeUndefined();
+	});
+});
+
+describe('names in two quote styles', () => {
+	it('gives the text to the entry spelled that way, whatever its type', () => {
+		const targets: MentionTarget[] = [
+			{ id: 'c', type: 'character', names: ["T'ren"] },
+			{ id: 'p', type: 'place', names: ['T’ren'] }
+		];
+		expect(detectMentions('To T’ren.', targets)[0].targetId).toBe('p');
+		expect(detectMentions("To T'ren.", targets)[0].targetId).toBe('c');
 	});
 });
 

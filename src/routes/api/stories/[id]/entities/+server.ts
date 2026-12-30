@@ -2,7 +2,8 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { db } from '#lib/server/db';
 import { throwActionError } from '#lib/server/action-result';
-import { createStoryEntity } from '#lib/server/create-entity';
+import { createStoryEntity, nameTakenMessage } from '#lib/server/create-entity';
+import { entryNamed } from '#lib/server/entity-lookups';
 import { queueUniverseMentions } from '#lib/server/jobs';
 import { ownedStory } from '#lib/server/story-access';
 import { readJson } from '#lib/server/validation';
@@ -20,12 +21,18 @@ export const POST: RequestHandler = async ({ params, request, locals }) => {
 		type?: unknown;
 		name?: unknown;
 		categoryId?: unknown;
+		sameName?: unknown;
 	}>(request);
 	if (!TYPES.includes(payload.type as (typeof TYPES)[number]) || typeof payload.name !== 'string') {
 		error(400, 'type and name are required');
 	}
 	if (typeof payload.categoryId === 'string' && !isUuid(payload.categoryId)) {
 		error(400, 'categoryId must name a category');
+	}
+	// Asked once, as the Plan sidebar does: two entries may share a name.
+	if (payload.sameName !== true) {
+		const existing = await entryNamed(db, universe.id, payload.name);
+		if (existing) error(409, nameTakenMessage(existing));
 	}
 	const result = await createStoryEntity(
 		db,
