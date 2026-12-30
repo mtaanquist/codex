@@ -7,6 +7,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { and, asc, eq } from 'drizzle-orm';
 import type pg from 'pg';
 import {
+	activityEvents,
 	apiTokens,
 	assistantDrafts,
 	characters,
@@ -94,6 +95,8 @@ const {
 	MAX_ENTITY_PROPOSALS_WAITING,
 	MAX_SPLIT_PROPOSALS_WAITING
 } = await import('#lib/server/proposals');
+const { decideEntitySuggestion, listPendingForEntity, stageEntityChange } =
+	await import('#lib/server/entity-suggestions');
 const { discardSceneDraft, sceneDraftFor } = await import('#lib/server/scene-drafts');
 const { saveSceneBody } = await import('#lib/server/scene-save');
 const { readGate, stagingGate, stagingKey } = await import('#lib/server/mcp/call-gate');
@@ -508,12 +511,12 @@ describe('the protocol', () => {
 
 		// Ordinary calls still work for a client of either generation.
 		const listed = await answer(await modern(alice.token, 'tools/list'));
-		expect(listed.result?.tools).toHaveLength(20);
+		expect(listed.result?.tools).toHaveLength(21);
 		const called = await answer(
 			await modern(alice.token, 'tools/call', { name: 'list_universes', arguments: {} })
 		);
 		expect(JSON.stringify(called.result?.content)).toContain('Alice Main');
-		expect((await rpc(alice.token, 'tools/list')).result?.tools).toHaveLength(20);
+		expect((await rpc(alice.token, 'tools/list')).result?.tools).toHaveLength(21);
 		expect((await call(alice, 'list_universes')).text).toContain('Alice Main');
 	});
 	it('answers the opening handshake', async () => {
@@ -579,9 +582,10 @@ describe('the protocol', () => {
 			'stage_scene_draft',
 			'suggest_edit',
 			'suggest_entity',
+			'suggest_entity_change',
 			'update_suggestion'
 		]);
-		expect(tools).toHaveLength(20);
+		expect(tools).toHaveLength(21);
 		const required = (name: string) =>
 			tools.find((tool) => tool.name === name)!.inputSchema.required;
 		expect(required('reply_in_thread')).toEqual(['universeId', 'threadId', 'comment']);
@@ -3384,6 +3388,169 @@ describe('get_review_note', () => {
 	});
 });
 
+describe('suggest_entity_change', () => {
+	const suggest = async (overrides: Record<string, unknown> = {}, who: World | string = alice) =>
+		(
+			await call(who, 'suggest_entity_change', {
+				universeId: alice.universeId,
+				entityId: alice.characterId,
+				field: 'detail',
+				label: 'Eyes',
+				value: 'grey',
+				seenIn: 'Alice Quay',
+				...overrides
+			})
+		).text;
+	const entry = async () =>
+		(await db.select().from(characters).where(eq(characters.id, alice.characterId)))[0];
+	const waiting = async () => (await listProposals(db, alice.userId, alice.universeId)).changes;
+	const accept = async (id: string) =>
+		decideEntitySuggestion(db, alice.userId, id, 'accept', alice.universeId);
+
+	beforeEach(async () => {
+		await db
+			.update(characters)
+			.set({
+				details: [
+					{ label: 'Eyes', value: 'green' },
+					{ label: 'Trade', value: 'sailor' }
+				],
+				summaryMd: 'A sailor with green eyes.',
+				bodyMd: 'Bram has green eyes. Bram sings.'
+			})
+			.where(eq(characters.id, alice.characterId));
+	});
+
+	it('stages a correction with what it replaces, and changes the entry only on accept', async () => {
+		expect(await suggest()).toContain(`${ORIGIN}/universes/${alice.universeId}/suggestions`);
+		const [change] = await waiting();
+		expect(change).toMatchObject({
+			kind: 'character',
+			entityId: alice.characterId,
+			field: 'detail',
+			label: 'Eyes',
+			replaces: 'green',
+			value: 'grey',
+			seenIn: 'Alice Quay',
+			from: APP
+		});
+		expect((await countProposals(db, alice.userId)).get(alice.universeId)).toBe(1);
+		// On the entry too.
+		expect(
+			await listPendingForEntity(db, alice.userId, 'character', alice.characterId)
+		).toHaveLength(1);
+		expect((await entry()).details[0].value).toBe('green');
+		// Not decided by another writer, or through another universe.
+		expect((await decideEntitySuggestion(db, bob.userId, change.id, 'accept')).ok).toBe(false);
+		expect(
+			(await decideEntitySuggestion(db, alice.userId, change.id, 'accept', alice.otherUniverseId))
+				.ok
+		).toBe(false);
+		expect((await accept(change.id)).ok).toBe(true);
+		expect((await entry()).details).toEqual([
+			{ label: 'Eyes', value: 'grey' },
+			{ label: 'Trade', value: 'sailor' }
+		]);
+		expect(await waiting()).toEqual([]);
+		const [event] = await db
+			.select()
+			.from(activityEvents)
+			.where(eq(activityEvents.itemId, alice.characterId));
+		expect(event).toMatchObject({ actor: 'app', actorName: APP, action: 'edited' });
+	});
+
+	it('replaces only the quoted words of a summary or description', async () => {
+		expect(await suggest({ field: 'description', original: 'Bram', value: 'Bran' })).toContain(
+			'more than once'
+		);
+		expect(await suggest({ field: 'description', value: 'All new.' })).toContain('exact words');
+		await suggest({ field: 'description', original: 'green eyes', value: 'grey eyes' });
+		await suggest({ field: 'summary', original: 'green', value: 'grey' });
+		for (const change of await waiting()) expect((await accept(change.id)).ok).toBe(true);
+		expect(await entry()).toMatchObject({
+			summaryMd: 'A sailor with grey eyes.',
+			bodyMd: 'Bram has grey eyes. Bram sings.'
+		});
+	});
+
+	it('changes nothing when the writer has changed those words since', async () => {
+		await suggest();
+		await suggest({ field: 'summary', original: 'green eyes', value: 'grey eyes' });
+		await suggest({ label: 'Height', value: 'tall' });
+		const mine = {
+			details: [
+				{ label: 'Eyes', value: 'hazel' },
+				{ label: 'height', value: 'short' }
+			],
+			summaryMd: 'Mine.'
+		};
+		await db.update(characters).set(mine).where(eq(characters.id, alice.characterId));
+		const changes = await waiting();
+		expect(changes).toHaveLength(3);
+		for (const change of changes) {
+			expect(await accept(change.id)).toMatchObject({ ok: false, code: 'conflict' });
+		}
+		expect(await entry()).toMatchObject(mine);
+		expect(await waiting()).toHaveLength(3);
+	});
+
+	it('refuses a repeat, one turned down, and one the entry already has', async () => {
+		await suggest();
+		expect(await suggest({ value: 'Grey' })).toContain('already suggested');
+		const [change] = await waiting();
+		await decideEntitySuggestion(db, alice.userId, change.id, 'reject');
+		// An app is not told that the writer turned it down.
+		expect(await suggest()).toBe('That change cannot be suggested.');
+		expect(await suggest({ value: 'green' })).toContain('already says that');
+		expect(await suggest({ field: 'name', value: 'Bran' })).toContain('validation');
+		expect(await suggest({ value: ' ' })).toContain('Give the new value');
+		expect(await suggest({ value: 'x'.repeat(401) })).toContain('too long');
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('stages a change once when it is suggested several times at once', async () => {
+		const [client] = await db.select().from(oauthClients);
+		const author = { client: { id: client.id, name: client.clientName, host: client.host } };
+		const staged = await Promise.all(
+			Array.from({ length: 5 }, () =>
+				stageEntityChange(db, {
+					ownerId: alice.userId,
+					kind: 'character',
+					entityId: alice.characterId,
+					field: 'alias',
+					label: '',
+					original: '',
+					value: 'The Quiet One',
+					seenIn: '',
+					author
+				})
+			)
+		);
+		expect(staged.filter((entry) => entry.ok)).toHaveLength(1);
+		const [change] = await waiting();
+		expect(await accept(change.id)).toMatchObject({ reindexUniverseId: alice.universeId });
+		expect((await entry()).aliases).toContain('The Quiet One');
+	});
+
+	it('is the Assistants tool too, staged in its name', async () => {
+		const outcome = await dispatchToolCall(
+			{ db, userId: alice.userId, universeId: alice.universeId },
+			{
+				id: 'call',
+				name: 'suggest_entity_change',
+				arguments: JSON.stringify({
+					entityId: alice.characterId,
+					field: 'detail',
+					label: 'Eyes',
+					value: 'grey'
+				})
+			}
+		);
+		expect(outcome).toMatchObject({ staged: true, surface: { type: 'suggested' } });
+		expect((await waiting())[0].from).toBe('Assistant');
+	});
+});
+
 describe('suggest_entity', () => {
 	const suggest = (who: World | string, overrides: Record<string, unknown> = {}) =>
 		call(who, 'suggest_entity', {
@@ -4093,6 +4260,10 @@ describe('with a personal access token', () => {
 		update_suggestion: {
 			names: ['suggestionId'],
 			args: ({ suggestionId }) => ({ suggestionId, replacement: 'x' })
+		},
+		suggest_entity_change: {
+			names: ['entityId'],
+			args: ({ entityId }) => ({ entityId, field: 'alias', value: 'Old Marit' })
 		},
 		// Takes no id: it can only ever stage in the universe of the call.
 		suggest_entity: {

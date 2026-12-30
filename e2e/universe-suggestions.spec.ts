@@ -96,3 +96,62 @@ test('a writer accepts one suggested entry and dismisses another', async ({ page
 	await gotoReady(page, '/');
 	await expect(page.getByRole('link', { name: `waiting in ${name}` })).toHaveCount(0);
 });
+
+// A change to an entry the universe has waits in the same place and on the
+// entry, showing the words it replaces.
+test('a writer accepts a suggested change to an entry, in Suggestions and on the entry', async ({
+	page
+}) => {
+	await gotoReady(page, '/');
+	const stamp = Date.now();
+	const name = `Change ${stamp}`;
+	await pickFromLibraryMenu(page, 'New universe');
+	await page.getByLabel('New universe').fill(name);
+	await page.getByRole('button', { name: 'Create universe' }).click();
+	await expect(page).toHaveURL(`/universes/change-${stamp}`);
+
+	const pool = new pg.Pool({ connectionString: e2eDatabaseUrl() });
+	let characterId: string;
+	try {
+		const { rows } = await pool.query<{ id: string }>(
+			`insert into characters (universe_id, owner_id, name, details, body_md)
+			 select id, owner_id, 'Mira', '[{"label":"Eyes","value":"green"}]', 'Her coat is red. She sings.'
+			 from universes where name = $1 returning id`,
+			[name]
+		);
+		characterId = rows[0].id;
+		for (const [field, label, value, replaces] of [
+			['detail', 'Eyes', 'grey', 'green'],
+			['description', null, 'coat is blue', 'coat is red']
+		]) {
+			await pool.query(
+				`insert into entity_suggestions
+				 (owner_id, universe_id, entity_kind, entity_id, field, label, value, replaces, seen_in, from_name)
+				 select owner_id, universe_id, 'character', id, $2, $3, $4, $5, 'The Quay', 'E2E Desk (localhost)'
+				 from characters where id = $1`,
+				[characterId, field, label, value, replaces]
+			);
+		}
+	} finally {
+		await pool.end();
+	}
+
+	await gotoReady(page, `/universes/change-${stamp}/suggestions`);
+	const eyes = page.locator('.list-row', { hasText: 'Eyes' });
+	await expect(eyes).toContainText('Now: green');
+	await expect(eyes).toContainText('Suggested: grey');
+	await eyes.getByRole('button', { name: 'Accept the change to Mira: Eyes' }).click();
+	await expect(eyes).toHaveCount(0);
+
+	// The other one is accepted on the entry, which shows both.
+	await page.getByRole('link', { name: 'Mira' }).click();
+	await expect(page).toHaveURL(new RegExp(`entity=${characterId}`));
+	await expect(page.locator('html[data-hydrated="true"]')).toBeAttached();
+	await expect(page.getByText('Suggested by E2E Desk (localhost).')).toBeVisible();
+	await page.getByRole('button', { name: 'Accept', exact: true }).click();
+	await expect(page.locator('.cm-content')).toContainText('Her coat is blue. She sings.');
+	await page.reload();
+	await expect(page.locator('.cm-content')).toContainText('Her coat is blue. She sings.');
+	await expect(page.getByText('Suggested by E2E Desk')).toHaveCount(0);
+	await expect(page.locator('input[value="grey"], textarea')).not.toHaveCount(0);
+});

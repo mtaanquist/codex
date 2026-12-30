@@ -512,7 +512,7 @@ export async function decideEntitySuggestion(
 				ok: false,
 				code: 'conflict',
 				reason:
-					'The entry has changed since this was suggested, so nothing was replaced. Reject the suggestion, or make the change yourself.'
+					'The entry has changed since this was suggested, so nothing was replaced. Turn the suggestion down, or make the change yourself.'
 			};
 		}
 		if (error instanceof DetailsFull) {
