@@ -5,7 +5,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const CHILD = pathToFileURL(join(import.meta.dirname, 'child.js')).href;
@@ -13,6 +13,8 @@ const CHILD = pathToFileURL(join(import.meta.dirname, 'child.js')).href;
 // that is cut off runs again at the next start.
 const STOP_MS = 10_000;
 const START_MS = 60_000;
+// Making a new library took half a minute on the slowest computers tried.
+const NEW_MS = 180_000;
 
 /** @typedef {import('node:child_process').ChildProcess} ChildProcess */
 
@@ -91,9 +93,10 @@ async function stop(child) {
 
 /**
  * Starts the library's database, and what the other processes need to run on it.
- * @param {Library & { onCrash?: (what: string) => void }} options
+ * `signal` ends every process, `onStart` hears which one starts.
+ * @param {Library & { onCrash?: (what: string) => void, signal?: AbortSignal, onStart?: (what: string) => void }} options
  */
-async function startDatabase({ folder, server, version, log, onCrash }) {
+async function startDatabase({ folder, server, version, log, onCrash, signal, onStart }) {
 	mkdirSync(folder, { recursive: true, mode: 0o700 });
 	const settings = await librarySettings(folder);
 	const images = join(folder, 'images');
@@ -127,16 +130,26 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
 		});
 		return child;
 	};
+	/** @param {string} path @param {string[]} args @param {import('node:child_process').ForkOptions} options */
+	const run = (path, args, options) => {
+		onStart?.(basename(path));
+		const child = fork(path, args, { ...options, signal, killSignal: 'SIGKILL' });
+		child.on('error', (error) => {
+			// Whoever waits for it hears it too, unless this throws first.
+			if (!signal?.aborted && child.listenerCount('error') === 1) throw error;
+		});
+		return child;
+	};
 	/** @param {string} file @param {{ args?: string[], execArgv?: string[], output?: 'pipe', extraEnv?: NodeJS.ProcessEnv }} [options] */
 	const start = (file, { args = [], execArgv = [], output, extraEnv } = {}) =>
-		fork(join(server, file), args, {
+		run(join(server, file), args, {
 			cwd: server,
 			env: { ...env, ...extraEnv },
 			execArgv: ['--import', CHILD, ...execArgv],
 			stdio: ['ignore', output ?? log, log, 'ipc']
 		});
 
-	const database = fork(
+	const database = run(
 		join(import.meta.dirname, 'database-process.js'),
 		[join(folder, 'database')],
 		{
@@ -193,7 +206,32 @@ async function startDatabase({ folder, server, version, log, onCrash }) {
  * Opens the library in a folder, making it the first time.
  * @param {Library & { writer: string, onCrash: (what: string) => void }} options
  */
-export async function openLibrary({ writer, onCrash, ...library }) {
+export async function openLibrary(options, newMs = NEW_MS) {
+	// One that is there has work in it, and a migration of that may take long.
+	if (existsSync(join(options.folder, 'database'))) return startLibrary(options);
+	// Seen once, on Windows, cause unknown: a new library that was never done.
+	// Nothing is in it yet, so it is ended, and trying again goes on from there.
+	const stuck = new AbortController();
+	let last = '';
+	const timer = setTimeout(
+		() => stuck.abort(new Error(`It took too long to set up (${last}). Try again.`)),
+		newMs
+	);
+	try {
+		return await startLibrary({
+			...options,
+			signal: stuck.signal,
+			onStart: (what) => (last = what)
+		});
+	} catch (error) {
+		throw stuck.signal.aborted ? stuck.signal.reason : error;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** @param {Parameters<typeof startDatabase>[0] & { writer: string, onCrash: (what: string) => void }} options */
+async function startLibrary({ writer, onCrash, ...library }) {
 	// Before this, one that stops is a failed start, which says so itself.
 	let opened = false;
 	const { origin, start, keep, script, close } = await startDatabase({
@@ -265,7 +303,8 @@ async function answers(url) {
 	const deadline = Date.now() + START_MS;
 	while (true) {
 		try {
-			if ((await fetch(url)).ok) return;
+			const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
+			if ((await fetch(url, { signal })).ok) return;
 		} catch {
 			// Not listening yet.
 		}

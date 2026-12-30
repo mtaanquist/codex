@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -8,14 +8,37 @@ import { openLibrary } from './library.js';
 const folder = mkdtempSync(join(tmpdir(), 'codex-library-'));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
-const open = () =>
-	openLibrary({
-		folder,
-		server: join(import.meta.dirname, '..'),
-		writer: 'Mara',
-		log: 'inherit',
-		onCrash: (what) => assert.fail(`${what} crashed`)
-	});
+const root = join(import.meta.dirname, '..');
+const open = (server = root, /** @type {number | undefined} */ newMs = undefined) =>
+	openLibrary(
+		{
+			folder,
+			server,
+			writer: 'Mara',
+			log: 'inherit',
+			onCrash: (what) => assert.fail(`${what} crashed`)
+		},
+		newMs
+	);
+
+test('a process that cannot start is a failed start, not a wait without end', async () => {
+	const { execPath } = process;
+	process.execPath = join(folder, 'not-there');
+	try {
+		await assert.rejects(open(), { code: 'ENOENT' });
+	} finally {
+		process.execPath = execPath;
+	}
+});
+
+// Before the test below, which goes on with what is left of it.
+test('a new library that is never done is given up, and can be tried again', async () => {
+	const server = join(folder, 'stuck');
+	mkdirSync(join(server, 'scripts'), { recursive: true });
+	cpSync(join(root, 'drizzle/meta'), join(server, 'drizzle/meta'), { recursive: true });
+	writeFileSync(join(server, 'scripts/migrate.ts'), 'setInterval(() => {}, 1000);');
+	await assert.rejects(open(server, 10_000), /took too long to set up/);
+});
 
 test('opens at the same address with the same writer the second time', async () => {
 	const first = await open();
