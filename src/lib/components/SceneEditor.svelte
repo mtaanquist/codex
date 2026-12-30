@@ -993,7 +993,8 @@
 			}
 		});
 		checkStored = () => void watcher.check();
-		void restoreLocalCopy();
+		restoring = true;
+		void restoreLocalCopy().finally(() => (restoring = false));
 		return () => {
 			watcher.stop();
 			// Last-chance flush so navigating away does not lose the tail edit.
@@ -1006,9 +1007,11 @@
 	});
 
 	// Words this device still had went out while this page was opening or open,
-	// maybe after it read the scene. Below onMount, which sets the check.
+	// maybe after it read the scene. Below onMount, which sets the check. Not
+	// while a copy is put back, which gives up on text that changed meanwhile.
+	let restoring = $state(false);
 	$effect(() => {
-		if (syncStatus.sends > 0) untrack(checkStored);
+		if (syncStatus.sends > 0 && !restoring) untrack(checkStored);
 	});
 </script>
 
