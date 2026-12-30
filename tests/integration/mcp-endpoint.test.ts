@@ -1209,9 +1209,22 @@ describe('search_text', () => {
 		for (const hidden of ['Bob', 'Secret', 'Gone', 'Cut', 'muted', 'trashed', 'deleted']) {
 			expect(text).not.toContain(hidden);
 		}
+		// More than five of a type are cut, and the answer says so.
+		await db.insert(characters).values(
+			Array.from({ length: 6 }, (_, i) => ({
+				universeId: alice.universeId,
+				ownerId: alice.userId,
+				name: `Keeper ${i}`
+			}))
+		);
+		const many = JSON.parse(
+			(await call(alice, 'search_text', { universeId: alice.universeId, query: 'keeper' })).text
+		);
+		expect(many.results).toHaveLength(5);
+		expect(many.moreOf).toEqual(['character']);
 		// A word only Bob wrote finds nothing in Alice's universe.
 		const bobs = await call(alice, 'search_text', { universeId: alice.universeId, query: 'Bobs' });
-		expect(JSON.parse(bobs.text)).toEqual([]);
+		expect(JSON.parse(bobs.text)).toEqual({ results: [], moreOf: [] });
 	});
 });
 
