@@ -14,9 +14,9 @@ import type { ActionFailure } from './action-result';
 // wins). Both live on the entity row. These helpers resolve an entity id to
 // whichever of the three tables holds it, owner-scoped, and update it; the
 // image path mirrors the avatar flow (create and swap the reference in one
-// transaction, leave the old for the unused image sweep). Entities are only ever removed by the
-// universe purge, which leaves their images to that sweep as well, so there
-// is no per-entity asset cleanup here.
+// transaction, leave the old for the unused image sweep). An entity's own purge
+// and its universe's leave their images to that sweep as well, so there is no
+// per-entity asset cleanup here.
 
 async function updateBadge(
 	db: Database,

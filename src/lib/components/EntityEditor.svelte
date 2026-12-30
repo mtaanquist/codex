@@ -7,6 +7,9 @@
 	import { proseExtensions, showNewerText } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
 	import FormStatus from './FormStatus.svelte';
+	import SuggestedChange from './SuggestedChange.svelte';
+	import { replaceOnce } from '#lib/entity-snapshot';
+	import { nameKey } from '#lib/fold-quotes';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
 	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
 	import EntityRelationships, {
@@ -37,6 +40,9 @@
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { SaveStatus } from '#lib/autosave';
 	import { post, put } from '#lib/api';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { enhance } from '#lib/enhance';
+	import type { SubmitFunction } from '$app/forms';
 	import { flashActivity } from '#lib/activity.svelte';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
@@ -83,7 +89,7 @@
 		relationTypes?: RelationTypeOption[];
 		relationships?: RelationshipRow[];
 		// Entities a relationship can point at, keyed by entity type.
-		targets?: Record<string, { id: string; name: string }[]>;
+		targets?: Record<string, { id: string; name: string; aliases?: string[] }[]>;
 		// Absent at universe scope; the "In this book" notes need a story.
 		storyId?: string;
 		storyNotesMd?: string;
@@ -113,7 +119,7 @@
 		if (!titles.length) return '';
 		const where = titles.map((title) => `"${title}"`).join(', ');
 		const those = titles.length === 1 ? 'that story' : 'those stories';
-		return `Some scene summaries in ${where} are out of date. Choose Update summaries from the command menu in ${those} before you refresh the arc, or it will be out of date again once they are updated.`;
+		return `Some scene summaries in ${where} are missing or out of date. Choose Update summaries from the command menu in ${those} before you refresh the arc, or it will be out of date again once they are updated.`;
 	});
 
 	// An entry's fields as the suggestion endpoint returns them.
@@ -128,9 +134,12 @@
 
 	type AssistantSuggestion = {
 		id: string;
-		field: 'alias' | 'detail' | 'summary';
+		field: 'alias' | 'detail' | 'summary' | 'description';
 		label: string | null;
 		value: string;
+		replaces: string | null;
+		seenIn: string | null;
+		from: string | null;
 	};
 
 	const SAVE_DEBOUNCE_MS = 800;
@@ -158,6 +167,21 @@
 	// svelte-ignore state_referenced_locally
 	let name = $state(entity.name);
 	// svelte-ignore state_referenced_locally
+	const openedName = entity.name;
+	// Another entry of the universe that goes by the name this one was given (#3072).
+	let nameTwin = $state<string>();
+	function findNameTwin() {
+		const given = nameKey(name);
+		if (given === nameKey(openedName)) return undefined;
+		return Object.values(targets)
+			.flat()
+			.find(
+				(other) =>
+					other.id !== entityId &&
+					[other.name, ...(other.aliases ?? [])].some((known) => nameKey(known) === given)
+			)?.name;
+	}
+	// svelte-ignore state_referenced_locally
 	let aliases = $state([...(entity.aliases ?? [])]);
 	// svelte-ignore state_referenced_locally
 	let keywords = $state([...(entity.keywords ?? [])]);
@@ -174,10 +198,12 @@
 	// "Suggest details" and pruned as the writer accepts or rejects each one.
 	// svelte-ignore state_referenced_locally
 	let suggestions = $state<AssistantSuggestion[]>([...assistantSuggestions]);
-	// A suggested summary is only offered while the entry has none, so accepting
+	// A suggested new summary is only offered while the entry has none, so accepting
 	// it can never replace the writer's own (typed but unsaved included).
 	const shownSuggestions = $derived(
-		summary.trim() ? suggestions.filter((s) => s.field !== 'summary') : suggestions
+		summary.trim()
+			? suggestions.filter((s) => s.field !== 'summary' || s.replaces !== null)
+			: suggestions
 	);
 	let enriching = $state(false);
 	let enrichNote = $state('');
@@ -283,7 +309,19 @@
 	// the server already persisted it, so this does not trigger a save.
 	function applyLocally(s: AssistantSuggestion) {
 		if (s.field === 'summary') {
-			if (!summary.trim()) summary = s.value;
+			summary = replaceOnce(summary, s.replaces, s.value) ?? summary;
+		} else if (s.field === 'description') {
+			const body = view?.state.doc.toString() ?? '';
+			const changed = replaceOnce(body, s.replaces, s.value);
+			if (changed === null) return;
+			const from = s.replaces === null ? 0 : body.indexOf(s.replaces);
+			const to = s.replaces === null ? body.length : from + s.replaces.length;
+			view?.dispatch({ changes: { from, to, insert: s.value } });
+		} else if (s.field === 'detail' && s.replaces !== null) {
+			const at = details.findIndex(
+				(d) => nameKey(d.label) === nameKey(s.label ?? '') && d.value.trim() === s.replaces
+			);
+			if (at !== -1) details[at].value = s.value;
 		} else if (s.field === 'detail') {
 			details = [...details, { label: s.label?.trim() || 'Detail', value: s.value }];
 		} else if (kind === 'lore') {
@@ -377,6 +415,7 @@
 
 	function suggestionLabel(s: AssistantSuggestion): string {
 		if (s.field === 'summary') return 'Summary';
+		if (s.field === 'description') return 'Description';
 		if (s.field === 'detail') return s.label ?? 'Detail';
 		return kind === 'lore' ? 'Keyword' : 'Alias';
 	}
@@ -491,6 +530,33 @@
 		else flashActivity('failed', 'That was not changed', result.message);
 	}
 
+	const deleteEntry: SubmitFunction = async ({ cancel }) => {
+		const sure = await askConfirm({
+			title: `Delete "${name.trim() || entity.name}"?`,
+			body: "It leaves every story of this universe and goes to the trash with its details, relationships, pictures, story notes and History. You can restore it from the universe's settings.",
+			confirmLabel: `Delete ${noun}`,
+			danger: true
+		});
+		if (!sure) return cancel();
+		// What was typed last goes to the trash with it.
+		await Promise.all([flushSave(), galleryEditor?.autosave.flush()]);
+		if (
+			flow.holding() ||
+			autosave.hasUnsaved() ||
+			galleryEditor?.autosave.hasUnsaved() ||
+			halfFilledDetails(details).length > 0
+		) {
+			flashActivity('failed', 'That was not deleted', 'Something on this page is not saved yet.');
+			return cancel();
+		}
+		return async ({ result, update }) => {
+			await update();
+			if (result.type === 'failure') {
+				flashActivity('failed', 'That was not deleted', String(result.data?.message ?? ''));
+			}
+		};
+	};
+
 	// Rename propagation: once a rename settles (a save lands and no edit
 	// followed), offer to sweep the old name out of the universe's prose.
 	// The baseline is the name this editor opened with, or the last one a
@@ -503,12 +569,13 @@
 	let renameNote = $state('');
 
 	async function checkRename() {
+		nameTwin = findNameTwin();
 		renameNote = '';
 		const from = renameFrom;
 		const to = name.trim();
 		if (!universeRef || !to || to === from) return;
 		const response = await fetch(
-			`/api/universes/${universeRef}/prose-replace?q=${encodeURIComponent(from)}`
+			`/api/universes/${universeRef}/prose-replace?q=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
 		);
 		if (!response.ok) return;
 		const counts = (await response.json()) as { scenes: number; occurrences: number };
@@ -785,6 +852,14 @@
 		/>
 	</div>
 
+	{#if nameTwin}
+		<div class="rename-offer" role="status">
+			<span class="rename-text">
+				This universe already has an entry that goes by that name: "{nameTwin}". You can keep both.
+			</span>
+		</div>
+	{/if}
+
 	{#if renameOffer}
 		<div class="rename-offer" role="status">
 			<span class="rename-text">
@@ -855,18 +930,22 @@
 				{#if flow.conflict}
 					Choose a version in the notice above before you accept a suggestion.
 				{:else}
-					Drawn from where this entry appears in your prose. Accept to add it.
+					From your Assistant or a connected app. Nothing changes until you accept.
 				{/if}
 			</p>
 			<FormStatus live error={suggestNote} />
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
-					<span class="assist-value">{s.value}</span>
+					<div class="assist-value" id="suggestion-{s.id}">
+						<SuggestedChange change={s} />
+						{#if s.from}<div class="field-hint">Suggested by {s.from}.</div>{/if}
+					</div>
 					<span class="assist-actions">
 						<button
 							class="btn btn-primary btn-sm"
 							type="button"
+							aria-describedby="suggestion-{s.id}"
 							disabled={flow.conflict !== null}
 							onclick={() => decideSuggestion(s, 'accept')}
 						>
@@ -875,6 +954,7 @@
 						<button
 							class="btn btn-secondary btn-sm"
 							type="button"
+							aria-describedby="suggestion-{s.id}"
 							onclick={() => decideSuggestion(s, 'reject')}
 						>
 							Reject
@@ -1105,9 +1185,19 @@
 			autocomplete="off"
 			oninput={scheduleSave}></textarea>
 	{/if}
+
+	<form class="delete-row" method="POST" action="?/deleteEntity" use:enhance={deleteEntry}>
+		<input type="hidden" name="entityId" value={entityId} />
+		<button class="btn btn-danger btn-sm" type="submit" disabled={flow.conflict !== null}>
+			Delete {noun}
+		</button>
+	</form>
 </div>
 
 <style>
+	.delete-row {
+		margin-top: 28px;
+	}
 	.assist-enrich {
 		display: flex;
 		align-items: center;

@@ -13,9 +13,11 @@ import {
 	FOLLOW_UP_EXISTS,
 	FOLLOW_UP_NEIGHBOURS,
 	followUpExists,
+	getOthersNote,
 	getOwnNote,
 	isOwnNote,
 	isOwnThread,
+	listOthersNotes,
 	listOwnNotes,
 	listSuggestions,
 	MAX_COMMENT_LENGTH,
@@ -23,7 +25,14 @@ import {
 	updateAssistantSuggestion
 } from '../../review.ts';
 import { toLf } from '#lib/line-endings';
-import { PROPOSAL_KIND_LABEL, stageEntityProposal, stageSplitProposal } from '../../proposals.ts';
+import {
+	PROPOSAL_KIND_LABEL,
+	stageEntityProposal,
+	stageSplitProposal,
+	stageSummaryProposal
+} from '../../proposals.ts';
+import { stageEntityChange } from '../../entity-suggestions.ts';
+import { loadEntityCard } from './read-tools.ts';
 import { stageAppDraft } from '../../app-drafts.ts';
 import { APP_DIFF_BUDGET } from '../../mcp/constants.ts';
 import { isUuid } from '#lib/slug';
@@ -317,6 +326,57 @@ export async function suggestEntity(
 	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
 }
 
+export async function suggestEntityChange(
+	ctx: ToolContext,
+	entityId: string,
+	change: { field: string; label: string; original: string; value: string; seenIn: string }
+): Promise<ToolOutcome> {
+	const card = await loadEntityCard(ctx, entityId);
+	if (!card) return { result: 'No entity with that id.', staged: false };
+	const staged = await stageEntityChange(ctx.db, {
+		ownerId: ctx.userId,
+		kind: card.kind,
+		entityId: card.id,
+		...change,
+		author: stagingAuthor(ctx)
+	});
+	if (!staged.ok) {
+		// As in suggestEntity, that it waits or was turned down is the writer's to know.
+		const result =
+			ctx.external && staged.repeat ? 'That change cannot be suggested.' : staged.reason;
+		return { result, staged: false };
+	}
+	const result = `Suggested the change to "${staged.name}" to the writer. The entry stays as it is until they accept it here: ${suggestionsLink(ctx)}`;
+	if (ctx.external) return { result, staged: true };
+	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
+}
+
+export async function suggestSceneSummary(
+	ctx: ToolContext,
+	sceneId: string,
+	summary: string,
+	version: string
+): Promise<ToolOutcome> {
+	const scene = await loadScene(ctx, sceneId);
+	if (!scene) return { result: NO_SCENE, staged: false };
+	const staged = await stageSummaryProposal(ctx.db, {
+		ownerId: ctx.userId,
+		sceneId: scene.id,
+		summary,
+		version,
+		author: stagingAuthor(ctx)
+	});
+	if (!staged.ok) {
+		// As in suggestEntityChange, what the writer decided is theirs to know.
+		const result =
+			ctx.external && staged.turnedDown ? 'That summary cannot be suggested.' : staged.reason;
+		return { result, staged: false };
+	}
+	const result = `Suggested the summary to the writer. The scene keeps its current one until they accept it here: ${suggestionsLink(ctx)}`;
+	if (ctx.external) return { result, staged: true };
+	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
+}
+
 // A draft an app wrote for a scene (see stageAppDraft). Only on the MCP
 // surface: in the app the writer asks for a draft with /draft and sees its
 // cost first, and the model does not start one unasked.
@@ -387,8 +447,15 @@ function passLink(
 	return `${ctx.external.origin}/stories/${storyId}/review?scene=${sceneId}&pass=${noteId}`;
 }
 
+// Where a listing of notes ends, in characters, so it fits an outside app's length limit.
+const LISTING_CHARS = 130_000;
+
 // The caller's own notes on one story of the universe (see listOwnNotes).
-export async function listReviewNotes(ctx: ToolContext, storyId: string): Promise<string> {
+export async function listReviewNotes(
+	ctx: ToolContext,
+	storyId: string,
+	opts: { everyone?: boolean; sceneId?: string } = {}
+): Promise<string> {
 	const [story] = isUuid(storyId)
 		? await ctx.db
 				.select({ id: stories.id })
@@ -407,17 +474,52 @@ export async function listReviewNotes(ctx: ToolContext, storyId: string): Promis
 		return 'No story with that id.';
 	}
 	const listed = await listOwnNotes(ctx.db, storyId, stagingAuthor(ctx));
-	return JSON.stringify({
+	// A review reply lands where guests read it, so it is not handed the others' notes.
+	const everyone = opts.everyone && !ctx.scope?.storyOnly;
+	if (everyone && opts.sceneId && (await loadScene(ctx, opts.sceneId))?.storyId !== storyId) {
+		return 'No scene with that id in this story.';
+	}
+	const others = everyone
+		? await listOthersNotes(ctx.db, storyId, stagingAuthor(ctx), { sceneId: opts.sceneId })
+		: null;
+	const own = {
 		notes: listed.notes,
 		// Suggested edits that belong to no note.
 		otherEdits: listed.edits,
 		...(listed.truncated ? { truncated: 'Only the newest are listed.' } : {})
+	};
+	if (others) {
+		// The caller's own come first; the others' that no longer fit an outside app's length
+		// limit are left out, from the end of the longer list, where the older ones are.
+		let room = LISTING_CHARS - JSON.stringify(own).length;
+		for (const row of [...others.notes, ...others.edits]) room -= JSON.stringify(row).length + 1;
+		while (room < 0 && others.notes.length + others.edits.length > 0) {
+			const longer = others.notes.length >= others.edits.length ? others.notes : others.edits;
+			room += JSON.stringify(longer.pop()).length + 1;
+			others.truncated = true;
+		}
+	}
+	return JSON.stringify({
+		...own,
+		...(others && {
+			others: {
+				notes: others.notes,
+				edits: others.edits,
+				...(others.truncated
+					? {
+							truncated: opts.sceneId
+								? 'Only some are listed.'
+								: 'Only some are listed. Pass a sceneId to see the ones on one scene.'
+						}
+					: {})
+			}
+		})
 	});
 }
 
 // One of the caller's own notes, by the id of the note or of one of its own
-// edits. The id is checked like any target an app names (reachableStory), and
-// the note must be the caller's: anything else is the same miss.
+// edits, or someone else's to read only. The id is checked like any target an
+// app names (reachableStory).
 export async function getReviewNote(ctx: ToolContext, noteId: string): Promise<string> {
 	const storyId =
 		(await reachableStory(ctx, reviewThreads, noteId)) ??
@@ -432,6 +534,10 @@ export async function getReviewNote(ctx: ToolContext, noteId: string): Promise<s
 				ctx.external ? { diffBudget: APP_DIFF_BUDGET } : undefined
 			)
 		: null;
+	if (storyId && !view && !ctx.scope?.storyOnly) {
+		const others = await getOthersNote(ctx.db, storyId, stagingAuthor(ctx), noteId);
+		if (others) return JSON.stringify({ storyId, yours: false, ...others });
+	}
 	if (!storyId || !view) return NO_REVIEW_NOTE;
 	const pending = view.edits.some((edit) => edit.status === 'pending');
 	const link =

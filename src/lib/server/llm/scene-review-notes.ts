@@ -2,7 +2,7 @@
 // so it neither repeats nor contradicts them.
 import { and, asc, desc, eq, isNotNull, isNull, not, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
-import { proposal, withdrawnFollowUp } from '../review.ts';
+import { listOthersNotes, proposal, withdrawnFollowUp } from '../review.ts';
 import { reviewComments, reviewSuggestions, reviewThreads, revisions } from '../db/schema.ts';
 import { type PriorNote } from './prompts/review.ts';
 import { REQUEST_TOOL_BUDGET_CEILING } from './gateway.ts';
@@ -157,6 +157,47 @@ export async function openAssistantNotes(
 		}))
 	];
 	return notes.sort((a, b) => a.at - b.at).map((n) => n.note);
+}
+
+const AUTHOR = {
+	writer: 'the writer',
+	'guest reviewer': 'a guest reviewer',
+	Assistant: 'the Assistant',
+	app: 'an app'
+};
+
+// Everyone else's open notes on a scene, so a pass does not raise a point someone has
+// already made. Oldest first.
+export async function openOthersNotes(
+	db: Database,
+	storyId: string,
+	sceneId: string
+): Promise<PriorNote[]> {
+	const { notes, edits } = await listOthersNotes(db, storyId, { assistant: true }, { sceneId });
+	return [
+		...notes
+			.filter((note) => !note.resolved)
+			.map((note) => ({
+				kind: 'comment' as const,
+				from: AUTHOR[note.from],
+				quote: note.passage ?? undefined,
+				body: note.lastReply
+					? `${note.text} (last reply, from ${AUTHOR[note.lastReply.from]}: ${note.lastReply.text})`
+					: note.text,
+				at: note.createdAt.getTime()
+			})),
+		...edits
+			.filter((edit) => edit.status === 'pending')
+			.map((edit) => ({
+				kind: 'suggestion' as const,
+				from: AUTHOR[edit.from],
+				quote: edit.original,
+				body: edit.replacement,
+				at: edit.createdAt.getTime()
+			}))
+	]
+		.sort((a, b) => a.at - b.at)
+		.map(({ kind, from, quote, body }) => ({ kind, from, quote, body }));
 }
 
 // The most a pass may spend listing its carried notes: a share of the model's

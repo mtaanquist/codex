@@ -10,6 +10,7 @@ export type ArcScene = {
 	sceneTitle: string | null;
 	// The scene's summary, or the passage around the mention when it has none.
 	text: string;
+	passage?: boolean;
 };
 
 export function buildArcMessage(
@@ -19,12 +20,17 @@ export function buildArcMessage(
 ): string {
 	const lines = scenes.map((scene, i) => {
 		const where = [scene.storyTitle, scene.sceneTitle ?? ''].filter(Boolean).join(' / ');
-		return `${i + 1}. [${where}] ${scene.text}`;
+		return `${i + 1}. [${where}${scene.passage ? ', passage only' : ''}] ${scene.text}`;
 	});
 	return [
 		`Write a short account of what happens to the character "${name}" across these stories, in the order given.`,
 		'Cover where they start, what changes for them, and where they are at the end of the latest scene. Use only what the scenes below support; never invent events.',
 		`Reply with only the account, in plain prose of ${length === 'detailed' ? 'one or two short paragraphs' : 'at most five sentences'} - no preamble, no heading, no list. When the scenes span more than one story, name the story at each turn.`,
+		...(scenes.some((scene) => scene.passage)
+			? [
+					'A scene marked "passage only" is the text around the first mention of the character, not the whole scene. Do not guess at what it leaves out.'
+				]
+			: []),
 		'Write in the same language as the scenes.',
 		'',
 		'---',

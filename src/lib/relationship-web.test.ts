@@ -40,6 +40,15 @@ describe('buildWeb', () => {
 		]);
 	});
 
+	it('drops links to an entity that is not there, such as one in the trash', () => {
+		const web = buildWeb(
+			entities.filter((entity) => entity.id !== 'a'),
+			links
+		);
+		expect(web.links.map((link) => link.id)).toEqual(['l3']);
+		expect(layoutWeb(web.nodes, web.links, 100, 100).links).toHaveLength(1);
+	});
+
 	it('drops isolated entities', () => {
 		const web = buildWeb(
 			[...entities, { id: 'e', type: 'character' as const, name: 'Eremon', color: null }],

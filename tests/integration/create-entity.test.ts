@@ -15,6 +15,7 @@ import {
 	universes
 } from '../../src/lib/server/db/schema';
 import { createStoryEntity } from '../../src/lib/server/create-entity';
+import { entryNamed } from '../../src/lib/server/entity-lookups';
 import { MAX_TITLE } from '../../src/lib/record-fields';
 import type { Database } from '../../src/lib/server/auth';
 import { ensureTestDatabase, TEST_DATABASE_URL } from './test-db';
@@ -149,5 +150,21 @@ describe('createStoryEntity', () => {
 			'Orphan'
 		);
 		expect(result).toMatchObject({ ok: false });
+	});
+});
+
+describe('entryNamed', () => {
+	it('finds an entry by name or alias, in any case and apostrophe style', async () => {
+		await db.insert(places).values({ universeId, ownerId, name: 'Keep', aliases: ["T'ren"] });
+		expect(await entryNamed(db, universeId, 't\u2019ren')).toMatchObject({ name: 'Keep' });
+		await db.insert(loreEntries).values({
+			universeId,
+			ownerId,
+			categoryId: loreCategoryId,
+			title: 'T\u2019ren'
+		});
+		// The entry named so comes before one that lists it.
+		expect(await entryNamed(db, universeId, "T'ren")).toMatchObject({ type: 'lore_entry' });
+		expect(await entryNamed(db, universeId, 'Tren')).toBeNull();
 	});
 });

@@ -3,6 +3,7 @@ import type { Database } from './auth.ts';
 import { queueObjectRemovals, removeQueuedObjects, type AssetObjectStore } from './assets.ts';
 import {
 	assets,
+	entitySuggestions,
 	assistantChatMessages,
 	assistantChatSummaries,
 	assistantChats,
@@ -242,6 +243,9 @@ export async function purgeAccount(
 			await tx.delete(assistantChatMessages).where(eq(assistantChatMessages.userId, userId));
 			await tx.delete(assistantChatSummaries).where(eq(assistantChatSummaries.userId, userId));
 			await tx.delete(assistantChats).where(eq(assistantChats.userId, userId));
+
+			// Those from a details read hang on no universe.
+			await tx.delete(entitySuggestions).where(eq(entitySuggestions.ownerId, userId));
 
 			await tx.delete(authTokens).where(eq(authTokens.userId, userId));
 			await tx.delete(totpRecoveryCodes).where(eq(totpRecoveryCodes.userId, userId));

@@ -7,6 +7,7 @@ import { saveUniverseDetails } from '#lib/server/universe-details';
 import { TIMELINE_FILTERS, universeTimeline, universeRevisionCount } from '#lib/server/revisions';
 import { listCategories, saveCategories, universeContents } from '#lib/server/categories';
 import { trashUniverse, UNIVERSE_TRASH_DAYS } from '#lib/server/universe-lifecycle';
+import { destroyEntity, listTrashedEntities, restoreEntity } from '#lib/server/entity-trash';
 import type { ImportPlan } from '#lib/import-markdown';
 import { parseDocumentInWorker, DocumentImportError } from '#lib/server/import-document';
 import { previewImport, runImport } from '#lib/server/import-story';
@@ -26,7 +27,13 @@ import {
 	scopeModelSettings,
 	shownProfileFromForm
 } from '#lib/server/llm/scope-models';
-import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/server/proposals';
+import { decideEntitySuggestion } from '#lib/server/entity-suggestions';
+import {
+	decideEntityProposal,
+	decideSplitProposal,
+	decideSummaryProposal,
+	listProposals
+} from '#lib/server/proposals';
 import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
 import { normaliseLanguage } from '#lib/writing-languages';
@@ -146,6 +153,8 @@ async function planFromUpload(userId: string, data: FormData) {
 	}
 }
 
+const ENTRY_NOT_IN_TRASH = 'That entry is not in the trash.';
+
 const TIMELINE_ROWS = 100;
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -218,6 +227,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		timelineCut: timeline.length === TIMELINE_ROWS,
 		revisionCount,
 		trashDays: UNIVERSE_TRASH_DAYS,
+		// Only Details shows them.
+		trashedEntities:
+			params.section === undefined
+				? await listTrashedEntities(db, locals.user!.id, universe.id)
+				: [],
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
 		searchIndex: searchIndexShown,
 		// Details lists the series and the stories outside them; the
@@ -509,6 +523,23 @@ export const actions: Actions = {
 		await trashUniverse(db, locals.user!.id, universe.id);
 		redirect(303, '/');
 	},
+	restoreEntity: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const id = formText(await request.formData(), 'id');
+		if (!isUuid(id) || !(await restoreEntity(db, locals.user!.id, universe.id, id))) {
+			return fail(404, { action: 'trash', message: ENTRY_NOT_IN_TRASH });
+		}
+		await queueUniverseMentions(universe.id);
+		return { action: 'trash', done: 'Restored.' };
+	},
+	destroyEntity: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const id = formText(await request.formData(), 'id');
+		if (!isUuid(id) || !(await destroyEntity(db, locals.user!.id, universe.id, id))) {
+			return fail(404, { action: 'trash', message: ENTRY_NOT_IN_TRASH });
+		}
+		return { action: 'trash', done: 'Deleted for good.' };
+	},
 	// Accept or dismiss a suggested entry. Accepting adds it to the universe.
 	decideEntity: async ({ request, params, locals }) => {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
@@ -537,6 +568,62 @@ export const actions: Actions = {
 		return {
 			action: 'suggestions',
 			done: accept ? 'Added to this universe. Find it in Plan.' : 'Dismissed.'
+		};
+	},
+	// Accept or dismiss a suggested change to an entry.
+	decideChange: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const id = formText(data, 'id');
+		const decision = formText(data, 'decision') === 'accept' ? 'accept' : 'reject';
+		const result = isUuid(id)
+			? await decideEntitySuggestion(db, locals.user!.id, id, decision, universe.id)
+			: null;
+		if (!result || (!result.ok && result.code === 'not_found')) {
+			return fail(404, {
+				action: 'suggestions',
+				message: 'That suggestion is no longer there.'
+			});
+		}
+		if (!result.ok) return fail(409, { action: 'suggestions', message: result.reason });
+		if (result.reindexUniverseId) await queueUniverseMentions(result.reindexUniverseId);
+		return {
+			action: 'suggestions',
+			done: decision === 'accept' ? 'The entry is changed.' : 'Dismissed.'
+		};
+	},
+	// Accept a suggested scene summary, as it is or edited, or dismiss it.
+	decideSummary: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const id = formText(data, 'id');
+		const accept = formText(data, 'decision') === 'accept';
+		const result = isUuid(id)
+			? await decideSummaryProposal(
+					db,
+					locals.user!.id,
+					universe.id,
+					id,
+					accept
+						? {
+								accept,
+								summary: formText(data, 'summary'),
+								replaces: formText(data, 'replaces'),
+								replacesOwn: formText(data, 'replacesOwn') === 'true'
+							}
+						: { accept }
+				)
+			: null;
+		if (!result || (!result.ok && result.code === 'not_found')) {
+			return fail(404, {
+				action: 'suggestions',
+				message: 'That suggestion is no longer there.'
+			});
+		}
+		if (!result.ok) return fail(409, { action: 'suggestions', message: result.reason });
+		return {
+			action: 'suggestions',
+			done: accept ? 'The scene has the new summary.' : 'Dismissed.'
 		};
 	},
 	// Split a scene where an app proposed, or dismiss the proposal.

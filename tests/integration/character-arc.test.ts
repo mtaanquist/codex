@@ -263,37 +263,42 @@ describe('summariseCharacterArc', () => {
 			{ id: bram.id, name: 'Bram' },
 			{ id: isolde.id, name: 'Isolde' }
 		]);
-		const expected = (name: string, arcScenes: [string, string][]) => [
+		const expected = (name: string, arcScenes: [string, string, boolean?][]) => [
 			{
 				role: 'user',
 				content: buildArcMessage(
 					name,
-					arcScenes.map(([storyTitle, text]) => ({ storyTitle, sceneTitle: null, text }))
+					arcScenes.map(([storyTitle, text, passage]) => ({
+						storyTitle,
+						sceneTitle: null,
+						text,
+						passage
+					}))
 				)
 			}
 		];
 		const bramMessages = expected('Bram', [
 			['The Tide Below', 'Bram leaves home.'],
-			['The Tide Below', 'Bram on the road'],
-			['The Salt Road', 'Bram takes the helm']
+			['The Tide Below', 'Bram on the road', true],
+			['The Salt Road', 'Bram takes the helm', true]
 		]);
 		expect(requests.get(bram.id)).toEqual({
 			messages: bramMessages,
 			input: requestHash(bramMessages as ChatMessage[]),
 			storyIds: [firstStoryId, secondStoryId],
-			staleSummaryStories: []
+			staleSummaryStories: ['The Tide Below', 'The Salt Road']
 		});
 		expect(requests.get(isolde.id)!.storyIds).toEqual([firstStoryId]);
 		// A scene with a summary is told by it, whichever mention came first.
 		expect(requests.get(isolde.id)!.messages).toEqual(
 			expected('Isolde', [
 				['The Tide Below', 'Bram leaves home.'],
-				['The Tide Below', 'Isolde waits']
+				['The Tide Below', 'Isolde waits', true]
 			])
 		);
 	});
 
-	it('names the stories whose out-of-date scene summaries a refresh would read around (#1322)', async () => {
+	it('names the stories whose missing or out-of-date scene summaries a refresh would read around (#1322)', async () => {
 		const bram = await makeCharacter();
 		const sceneId = await sceneMentioning(firstStoryId, bram.id, {
 			position: 1,
@@ -320,12 +325,12 @@ describe('summariseCharacterArc', () => {
 		);
 		expect(await planArcOf()).toMatchObject({
 			stale: true,
-			staleSummaryStories: ['The Tide Below']
+			staleSummaryStories: ['The Tide Below', 'The Salt Road']
 		});
 
 		reply = 'Bram sails.';
 		await summariseStory(db, { userId: ownerId, storyId: firstStoryId }, deps);
-		expect((await planArcOf()).staleSummaryStories).toEqual([]);
+		expect((await planArcOf()).staleSummaryStories).toEqual(['The Salt Road']);
 	});
 
 	it('leaves out a story the Assistant is muted on', async () => {
@@ -852,13 +857,33 @@ describe('arc staleness', () => {
 		expect(await arcStale(bram.id)).toBe(true);
 	});
 
+	it('reads the whole paragraph around the first mention, never half a word (#3064)', async () => {
+		const bram = await makeCharacter();
+		const paragraph =
+			'Upriver there was a dispute \u{1F30A}, and as far as Bram was concerned, it should have been Westerhaven to settle it before the tide turned.';
+		await sceneWithProse(`\u{1F30A} It rained.\n\n${paragraph}\n\nBram slept.`);
+		const read = async () =>
+			(await arcRequests(db, universeId, [{ id: bram.id, name: 'Bram' }])).get(bram.id)!.messages[0]
+				.content as string;
+		expect(await read()).toContain(`, passage only] ${paragraph}`);
+		expect(await read()).not.toContain('Bram slept');
+
+		const long = 'Westerhaven '.repeat(60);
+		await db.update(scenes).set({ bodyMd: `${long}Bram ${long}` });
+		await pool.query('delete from entity_mentions');
+		await rebuildSceneMentions(db, (await db.select({ id: scenes.id }).from(scenes))[0].id);
+		const passage = (await read()).split('passage only] ')[1];
+		expect(passage).toMatch(/^\.\.\.(Westerhaven )+Bram (Westerhaven ?)+\.\.\.$/);
+		expect(passage.length).toBeLessThan(720);
+	});
+
 	it('stays current when text added above only shifts the passages', async () => {
 		const bram = await makeCharacter();
 		const sceneId = await sceneWithProse(`${filler}Bram at the harbour.`);
 		await summariseCharacterArc(db, { userId: ownerId, characterId: bram.id }, deps);
 		await db
 			.update(scenes)
-			.set({ bodyMd: `A new opening line.${filler}Bram at the harbour.` })
+			.set({ bodyMd: `A new opening line.\n\n${filler}Bram at the harbour.` })
 			.where(eq(scenes.id, sceneId));
 		await rebuildSceneMentions(db, sceneId);
 		expect(await arcStale(bram.id)).toBe(false);
@@ -976,13 +1001,13 @@ describe('arc staleness', () => {
 	it('stays current through an edit past the passage it reads', async () => {
 		const bram = await makeCharacter();
 		const filler = ' The tide ran out over the flats.'.repeat(6);
-		const sceneId = await sceneWithProse(`Bram at the harbour.${filler} Bram waved.`);
+		const sceneId = await sceneWithProse(`Bram at the harbour.\n\n${filler}\n\nBram waved.`);
 		await summariseCharacterArc(db, { userId: ownerId, characterId: bram.id }, deps);
 
 		// The arc reads the passage around the first mention only.
 		await db
 			.update(scenes)
-			.set({ bodyMd: `Bram at the harbour.${filler} Bram waved twice.` })
+			.set({ bodyMd: `Bram at the harbour.\n\n${filler}\n\nBram waved twice.` })
 			.where(eq(scenes.id, sceneId));
 		await rebuildSceneMentions(db, sceneId);
 		expect(await arcStale(bram.id)).toBe(false);
@@ -990,7 +1015,7 @@ describe('arc staleness', () => {
 		// An edit it does read.
 		await db
 			.update(scenes)
-			.set({ bodyMd: `Bram on the quay.${filler} Bram waved twice.` })
+			.set({ bodyMd: `Bram on the quay.\n\n${filler}\n\nBram waved twice.` })
 			.where(eq(scenes.id, sceneId));
 		await rebuildSceneMentions(db, sceneId);
 		expect(await arcStale(bram.id)).toBe(true);

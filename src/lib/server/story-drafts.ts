@@ -211,7 +211,7 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 					eq(characterStoryMemberships.storyId, story.id)
 				)
 			)
-			.where(eq(characters.universeId, story.universeId))
+			.where(and(eq(characters.universeId, story.universeId), isNull(characters.deletedAt)))
 			.orderBy(asc(characters.name)),
 		await tx
 			.select({
@@ -237,7 +237,7 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 					eq(placeStoryMemberships.storyId, story.id)
 				)
 			)
-			.where(eq(places.universeId, story.universeId))
+			.where(and(eq(places.universeId, story.universeId), isNull(places.deletedAt)))
 			.orderBy(asc(places.name)),
 		await tx
 			.select({
@@ -257,7 +257,7 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 				loreStoryNotes,
 				and(eq(loreStoryNotes.loreEntryId, loreEntries.id), eq(loreStoryNotes.storyId, story.id))
 			)
-			.where(eq(loreEntries.universeId, story.universeId))
+			.where(and(eq(loreEntries.universeId, story.universeId), isNull(loreEntries.deletedAt)))
 			.orderBy(asc(loreEntries.title))
 	];
 	const toEntity =
@@ -308,6 +308,9 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 		.where(eq(notes.storyId, story.id))
 		.orderBy(asc(notes.createdAt));
 
+	// None to an entry in the trash, which the draft does not hold either.
+	const held = new Set([...characterRows, ...placeRows, ...loreRows].map((row) => row.id));
+
 	return {
 		version: 1,
 		story: {
@@ -324,10 +327,12 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 			...placeRows.map(toEntity('place')),
 			...loreRows.map(toEntity('lore_entry'))
 		],
-		relationships: relationshipRows.map(({ storyId, ...row }) => ({
-			...row,
-			storyOnly: storyId !== null
-		})),
+		relationships: relationshipRows
+			.filter((row) => held.has(row.fromId) && held.has(row.toId))
+			.map(({ storyId, ...row }) => ({
+				...row,
+				storyOnly: storyId !== null
+			})),
 		notes: noteRows
 	};
 }
@@ -724,7 +729,13 @@ export async function newStoryFromDraft(
 				const rows = await tx
 					.select({ id: table.id })
 					.from(table)
-					.where(and(inArray(table.id, wanted), eq(table.universeId, story.universeId)));
+					.where(
+						and(
+							inArray(table.id, wanted),
+							eq(table.universeId, story.universeId),
+							isNull(table.deletedAt)
+						)
+					);
 				return new Set(rows.map((row) => row.id));
 			};
 			const living = {

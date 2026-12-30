@@ -6,23 +6,10 @@
 // mapped back to offsets in the original body, so what gets staged still
 // indexes the author's real text.
 
+import { foldQuotes } from './fold-quotes.ts';
+
 export type QuoteLocation =
 	{ ok: true; start: number; end: number } | { ok: false; reason: 'missing' | 'ambiguous' };
-
-// Typographic quotes and apostrophes folded to their ASCII shape. Primes are
-// included because some models substitute them for apostrophes.
-const QUOTE_FOLDS: Record<string, string> = {
-	'\u2018': "'",
-	'\u2019': "'",
-	'\u201a': "'",
-	'\u201b': "'",
-	'\u2032': "'",
-	'\u201c': '"',
-	'\u201d': '"',
-	'\u201e': '"',
-	'\u201f': '"',
-	'\u2033': '"'
-};
 
 // The normalised text alongside, for each of its characters, the index in the
 // source text it came from. Every fold is one character for one character and
@@ -39,7 +26,7 @@ function normalise(text: string): { text: string; map: number[] } {
 			while (i < text.length && /\s/.test(text[i])) i++;
 			continue;
 		}
-		out += QUOTE_FOLDS[ch] ?? ch;
+		out += foldQuotes(ch);
 		map.push(i);
 		i++;
 	}

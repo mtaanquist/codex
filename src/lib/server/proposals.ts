@@ -1,14 +1,17 @@
-import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { createStoryEntity } from './create-entity.ts';
+import { entryNamed } from './entity-lookups.ts';
+import { changesWaiting, listEntityChanges, type EntityChangeView } from './entity-suggestions.ts';
+import { foldedSql } from './sql-like.ts';
+import { nameKey } from '../fold-quotes.ts';
 import {
 	assistantDrafts,
-	characters,
 	entityProposals,
-	loreEntries,
-	places,
+	entitySuggestions,
 	sceneSplitProposals,
+	sceneSummaryProposals,
 	scenes,
 	stories,
 	users
@@ -21,12 +24,13 @@ import { ownedUniverseRow, storyIsLive } from './universe-scope.ts';
 import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { locateSplitBefore } from '../scene-split-locate.ts';
+import { textHash } from '../text-hash.ts';
 import { toLf } from '../line-endings.ts';
 import { MAX_TITLE } from '../record-fields.ts';
 
 // Things the Assistant or a connected app proposed that are not a note on a
-// scene: an entry the universe may be missing, and (from an app) a scene
-// split. Both wait in the universe's Suggestions until the writer decides.
+// scene: an entry the universe may be missing, a change to one it has (see
+// entity-suggestions.ts), a scene summary, and (from an app) a scene split. They wait in the universe's Suggestions until the writer decides.
 // Staging creates and changes nothing of the writer's own; accepting runs the
 // same create or split the app runs for the writer's own click. Every query
 // is scoped to the owner.
@@ -48,6 +52,9 @@ const BEFORE_MAX = 2000;
 // writer has decided on some.
 export const MAX_ENTITY_PROPOSALS_WAITING = 50;
 export const MAX_SPLIT_PROPOSALS_WAITING = 5;
+// And the scenes of a universe with a suggested summary of its waiting.
+const MAX_SUMMARY_PROPOSALS_WAITING = 50;
+const SUMMARY_MAX = 2000;
 
 // nameRefused: the refusal is about the name itself (taken, waiting, or
 // turned down before), which an outside app is not told apart.
@@ -61,37 +68,6 @@ function appColumns(author: AppAuthor) {
 		clientId: author.client.id,
 		fromName: clientDisplayName({ clientName: author.client.name, host: author.client.host })
 	};
-}
-
-const folded = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-
-// Whether the universe already has an entry of this name, or one that lists
-// it as an alias or keyword, whatever its kind. Compared without case.
-async function nameTaken(db: Database, universeId: string, name: string): Promise<boolean> {
-	const wanted = folded(name);
-	const taken = (
-		table: typeof characters | typeof places | typeof loreEntries,
-		label: typeof characters.name | typeof places.name | typeof loreEntries.title,
-		tags: typeof characters.aliases | typeof places.aliases | typeof loreEntries.keywords
-	) =>
-		db
-			.select({ id: table.id })
-			.from(table)
-			.where(
-				and(
-					eq(table.universeId, universeId),
-					sql`(lower(${label}) = ${wanted} or exists (select 1 from unnest(${tags}) as tag where lower(tag) = ${wanted}))`
-				)
-			)
-			.limit(1);
-	// One after another: inside a transaction they share one connection, which
-	// takes one query at a time.
-	const found = [
-		await taken(characters, characters.name, characters.aliases),
-		await taken(places, places.name, places.aliases),
-		await taken(loreEntries, loreEntries.title, loreEntries.keywords)
-	];
-	return found.some((rows) => rows.length > 0);
 }
 
 // Stages a suggested new entry. The caller has checked the universe is the
@@ -119,7 +95,7 @@ export async function stageEntityProposal(
 	if (name.length > MAX_TITLE) {
 		return { ok: false, reason: 'That name is too long.' };
 	}
-	if (await nameTaken(db, input.universeId, name)) {
+	if (await entryNamed(db, input.universeId, name)) {
 		return {
 			ok: false,
 			nameRefused: true,
@@ -132,7 +108,7 @@ export async function stageEntityProposal(
 		.where(
 			and(
 				eq(entityProposals.universeId, input.universeId),
-				sql`lower(${entityProposals.name}) = ${folded(name)}`
+				sql`lower(${foldedSql(entityProposals.name)}) = ${nameKey(name)}`
 			)
 		);
 	const waitingAlready = {
@@ -259,6 +235,146 @@ export async function stageSplitProposal(
 	}
 }
 
+// Stages a new summary for a scene as it stands now, in place of one the same
+// program has waiting there. The caller has checked the scene is the owner's
+// and reachable.
+export async function stageSummaryProposal(
+	db: Database,
+	input: {
+		ownerId: string;
+		sceneId: string;
+		summary: string;
+		// The textHash of the scene's text it was written from.
+		version: string;
+		author: MachineAuthor;
+	}
+): Promise<{ ok: true } | { ok: false; reason: string; turnedDown?: true }> {
+	const summary = toLf(input.summary).trim();
+	if (!summary) return { ok: false, reason: 'Give the text of the summary.' };
+	if (summary.length > SUMMARY_MAX) {
+		return { ok: false, reason: `That is too long; keep it under ${SUMMARY_MAX} characters.` };
+	}
+	const client = 'client' in input.author ? input.author.client : null;
+	return await db.transaction(async (tx) => {
+		// Locked, so two calls sent together cannot both leave one waiting.
+		const [scene] = await tx
+			.select({
+				bodyMd: scenes.bodyMd,
+				summaryMd: scenes.summaryMd,
+				universeId: stories.universeId
+			})
+			.from(scenes)
+			.innerJoin(stories, eq(scenes.storyId, stories.id))
+			.where(eq(scenes.id, input.sceneId))
+			.for('update', { of: scenes });
+		if (!scene?.bodyMd.trim()) {
+			return { ok: false, reason: 'That scene has no text to summarise.' };
+		}
+		if (textHash(scene.bodyMd) !== input.version) {
+			return {
+				ok: false,
+				reason:
+					'The text of the scene is not the one with that version. Read it again with get_scene and give the version it shows.'
+			};
+		}
+		const fromAuthor = and(
+			eq(sceneSummaryProposals.ownerId, input.ownerId),
+			client
+				? eq(sceneSummaryProposals.clientId, client.id)
+				: isNull(sceneSummaryProposals.fromName)
+		);
+		const [dismissed] = await tx
+			.select({ id: sceneSummaryProposals.id })
+			.from(sceneSummaryProposals)
+			.where(
+				and(
+					fromAuthor,
+					eq(sceneSummaryProposals.sceneId, input.sceneId),
+					eq(sceneSummaryProposals.status, 'dismissed'),
+					eq(sceneSummaryProposals.summaryMd, summary)
+				)
+			)
+			.limit(1);
+		if (dismissed) {
+			return {
+				ok: false,
+				reason: 'The writer has turned that summary down before. Do not suggest it again.',
+				turnedDown: true
+			};
+		}
+		const mine = and(fromAuthor, eq(sceneSummaryProposals.status, 'pending'));
+		const [waiting] = await tx
+			.select({ n: count() })
+			.from(sceneSummaryProposals)
+			.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
+			.innerJoin(stories, eq(scenes.storyId, stories.id))
+			.where(
+				and(
+					mine,
+					ne(sceneSummaryProposals.sceneId, input.sceneId),
+					summaryWaiting(input.ownerId, scene.universeId)
+				)
+			);
+		if (waiting.n >= MAX_SUMMARY_PROPOSALS_WAITING) {
+			return {
+				ok: false,
+				reason: `This universe already has ${waiting.n} of your suggested summaries waiting for the writer. Suggest no more until they have decided on some.`
+			};
+		}
+		await tx
+			.delete(sceneSummaryProposals)
+			.where(and(mine, eq(sceneSummaryProposals.sceneId, input.sceneId)));
+		await tx.insert(sceneSummaryProposals).values({
+			ownerId: input.ownerId,
+			sceneId: input.sceneId,
+			summaryMd: summary,
+			// Copied in SQL, which keeps the microseconds a Date drops.
+			sceneUpdatedAt: sql`(select ${scenes.updatedAt} from ${scenes} where ${scenes.id} = ${input.sceneId})`,
+			...(client && appColumns({ client }))
+		});
+		return { ok: true };
+	});
+}
+
+// The suggested summaries waiting for the writer, on live scenes of live
+// stories. Read with the scene and its story joined.
+const summaryWaiting = (ownerId: string, universeId?: string) =>
+	and(
+		eq(sceneSummaryProposals.ownerId, ownerId),
+		eq(sceneSummaryProposals.status, 'pending'),
+		eq(stories.ownerId, ownerId),
+		storyIsLive(),
+		isNull(scenes.deletedAt),
+		universeId ? eq(stories.universeId, universeId) : undefined
+	);
+
+const writersOwnSummary = sql<boolean>`${scenes.summaryGeneratedAt} is null and btrim(coalesce(${scenes.summaryMd}, '')) <> ''`;
+
+const listSummaryProposals = (db: Database, ownerId: string, universeId: string) =>
+	db
+		.select({
+			id: sceneSummaryProposals.id,
+			storyId: stories.id,
+			storyTitle: stories.title,
+			sceneId: scenes.id,
+			sceneTitle: scenes.title,
+			summary: sceneSummaryProposals.summaryMd,
+			// The scene's summary now, and whether the writer wrote it.
+			current: sql<string>`coalesce(${scenes.summaryMd}, '')`,
+			writersOwn: writersOwnSummary,
+			sceneChanged: sql<boolean>`${scenes.updatedAt} > ${sceneSummaryProposals.sceneUpdatedAt}`,
+			from: sceneSummaryProposals.fromName,
+			// The same for a newer suggestion that takes this one's place: a program has
+			// one waiting per scene. An app that is gone sends no more, so its id does.
+			slot: sql<string>`concat(${scenes.id}, ' ', coalesce(${sceneSummaryProposals.clientId}, case when ${sceneSummaryProposals.fromName} is not null then ${sceneSummaryProposals.id} end))`
+		})
+		.from(sceneSummaryProposals)
+		.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
+		.innerJoin(stories, eq(scenes.storyId, stories.id))
+		.where(summaryWaiting(ownerId, universeId))
+		.orderBy(asc(sceneSummaryProposals.createdAt));
+type SummaryProposalView = Awaited<ReturnType<typeof listSummaryProposals>>[number];
+
 export type EntityProposalView = {
 	id: string;
 	kind: ProposedKind;
@@ -319,6 +435,8 @@ export async function listProposals(
 	universeId: string
 ): Promise<{
 	entities: EntityProposalView[];
+	changes: (EntityChangeView & { from: string })[];
+	summaries: (SummaryProposalView & { from: string })[];
 	splits: SplitProposalView[];
 	drafts: AppDraftView[];
 }> {
@@ -367,9 +485,13 @@ export async function listProposals(
 		.innerJoin(stories, eq(scenes.storyId, stories.id))
 		.where(and(appDraftWaiting(ownerId), eq(stories.universeId, universeId)))
 		.orderBy(asc(assistantDrafts.createdAt));
-	const assistant = entityRows.some((row) => row.assistant)
-		? await assistantName(db, ownerId)
-		: 'Assistant';
+	const changeRows = await listEntityChanges(db, ownerId, universeId);
+	const summaryRows = await listSummaryProposals(db, ownerId, universeId);
+	const assistant =
+		entityRows.some((row) => row.assistant) ||
+		[...changeRows, ...summaryRows].some((row) => !row.from)
+			? await assistantName(db, ownerId)
+			: 'Assistant';
 	return {
 		entities: entityRows.map((row) => ({
 			id: row.id,
@@ -379,6 +501,8 @@ export async function listProposals(
 			seenIn: row.seenIn,
 			from: row.assistant ? assistant : (row.fromName ?? 'A connected app')
 		})),
+		changes: changeRows.map((row) => ({ ...row, from: row.from ?? assistant })),
+		summaries: summaryRows.map((row) => ({ ...row, from: row.from ?? assistant })),
 		splits: splitRows.map(({ proposal, storyTitle, sceneTitle }) => ({
 			id: proposal.id,
 			// The scene's story now, which is where the split would land.
@@ -395,7 +519,7 @@ export async function listProposals(
 }
 
 // How many things wait for the writer in each of their universes: suggested
-// entries, proposed splits and drafts from apps, by the rules listProposals
+// entries, changes to entries, scene summaries, proposed splits and drafts from apps, by the rules listProposals
 // lists them by. Universes with nothing waiting are left out. With a
 // universeId, only that universe is counted (a Plan page's sidebar).
 export async function countProposals(
@@ -419,6 +543,23 @@ export async function countProposals(
 				)
 			)
 			.groupBy(entityProposals.universeId)
+	);
+	add(
+		await db
+			// Never null: changesWaiting takes only the rows with a universe.
+			.select({ universeId: sql<string>`${entitySuggestions.universeId}`, n: count() })
+			.from(entitySuggestions)
+			.where(changesWaiting(ownerId, universeId))
+			.groupBy(entitySuggestions.universeId)
+	);
+	add(
+		await db
+			.select({ universeId: stories.universeId, n: count() })
+			.from(sceneSummaryProposals)
+			.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
+			.innerJoin(stories, eq(scenes.storyId, stories.id))
+			.where(summaryWaiting(ownerId, universeId))
+			.groupBy(stories.universeId)
 	);
 	add(
 		await db
@@ -495,7 +636,7 @@ export async function decideEntityProposal(
 			return { ok: true, entityId: null };
 		}
 		// The name may have been taken since it was suggested.
-		if (await nameTaken(tx, proposal.universeId, proposal.name)) {
+		if (await entryNamed(tx, proposal.universeId, proposal.name)) {
 			return {
 				ok: false,
 				code: 'conflict',
@@ -598,4 +739,75 @@ export async function decideSplitProposal(
 		return result;
 	}
 	return { ok: true, splitSceneId: location.sceneId, newSceneId: result.newSceneId };
+}
+
+// The writer's decision on a suggested scene summary, made on the page of the
+// universe its story is in. `summary` is the text as the writer left it:
+// unchanged, it counts as an Assistant summary of the scene version it was
+// written from, and goes out of date like one; edited, it is the writer's own.
+// `replaces` is the summary they were shown, so one that changed since is not
+// replaced unseen; `replacesOwn` is whether they were told it is their own.
+export async function decideSummaryProposal(
+	db: Database,
+	ownerId: string,
+	universeId: string,
+	proposalId: string,
+	decision:
+		{ accept: false } | { accept: true; summary: string; replaces: string; replacesOwn: boolean }
+): Promise<{ ok: true } | ActionFailure> {
+	return await db.transaction(async (tx) => {
+		// The scene before the suggestion, as stageSummaryProposal locks them.
+		await tx.execute(sql`
+			select id from scenes
+			where id = (select scene_id from scene_summary_proposals where id = ${proposalId} and owner_id = ${ownerId})
+			for update
+		`);
+		const [found] = await tx
+			.select({
+				summary: sceneSummaryProposals.summaryMd,
+				current: scenes.summaryMd,
+				writersOwn: writersOwnSummary,
+				sceneId: scenes.id
+			})
+			.from(sceneSummaryProposals)
+			.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
+			.innerJoin(stories, eq(scenes.storyId, stories.id))
+			.where(and(eq(sceneSummaryProposals.id, proposalId), summaryWaiting(ownerId, universeId)))
+			.for('update', { of: [sceneSummaryProposals, scenes] });
+		if (!found) return GONE;
+		if (decision.accept) {
+			const summary = toLf(decision.summary).trim();
+			if (!summary) {
+				return {
+					ok: false,
+					code: 'invalid',
+					reason: 'Write a summary, or dismiss the suggestion.'
+				};
+			}
+			if (
+				toLf(found.current ?? '') !== toLf(decision.replaces) ||
+				(found.writersOwn && !decision.replacesOwn)
+			) {
+				return {
+					ok: false,
+					code: 'conflict',
+					reason: 'The summary of this scene has changed since. Compare them again, then decide.'
+				};
+			}
+			const stamp =
+				summary === found.summary
+					? sql`(select ${sceneSummaryProposals.sceneUpdatedAt} from ${sceneSummaryProposals} where ${sceneSummaryProposals.id} = ${proposalId})`
+					: sql`null`;
+			// Raw SQL so updated_at's $onUpdate does not fire: the text is the same.
+			await tx.execute(sql`
+				update scenes set summary_md = ${summary}, summary_generated_at = ${stamp}
+				where id = ${found.sceneId}
+			`);
+		}
+		await tx
+			.update(sceneSummaryProposals)
+			.set({ status: decision.accept ? 'accepted' : 'dismissed', decidedAt: sql`now()` })
+			.where(eq(sceneSummaryProposals.id, proposalId));
+		return { ok: true };
+	});
 }

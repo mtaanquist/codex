@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, or } from 'drizzle-orm';
+import { and, asc, eq, exists, isNull, or } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import {
@@ -31,7 +31,9 @@ async function ownedStoryEntity(
 	const [entity] = await db
 		.select({ id: table.id })
 		.from(table)
-		.where(and(eq(table.id, entityId), eq(table.universeId, story.universeId)));
+		.where(
+			and(eq(table.id, entityId), eq(table.universeId, story.universeId), isNull(table.deletedAt))
+		);
 	return entity ? { storyId: story.id, entityId: entity.id } : null;
 }
 
@@ -107,6 +109,7 @@ export async function storyEntityLists(db: Database, universeId: string, storyId
 			.where(
 				and(
 					eq(table.universeId, universeId),
+					isNull(table.deletedAt),
 					or(
 						exists(membership),
 						exists(

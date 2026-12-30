@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { detectMentions, mentionSnippet, type MentionTarget } from './mention-detect';
+import {
+	detectMentions,
+	mentionPassage,
+	mentionSnippet,
+	type MentionTarget
+} from './mention-detect';
 
 const alice: MentionTarget = {
 	id: 'a',
@@ -43,6 +48,39 @@ describe('detectMentions', () => {
 		const found = detectMentions('Q sent Quill.', [odd]);
 		expect(found).toHaveLength(1);
 		expect(found[0].text).toBe('Quill');
+	});
+});
+
+describe('apostrophe and quote styles', () => {
+	const straight: MentionTarget = { id: 's', type: 'character', names: ["T'ren"] };
+	const curly: MentionTarget = { id: 'c', type: 'character', names: ['T\u2019ren'] };
+
+	it('finds a name written in either style, and reports the text as written', () => {
+		for (const target of [straight, curly]) {
+			const found = detectMentions("T\u2019ren ran after T'ren.", [target]);
+			expect(found.map((m) => [m.text, m.position, m.length])).toEqual([
+				['T\u2019ren', 0, 5],
+				["T'ren", 16, 5]
+			]);
+		}
+	});
+
+	it('treats two entries that differ only in style as sharing the name', () => {
+		const [found] = detectMentions('T\u2019ren ran.', [straight, curly], {
+			storyMembers: new Set(['s'])
+		});
+		expect(found.targetId).toBe('s');
+		expect(found.candidates).toHaveLength(2);
+		// With neither in the story, the spelling as written decides.
+		expect(detectMentions('T\u2019ren ran.', [straight, curly])[0].targetId).toBe('c');
+		expect(detectMentions("T'ren ran.", [straight, curly])[0].targetId).toBe('s');
+	});
+
+	it('applies a pin made in the other style, the exact one first', () => {
+		const pins = new Map([["T'ren", 'c']]);
+		expect(detectMentions('T\u2019ren', [straight, curly], { pins })[0].targetId).toBe('c');
+		pins.set('T\u2019ren', 's');
+		expect(detectMentions('T\u2019ren', [straight, curly], { pins })[0].targetId).toBe('s');
 	});
 });
 
@@ -92,12 +130,55 @@ describe('shared names', () => {
 	});
 });
 
+describe('names in two quote styles', () => {
+	it('gives the text to the entry spelled that way, whatever its type', () => {
+		const targets: MentionTarget[] = [
+			{ id: 'c', type: 'character', names: ["T'ren"] },
+			{ id: 'p', type: 'place', names: ['T’ren'] }
+		];
+		expect(detectMentions('To T’ren.', targets)[0].targetId).toBe('p');
+		expect(detectMentions("To T'ren.", targets)[0].targetId).toBe('c');
+	});
+});
+
 describe('mentionSnippet', () => {
 	it('clips around the match with ellipses only where text is cut', () => {
 		const body = 'x'.repeat(100) + 'Alice' + 'y'.repeat(100);
 		const snippet = mentionSnippet(body, 100, 5, 10);
 		expect(snippet).toBe('...' + 'x'.repeat(10) + 'Alice' + 'y'.repeat(10) + '...');
 		expect(mentionSnippet('Alice waits.', 0, 5)).toBe('Alice waits.');
+	});
+
+	it('keeps the text around a name in a language written without spaces', () => {
+		const kana = 'あ'.repeat(60);
+		expect(mentionSnippet(`${kana}。 Alice ${kana}`, 62, 5)).toBe(
+			`...${'あ'.repeat(38)}。 Alice ${'あ'.repeat(39)}...`
+		);
+	});
+
+	it('leaves out a word the cut goes through (#3064)', () => {
+		const body = 'Unhappily Alice said it was Westerhaven to blame.';
+		expect(mentionSnippet(body, 10, 5, 17)).toBe('Unhappily Alice said it was ...');
+		expect(mentionSnippet(body, 28, 11, 16)).toBe('... said it was Westerhaven to blame.');
+	});
+});
+
+describe('mentionPassage', () => {
+	it('gives the paragraph around the snippet', () => {
+		const window = '\nBefore.\n\nFirst line. Alice said it was Westerhaven.\n\nAfter.\n';
+		expect(mentionPassage(window, '...line. Alice said...')).toBe(
+			'First line. Alice said it was Westerhaven.'
+		);
+	});
+
+	it('drops a word cut at the edge of the window', () => {
+		expect(mentionPassage('erhaven fell. Alice wept for Wester', '... Alice wept...')).toBe(
+			'...fell. Alice wept for...'
+		);
+	});
+
+	it('falls back to the snippet when the text no longer holds it', () => {
+		expect(mentionPassage(null, '...Alice\nwept')).toBe('...Alice wept');
 	});
 });
 

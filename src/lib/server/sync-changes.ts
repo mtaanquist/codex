@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import {
 	chapters,
@@ -251,6 +251,8 @@ function loadCategories(db: Database, owner: string, ids: string[]) {
 		.where(and(inArray(entityCategories.id, ids), eq(entityCategories.ownerId, owner)));
 }
 
+// An entry in the trash is left out: trashing one records a deletion for the
+// devices (entity-trash.ts), and restoring it stamps the row, so it is sent again.
 // Characters, places and lore in one shape: lore's title and keywords stand as
 // the name and aliases, as everywhere mentions are matched.
 function loadEntities(table: typeof characters | typeof places | typeof loreEntries) {
@@ -269,7 +271,7 @@ function loadEntities(table: typeof characters | typeof places | typeof loreEntr
 				badgeColor: table.badgeColor
 			})
 			.from(table)
-			.where(and(inArray(table.id, ids), eq(table.ownerId, owner)));
+			.where(and(inArray(table.id, ids), eq(table.ownerId, owner), isNull(table.deletedAt)));
 }
 
 function loadEntityNotes(
@@ -356,9 +358,13 @@ async function loadDeletions(db: Database, owner: string, ids: string[]) {
 	for (const kind of new Set(rows.map((row) => row.kind))) {
 		const table = DELETION_TABLES[kind];
 		if (!table) continue;
+		// An entry in the trash is not back; the other kinds have no trash a deletion stands for.
+		const inUse = ['character', 'place', 'lore'].includes(kind)
+			? sql`${simpleIds(...table)(owner, null)} and deleted_at is null`
+			: simpleIds(...table)(owner, null);
 		const kindIds = rows.filter((row) => row.kind === kind).map((row) => row.rowId);
 		const found = await db.execute(
-			sql`select id from (${simpleIds(...table)(owner, null)}) as back where id in (${sql.join(
+			sql`select id from (${inUse}) as back where id in (${sql.join(
 				kindIds.map((id) => sql`${id}::uuid`),
 				sql`, `
 			)})`

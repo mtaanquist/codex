@@ -108,6 +108,14 @@ describe('shared-name attribution in the index', () => {
 		expect(await attributedTo()).toEqual({ targetType: 'place', targetId: willPlaceId });
 	});
 
+	it('keeps one pin for a name in both apostrophe styles, and clears either', async () => {
+		await setMentionPin(db, ownerId, storyId, "W'ill", 'character', willCharacterId);
+		await setMentionPin(db, ownerId, storyId, 'W\u2019ill', 'place', willPlaceId);
+		expect(await listMentionPins(db, storyId)).toEqual(new Map([['W\u2019ill', willPlaceId]]));
+		expect(await clearMentionPin(db, ownerId, storyId, "W'ill")).toBe(true);
+		expect(await listMentionPins(db, storyId)).toEqual(new Map());
+	});
+
 	it('only the owner can pin, and the target must share the universe', async () => {
 		expect(
 			await setMentionPin(db, strangerId, storyId, 'Will', 'place', willPlaceId)

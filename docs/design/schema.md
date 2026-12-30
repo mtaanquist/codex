@@ -281,7 +281,7 @@ stories (
 )
 ```
 
-**Universe and story trash.** Deleting a universe or a story only stamps its `deleted_at`. Every listing and by-id lookup treats a trashed row, and everything under it, as gone: the library, search, the Assistant, exports, and review links. A trashed story's published edition also leaves the public page; a trashed universe's editions stay up, frozen, until the purge. The library lists trashed universes and stories (a story only while its universe is live) with Restore and Delete forever. After 30 days the worker purges the row for good with the same hard delete that "Delete forever" runs; purging a universe takes all its stories, trashed or not. Only live rows reserve a slug (the owner-slug unique indexes are partial on `deleted_at is null`), so a trashed universe's or story's name and URL can be reused at once. A restore that finds its slug taken by a live row comes back under a fresh one, as on a rename; ids keep working either way. A live story inside a trashed universe still holds its slug until the universe is restored or purged (#827).
+**Universe and story trash.** Deleting a universe or a story only stamps its `deleted_at`. Every listing and by-id lookup treats a trashed row, and everything under it, as gone: the library, search, the Assistant, exports, and review links. A trashed story's published edition also leaves the public page; a trashed universe's editions stay up, frozen, until the purge. The library lists trashed universes and stories (a story only while its universe is live) with Restore and Delete forever. After 30 days the worker purges the row for good with the same hard delete that "Delete forever" runs; purging a universe takes all its stories, trashed or not. Only live rows reserve a slug (the owner-slug unique indexes are partial on `deleted_at is null`), so a trashed universe's or story's name and URL can be reused at once. A restore that finds its slug taken by a live row comes back under a fresh one, as on a rename; ids keep working either way. Characters, places and lore entries have the same trash (`entity-trash.ts`, #3078), listed in the universe's settings: every reader checks their `deleted_at`, while their relationships, notes, memberships, pins and gallery rows stay for a restore, and devices are told through `sync_deletions`. A live story inside a trashed universe still holds its slug until the universe is restored or purged (#827).
 
 `llm_config` on both `users` and `stories` holds the **Assistant's configuration** (`src/lib/server/llm/config.ts`). The per-user column holds the endpoint, the encrypted key, the master switch, budget, and model-per-role mappings, plus the writer's embeddings model under an `embeddings` key (`src/lib/server/llm/embeddings/config.ts`); the per-story column holds overrides merged at request time, which can only subtract (mute, or pick a different model). Both stay `{}` until the writer configures the Assistant. They were reserved on the tables in v1 so the feature landed without migrating live data.
 
@@ -361,6 +361,7 @@ characters (
   arc_summary_input       text,                          -- fingerprint of the request it was written from
   arc_summary_stories     uuid[],                        -- the stories it read; plain ids, so a deleted one is found missing
   imported_from           jsonb,                         -- reserved jsonb; unused (SillyTavern/lorebook import dropped from the roadmap)
+  deleted_at              timestamptz,      -- set while in the trash; null means live
   created_at              timestamptz not null,
   updated_at              timestamptz not null
 )
@@ -389,6 +390,7 @@ places (
   body_md                 text not null default '',
   auto_detect_mentions    boolean not null default true,
   metadata                jsonb not null default '{}',
+  deleted_at              timestamptz,      -- set while in the trash; null means live
   created_at              timestamptz not null,
   updated_at              timestamptz not null
 )
@@ -421,6 +423,7 @@ lore_entries (
   activation_mode         text not null default 'keyword',  -- 'always' | 'keyword' | 'manual'
   auto_detect_mentions    boolean not null default true,
   metadata                jsonb not null default '{}',
+  deleted_at              timestamptz,      -- set while in the trash; null means live
   created_at              timestamptz not null,
   updated_at              timestamptz not null
 )
@@ -702,7 +705,7 @@ This supersedes the single-row annotation placeholder that earlier drafts reserv
 
 ### Proposals from the Assistant and connected apps
 
-Two things a program may propose that are not notes on a scene. Both wait in the universe's settings under Suggestions until the owner decides (`src/lib/server/proposals.ts`).
+Three things a program may propose that are not notes on a scene. They wait in the universe's settings under Suggestions until the owner decides (`src/lib/server/proposals.ts`), beside the changes to entries in `entity_suggestions`.
 
 ```sql
 entity_proposals (
@@ -734,6 +737,19 @@ scene_split_proposals (
   status      text not null default 'pending',  -- 'pending' | 'confirmed' | 'dismissed'
   decided_at  timestamptz,
   created_at  timestamptz not null
+)
+
+scene_summary_proposals (
+  id                uuid primary key,
+  owner_id          uuid not null references users(id) on delete cascade,
+  scene_id          uuid not null references scenes(id) on delete cascade,
+  summary_md        text not null,
+  scene_updated_at  timestamptz not null,   -- the scene version it tells; stamps the summary on accept
+  client_id         uuid references oauth_clients(id) on delete set null,
+  from_name         text,                   -- both null for the Assistant
+  status            text not null default 'pending',  -- 'pending' | 'accepted' | 'dismissed'
+  decided_at        timestamptz,
+  created_at        timestamptz not null
 )
 ```
 

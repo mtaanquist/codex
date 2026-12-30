@@ -157,7 +157,8 @@ export type SplitProposal = {
 export type StreamEvent =
 	| { type: 'token'; text: string }
 	| { type: 'proposal'; proposal: SplitProposal }
-	// The turn suggested entries for the universe (suggest_entity): how many,
+	// The turn suggested entries for the universe, or changes to them (suggest_entity,
+	// suggest_entity_change): how many,
 	// and where the writer accepts them. One frame per turn, after the reply.
 	| { type: 'suggested'; count: number; href: string }
 	// A tool-using turn had to stop reading before the model was done: the

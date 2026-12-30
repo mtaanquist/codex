@@ -151,9 +151,10 @@ export const LIBRARY_TABLES: LibraryTable[] = [
 			decided_by_user_id: ONLY_WRITER('decided_by_user_id')
 		}
 	},
-	{ name: 'entity_suggestions', where: OWNER },
+	{ name: 'entity_suggestions', where: OWNER, set: { client_id: 'null' } },
 	{ name: 'entity_proposals', where: OWNER, set: { client_id: 'null' } },
 	{ name: 'scene_split_proposals', where: OWNER, set: { client_id: 'null' } },
+	{ name: 'scene_summary_proposals', where: OWNER, set: { client_id: 'null' } },
 	{ name: 'assistant_drafts', where: `${USER} and ${IN_STORY}` },
 	{ name: 'assistant_chats', where: CHAT },
 	{ name: 'assistant_chat_messages', where: CHAT },

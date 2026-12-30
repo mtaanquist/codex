@@ -11,6 +11,8 @@ import {
 	suggestEdit,
 	proposeSceneSplit,
 	suggestEntity,
+	suggestEntityChange,
+	suggestSceneSummary,
 	stageSceneDraft,
 	listReviewNotes,
 	getReviewNote,
@@ -25,6 +27,7 @@ import {
 	listScenes,
 	getScene,
 	getEntity,
+	listEntities,
 	getEntityImage,
 	searchEntityImages,
 	findAppearances,
@@ -153,6 +156,11 @@ async function runTool(
 			return { result: await listScenes(ctx), staged: false };
 		case 'get_scene':
 			return { result: await getScene(ctx, asString(args.sceneId)), staged: false };
+		case 'list_entities':
+			return {
+				result: await listEntities(ctx, asString(args.kind), asString(args.storyId), args.offset),
+				staged: false
+			};
 		case 'get_entity':
 			return {
 				result: await getEntity(ctx, asString(args.entityId), asString(args.storyId)),
@@ -175,7 +183,13 @@ async function runTool(
 				staged: false
 			};
 		case 'list_review_notes':
-			return { result: await listReviewNotes(ctx, asString(args.storyId)), staged: false };
+			return {
+				result: await listReviewNotes(ctx, asString(args.storyId), {
+					everyone: args.everyone === true,
+					sceneId: asString(args.sceneId)
+				}),
+				staged: false
+			};
 		case 'get_review_note':
 			return { result: await getReviewNote(ctx, asString(args.noteId)), staged: false };
 		case 'suggest_edit':
@@ -223,6 +237,21 @@ async function runTool(
 				description: asString(args.description),
 				seenIn: asString(args.seenIn)
 			});
+		case 'suggest_entity_change':
+			return await suggestEntityChange(ctx, asString(args.entityId), {
+				field: asString(args.field),
+				label: asString(args.label),
+				original: asString(args.original),
+				value: asString(args.value),
+				seenIn: asString(args.seenIn)
+			});
+		case 'suggest_scene_summary':
+			return await suggestSceneSummary(
+				ctx,
+				asString(args.sceneId),
+				asString(args.summary),
+				asString(args.version)
+			);
 		case 'stage_scene_draft':
 			return await stageSceneDraft(ctx, {
 				sceneId: asString(args.sceneId),

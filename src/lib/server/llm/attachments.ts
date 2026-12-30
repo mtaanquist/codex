@@ -1,3 +1,4 @@
+import { containsText } from '../sql-like.ts';
 import { chapterLabel, chapterLabels } from '../../chapter-role.ts';
 import { and, asc, eq, ilike, isNull, sql, type SQL } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
@@ -389,7 +390,14 @@ export async function searchContext(
 				.select({ id: table.id, name, universe: universes.name })
 				.from(table)
 				.innerJoin(universes, eq(table.universeId, universes.id))
-				.where(and(eq(table.ownerId, userId), isNull(universes.deletedAt), ilike(name, like)))
+				.where(
+					and(
+						eq(table.ownerId, userId),
+						isNull(table.deletedAt),
+						isNull(universes.deletedAt),
+						containsText(name, trimmed)
+					)
+				)
 				.orderBy(asc(name))
 				.limit(PER_KIND);
 		})

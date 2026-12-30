@@ -324,13 +324,16 @@ export async function accountEvents(
 				and (st.id is null or st.deleted_at is null)
 			union all
 			select null, u.slug from characters x join universes u on u.id = x.universe_id
-			where e.item_kind = 'character' and x.id = e.item_id and u.deleted_at is null
+			where e.item_kind = 'character' and x.id = e.item_id and x.deleted_at is null
+				and u.deleted_at is null
 			union all
 			select null, u.slug from places x join universes u on u.id = x.universe_id
-			where e.item_kind = 'place' and x.id = e.item_id and u.deleted_at is null
+			where e.item_kind = 'place' and x.id = e.item_id and x.deleted_at is null
+				and u.deleted_at is null
 			union all
 			select null, u.slug from lore_entries x join universes u on u.id = x.universe_id
-			where e.item_kind = 'lore_entry' and x.id = e.item_id and u.deleted_at is null
+			where e.item_kind = 'lore_entry' and x.id = e.item_id and x.deleted_at is null
+				and u.deleted_at is null
 			union all
 			select null, u.slug from universes u
 			where e.item_kind = 'universe' and u.id = e.item_id and u.deleted_at is null

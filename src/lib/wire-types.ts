@@ -51,11 +51,13 @@ export type NoteCardItem = NoteListItem & {
 // A command-palette search hit (search.ts).
 export type SearchResult = {
 	type: 'universe' | 'story' | 'scene' | 'character' | 'place' | 'lore' | 'passage' | 'note';
-	// A note's, which opens in the notes card.
+	// A note's, which opens in the notes card, and an entry's.
 	id?: string;
 	label: string;
 	sublabel: string | null;
 	href: string;
+	// The stories a character or place is added to.
+	stories?: { id: string; title: string }[];
 };
 
 // A search-by-meaning hit (search-meaning.ts): a scene and its nearest passage.

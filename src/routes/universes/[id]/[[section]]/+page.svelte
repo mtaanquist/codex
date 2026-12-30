@@ -97,7 +97,7 @@
 		| 'history'
 		| 'export';
 	const waiting = $derived(
-		data.proposals.entities.length + data.proposals.splits.length + data.proposals.drafts.length
+		Object.values(data.proposals).reduce((total, items) => total + items.length, 0)
 	);
 	// The Assistant section shows once the Assistant is set up on the account.
 	const NAV: { id: Section; label: string }[] = $derived(
@@ -928,6 +928,72 @@
 				</div>
 			</div>
 		{/if}
+
+		{#if data.trashedEntities.length > 0 || form?.action === 'trash'}
+			<div class="admin-block" id="trash">
+				<div class="admin-block-head">
+					<h2 class="admin-block-title">Deleted entries</h2>
+					<p class="admin-block-sub">
+						Characters, places and lore entries you deleted. Each is kept for {data.trashDays} days, then
+						deleted for good.
+					</p>
+				</div>
+				<FormStatus
+					error={form?.action === 'trash' ? (form.message ?? null) : null}
+					success={form?.action === 'trash' ? (form.done ?? null) : null}
+				/>
+				{#if data.trashedEntities.length > 0}
+					<div class="admin-card tight">
+						<div class="attn-list">
+							{#each data.trashedEntities as item (item.id)}
+								<div class="list-row">
+									<div class="list-main">
+										<div class="list-title">{item.name}</div>
+										<div class="list-sub">
+											{KIND_LABELS[item.type]},
+											{item.daysLeft > 0
+												? `kept for ${item.daysLeft} more ${item.daysLeft === 1 ? 'day' : 'days'}`
+												: 'about to be deleted for good'}
+										</div>
+									</div>
+									<div class="list-actions">
+										<form method="POST" action="?/restoreEntity">
+											<input type="hidden" name="id" value={item.id} />
+											<button
+												class="btn btn-secondary btn-sm"
+												type="submit"
+												aria-label="Restore {item.name}"
+											>
+												Restore
+											</button>
+										</form>
+										<form
+											method="POST"
+											action="?/destroyEntity"
+											onsubmit={confirmSubmit({
+												title: `Delete "${item.name}" forever?`,
+												body: 'Its details, relationships, story notes and History go and cannot be restored after this.',
+												confirmLabel: 'Delete forever',
+												danger: true
+											})}
+										>
+											<input type="hidden" name="id" value={item.id} />
+											<button
+												class="btn btn-ghost btn-sm"
+												type="submit"
+												aria-label="Delete {item.name} forever"
+											>
+												Delete forever
+											</button>
+										</form>
+									</div>
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/if}
+			</div>
+		{/if}
 	</section>
 
 	{#if data.assistantPreferencesShown}
@@ -1047,7 +1113,9 @@
 							<button
 								class="category-delete"
 								type="button"
-								title={draft.entries > 0 ? 'Move or delete its entries first' : 'Delete category'}
+								title={draft.entries > 0
+									? 'Move or delete its entries first, those in the trash too'
+									: 'Delete category'}
 								aria-label="Delete category"
 								disabled={draft.entries > 0}
 								onclick={() => deleteDraft(draft)}
@@ -1089,7 +1157,10 @@
 
 	<section class="admin-section" class:active={active === 'suggestions'}>
 		<UniverseSuggestions
+			universeId={data.universe.id}
 			entities={data.proposals.entities}
+			changes={data.proposals.changes}
+			summaries={data.proposals.summaries}
 			splits={data.proposals.splits}
 			drafts={data.proposals.drafts}
 			message={form?.action === 'suggestions' ? (form.message ?? '') : ''}

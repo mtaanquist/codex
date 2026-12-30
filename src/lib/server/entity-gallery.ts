@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ilike, inArray, max, or } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, max, or } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { assets, entityGalleryImages } from './db/schema.ts';
 import {
@@ -12,7 +12,7 @@ import {
 } from './entity-lookups.ts';
 import { createAsset, type AssetConfig, type AssetObjectStore } from './assets.ts';
 import type { ActionFailure } from './action-result.ts';
-import { likePattern } from './sql-like.ts';
+import { containsText } from './sql-like.ts';
 import { inLiveUniverse } from './universe-scope.ts';
 
 // An entity's gallery: ordered images, each with a caption and an optional
@@ -349,7 +349,7 @@ export async function searchGalleryImages(
 	query: string,
 	limit = 20
 ): Promise<GalleryImageRef[]> {
-	const pattern = likePattern(query.trim());
+	const find = query.trim();
 	const found: GalleryImageRef[] = [];
 	for (const type of ENTITY_TYPES) {
 		const table = entityTable(type);
@@ -365,11 +365,12 @@ export async function searchGalleryImages(
 					eq(entityGalleryImages.ownerId, userId),
 					eq(entityGalleryImages.universeId, universeId),
 					eq(table.ownerId, userId),
+					isNull(table.deletedAt),
 					inLiveUniverse(table.universeId),
 					or(
-						ilike(entityGalleryImages.caption, pattern),
-						ilike(entityGalleryImages.descriptionMd, pattern),
-						ilike(name, pattern)
+						containsText(entityGalleryImages.caption, find),
+						containsText(entityGalleryImages.descriptionMd, find),
+						containsText(name, find)
 					)
 				)
 			)

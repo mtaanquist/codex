@@ -799,6 +799,8 @@ export const characters = pgTable(
 		saveSeq: integer('save_seq'),
 		// The editor copies' saves it took, as on scenes (see LandedSave).
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
+		// In the universe's trash since then; see entity-trash.ts. Null while live.
+		deletedAt: timestamp('deleted_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -938,6 +940,8 @@ export const loreEntries = pgTable(
 		saveSeq: integer('save_seq'),
 		// The editor copies' saves it took, as on scenes (see LandedSave).
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
+		// In the universe's trash since then; see entity-trash.ts. Null while live.
+		deletedAt: timestamp('deleted_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1022,6 +1026,8 @@ export const places = pgTable(
 		saveSeq: integer('save_seq'),
 		// The editor copies' saves it took, as on scenes (see LandedSave).
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
+		// In the universe's trash since then; see entity-trash.ts. Null while live.
+		deletedAt: timestamp('deleted_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -2140,6 +2146,9 @@ export const reviewSuggestions = pgTable(
 // FK on entity_id; owner_id scopes accept/reject and cleanup. The value carries
 // the alias text, the detail value, or the summary text by field; label is the
 // detail label, set only for field = 'detail'.
+//
+// The suggest_entity_change tool stages here too, for the Assistant and for
+// connected apps, and can correct what the entry already says.
 export const entitySuggestions = pgTable(
 	'entity_suggestions',
 	{
@@ -2149,9 +2158,21 @@ export const entitySuggestions = pgTable(
 			.notNull(),
 		entityKind: text('entity_kind', { enum: ['character', 'place', 'lore'] }).notNull(),
 		entityId: uuid('entity_id').notNull(),
-		field: text('field', { enum: ['alias', 'detail', 'summary'] }).notNull(),
+		field: text('field', { enum: ['alias', 'detail', 'summary', 'description'] }).notNull(),
 		label: text('label'),
 		value: text('value').notNull(),
+		// The words the value replaces: the detail's value, or a passage of the
+		// summary or description. Null adds something new. Accepting changes
+		// nothing unless the entry still holds them.
+		replaces: text('replaces'),
+		// Set only by suggest_entity_change: these are the rows listed in the
+		// universe's Suggestions as well as on the entry.
+		universeId: uuid('universe_id').references(() => universes.id, { onDelete: 'cascade' }),
+		// Where in the text it was seen, in the suggester's words.
+		seenIn: text('seen_in'),
+		// The app that suggested it; both null for the Assistant.
+		clientId: uuid('client_id').references(() => oauthClients.id, { onDelete: 'set null' }),
+		fromName: text('from_name'),
 		status: text('status', { enum: ['pending', 'accepted', 'rejected'] })
 			.notNull()
 			.default('pending'),
@@ -2159,7 +2180,10 @@ export const entitySuggestions = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [
-		index('entity_suggestions_entity_idx').on(table.entityKind, table.entityId, table.status)
+		index('entity_suggestions_entity_idx').on(table.entityKind, table.entityId, table.status),
+		index('entity_suggestions_universe_idx').on(table.universeId, table.status),
+		// Every client delete checks this foreign key.
+		index('entity_suggestions_client_idx').on(table.clientId)
 	]
 );
 
@@ -2887,6 +2911,39 @@ export const sceneSplitProposals = pgTable(
 		// Every scene delete and every client delete checks these foreign keys.
 		index('scene_split_proposals_scene_idx').on(table.sceneId),
 		index('scene_split_proposals_client_idx').on(table.clientId)
+	]
+);
+
+// A new scene summary the Assistant or a connected app suggested, waiting in
+// the universe's Suggestions for the writer to accept, edit or dismiss.
+export const sceneSummaryProposals = pgTable(
+	'scene_summary_proposals',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		sceneId: uuid('scene_id')
+			.references(() => scenes.id, { onDelete: 'cascade' })
+			.notNull(),
+		summaryMd: text('summary_md').notNull(),
+		// The scene's updated_at when it was suggested: the version of the text it
+		// tells, and its summary_generated_at once accepted as it is.
+		sceneUpdatedAt: timestamp('scene_updated_at', { withTimezone: true }).notNull(),
+		// The app that suggested it; both null for the Assistant.
+		clientId: uuid('client_id').references(() => oauthClients.id, { onDelete: 'set null' }),
+		fromName: text('from_name'),
+		status: text('status', { enum: ['pending', 'accepted', 'dismissed'] })
+			.notNull()
+			.default('pending'),
+		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('scene_summary_proposals_owner_idx').on(table.ownerId, table.status),
+		// Every scene delete and every client delete checks these foreign keys.
+		index('scene_summary_proposals_scene_idx').on(table.sceneId),
+		index('scene_summary_proposals_client_idx').on(table.clientId)
 	]
 );
 

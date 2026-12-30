@@ -115,6 +115,7 @@ async function seed(writer: string, prefix: string, other: string) {
 		insert into entity_suggestions (owner_id, entity_kind, entity_id, field, value) values (${w}, 'character', ${cha}, 'trade', 'fishing');
 		insert into entity_proposals (owner_id, universe_id, kind, name) values (${w}, ${u}, 'character', 'Tam');
 		insert into scene_split_proposals (owner_id, story_id, scene_id, before) values (${w}, ${st}, ${sc}, 'Tides');
+		insert into scene_summary_proposals (owner_id, scene_id, summary_md, scene_updated_at) values (${w}, ${sc}, 'Mara fishes.', now());
 		insert into assistant_drafts (user_id, story_id, scene_id, brief, target_words) values (${w}, ${st}, ${sc}, 'A storm', 200);
 		insert into assistant_chats (id, user_id, story_id) values (${chat}, ${w}, ${st});
 		insert into assistant_chat_messages (user_id, role, content, chat_id, story_id) values (${w}, 'user', 'Who is Mara?', ${chat}, ${st});

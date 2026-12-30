@@ -24,6 +24,7 @@ export function buildSceneSummaryMessage(
 			? `Summarise ${name} in a short paragraph of three to five sentences: what happens in it, who is involved, and what changes, plainly.`
 			: `Summarise ${name} in one or two sentences: what happens in it, plainly.`,
 		'Reply with only the summary - no preamble, no heading, no quotation marks. Keep it factual and spoiler-plain; this is a note to the writer, not back-cover copy.',
+		'Give someone a role, rank or relationship only when the scene states it, and to the person it states it of: whoever the scene follows is not in charge because of that. Where it is unclear, leave it out.',
 		writeInLine(language, 'Write in the same language as the scene.'),
 		PLAIN_TEXT_FORMAT,
 		'',

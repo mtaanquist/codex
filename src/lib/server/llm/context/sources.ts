@@ -1,3 +1,4 @@
+import { foldQuotes } from '../../../fold-quotes.ts';
 import type { ChapterRole } from '../../../chapter-role.ts';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
@@ -19,7 +20,7 @@ import type { EntityDetail } from '#lib/entity-snapshot';
 import { storyAssistantOn } from '../../universe-scope.ts';
 import { arcsInScope } from '../arc-scope.ts';
 import { chapterSummaryToSend } from '../chapter-summary-request.ts';
-import { sceneSummaryToSend } from '../../summary-currency.ts';
+import { sceneSummaryOutOfDate, sceneSummaryToSend } from '../../summary-currency.ts';
 import { laterBookThan, seriesPlaces, storyReadingOrder, type SeriesPlace } from '../../series.ts';
 import { isUuid } from '../../../slug.ts';
 
@@ -246,6 +247,7 @@ export type SceneSummary = {
 	id: string;
 	title: string | null;
 	summaryMd: string | null;
+	summaryOutOfDate?: boolean;
 	status: string;
 };
 
@@ -299,6 +301,7 @@ export async function storySkeleton(
 			id: scene.id,
 			title: scene.title,
 			summaryMd: sceneSummaryToSend(scene),
+			summaryOutOfDate: sceneSummaryOutOfDate(scene),
 			status: scene.status
 		};
 		if (scene.chapterId) {
@@ -481,7 +484,7 @@ export async function universeEntities(db: Database, universeId: string): Promis
 		const rows = await db
 			.select({ id: table.id })
 			.from(table)
-			.where(eq(table.universeId, universeId));
+			.where(and(eq(table.universeId, universeId), isNull(table.deletedAt)));
 		return rows.map((row) => row.id);
 	};
 	return buildScopeEntities(db, universeId, await idsIn('character'), await idsIn('place'));
@@ -512,7 +515,7 @@ async function buildScopeEntities(
 				arcSummaryStories: 'arcSummaryStories' in table ? table.arcSummaryStories : sql<null>`null`
 			})
 			.from(table)
-			.where(inArray(table.id, ids))
+			.where(and(inArray(table.id, ids), isNull(table.deletedAt)))
 			.orderBy(asc(table.name));
 	};
 	const characterRows = await detailRows('character', characterIds);
@@ -607,9 +610,9 @@ function buildEntity(
 // activation rule is easy to pin down in tests. A plain case-insensitive
 // substring match for now; smarter boundary matching is a calibration concern.
 export function loreMatches(keywords: string[], scopeText: string): boolean {
-	const haystack = scopeText.toLowerCase();
+	const haystack = foldQuotes(scopeText).toLowerCase();
 	return keywords.some((keyword) => {
-		const needle = keyword.trim().toLowerCase();
+		const needle = foldQuotes(keyword.trim()).toLowerCase();
 		return needle.length > 0 && haystack.includes(needle);
 	});
 }
@@ -649,6 +652,7 @@ export async function activeLore(
 		.where(
 			and(
 				eq(loreEntries.universeId, universeId),
+				isNull(loreEntries.deletedAt),
 				inArray(loreEntries.activationMode, ['always', 'keyword'])
 			)
 		)

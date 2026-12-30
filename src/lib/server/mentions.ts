@@ -59,7 +59,13 @@ export async function universeMentionContext(
 		const rows = await db
 			.select({ id: table.id, name: entityNameColumn(table), aliases: entityAliasColumn(table) })
 			.from(table)
-			.where(and(eq(table.universeId, universeId), eq(table.autoDetectMentions, true)));
+			.where(
+				and(
+					eq(table.universeId, universeId),
+					eq(table.autoDetectMentions, true),
+					isNull(table.deletedAt)
+				)
+			);
 		for (const row of rows) targets.push({ id: row.id, type, names: [row.name, ...row.aliases] });
 	}
 	return { universeId, loadedAt, targets, stories: new Map() };

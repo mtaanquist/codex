@@ -31,7 +31,13 @@ Galleries are private. They are never shown on published pages.
 
 ## Renaming an entry
 
-After you rename an entry, its page offers to replace the old name in your scenes and shows how many places would change. Aliases are left alone. Each changed scene keeps its old text in History.
+After you rename an entry, its page offers to replace the old name in your scenes and shows how many places would change. Aliases are left alone. Each changed scene keeps its old text in History. If another entry in the universe already goes by the new name, the page says so. You can keep both.
+
+## Deleting an entry
+
+Select the delete button at the bottom of the entry's page. The entry leaves every story, and its name is no longer recognised in your scenes. Your text does not change.
+
+A deleted entry is kept for 30 days. To bring it back with everything it had, open the universe's settings and select "Restore" under Deleted entries. "Delete forever" removes it at once. To take an entry out of one story only, select "Remove from this story" on its page there.
 
 ## The boards
 

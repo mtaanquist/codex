@@ -117,16 +117,25 @@ async function history(sceneId: string) {
 }
 
 describe('countProseMatches', () => {
+	it('sweeps a name in either style of apostrophe', async () => {
+		await db.update(scenes).set({ bodyMd: "T’ren ran. T'ren hid." }).where(eq(scenes.id, cold));
+		const found = { scenes: 1, occurrences: 2 };
+		expect(await countProseMatches(db, universeId, "T'ren", 'Kell')).toEqual(found);
+		expect(await replaceProse(db, universeId, "T'ren", 'Kell')).toEqual({ ...found, tooLong: [] });
+		const [swept] = await db.select().from(scenes).where(eq(scenes.id, cold));
+		expect(swept.bodyMd).toBe('Kell ran. Kell hid.');
+	});
+
 	it('counts whole-word occurrences in live scenes of the universe only', async () => {
-		expect(await countProseMatches(db, universeId, 'Alice')).toEqual({
+		expect(await countProseMatches(db, universeId, 'Alice', 'Mara')).toEqual({
 			scenes: 1,
 			occurrences: 2
 		});
-		expect(await countProseMatches(db, universeId, 'Alicester')).toEqual({
+		expect(await countProseMatches(db, universeId, 'Alicester', 'Mara')).toEqual({
 			scenes: 1,
 			occurrences: 1
 		});
-		expect(await countProseMatches(db, universeId, 'Nobody Special')).toEqual({
+		expect(await countProseMatches(db, universeId, 'Nobody Special', 'Mara')).toEqual({
 			scenes: 0,
 			occurrences: 0
 		});

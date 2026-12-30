@@ -672,7 +672,10 @@ describe('a details read for one entry', () => {
 			id: randomUUID(),
 			field: 'alias' as const,
 			label: null,
-			value: `alias ${i}`
+			value: `alias ${i}`,
+			replaces: null,
+			seenIn: null,
+			from: null
 		}));
 
 	it('reads the story it names, as the job, and links to the entry in that story', async () => {

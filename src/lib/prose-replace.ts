@@ -1,3 +1,5 @@
+import { foldQuotes } from './fold-quotes.ts';
+
 // Find and replace in prose, with the position arithmetic to carry scene
 // marker anchors through the edit. Pure, no I/O; the server modules apply it
 // to the database (the rename sweep and the story find and replace).
@@ -29,12 +31,26 @@ export function findMatches(body: string, find: string, options: MatchOptions): 
 	return matches;
 }
 
+// The first and last characters, each blank unless it is a quote or apostrophe.
+const edgeQuotes = (text: string) =>
+	[text[0], text[text.length - 1]].map((ch) => (/['"]/.test(foldQuotes(ch)) ? ch : ' ')).join('');
+
 /**
- * Start offsets of every whole-word, case-sensitive occurrence (the rename
- * sweep's rule).
+ * The rename sweep's rule: every whole-word, case-sensitive occurrence of a name, in
+ * either style of apostrophe or quote as mention detection reads it, that is not
+ * already written as `replace`. A quote at the very start or end of the name must
+ * match as written: in the prose, the other style there may open or close speech.
  */
-export function wholeWordMatches(body: string, find: string): number[] {
-	return findMatches(body, find, { matchCase: true, wholeWord: true }).map((m) => m.start);
+// shortcut: `replace` goes in with its own apostrophe style, and a second entry whose
+// name differs only in that style is renamed too; revisit if writers keep such pairs.
+export function nameMatches(body: string, find: string, replace: string): TextMatch[] {
+	return findMatches(foldQuotes(body), foldQuotes(find), {
+		matchCase: true,
+		wholeWord: true
+	}).filter((match) => {
+		const text = body.slice(match.start, match.end);
+		return text !== replace && edgeQuotes(text) === edgeQuotes(find);
+	});
 }
 
 export type AnchorRange = { anchorStart: number; anchorEnd: number };
@@ -94,7 +110,7 @@ export function replaceWholeWord<T extends AnchorRange>(
 	replace: string,
 	anchors: T[] = []
 ): { body: string; count: number; anchors: T[] } {
-	const matches = findMatches(body, find, { matchCase: true, wholeWord: true });
+	const matches = nameMatches(body, find, replace);
 	return { ...replaceMatches(body, matches, replace, anchors), count: matches.length };
 }
 

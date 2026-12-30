@@ -791,8 +791,8 @@ export function placeAcceptedEdit(
 // ---- a program reading back its own notes ----
 // The Assistant and a connected app can look at what became of the notes they
 // left: what the writer decided, what the text says now, and what the writer
-// answered. Only their own notes, and of the replies only the writer's and
-// their own: a guest reviewer's comments are not theirs to read.
+// answered. Replies from anyone else are marked by the kind of author, and a
+// guest reviewer is never named.
 
 // How far each side of an accepted edit a follow-up to it may reach, in
 // paragraphs.
@@ -804,11 +804,6 @@ const OWN_NOTES_LISTED = 200;
 const LISTED_TEXT = 200;
 // The longest "paragraph as it now stands" returned with an edit.
 const PARAGRAPH_NOW_MAX = 4000;
-
-// A reply the program may read: the writer's or its own.
-function readableBy(author: MachineAuthor): SQL {
-	return or(isNotNull(reviewComments.authorUserId), writtenBy(reviewComments, author))!;
-}
 
 // Whether this standalone thread was opened by this program, on a scene that
 // is not in the trash.
@@ -881,12 +876,12 @@ export async function followUpExists(
 }
 
 type OwnNoteReply = {
-	from: 'you' | 'writer';
+	from: 'you' | NoteAuthor;
 	body: string;
 	at: Date;
 };
 
-// The readable replies of each thread, oldest first.
+// The replies of each thread, oldest first.
 async function repliesByThread(
 	db: Database,
 	threadIds: string[],
@@ -897,17 +892,20 @@ async function repliesByThread(
 	const rows = await db
 		.select({
 			threadId: reviewComments.threadId,
-			authorUserId: reviewComments.authorUserId,
+			userId: reviewComments.authorUserId,
+			assistant: reviewComments.assistant,
+			clientHost: reviewComments.clientHost,
+			yours: sql<boolean>`coalesce(${writtenBy(reviewComments, author)}, false)`,
 			body: reviewComments.bodyMd,
 			at: reviewComments.createdAt
 		})
 		.from(reviewComments)
-		.where(and(inArray(reviewComments.threadId, threadIds), readableBy(author)))
+		.where(inArray(reviewComments.threadId, threadIds))
 		.orderBy(asc(reviewComments.createdAt));
 	for (const row of rows) {
 		const list = replies.get(row.threadId) ?? [];
 		list.push({
-			from: row.authorUserId ? 'writer' : 'you',
+			from: row.yours ? 'you' : authorKind(row),
 			body: row.body,
 			at: row.at
 		});
@@ -916,7 +914,9 @@ async function repliesByThread(
 	return replies;
 }
 
-const writerWroteLast = (replies: OwnNoteReply[] | undefined) => replies?.at(-1)?.from === 'writer';
+// Between the program and the writer: a guest's reply after the writer's changes nothing.
+const writerWroteLast = (replies: OwnNoteReply[] | undefined) =>
+	replies?.findLast(({ from }) => from === 'you' || from === 'writer')?.from === 'writer';
 
 const clipped = (text: string, max: number) =>
 	text.length > max ? `${text.slice(0, max)}...` : text;
@@ -1075,6 +1075,218 @@ export async function listOwnNotes(
 			writerRepliedLast: waiting.has(edit.id)
 		})),
 		truncated
+	};
+}
+
+type NoteAuthor = 'writer' | 'guest reviewer' | 'Assistant' | 'app';
+export type OthersNotes = {
+	notes: {
+		id: string;
+		from: NoteAuthor;
+		sceneId: string;
+		sceneTitle: string | null;
+		// The words it is about; null for a note on the whole scene.
+		passage: string | null;
+		text: string;
+		resolved: boolean;
+		createdAt: Date;
+		lastReply?: { from: NoteAuthor; text: string };
+	}[];
+	edits: {
+		id: string;
+		from: NoteAuthor;
+		sceneId: string;
+		sceneTitle: string | null;
+		status: 'pending' | 'accepted' | 'rejected';
+		withdrawn?: true;
+		original: string;
+		replacement: string;
+		reason: string | null;
+		createdAt: Date;
+	}[];
+	truncated: boolean;
+};
+
+const OTHERS_NOTES_LISTED = 50;
+const OTHERS_NOTE_TEXT = 600;
+
+// Who wrote it, by kind only: a guest reviewer's name is never given.
+function authorKind(row: {
+	userId: string | null;
+	assistant: boolean;
+	clientHost: string | null;
+}): NoteAuthor {
+	if (row.userId) return 'writer';
+	if (row.assistant) return 'Assistant';
+	return row.clientHost !== null ? 'app' : 'guest reviewer';
+}
+
+// The notes and suggested edits on a story that this program did not write, open ones
+// first and then the newest, to read only: nothing here can be answered or revised by it.
+export async function listOthersNotes(
+	db: Database,
+	storyId: string,
+	author: MachineAuthor,
+	// id: the one note or edit with that id, its texts in full.
+	{ sceneId, id }: { sceneId?: string; id?: string } = {}
+): Promise<OthersNotes> {
+	const listed = (text: string, max: number) => (id ? text : clipped(text, max));
+	const byOthers = (table: typeof reviewComments | typeof reviewSuggestions) =>
+		sql`not coalesce(${writtenBy(table, author)}, false)`;
+	const noteRows = await db
+		.select({
+			id: reviewThreads.id,
+			userId: reviewComments.authorUserId,
+			assistant: reviewComments.assistant,
+			clientHost: reviewComments.clientHost,
+			sceneId: reviewThreads.sceneId,
+			sceneTitle: scenes.title,
+			anchorStart: reviewThreads.anchorStart,
+			anchorEnd: reviewThreads.anchorEnd,
+			baseBody: revisions.bodyMd,
+			text: reviewComments.bodyMd,
+			resolvedAt: reviewThreads.resolvedAt,
+			createdAt: reviewThreads.createdAt
+		})
+		.from(reviewThreads)
+		.innerJoin(reviewComments, eq(reviewComments.threadId, reviewThreads.id))
+		.innerJoin(scenes, eq(reviewThreads.sceneId, scenes.id))
+		.leftJoin(revisions, eq(reviewThreads.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewThreads.storyId, storyId),
+				sceneId ? eq(reviewThreads.sceneId, sceneId) : undefined,
+				id ? eq(reviewThreads.id, id) : undefined,
+				isNull(reviewThreads.suggestionId),
+				isNull(scenes.deletedAt),
+				byOthers(reviewComments),
+				IS_OPENING_COMMENT
+			)
+		)
+		.orderBy(sql`${reviewThreads.resolvedAt} is not null`, desc(reviewThreads.createdAt))
+		.limit(OTHERS_NOTES_LISTED + 1);
+	const editRows = await db
+		.select({
+			id: reviewSuggestions.id,
+			userId: reviewSuggestions.authorUserId,
+			assistant: reviewSuggestions.assistant,
+			clientHost: reviewSuggestions.clientHost,
+			sceneId: reviewSuggestions.sceneId,
+			sceneTitle: scenes.title,
+			status: reviewSuggestions.status,
+			withdrawnAt: reviewSuggestions.withdrawnAt,
+			rangeStart: reviewSuggestions.rangeStart,
+			rangeEnd: reviewSuggestions.rangeEnd,
+			baseBody: revisions.bodyMd,
+			replacement: reviewSuggestions.replacement,
+			proposedReplacement: reviewSuggestions.proposedReplacement,
+			reason: reviewSuggestions.reason,
+			createdAt: reviewSuggestions.createdAt
+		})
+		.from(reviewSuggestions)
+		.innerJoin(scenes, eq(reviewSuggestions.sceneId, scenes.id))
+		.innerJoin(revisions, eq(reviewSuggestions.baseRevisionId, revisions.id))
+		.where(
+			and(
+				eq(reviewSuggestions.storyId, storyId),
+				sceneId ? eq(reviewSuggestions.sceneId, sceneId) : undefined,
+				id ? eq(reviewSuggestions.id, id) : undefined,
+				isNull(scenes.deletedAt),
+				byOthers(reviewSuggestions)
+			)
+		)
+		.orderBy(sql`${reviewSuggestions.status} <> 'pending'`, desc(reviewSuggestions.createdAt))
+		.limit(OTHERS_NOTES_LISTED + 1);
+	const notes = noteRows.slice(0, OTHERS_NOTES_LISTED);
+	const replyRows = notes.length
+		? await db
+				.selectDistinctOn([reviewComments.threadId], {
+					id: reviewComments.id,
+					threadId: reviewComments.threadId,
+					userId: reviewComments.authorUserId,
+					assistant: reviewComments.assistant,
+					clientHost: reviewComments.clientHost,
+					text: reviewComments.bodyMd
+				})
+				.from(reviewComments)
+				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
+				.where(
+					and(
+						inArray(
+							reviewComments.threadId,
+							notes.map((note) => note.id)
+						),
+						sql`not (${IS_OPENING_COMMENT})`
+					)
+				)
+				.orderBy(reviewComments.threadId, desc(reviewComments.createdAt))
+		: [];
+	const lastReplies = new Map(replyRows.map((row) => [row.threadId, row]));
+	return {
+		notes: notes.map((note) => {
+			const reply = lastReplies.get(note.id);
+			return {
+				id: note.id,
+				from: authorKind(note),
+				sceneId: note.sceneId,
+				sceneTitle: note.sceneTitle,
+				passage:
+					note.anchorStart !== null && note.anchorEnd !== null && note.baseBody !== null
+						? listed(note.baseBody.slice(note.anchorStart, note.anchorEnd), LISTED_TEXT)
+						: null,
+				text: listed(note.text, OTHERS_NOTE_TEXT),
+				resolved: note.resolvedAt !== null,
+				createdAt: note.createdAt,
+				...(reply && {
+					lastReply: { from: authorKind(reply), text: clipped(reply.text, OTHERS_NOTE_TEXT) }
+				})
+			};
+		}),
+		edits: editRows.slice(0, OTHERS_NOTES_LISTED).map((edit) => ({
+			id: edit.id,
+			from: authorKind(edit),
+			sceneId: edit.sceneId,
+			sceneTitle: edit.sceneTitle,
+			status: edit.status,
+			...(edit.withdrawnAt !== null ? { withdrawn: true as const } : {}),
+			original: listed(edit.baseBody.slice(edit.rangeStart, edit.rangeEnd), LISTED_TEXT),
+			replacement: listed(shownReplacement(edit), LISTED_TEXT),
+			reason: edit.reason && listed(edit.reason, LISTED_TEXT),
+			createdAt: edit.createdAt
+		})),
+		truncated: noteRows.length > OTHERS_NOTES_LISTED || editRows.length > OTHERS_NOTES_LISTED
+	};
+}
+
+// One note or suggested edit this program did not write, in full, with the replies under
+// it in order. Null when there is none with that id.
+export async function getOthersNote(
+	db: Database,
+	storyId: string,
+	author: MachineAuthor,
+	id: string
+) {
+	const { notes, edits } = await listOthersNotes(db, storyId, author, { id });
+	if (!notes[0] && !edits[0]) return null;
+	const replies = await db
+		.select({
+			userId: reviewComments.authorUserId,
+			assistant: reviewComments.assistant,
+			clientHost: reviewComments.clientHost,
+			text: reviewComments.bodyMd
+		})
+		.from(reviewComments)
+		.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
+		.where(
+			notes[0]
+				? and(eq(reviewThreads.id, id), sql`not (${IS_OPENING_COMMENT})`)
+				: eq(reviewThreads.suggestionId, id)
+		)
+		.orderBy(asc(reviewComments.createdAt));
+	return {
+		// The replies hold the last one.
+		...(notes[0] ? { note: { ...notes[0], lastReply: undefined } } : { edit: edits[0] }),
+		replies: replies.map((reply) => ({ from: authorKind(reply), text: reply.text }))
 	};
 }
 
@@ -1298,7 +1510,13 @@ export async function updateAssistantSuggestion(
 				})
 				.from(reviewComments)
 				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-				.where(eq(reviewThreads.suggestionId, own.id))
+				.where(
+					and(
+						eq(reviewThreads.suggestionId, own.id),
+						// A guest's or another program's reply does not hide the writer's.
+						or(isNotNull(reviewComments.authorUserId), writtenBy(reviewComments, author))
+					)
+				)
 				.orderBy(desc(reviewComments.createdAt))
 				.limit(1);
 			if (!last?.authorUserId) {

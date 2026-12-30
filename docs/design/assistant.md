@@ -1865,16 +1865,23 @@ shown it (see Review in `design.md`).
 Reading its notes back. `list_review_notes` (a story's notes) and
 `get_review_note` (one note, or one edit by its id) are read tools on both
 sides: the Assistant gets its own notes, an app gets its own. A note is a
-thread the caller opened; the result carries the replies between the caller
-and the writer in order (on the note and under each edit), and for each edit
+thread the caller opened; the result carries the replies in
+order (on the note and under each edit), and for each edit
 its status, the original, the text as applied (the writer's wording when they
 changed it on accept; for a rejected edit, what was proposed, also when it was
 put back while the writer's wording was in the text) and the paragraph as the
 scene has it now. A rejected follow-up that an undo of the edit it follows
 withdrew carries `withdrawn: true`, so the caller does not read it as the
 writer turning it down; the listing counts such edits as `withdrawn`, apart
-from `rejected`. A guest
-reviewer's comments and another program's replies are left out.
+from `rejected`.
+Replies by a guest reviewer or another program are in the thread too, marked
+by kind and never by name.
+With `everyone: true` (#3067) the listing adds `others`: the notes and
+suggested edits the caller did not write, each marked by kind (writer, guest
+reviewer, Assistant, app), read only. Mads decided that guest reviewers'
+notes are included without their names. A review pass in the app is given the
+open ones on its scene the same way, within its budget for carried notes.
+`get_review_note` reads one of them in full with its replies (`yours: false`).
 `writerRepliedLast` in the listing marks a note the writer wrote last on, on
 the note or under one of the caller's own edits. Talk under an edit someone
 else linked to the note (the Assistant's follow-up on an app's note) is left
@@ -1894,7 +1901,7 @@ such a note). A follow-up is held to the changed paragraph and one either
 side, in the same scene, one per accepted edit and app (one that putting back
 the edit withdrew does not count, see the guided pass below).
 
-Proposals that are not notes on a scene (`src/lib/server/proposals.ts`). Two
+Proposals that are not notes on a scene (`src/lib/server/proposals.ts`). Four
 kinds wait in the universe's settings under Suggestions
 (`/universes/<id>/suggestions`) until the writer decides:
 
@@ -1911,6 +1918,23 @@ kinds wait in the universe's settings under Suggestions
   turn's suggestions into one `suggested` frame (how many, and the link), the
   chat route stores it in the reply's meta, and the panel shows a card under
   the reply with "Review suggestions".
+- `suggest_entity_change` (both surfaces, #3069): a correction or addition to
+  one entry: a detail, a passage of the summary or description, or another
+  name. Never a rename, which would affect mentions across the universe.
+  Stored in `entity_suggestions` beside the suggestions of a details read,
+  with the universe, the words it replaces, where it was seen and the app it
+  came from; so it waits on the entry in Plan as well. Accept changes the
+  entry only while it still holds the replaced words (once, for a passage).
+  One program may have 50 waiting per universe, and a change already waiting
+  or turned down is refused.
+- `suggest_scene_summary` (both surfaces, #3070): a new summary for a scene,
+  stored in `scene_summary_proposals` with the scene's `updated_at`, the
+  version it tells. The call names the version `get_scene` gave (a hash of the
+  text), and is refused when the text has changed since. One waiting per scene and program (a new one replaces
+  it), 50 per universe. The card shows the current summary, says when the
+  scene has changed since and when accepting replaces the writer's own text.
+  Accepted as it is, it is an Assistant summary stamped with that version, so
+  it goes out of date like any other; edited, it is the writer's own.
 - `propose_scene_split` over MCP: an app has no chat to show the proposal card
   in, so the proposal is stored in `scene_split_proposals` (the opening words
   and the reason; five waiting per scene and app, a repeat dropped). "Split
@@ -2006,7 +2030,8 @@ Exceptions to "one toolbox for both", each with its reason:
   not check them.
 - A queries-only review offers no edit or proposal tools in the app
   (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
-  `propose_scene_split`, `suggest_entity`). Over MCP the tool set is the
+  `propose_scene_split`, `suggest_entity`, `suggest_entity_change`,
+  `suggest_scene_summary`). Over MCP the tool set is the
   connection's and cannot be narrowed per prompt, so a queries-only `review`
   prompt relies on its "never suggest_edit" line.
 - `stage_scene_draft` is offered over MCP only. In the app a draft is asked
@@ -2134,8 +2159,9 @@ scene summary is itself only current while its scene has not changed
 (`summary_generated_at` against `updated_at`). So both builders take a scene
 summary only while it is usable (`usableSceneSummary` in
 `summary-currency.ts`: the writer's own, or the Assistant's while current).
-For an arc the passage around the first mention stands in; for a chapter the
-scene is left out. An edit to a scene therefore puts what was written from
+For an arc the paragraph around the first mention stands in, marked "passage
+only" (at most about 350 characters either side, cut between words); for a chapter
+the scene is left out. An edit to a scene therefore puts what was written from
 its summary out of date at once, without waiting for a summaries pass. The
 pass rewrites scene summaries first and chapters from the result, so it
 converges in one run, and a rewritten summary that comes out the same puts
@@ -2144,9 +2170,11 @@ the arc and chapter back to current. The other readers of scene summaries
 an attached story outline, `list_scenes` and `get_scene`, which MCP clients
 share, and the review survey) send an out-of-date Assistant summary with a
 note in front saying so (`sceneSummaryToSend`, the one source of that note),
-as an out-of-date arc is sent (#1321). The summaries pass clears an Assistant
-summary whose scene has been emptied, under the same compare-and-set as a
-write; the writer's own summary is never labelled or cleared.
+as an out-of-date arc is sent (#1321); `list_scenes` and `get_scene` also set
+`summaryOutOfDate`. The summaries pass clears an Assistant summary whose scene
+has been emptied, under the same compare-and-set as a write, and splitting a
+scene clears it at once (#3066); the writer's own summary is never labelled or
+cleared.
 
 So a save runs no Assistant bookkeeping and takes no Assistant lock, the same
 request is never paid for twice, and a change that is undone reads as current
@@ -2224,7 +2252,8 @@ all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
 the scene stays out of the completed list until it finishes, so a retry or a
 continuation that picks the run up part-way carries on with it under the same
 bound. A later pass is shown the notes still open on or covering the scene
-(its own open notes and the chapter pattern notes that cover it). The list
+(its own open notes, everyone else's on the scene and the chapter pattern
+notes that cover it). The list
 has its own budget, 15% of the model's whole window (`priorNotesBudget`), or
 12,000 tokens when the window is unknown (`UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS`),
 since the gateway has no context guard then. The unknown-window figure is for
@@ -2933,6 +2962,10 @@ calls the gateway, which proxies through the egress guard.
   call past the limit, so using exactly the limit and then answering is not
   flagged as cut short. The frontend only renders the staged results (the
   `isAssistant` suggestions/comments).
+- [built] `list_entities` (#3068) lists every character, place and lore entry of
+  the universe, 100 at a time, with the stories each is added to; optionally one
+  kind or one story's. Not offered to a review reply, which reaches only the
+  entries on its quick cards.
 - [built] `search_passages` (#1788) finds passages by meaning from the search
   index, offered only where the universe has a current index (see "Passage
   search tool" above); under `toolScope.storyOnly` it searches the thread's

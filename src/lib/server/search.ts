@@ -1,14 +1,16 @@
 import type { SearchResult } from '#lib/wire-types';
-import { and, asc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
+import { foldQuotes, nameKey } from '../fold-quotes.ts';
 import { scenes, stories, universes } from './db/schema.ts';
-import { likePattern } from './sql-like.ts';
+import { containsText, foldedSql } from './sql-like.ts';
 import { storyAssistantOn } from './universe-scope.ts';
 import {
 	entityAliasColumn,
 	entityNameColumn,
 	entityTable,
-	type EntityType
+	type EntityType,
+	entryStories
 } from './entity-lookups.ts';
 
 async function inTurn<T extends readonly unknown[]>(
@@ -24,7 +26,7 @@ async function inTurn<T extends readonly unknown[]>(
 
 export type { SearchResult } from '#lib/wire-types';
 
-const PER_TYPE = 5;
+export const PER_TYPE = 5;
 // Shorter queries match most prose and cannot use a trigram index, so the
 // palette's first keystrokes search names only.
 const MIN_PASSAGE_QUERY = 3;
@@ -38,11 +40,17 @@ export async function searchAll(
 	// assistant: leaves out stories the Assistant is muted on, and their scenes.
 	// oneAtATime: runs the queries in turn on one connection at a time, for a
 	// caller that must not take seven connections at once (an outside app).
-	opts?: { universeId?: string; assistant?: boolean; oneAtATime?: boolean }
+	// perType: how many results of each type to return at most.
+	opts?: {
+		universeId?: string;
+		assistant?: boolean;
+		oneAtATime?: boolean;
+		perType?: number;
+	}
 ): Promise<SearchResult[]> {
 	const trimmed = query.trim();
 	if (trimmed === '') return [];
-	const like = likePattern(trimmed);
+	const perType = opts?.perType ?? PER_TYPE;
 	// Folded into every subquery's filter; undefined conditions are ignored by
 	// drizzle's and(), so an absent universe means no restriction.
 	const inUniverse = opts?.universeId ? eq(universes.id, opts.universeId) : undefined;
@@ -63,16 +71,17 @@ export async function searchAll(
 			.where(
 				and(
 					eq(table.ownerId, userId),
+					isNull(table.deletedAt),
 					isNull(universes.deletedAt),
 					inUniverse,
 					or(
-						ilike(name, like),
-						sql`array_to_string(${entityAliasColumn(table)}, ' ') ilike ${like}`
+						containsText(name, trimmed),
+						containsText(sql`array_to_string(${entityAliasColumn(table)}, ' ')`, trimmed)
 					)
 				)
 			)
-			.orderBy(asc(name))
-			.limit(PER_TYPE);
+			.orderBy(asc(name), asc(table.id))
+			.limit(perType);
 	};
 
 	// All seven queries are independent and run on a pooled connection, so the
@@ -85,13 +94,13 @@ export async function searchAll(
 			.where(
 				and(
 					eq(universes.ownerId, userId),
-					ilike(universes.name, like),
+					containsText(universes.name, trimmed),
 					isNull(universes.deletedAt),
 					inUniverse
 				)
 			)
 			.orderBy(asc(universes.name))
-			.limit(PER_TYPE),
+			.limit(perType),
 		db
 			.select({
 				id: stories.id,
@@ -104,7 +113,7 @@ export async function searchAll(
 			.where(
 				and(
 					eq(stories.ownerId, userId),
-					ilike(stories.title, like),
+					containsText(stories.title, trimmed),
 					isNull(stories.deletedAt),
 					isNull(universes.deletedAt),
 					inUniverse,
@@ -112,7 +121,7 @@ export async function searchAll(
 				)
 			)
 			.orderBy(asc(stories.title))
-			.limit(PER_TYPE),
+			.limit(perType),
 		db
 			.select({
 				id: scenes.id,
@@ -126,7 +135,7 @@ export async function searchAll(
 			.where(
 				and(
 					eq(stories.ownerId, userId),
-					ilike(scenes.title, like),
+					containsText(scenes.title, trimmed),
 					isNull(scenes.deletedAt),
 					isNull(stories.deletedAt),
 					isNull(universes.deletedAt),
@@ -135,10 +144,11 @@ export async function searchAll(
 				)
 			)
 			.orderBy(asc(scenes.title))
-			.limit(PER_TYPE),
+			.limit(perType),
 		// Matches inside the prose itself, shown as a snippet around the first
 		// hit. The pattern escapes ILIKE wildcards, so the match is a literal
-		// substring and strpos on the lowercased text always finds it.
+		// substring and strpos on the lowercased text always finds it. The blanks
+		// around the text tell its own edges from a cut through a word.
 		trimmed.length < MIN_PASSAGE_QUERY
 			? []
 			: db
@@ -147,7 +157,7 @@ export async function searchAll(
 						title: scenes.title,
 						storySlug: stories.slug,
 						storyTitle: stories.title,
-						snippet: sql<string>`substr(${scenes.bodyMd}, greatest(strpos(lower(${scenes.bodyMd}), lower(${trimmed})) - 40, 1), ${trimmed.length + 80})`
+						snippet: sql<string>`substr(' ' || ${scenes.bodyMd} || ' ', greatest(strpos(lower(${foldedSql(scenes.bodyMd)}), lower(${foldQuotes(trimmed)})) - 40, 1), ${trimmed.length + 82})`
 					})
 					.from(scenes)
 					.innerJoin(stories, eq(scenes.storyId, stories.id))
@@ -170,18 +180,49 @@ export async function searchAll(
 										assistantOn
 									)
 								)}))`,
-							ilike(scenes.bodyMd, like),
+							containsText(scenes.bodyMd, trimmed),
 							isNull(scenes.deletedAt)
 						)
 					)
 					.orderBy(asc(stories.title), asc(scenes.globalPosition))
-					.limit(PER_TYPE),
+					.limit(perType),
 		entityMatches('character'),
 		entityMatches('place'),
 		entityMatches('lore_entry')
 	] as const;
 	const [universeRows, storyRows, sceneRows, passageRows, characterRows, placeRows, loreRows] =
 		opts?.oneAtATime ? await inTurn(queries) : await Promise.all(queries);
+
+	const entityResults = async (
+		type: 'character' | 'place' | 'lore',
+		rows: (typeof characterRows)[number][]
+	): Promise<SearchResult[]> => {
+		const added = await entryStories(
+			db,
+			type === 'lore' ? 'lore_entry' : type,
+			rows.map((row) => row.id),
+			opts?.assistant
+		);
+		return rows.map((row) => {
+			const inStories = added.get(row.id) ?? [];
+			// Two entries of one name are told apart by the stories they are in.
+			const shared = rows.some(
+				(other) => other !== row && nameKey(other.name) === nameKey(row.name)
+			);
+			// The Assistant may be off for the story it is in, so "in no story" is not said to it.
+			const where =
+				inStories.map((story) => story.title).join(', ') || (opts?.assistant ? '' : 'in no story');
+			return {
+				type,
+				id: row.id,
+				label: row.name,
+				sublabel:
+					shared && where && type !== 'lore' ? `${row.universeName} - ${where}` : row.universeName,
+				href: `/universes/${row.universeSlug}/plan?entity=${row.id}`,
+				...(type !== 'lore' && { stories: inStories })
+			};
+		});
+	};
 
 	return [
 		...storyRows.map((row): SearchResult => ({
@@ -198,7 +239,10 @@ export async function searchAll(
 		})),
 		...passageRows.map((row): SearchResult => ({
 			type: 'passage',
-			label: row.snippet.replace(/\s+/g, ' ').trim(),
+			label: row.snippet
+				.replace(/^\S{1,30}\s|\s\S{1,30}$/g, '')
+				.replace(/\s+/g, ' ')
+				.trim(),
 			sublabel: `${row.title ?? 'Untitled scene'} - ${row.storyTitle}`,
 			href: `/stories/${row.storySlug}?scene=${row.id}`
 		})),
@@ -208,23 +252,8 @@ export async function searchAll(
 			sublabel: null,
 			href: `/universes/${row.slug}/plan`
 		})),
-		...characterRows.map((row): SearchResult => ({
-			type: 'character',
-			label: row.name,
-			sublabel: row.universeName,
-			href: `/universes/${row.universeSlug}/plan?entity=${row.id}`
-		})),
-		...placeRows.map((row): SearchResult => ({
-			type: 'place',
-			label: row.name,
-			sublabel: row.universeName,
-			href: `/universes/${row.universeSlug}/plan?entity=${row.id}`
-		})),
-		...loreRows.map((row): SearchResult => ({
-			type: 'lore',
-			label: row.name,
-			sublabel: row.universeName,
-			href: `/universes/${row.universeSlug}/plan?entity=${row.id}`
-		}))
+		...(await entityResults('character', characterRows)),
+		...(await entityResults('place', placeRows)),
+		...(await entityResults('lore', loreRows))
 	];
 }

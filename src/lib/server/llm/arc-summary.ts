@@ -1,4 +1,4 @@
-import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { characterBookArcs, characters } from '../db/schema.ts';
 import { isForeignKeyViolation } from '../db-errors.ts';
@@ -53,6 +53,7 @@ export async function summariseCharacterArc(
 			and(
 				eq(characters.id, characterId),
 				eq(characters.ownerId, userId),
+				isNull(characters.deletedAt),
 				inLiveUniverse(characters.universeId)
 			)
 		);
@@ -269,8 +270,8 @@ async function bookArcStates(
 	};
 }
 
-// staleSummaryStories: see ArcRequest. A refresh before their summaries pass
-// is out of date again once that pass runs.
+// staleSummaryStories: see ArcRequest; empty while the arc is current. A refresh
+// before their summaries pass is out of date again once that pass runs.
 export type PlanArc = { summaryMd: string | null; stale: boolean; staleSummaryStories: string[] };
 
 // The arc for a Plan page's selected entity: its stored text and whether it is
@@ -312,6 +313,6 @@ export async function planArc(
 	return {
 		summaryMd: stored.arcSummaryMd,
 		stale,
-		staleSummaryStories: request?.staleSummaryStories ?? []
+		staleSummaryStories: stale ? (request?.staleSummaryStories ?? []) : []
 	};
 }

@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import * as schema from '../../src/lib/server/db/schema';
 import {
 	characters,
+	characterStoryMemberships,
 	entityCategories,
 	loreEntries,
 	scenes,
@@ -119,12 +121,65 @@ describe('searchAll', () => {
 		expect(passages[0].href).toMatch(/^\/stories\/book-of-ash\?scene=[0-9a-f-]{36}$/);
 	});
 
+	it('leaves a word cut at the edge out of the snippet (#3064)', async () => {
+		const [passage] = await searchAll(db, ownerId, 'coins');
+		expect(passage.label).toBe(
+			'guttered. Marra counted the obsidian coins twice before the gate opened.'
+		);
+	});
+
+	it('finds names, aliases and prose whatever the style of an apostrophe', async () => {
+		const [story] = await db.select({ id: stories.id }).from(stories);
+		await db.insert(characters).values([
+			{ universeId, ownerId, name: "T'ren", aliases: ['the Fen\u2019s heir'] },
+			{ universeId, ownerId, name: 'T\u2019ren' },
+			{ universeId, ownerId, name: 'Thren' }
+		]);
+		await db.insert(scenes).values({
+			storyId: story.id,
+			globalPosition: 4,
+			bodyMd: 'Rain fell on the lower road all night. Then T\u2019ren came down the stairs.'
+		});
+		for (const query of ["t'ren", 'T\u2019ren']) {
+			const results = await searchAll(db, ownerId, query);
+			expect(results.map((result) => result.type)).toEqual(['passage', 'character', 'character']);
+			expect(results[0].label).toContain('T\u2019ren came down');
+		}
+		expect((await searchAll(db, ownerId, "fen's")).map((result) => result.label)).toEqual([
+			"T'ren"
+		]);
+	});
+
 	it('skips prose passages for queries shorter than three characters', async () => {
 		// "ob" is inside "obsidian" but too short to search prose with.
 		const results = await searchAll(db, ownerId, 'ob');
 		expect(results.filter((result) => result.type === 'passage')).toEqual([]);
 		const three = await searchAll(db, ownerId, 'obs');
 		expect(three.filter((result) => result.type === 'passage')).toHaveLength(1);
+	});
+
+	it('tells entries of one name apart by their stories (#3062)', async () => {
+		const [twin] = await db
+			.insert(characters)
+			.values({ universeId, ownerId, name: 'Marra' })
+			.returning();
+		const [story] = await db.select().from(stories).where(eq(stories.title, 'Book of Ash'));
+		await db.insert(characterStoryMemberships).values({ characterId: twin.id, storyId: story.id });
+		const found = async () =>
+			(await searchAll(db, ownerId, 'marra', { assistant: true }))
+				.filter((result) => result.type === 'character')
+				.map((result) => [result.id === twin.id, result.sublabel, result.stories]);
+		expect((await found()).sort()).toEqual([
+			[false, 'The Ashlands', []],
+			[true, 'The Ashlands - Book of Ash', [{ id: story.id, title: 'Book of Ash' }]]
+		]);
+
+		const shown = (await searchAll(db, ownerId, 'marra')).map((result) => result.sublabel);
+		expect(shown).toContain('The Ashlands - in no story');
+
+		// A story the Assistant is turned off for is not named to it.
+		await db.update(stories).set({ llmConfig: { enabled: false } });
+		expect((await found()).map(([, , inStories]) => inStories)).toEqual([[], []]);
 	});
 
 	it('restricts to one universe when given (the Assistant search_text tool)', async () => {
