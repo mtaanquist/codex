@@ -97,7 +97,7 @@ async function noteRows(
 			>`case when ${originScene.deletedAt} is null and ${originStory.deletedAt} is null and ${inLiveUniverse(originStory.universeId)} then ${originStory.slug} end`,
 			originPlan: sql<
 				string | null
-			>`case when ${originUniverse.deletedAt} is null then ${originUniverse.slug} end`,
+			>`case when ${originUniverse.deletedAt} is null and coalesce(${originCharacter.deletedAt}, ${originPlace.deletedAt}, ${originLore.deletedAt}) is null then ${originUniverse.slug} end`,
 			group: (opts.group ?? sql<number>`0`).mapWith(Number)
 		})
 		.from(notes)
@@ -105,12 +105,9 @@ async function noteRows(
 		.leftJoin(universes, eq(universes.id, notes.universeId))
 		.leftJoin(originScene, eq(originScene.id, originId))
 		.leftJoin(originStory, eq(originStory.id, originScene.storyId))
-		.leftJoin(
-			originCharacter,
-			and(eq(originCharacter.id, originId), isNull(originCharacter.deletedAt))
-		)
-		.leftJoin(originPlace, and(eq(originPlace.id, originId), isNull(originPlace.deletedAt)))
-		.leftJoin(originLore, and(eq(originLore.id, originId), isNull(originLore.deletedAt)))
+		.leftJoin(originCharacter, eq(originCharacter.id, originId))
+		.leftJoin(originPlace, eq(originPlace.id, originId))
+		.leftJoin(originLore, eq(originLore.id, originId))
 		.leftJoin(
 			originUniverse,
 			sql`${originUniverse.id} = coalesce(${originCharacter.universeId}, ${originPlace.universeId}, ${originLore.universeId})`

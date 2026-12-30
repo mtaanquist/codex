@@ -1,4 +1,4 @@
-import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { createStoryEntity } from './create-entity.ts';
@@ -303,21 +303,27 @@ export async function stageSummaryProposal(
 			};
 		}
 		const mine = and(fromAuthor, eq(sceneSummaryProposals.status, 'pending'));
-		await tx
-			.delete(sceneSummaryProposals)
-			.where(and(mine, eq(sceneSummaryProposals.sceneId, input.sceneId)));
 		const [waiting] = await tx
 			.select({ n: count() })
 			.from(sceneSummaryProposals)
 			.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))
 			.innerJoin(stories, eq(scenes.storyId, stories.id))
-			.where(and(mine, summaryWaiting(input.ownerId, scene.universeId)));
+			.where(
+				and(
+					mine,
+					ne(sceneSummaryProposals.sceneId, input.sceneId),
+					summaryWaiting(input.ownerId, scene.universeId)
+				)
+			);
 		if (waiting.n >= MAX_SUMMARY_PROPOSALS_WAITING) {
 			return {
 				ok: false,
 				reason: `This universe already has ${waiting.n} of your suggested summaries waiting for the writer. Suggest no more until they have decided on some.`
 			};
 		}
+		await tx
+			.delete(sceneSummaryProposals)
+			.where(and(mine, eq(sceneSummaryProposals.sceneId, input.sceneId)));
 		await tx.insert(sceneSummaryProposals).values({
 			ownerId: input.ownerId,
 			sceneId: input.sceneId,

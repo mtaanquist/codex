@@ -660,9 +660,12 @@ describe('a note made in the notes card', () => {
 		expect(await listAllNotes(db, ownerId)).toHaveLength(5);
 
 		// An entry in the trash is named, but there is no page to open.
-		await db.update(characters).set({ deletedAt: new Date() }).where(eq(characters.id, hero.id));
+		await db
+			.update(characters)
+			.set({ name: 'Orrin Vale', deletedAt: new Date() })
+			.where(eq(characters.id, hero.id));
 		expect((await openCardNote(db, spot, ownerId))?.origin).toMatchObject({
-			name: 'Orrin',
+			name: 'Orrin Vale',
 			href: null
 		});
 	});

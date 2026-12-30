@@ -272,7 +272,11 @@
 								name="summary"
 								rows="3"
 								bind:value={
-									() => edited[item.slot] ?? item.summary, (value) => (edited[item.slot] = value)
+									() => edited[item.slot] ?? item.summary,
+									(value) => {
+										if (value === item.summary) delete edited[item.slot];
+										else edited[item.slot] = value;
+									}
 								}></textarea>
 							{#if changed(item)}
 								<div class="list-sub keep-lines">As suggested: {item.summary}</div>
