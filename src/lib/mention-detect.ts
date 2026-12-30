@@ -213,6 +213,6 @@ export function mentionPassage(window: string | null, snippet: string): string {
 }
 
 // A stored snippet without the dots that mark where it was cut.
-export function snippetText(snippet: string): string {
+function snippetText(snippet: string): string {
 	return snippet.replace(/^\.\.\.|\.\.\.$/g, '');
 }
