@@ -705,7 +705,7 @@ This supersedes the single-row annotation placeholder that earlier drafts reserv
 
 ### Proposals from the Assistant and connected apps
 
-Three things a program may propose that are not notes on a scene. Both wait in the universe's settings under Suggestions until the owner decides (`src/lib/server/proposals.ts`).
+Three things a program may propose that are not notes on a scene. They wait in the universe's settings under Suggestions until the owner decides (`src/lib/server/proposals.ts`), beside the changes to entries in `entity_suggestions`.
 
 ```sql
 entity_proposals (

@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
 	import { withQuery } from '#lib/href';
+	import { leaveGuard } from '#lib/saved-form.svelte';
 	import FormStatus from './FormStatus.svelte';
 	import SuggestedChange from './SuggestedChange.svelte';
 	import type { listProposals } from '#lib/server/proposals';
@@ -59,6 +60,17 @@
 			target?.focus();
 		};
 	};
+
+	// A summary changed here is kept only by accepting it.
+	let summaryBlock = $state<HTMLElement>();
+	const holdsLeaving = leaveGuard(() => ({
+		unsaved: summaries.some((item) => {
+			const field = summaryBlock?.querySelector<HTMLTextAreaElement>(`#summary-${item.id}`);
+			return !!field && field.value !== item.summary;
+		}),
+		saving: false
+	}));
+	beforeNavigate((navigation) => void holdsLeaving(navigation));
 
 	const KIND: Record<Proposals['entities'][number]['kind'], string> = {
 		character: 'Character',
@@ -192,7 +204,7 @@
 	{/if}
 </div>
 
-<div class="admin-block">
+<div class="admin-block" bind:this={summaryBlock}>
 	<div class="admin-block-head">
 		<h2 class="admin-block-title" tabindex="-1">Suggested scene summaries</h2>
 		<p class="admin-block-sub">

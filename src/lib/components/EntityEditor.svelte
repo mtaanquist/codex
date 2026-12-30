@@ -533,7 +533,7 @@
 	const deleteEntry: SubmitFunction = async ({ cancel }) => {
 		const sure = await askConfirm({
 			title: `Delete "${name.trim() || entity.name}"?`,
-			body: "It goes to the trash with its details, relationships, pictures, story notes and History. You can restore it from the universe's settings.",
+			body: "It leaves every story of this universe and goes to the trash with its details, relationships, pictures, story notes and History. You can restore it from the universe's settings.",
 			confirmLabel: `Delete ${noun}`,
 			danger: true
 		});

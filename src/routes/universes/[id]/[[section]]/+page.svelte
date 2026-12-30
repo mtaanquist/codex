@@ -97,7 +97,7 @@
 		| 'history'
 		| 'export';
 	const waiting = $derived(
-		data.proposals.entities.length + data.proposals.splits.length + data.proposals.drafts.length
+		Object.values(data.proposals).reduce((total, items) => total + items.length, 0)
 	);
 	// The Assistant section shows once the Assistant is set up on the account.
 	const NAV: { id: Section; label: string }[] = $derived(
