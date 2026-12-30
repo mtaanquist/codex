@@ -87,7 +87,9 @@ describe('replayAndRefresh', () => {
 			device.records = device.records.filter((left) => left.parked);
 			return 'done';
 		};
+		const { sends } = syncStatus;
 		expect(await replayAndRefresh('a')).toEqual({ result: 'done', sent: true });
+		expect(syncStatus.sends).toBe(sends + 1);
 		expect(syncStatus.pending).toBe(0);
 		expect(syncStatus.justSaved).toBe(true);
 	});

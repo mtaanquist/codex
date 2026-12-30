@@ -32,6 +32,9 @@ export const syncStatus = $state({
 	online: true,
 	signedOut: false,
 	wrongAccount: false,
+	// How many sends since this page loaded took something: an editor opened
+	// around one may have read its text before it.
+	sends: 0,
 	// Something waiting just went out.
 	justSaved: false
 });
@@ -108,5 +111,7 @@ async function replayOnce(account: string): Promise<Replayed> {
 		clearTimeout(savedTimer);
 		savedTimer = setTimeout(() => (syncStatus.justSaved = false), 5000);
 	}
-	return { result, sent: held() < heldBefore };
+	const sent = held() < heldBefore;
+	if (sent) syncStatus.sends++;
+	return { result, sent };
 }
