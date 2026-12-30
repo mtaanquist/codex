@@ -72,6 +72,19 @@ test('plan sidebar add rows open one field at a time', async ({ page }) => {
 	await sidebar.getByLabel('Character name').press('Enter');
 	await expect(maren()).toHaveCount(2);
 
+	// The command palette opens an entry on its page.
+	const quill = `Quill ${Date.now()}`;
+	await sidebar.getByRole('button', { name: 'Add character' }).click();
+	await sidebar.getByLabel('Character name').fill(quill);
+	await sidebar.getByLabel('Character name').press('Enter');
+	await expect(sidebar.locator('.ent-row', { hasText: quill })).toHaveCount(1);
+	const quillUrl = page.url();
+	await gotoReady(page, '/');
+	await page.keyboard.press('ControlOrMeta+k');
+	await page.getByLabel('Search everything').fill(quill);
+	await page.getByRole('option', { name: new RegExp(`Character ${quill}`) }).click();
+	await expect(page).toHaveURL(quillUrl);
+
 	// The message and its field are in the server render, so they show
 	// before scripts load.
 	const planUrl = new URL(page.url());

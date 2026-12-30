@@ -1,17 +1,19 @@
-import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { SelectedFields } from 'drizzle-orm/pg-core';
 import type { SelectResultFields } from 'drizzle-orm/query-builders/select.types';
 import type { Database } from './auth.ts';
 import {
 	characters,
+	characterStoryMemberships,
 	entityCategories,
 	entityRelationships,
 	loreEntries,
 	places,
+	placeStoryMemberships,
 	relationTypes,
 	stories
 } from './db/schema.ts';
-import { inLiveUniverse } from './universe-scope.ts';
+import { inLiveUniverse, storyAssistantOn } from './universe-scope.ts';
 import { foldedSql } from './sql-like.ts';
 import { nameKey } from '../fold-quotes.ts';
 
@@ -52,6 +54,38 @@ export function entityNaming(
 	tags: string[]
 ): Record<string, unknown> {
 	return type === 'lore_entry' ? { title: name, keywords: tags } : { name, aliases: tags };
+}
+
+/** The live stories each of these characters or places is added to, by entry id. Lore is
+ * never added to a story. forAssistant leaves out the stories the Assistant is off for. */
+export async function entryStories(
+	db: Database,
+	type: EntityType,
+	ids: string[],
+	forAssistant = false
+): Promise<Map<string, { id: string; title: string }[]>> {
+	const found = new Map<string, { id: string; title: string }[]>();
+	if (type === 'lore_entry' || ids.length === 0) return found;
+	const [table, entryId] =
+		type === 'character'
+			? [characterStoryMemberships, characterStoryMemberships.characterId]
+			: [placeStoryMemberships, placeStoryMemberships.placeId];
+	const rows = await db
+		.select({ entryId, id: stories.id, title: stories.title })
+		.from(table)
+		.innerJoin(stories, eq(stories.id, table.storyId))
+		.where(
+			and(
+				inArray(entryId, ids),
+				isNull(stories.deletedAt),
+				forAssistant ? storyAssistantOn() : undefined
+			)
+		)
+		.orderBy(asc(stories.title), asc(stories.id));
+	for (const { entryId, ...story } of rows) {
+		found.set(entryId, [...(found.get(entryId) ?? []), story]);
+	}
+	return found;
 }
 
 /** The entry of this universe that already goes by a name, as its name or as an

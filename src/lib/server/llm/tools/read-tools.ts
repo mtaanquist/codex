@@ -5,10 +5,10 @@ import { liveSceneIds } from '../context/sources.ts';
 import type { Database } from '../../auth.ts';
 import { characters, scenes, series, stories, universes } from '../../db/schema.ts';
 import { seriesField, seriesPlaces, storyReadingOrder } from '../../series.ts';
-import { resolveOwnedEntity } from '../../entity-lookups.ts';
+import { entryStories, resolveOwnedEntity } from '../../entity-lookups.ts';
 import { storyAssistantOn } from '../../universe-scope.ts';
 import { entityAppearances, getEntityCard } from '../../plan-data.ts';
-import { searchAll } from '../../search.ts';
+import { PER_TYPE, searchAll } from '../../search.ts';
 import { isUuid } from '#lib/slug';
 import { effectiveLanguage, normaliseLanguage, writingLanguageName } from '#lib/writing-languages';
 import { effectivePreferences, type PreferenceSetting } from '#lib/assistant-preferences';
@@ -313,6 +313,11 @@ export async function getEntity(
 		description: card.bodyMd,
 		aliases: card.aliases,
 		details: card.details,
+		// Titles of other stories stay out of a review reply, which guests read.
+		...(card.kind !== 'lore' &&
+			!ctx.scope?.storyOnly && {
+				stories: (await entryStories(ctx.db, card.kind, [card.id], true)).get(card.id) ?? []
+			}),
 		related: card.related
 			.filter((r) => !inStory || inStory.has(r.id))
 			.map((r) => ({ id: r.id, name: r.name, kind: r.kind, label: r.label })),
@@ -561,9 +566,24 @@ export async function searchText(ctx: ToolContext, query: string): Promise<strin
 	const results = await searchAll(ctx.db, ctx.userId, query, {
 		universeId: ctx.universeId,
 		assistant: true,
-		oneAtATime: ctx.external !== undefined
+		oneAtATime: ctx.external !== undefined,
+		// One past what is shown, to tell when there are more.
+		perType: PER_TYPE + 1
 	});
-	return JSON.stringify(
-		results.map((r) => ({ type: r.type, label: r.label, detail: r.sublabel, href: r.href }))
-	);
+	const byType = Object.groupBy(results, (r) => r.type);
+	return JSON.stringify({
+		results: Object.values(byType).flatMap((found) =>
+			found.slice(0, PER_TYPE).map((r) => ({
+				type: r.type,
+				id: r.id,
+				label: r.label,
+				detail: r.sublabel,
+				href: r.href,
+				stories: r.stories
+			}))
+		),
+		moreOf: Object.values(byType)
+			.filter((found) => found.length > PER_TYPE)
+			.map((found) => found[0].type)
+	});
 }
