@@ -52,7 +52,7 @@ const BEFORE_MAX = 2000;
 export const MAX_ENTITY_PROPOSALS_WAITING = 50;
 export const MAX_SPLIT_PROPOSALS_WAITING = 5;
 // And the scenes of a universe with a suggested summary of its waiting.
-export const MAX_SUMMARY_PROPOSALS_WAITING = 50;
+const MAX_SUMMARY_PROPOSALS_WAITING = 50;
 const SUMMARY_MAX = 2000;
 
 // nameRefused: the refusal is about the name itself (taken, waiting, or
