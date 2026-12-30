@@ -147,6 +147,11 @@ describe('an out-of-date scene summary', () => {
 			CURRENT,
 			MINE
 		]);
+		expect(scenesListed.map((s: { summaryOutOfDate?: boolean }) => s.summaryOutOfDate)).toEqual([
+			true,
+			undefined,
+			undefined
+		]);
 		const read = async (sceneId: string) =>
 			JSON.parse(
 				(
