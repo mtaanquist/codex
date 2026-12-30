@@ -246,6 +246,43 @@ export const TOOLS: ToolDef[] = [
 	},
 	{
 		kind: 'write',
+		name: 'suggest_entity_change',
+		description:
+			'Suggest a change to an entry the universe already has, such as when it disagrees with the story: correct or add a detail, change words in its summary or description, or add another name. Staged for the writer to accept or reject; the entry stays as it is until they accept. One change per call. Read the entry with get_entity first. It cannot rename an entry.',
+		parameters: obj(
+			{
+				entityId: str('The entity id.'),
+				field: {
+					type: 'string',
+					enum: ['detail', 'summary', 'description', 'alias'],
+					description: 'What to change. alias adds another name (a keyword, for lore).'
+				},
+				label: str('For a detail: its label. A label the entry does not have adds a detail.'),
+				original: str(
+					'For a summary or description that has text: the exact words to replace, which must occur once. For a detail: its current value, needed only when several share the label.'
+				),
+				value: str('The new text: what the original words, the detail or the new name become.'),
+				seenIn: str('Optional: where in the text you saw it, such as a scene title and a quote.')
+			},
+			['entityId', 'field', 'value']
+		)
+	},
+	{
+		kind: 'write',
+		name: 'suggest_scene_summary',
+		description:
+			'Suggest a new summary for a scene you have just read, such as when get_scene shows its summary is out of date, missing or wrong. Staged for the writer to accept, edit or dismiss beside the current one; nothing changes until then. A new one for the same scene replaces yours that is still waiting. Say plainly what happens in the scene, in the language of the story: one or two sentences, or three to five when the summaryLength preference of the story is detailed.',
+		parameters: obj(
+			{
+				sceneId: str('The scene id.'),
+				summary: str('The summary, as plain text with no heading.'),
+				version: str('The version get_scene gave with the text you read.')
+			},
+			['sceneId', 'summary', 'version']
+		)
+	},
+	{
+		kind: 'write',
 		name: 'leave_comment',
 		description:
 			'Leave a review comment on a scene, optionally anchored to a quoted passage. Staged for the author like a guest reviewer comment.',

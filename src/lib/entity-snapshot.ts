@@ -48,6 +48,15 @@ export type RefusedEntityFields = {
 	storyNotes?: { storyId: string; storyTitle: string; notesMd: string };
 };
 
+/** The text with `from` turned into `to`, or null unless it holds `from` exactly
+ * once. Without a `from`, `to` fills an empty text. */
+export function replaceOnce(text: string, from: string | null, to: string): string | null {
+	if (from === null) return text.trim() ? null : to;
+	const at = text.indexOf(from);
+	if (at === -1 || text.indexOf(from, at + 1) !== -1) return null;
+	return text.slice(0, at) + to + text.slice(at + from.length);
+}
+
 export const MAX_DETAILS = 50;
 export const MAX_DETAIL_LABEL = 80;
 export const MAX_DETAIL_VALUE = 400;

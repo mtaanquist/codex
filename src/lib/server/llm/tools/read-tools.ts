@@ -1,5 +1,6 @@
 // The read tools: what the Assistant may look up across the universe.
 import { and, asc, count, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { textHash } from '../../../text-hash.ts';
 import { reviewMentionData } from '../../mention-entities.ts';
 import { liveSceneIds } from '../context/sources.ts';
 import type { Database } from '../../auth.ts';
@@ -205,7 +206,7 @@ export async function listStories(ctx: ToolContext): Promise<string> {
 // An entity card, but only for an entity of the context's universe. The card
 // lookup is scoped to the owner alone, and an id from another of the writer's
 // universes must read as a miss here like any other.
-async function loadEntityCard(ctx: ToolContext, entityId: string) {
+export async function loadEntityCard(ctx: ToolContext, entityId: string) {
 	if (!isUuid(entityId)) return null;
 	const entity = await resolveOwnedEntity(ctx.db, ctx.userId, entityId, (table) => ({
 		universeId: table.universeId
@@ -267,6 +268,8 @@ export async function getScene(ctx: ToolContext, sceneId: string): Promise<strin
 		title: scene.title,
 		status: scene.status,
 		summary: sceneSummaryToSend(scene),
+		// Names the text that was read, for suggest_scene_summary.
+		version: textHash(scene.bodyMd),
 		...(sceneSummaryOutOfDate(scene) && { summaryOutOfDate: true }),
 		body
 	});

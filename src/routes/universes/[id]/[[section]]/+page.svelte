@@ -1089,7 +1089,10 @@
 
 	<section class="admin-section" class:active={active === 'suggestions'}>
 		<UniverseSuggestions
+			universeId={data.universe.id}
 			entities={data.proposals.entities}
+			changes={data.proposals.changes}
+			summaries={data.proposals.summaries}
 			splits={data.proposals.splits}
 			drafts={data.proposals.drafts}
 			message={form?.action === 'suggestions' ? (form.message ?? '') : ''}

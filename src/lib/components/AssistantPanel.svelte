@@ -1911,16 +1911,16 @@
 							</p>
 						{/if}
 						{#if message.suggested}
-							<!-- Where the entries the reply suggested wait for the writer. -->
+							<!-- Where the entries and changes the reply suggested wait for the writer. -->
 							<div class="assist-card assist-card-stack">
 								<div class="assist-card-head">
 									<Icon name="sparkles" size={13} />
 									{message.suggested.count === 1
-										? '1 entry suggested'
-										: `${message.suggested.count} entries suggested`}
+										? '1 suggestion for this universe'
+										: `${message.suggested.count} suggestions for this universe`}
 								</div>
 								<p class="assist-card-note">
-									Nothing is added to the universe until you accept it under Suggestions.
+									Nothing is added or changed until you accept it under Suggestions.
 								</p>
 								<div class="assist-card-actions">
 									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an app path the server built -->

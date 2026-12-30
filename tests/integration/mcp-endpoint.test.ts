@@ -1,12 +1,14 @@
+import { textHash } from '#lib/text-hash';
 import { openOthersNotes } from '../../src/lib/server/llm/scene-review-notes';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type pg from 'pg';
 import {
+	activityEvents,
 	apiTokens,
 	assistantDrafts,
 	characters,
@@ -88,12 +90,17 @@ const {
 const {
 	decideEntityProposal,
 	decideSplitProposal,
+	decideSummaryProposal,
 	countProposals,
 	listProposals,
 	stageEntityProposal,
 	MAX_ENTITY_PROPOSALS_WAITING,
 	MAX_SPLIT_PROPOSALS_WAITING
 } = await import('#lib/server/proposals');
+const { decideEntitySuggestion, listPendingForEntity, stageEntityChange } =
+	await import('#lib/server/entity-suggestions');
+const { summaryIsCurrent } = await import('#lib/server/summary-currency');
+const { getRevision, listRevisions } = await import('#lib/server/revisions');
 const { discardSceneDraft, sceneDraftFor } = await import('#lib/server/scene-drafts');
 const { saveSceneBody } = await import('#lib/server/scene-save');
 const { readGate, stagingGate, stagingKey } = await import('#lib/server/mcp/call-gate');
@@ -373,7 +380,8 @@ async function stagedRows(): Promise<number> {
 		`select (select count(*) from review_threads) + (select count(*) from review_suggestions)
 		      + (select count(*) from review_comments) + (select count(*) from entity_suggestions)
 		      + (select count(*) from assistant_drafts) + (select count(*) from entity_proposals)
-		      + (select count(*) from scene_split_proposals) as n`
+		      + (select count(*) from scene_split_proposals)
+		      + (select count(*) from scene_summary_proposals) as n`
 	);
 	return Number(rows[0].n);
 }
@@ -508,12 +516,12 @@ describe('the protocol', () => {
 
 		// Ordinary calls still work for a client of either generation.
 		const listed = await answer(await modern(alice.token, 'tools/list'));
-		expect(listed.result?.tools).toHaveLength(20);
+		expect(listed.result?.tools).toHaveLength(22);
 		const called = await answer(
 			await modern(alice.token, 'tools/call', { name: 'list_universes', arguments: {} })
 		);
 		expect(JSON.stringify(called.result?.content)).toContain('Alice Main');
-		expect((await rpc(alice.token, 'tools/list')).result?.tools).toHaveLength(20);
+		expect((await rpc(alice.token, 'tools/list')).result?.tools).toHaveLength(22);
 		expect((await call(alice, 'list_universes')).text).toContain('Alice Main');
 	});
 	it('answers the opening handshake', async () => {
@@ -579,9 +587,11 @@ describe('the protocol', () => {
 			'stage_scene_draft',
 			'suggest_edit',
 			'suggest_entity',
+			'suggest_entity_change',
+			'suggest_scene_summary',
 			'update_suggestion'
 		]);
-		expect(tools).toHaveLength(20);
+		expect(tools).toHaveLength(22);
 		const required = (name: string) =>
 			tools.find((tool) => tool.name === name)!.inputSchema.required;
 		expect(required('reply_in_thread')).toEqual(['universeId', 'threadId', 'comment']);
@@ -3384,6 +3394,318 @@ describe('get_review_note', () => {
 	});
 });
 
+describe('suggest_entity_change', () => {
+	const suggest = async (overrides: Record<string, unknown> = {}, who: World | string = alice) =>
+		(
+			await call(who, 'suggest_entity_change', {
+				universeId: alice.universeId,
+				entityId: alice.characterId,
+				field: 'detail',
+				label: 'Eyes',
+				value: 'grey',
+				seenIn: 'Alice Quay',
+				...overrides
+			})
+		).text;
+	const entry = async () =>
+		(await db.select().from(characters).where(eq(characters.id, alice.characterId)))[0];
+	const waiting = async () => (await listProposals(db, alice.userId, alice.universeId)).changes;
+	const accept = async (id: string) =>
+		decideEntitySuggestion(db, alice.userId, id, 'accept', alice.universeId);
+
+	beforeEach(async () => {
+		await db
+			.update(characters)
+			.set({
+				details: [
+					{ label: 'Eyes', value: 'green' },
+					{ label: 'Trade', value: 'sailor' }
+				],
+				summaryMd: 'A sailor with green eyes.',
+				bodyMd: 'Bram has green eyes. Bram sings.'
+			})
+			.where(eq(characters.id, alice.characterId));
+	});
+
+	it('stages a correction with what it replaces, and changes the entry only on accept', async () => {
+		expect(await suggest()).toContain(`${ORIGIN}/universes/${alice.universeId}/suggestions`);
+		const [change] = await waiting();
+		expect(change).toMatchObject({
+			kind: 'character',
+			entityId: alice.characterId,
+			field: 'detail',
+			label: 'Eyes',
+			replaces: 'green',
+			value: 'grey',
+			seenIn: 'Alice Quay',
+			from: APP
+		});
+		expect((await countProposals(db, alice.userId)).get(alice.universeId)).toBe(1);
+		// On the entry too.
+		expect(
+			await listPendingForEntity(db, alice.userId, 'character', alice.characterId)
+		).toHaveLength(1);
+		expect((await entry()).details[0].value).toBe('green');
+		// Not decided by another writer, or through another universe.
+		expect((await decideEntitySuggestion(db, bob.userId, change.id, 'accept')).ok).toBe(false);
+		expect(
+			(await decideEntitySuggestion(db, alice.userId, change.id, 'accept', alice.otherUniverseId))
+				.ok
+		).toBe(false);
+		expect((await accept(change.id)).ok).toBe(true);
+		expect((await entry()).details).toEqual([
+			{ label: 'Eyes', value: 'grey' },
+			{ label: 'Trade', value: 'sailor' }
+		]);
+		expect(await waiting()).toEqual([]);
+		const [event] = await db
+			.select()
+			.from(activityEvents)
+			.where(eq(activityEvents.itemId, alice.characterId));
+		expect(event).toMatchObject({ actor: 'app', actorName: APP, action: 'edited' });
+	});
+
+	it('replaces only the quoted words of a summary or description', async () => {
+		expect(await suggest({ field: 'description', original: 'Bram', value: 'Bran' })).toContain(
+			'more than once'
+		);
+		expect(await suggest({ field: 'description', value: 'All new.' })).toContain('exact words');
+		await suggest({ field: 'description', original: 'green eyes. ', value: 'grey eyes. ' });
+		await suggest({ field: 'summary', original: 'green', value: 'grey' });
+		for (const change of await waiting()) expect((await accept(change.id)).ok).toBe(true);
+		expect(await entry()).toMatchObject({
+			summaryMd: 'A sailor with grey eyes.',
+			bodyMd: 'Bram has grey eyes. Bram sings.'
+		});
+		// The entry had no History: the words replaced are in it now.
+		const kept = await listRevisions(db, 'character', alice.characterId);
+		expect(kept).toHaveLength(3);
+		const first = await getRevision(db, kept[2].id, 'character', alice.characterId);
+		expect(first?.bodyMd).toBe('Bram has green eyes. Bram sings.');
+	});
+
+	it('changes nothing when the writer has changed those words since', async () => {
+		await suggest();
+		await suggest({ field: 'summary', original: 'green eyes', value: 'grey eyes' });
+		await suggest({ label: 'Height', value: 'tall' });
+		const mine = {
+			details: [
+				{ label: 'Eyes', value: 'hazel' },
+				{ label: 'height', value: 'short' }
+			],
+			summaryMd: 'Mine.'
+		};
+		await db.update(characters).set(mine).where(eq(characters.id, alice.characterId));
+		const changes = await waiting();
+		expect(changes).toHaveLength(3);
+		for (const change of changes) {
+			expect(await accept(change.id)).toMatchObject({ ok: false, code: 'conflict' });
+		}
+		expect(await entry()).toMatchObject(mine);
+		expect(await waiting()).toHaveLength(3);
+	});
+
+	it('refuses a repeat, one turned down, and one the entry already has', async () => {
+		await suggest();
+		// An app is not told whether it waits or was turned down.
+		expect(await suggest({ value: 'Grey' })).toBe('That change cannot be suggested.');
+		const [change] = await waiting();
+		await decideEntitySuggestion(db, alice.userId, change.id, 'reject');
+		expect(await suggest()).toBe('That change cannot be suggested.');
+		expect(await suggest({ value: 'green' })).toContain('already says that');
+		expect(await suggest({ field: 'name', value: 'Bran' })).toContain('validation');
+		expect(await suggest({ value: ' ' })).toContain('Give the new value');
+		expect(await suggest({ value: 'x'.repeat(401) })).toContain('too long');
+		expect(await waiting()).toEqual([]);
+		// The same value for another one it now has is a new change.
+		await db
+			.update(characters)
+			.set({ details: [{ label: 'Eyes', value: 'hazel' }] })
+			.where(eq(characters.id, alice.characterId));
+		expect(await suggest()).toContain('Suggested the change');
+	});
+
+	it('stages a change once when it is suggested several times at once', async () => {
+		const [client] = await db.select().from(oauthClients);
+		const author = { client: { id: client.id, name: client.clientName, host: client.host } };
+		const staged = await Promise.all(
+			Array.from({ length: 5 }, () =>
+				stageEntityChange(db, {
+					ownerId: alice.userId,
+					kind: 'character',
+					entityId: alice.characterId,
+					field: 'alias',
+					label: '',
+					original: '',
+					value: 'The Quiet One',
+					seenIn: '',
+					author
+				})
+			)
+		);
+		expect(staged.filter((entry) => entry.ok)).toHaveLength(1);
+		const [change] = await waiting();
+		expect(await accept(change.id)).toMatchObject({ reindexUniverseId: alice.universeId });
+		expect((await entry()).aliases).toContain('The Quiet One');
+	});
+
+	it('is the Assistants tool too, staged in its name', async () => {
+		const outcome = await dispatchToolCall(
+			{ db, userId: alice.userId, universeId: alice.universeId },
+			{
+				id: 'call',
+				name: 'suggest_entity_change',
+				arguments: JSON.stringify({
+					entityId: alice.characterId,
+					field: 'detail',
+					label: 'Eyes',
+					value: 'grey'
+				})
+			}
+		);
+		expect(outcome).toMatchObject({ staged: true, surface: { type: 'suggested' } });
+		expect((await waiting())[0].from).toBe('Assistant');
+	});
+});
+
+describe('suggest_scene_summary', () => {
+	const suggest = async (summary: string, who: World | string = alice, version?: string) =>
+		(
+			await call(who, 'suggest_scene_summary', {
+				universeId: alice.universeId,
+				sceneId: alice.sceneId,
+				summary,
+				version: version ?? textHash((await scene()).bodyMd)
+			})
+		).text;
+	const waiting = async () => (await listProposals(db, alice.userId, alice.universeId)).summaries;
+	const accept = async (
+		id: string,
+		summary: string,
+		replaces: string,
+		who = alice,
+		replacesOwn = true
+	) =>
+		decideSummaryProposal(db, who.userId, alice.universeId, id, {
+			accept: true,
+			summary,
+			replaces,
+			replacesOwn
+		});
+	const scene = async () => (await db.select().from(scenes).where(eq(scenes.id, alice.sceneId)))[0];
+	// Raw, as the summaries pass writes one: updated_at stays.
+	const setSummary = (text: string | null, byAssistant: boolean) =>
+		db.execute(
+			sql`update scenes set summary_md = ${text}, summary_generated_at = ${byAssistant ? sql`updated_at` : null} where id = ${alice.sceneId}`
+		);
+
+	it('waits beside the current summary, one per scene and app', async () => {
+		await setSummary('An old one.', true);
+		expect(await suggest('First try.')).toContain(
+			`${ORIGIN}/universes/${alice.universeId}/suggestions`
+		);
+		await suggest('The lantern goes out.');
+		const second = await connect(alice.userId, 'Second');
+		await suggest('From the second app.', second);
+		const all = await waiting();
+		expect(all.map((item) => item.summary)).toEqual([
+			'The lantern goes out.',
+			'From the second app.'
+		]);
+		expect(all[0]).toMatchObject({
+			sceneId: alice.sceneId,
+			current: 'An old one.',
+			writersOwn: false,
+			sceneChanged: false,
+			from: APP
+		});
+		expect((await countProposals(db, alice.userId)).get(alice.universeId)).toBe(2);
+		expect((await scene()).summaryMd).toBe('An old one.');
+		expect(await suggest('  ')).toContain('Give the text');
+		expect(await suggest('x'.repeat(2001))).toContain('too long');
+		await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, alice.sceneId));
+		expect(await waiting()).toEqual([]);
+		expect((await countProposals(db, alice.userId)).size).toBe(0);
+	});
+
+	it('accepted as it is, is an Assistant summary of the version it was written from', async () => {
+		await suggest('The lantern goes out.');
+		const [item] = await waiting();
+		const before = await scene();
+		expect(await accept(item.id, 'The lantern goes out.', '')).toEqual({ ok: true });
+		const after = await scene();
+		expect(after.summaryMd).toBe('The lantern goes out.');
+		expect(after.updatedAt).toEqual(before.updatedAt);
+		expect(summaryIsCurrent(after.summaryGeneratedAt, after.updatedAt)).toBe(true);
+
+		// One written before the scene changed says so, and is out of date at once.
+		await suggest('The lantern burns.');
+		await setBody(alice, 'The lantern burns no more.');
+		const [late] = await waiting();
+		expect(late.sceneChanged).toBe(true);
+		expect((await accept(late.id, late.summary, late.current)).ok).toBe(true);
+		const stale = await scene();
+		expect(summaryIsCurrent(stale.summaryGeneratedAt, stale.updatedAt)).toBe(false);
+	});
+
+	it('refuses a summary of text that has changed since it was read', async () => {
+		const read = JSON.parse(
+			(await call(alice, 'get_scene', { universeId: alice.universeId, sceneId: alice.sceneId }))
+				.text
+		) as { version: string };
+		await setBody(alice, 'The lantern burns no more.');
+		expect(await suggest('The lantern burns.', alice, read.version)).toContain('Read it again');
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('edited, is the writers own, and never replaces one they have not seen', async () => {
+		await setSummary('Mine.', false);
+		await suggest('The lantern goes out.');
+		const [item] = await waiting();
+		expect(item.writersOwn).toBe(true);
+		expect(await accept(item.id, 'x', 'Something else.')).toMatchObject({ code: 'conflict' });
+		// The same words, but not known to be the writer's.
+		expect(await accept(item.id, 'x', 'Mine.', alice, false)).toMatchObject({ code: 'conflict' });
+		expect(await accept(item.id, ' ', 'Mine.')).toMatchObject({ code: 'invalid' });
+		expect((await accept(item.id, 'x', 'Mine.', bob)).ok).toBe(false);
+		expect((await scene()).summaryMd).toBe('Mine.');
+		// A form sends its line ends as CRLF.
+		expect(await accept(item.id, 'It goes out.\r\nTwice.', 'Mine.')).toEqual({ ok: true });
+		expect(await scene()).toMatchObject({
+			summaryMd: 'It goes out.\nTwice.',
+			summaryGeneratedAt: null
+		});
+		expect((await accept(item.id, 'x', 'It goes out.\nTwice.')).ok).toBe(false);
+	});
+
+	it('dismissed, leaves the scene as it is', async () => {
+		await suggest('The lantern goes out.');
+		const [item] = await waiting();
+		expect(
+			await decideSummaryProposal(db, alice.userId, alice.universeId, item.id, { accept: false })
+		).toEqual({ ok: true });
+		expect((await scene()).summaryMd).toBeNull();
+		expect(await waiting()).toEqual([]);
+	});
+
+	it('is the Assistants tool too, staged in its name', async () => {
+		const outcome = await dispatchToolCall(
+			{ db, userId: alice.userId, universeId: alice.universeId },
+			{
+				id: 'call',
+				name: 'suggest_scene_summary',
+				arguments: JSON.stringify({
+					sceneId: alice.sceneId,
+					summary: 'It goes out.',
+					version: textHash((await scene()).bodyMd)
+				})
+			}
+		);
+		expect(outcome).toMatchObject({ staged: true, surface: { type: 'suggested' } });
+		expect((await waiting())[0].from).toBe('Assistant');
+	});
+});
+
 describe('suggest_entity', () => {
 	const suggest = (who: World | string, overrides: Record<string, unknown> = {}) =>
 		call(who, 'suggest_entity', {
@@ -4093,6 +4415,14 @@ describe('with a personal access token', () => {
 		update_suggestion: {
 			names: ['suggestionId'],
 			args: ({ suggestionId }) => ({ suggestionId, replacement: 'x' })
+		},
+		suggest_entity_change: {
+			names: ['entityId'],
+			args: ({ entityId }) => ({ entityId, field: 'alias', value: 'Old Marit' })
+		},
+		suggest_scene_summary: {
+			names: ['sceneId'],
+			args: ({ sceneId }) => ({ sceneId, summary: 'The lantern goes out.', version: 'x' })
 		},
 		// Takes no id: it can only ever stage in the universe of the call.
 		suggest_entity: {

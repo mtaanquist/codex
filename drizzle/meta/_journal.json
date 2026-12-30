@@ -113,6 +113,20 @@
 			"when": 1798645910080,
 			"tag": "0175_mentions-any-quote-style",
 			"breakpoints": true
+		},
+		{
+			"idx": 176,
+			"version": "7",
+			"when": 1798647656203,
+			"tag": "0176_entity-change-suggestions",
+			"breakpoints": true
+		},
+		{
+			"idx": 177,
+			"version": "7",
+			"when": 1798648374752,
+			"tag": "0177_scene-summary-proposals",
+			"breakpoints": true
 		}
 	]
 }
