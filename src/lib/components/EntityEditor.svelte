@@ -167,6 +167,16 @@
 	// svelte-ignore state_referenced_locally
 	let name = $state(entity.name);
 	// svelte-ignore state_referenced_locally
+	const openedName = entity.name;
+	// Another entry of the universe with the name this one was just given (#3072).
+	const nameTwin = $derived(
+		nameKey(name) && nameKey(name) !== nameKey(openedName)
+			? Object.values(targets)
+					.flat()
+					.find((other) => other.id !== entityId && nameKey(other.name) === nameKey(name))
+			: undefined
+	);
+	// svelte-ignore state_referenced_locally
 	let aliases = $state([...(entity.aliases ?? [])]);
 	// svelte-ignore state_referenced_locally
 	let keywords = $state([...(entity.keywords ?? [])]);
@@ -827,6 +837,14 @@
 			oninput={scheduleSave}
 		/>
 	</div>
+
+	{#if nameTwin}
+		<div class="rename-offer" role="status">
+			<span class="rename-text">
+				This universe already has an entry named "{nameTwin.name}". You can keep both.
+			</span>
+		</div>
+	{/if}
 
 	{#if renameOffer}
 		<div class="rename-offer" role="status">
