@@ -31,7 +31,7 @@ Galleries are private. They are never shown on published pages.
 
 ## Renaming an entry
 
-After you rename an entry, its page offers to replace the old name in your scenes and shows how many places would change. Aliases are left alone. Each changed scene keeps its old text in History. If another entry in the universe already has the new name, the page says so. You can keep both.
+After you rename an entry, its page offers to replace the old name in your scenes and shows how many places would change. Aliases are left alone. Each changed scene keeps its old text in History. If another entry in the universe already goes by the new name, the page says so. You can keep both.
 
 ## Deleting an entry
 

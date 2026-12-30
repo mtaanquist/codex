@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { gotoReady } from './navigate';
+import { gotoReady, waitForHydration } from './navigate';
 import { pickFromLibraryMenu } from './library';
 import { addEntity } from './plan';
 
@@ -15,18 +15,18 @@ test('renaming to a taken name says so', async ({ page }) => {
 
 	await gotoReady(page, `/universes/${slug}/plan`);
 	await addEntity(page, 'Add character', "Ta'len");
-	await expect(page.locator('.ent-row', { hasText: "Ta'len" })).toBeVisible();
+	await expect(page).toHaveURL(/entity=/);
+	const first = page.url();
 	await addEntity(page, 'Add character', 'Bryn');
-	await page.locator('.ent-row', { hasText: 'Bryn' }).click();
+	// Creating opens the entry, on a page of its own.
+	await expect(page).not.toHaveURL(first);
+	await waitForHydration(page);
 
 	const name = page.locator('.detail-title-input');
-	const notice = page.getByText('This universe already has an entry named "Ta\'len"');
+	const notice = page.getByText('already has an entry that goes by that name: "Ta\'len"');
 	await expect(name).toHaveValue('Bryn');
 	await expect(notice).toHaveCount(0);
-	const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.ok());
 	await name.fill('ta’len');
-	await expect(notice).toBeVisible();
-	await saved;
 	await expect(notice).toBeVisible();
 	await name.fill('Bryn');
 	await expect(notice).toHaveCount(0);

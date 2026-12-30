@@ -31,6 +31,7 @@ export async function planEntityLists(db: Database, universeId: string) {
 			.select({
 				id: table.id,
 				name: table.name,
+				aliases: table.aliases,
 				color: entityCategories.color,
 				badgeColor: table.badgeColor,
 				badgeAssetId: table.badgeAssetId
@@ -55,6 +56,7 @@ export async function planEntityLists(db: Database, universeId: string) {
 		.select({
 			id: loreEntries.id,
 			name: loreEntries.title,
+			aliases: loreEntries.keywords,
 			categoryId: loreEntries.categoryId,
 			badgeColor: loreEntries.badgeColor,
 			badgeAssetId: loreEntries.badgeAssetId

@@ -89,7 +89,7 @@
 		relationTypes?: RelationTypeOption[];
 		relationships?: RelationshipRow[];
 		// Entities a relationship can point at, keyed by entity type.
-		targets?: Record<string, { id: string; name: string }[]>;
+		targets?: Record<string, { id: string; name: string; aliases?: string[] }[]>;
 		// Absent at universe scope; the "In this book" notes need a story.
 		storyId?: string;
 		storyNotesMd?: string;
@@ -168,14 +168,19 @@
 	let name = $state(entity.name);
 	// svelte-ignore state_referenced_locally
 	const openedName = entity.name;
-	// Another entry of the universe with the name this one was just given (#3072).
-	const nameTwin = $derived(
-		nameKey(name) && nameKey(name) !== nameKey(openedName)
-			? Object.values(targets)
-					.flat()
-					.find((other) => other.id !== entityId && nameKey(other.name) === nameKey(name))
-			: undefined
-	);
+	// Another entry of the universe that goes by the name this one was given (#3072).
+	let nameTwin = $state<string>();
+	function findNameTwin() {
+		const given = nameKey(name);
+		if (given === nameKey(openedName)) return undefined;
+		return Object.values(targets)
+			.flat()
+			.find(
+				(other) =>
+					other.id !== entityId &&
+					[other.name, ...(other.aliases ?? [])].some((known) => nameKey(known) === given)
+			)?.name;
+	}
 	// svelte-ignore state_referenced_locally
 	let aliases = $state([...(entity.aliases ?? [])]);
 	// svelte-ignore state_referenced_locally
@@ -564,6 +569,7 @@
 	let renameNote = $state('');
 
 	async function checkRename() {
+		nameTwin = findNameTwin();
 		renameNote = '';
 		const from = renameFrom;
 		const to = name.trim();
@@ -849,7 +855,7 @@
 	{#if nameTwin}
 		<div class="rename-offer" role="status">
 			<span class="rename-text">
-				This universe already has an entry named "{nameTwin.name}". You can keep both.
+				This universe already has an entry that goes by that name: "{nameTwin}". You can keep both.
 			</span>
 		</div>
 	{/if}
