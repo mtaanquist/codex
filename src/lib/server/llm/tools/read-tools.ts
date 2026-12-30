@@ -348,9 +348,9 @@ export async function getEntity(
 	});
 }
 
-// About 60,000 characters at most with every field long, so a page fits an outside app's
-// length limit.
 const ENTITIES_PER_PAGE = 100;
+// A page also ends here, in characters, so it fits an outside app's length limit.
+const ENTITY_PAGE_CHARS = 100_000;
 const SUMMARY_CLIP = 300;
 
 export async function listEntities(
@@ -409,16 +409,19 @@ export async function listEntities(
 			});
 		}
 	}
-	const next = start + page.length;
+	const entities: object[] = [];
+	let used = 0;
+	for (const { type, id, name } of page) {
+		const entry = { id, kind: ENTITY_KIND[type], name, ...found.get(id) };
+		used += JSON.stringify(entry).length;
+		if (entities.length > 0 && used > ENTITY_PAGE_CHARS) break;
+		entities.push(entry);
+	}
+	const next = start + entities.length;
 	return JSON.stringify({
 		total: all.length,
-		entities: page.map(({ type, id, name }) => ({
-			id,
-			kind: ENTITY_KIND[type],
-			name,
-			...found.get(id)
-		})),
-		...(page.length > 0 && next < all.length && { nextOffset: next })
+		...(entities.length > 0 && next < all.length && { nextOffset: next }),
+		entities
 	});
 }
 
