@@ -1900,7 +1900,7 @@ such a note). A follow-up is held to the changed paragraph and one either
 side, in the same scene, one per accepted edit and app (one that putting back
 the edit withdrew does not count, see the guided pass below).
 
-Proposals that are not notes on a scene (`src/lib/server/proposals.ts`). Three
+Proposals that are not notes on a scene (`src/lib/server/proposals.ts`). Four
 kinds wait in the universe's settings under Suggestions
 (`/universes/<id>/suggestions`) until the writer decides:
 
@@ -1926,6 +1926,13 @@ kinds wait in the universe's settings under Suggestions
   entry only while it still holds the replaced words (once, for a passage).
   One program may have 50 waiting per universe, and a change already waiting
   or turned down is refused.
+- `suggest_scene_summary` (both surfaces, #3070): a new summary for a scene,
+  stored in `scene_summary_proposals` with the scene's `updated_at`, the
+  version it tells. One waiting per scene and program (a new one replaces
+  it), 50 per universe. The card shows the current summary, says when the
+  scene has changed since and when accepting replaces the writer's own text.
+  Accepted as it is, it is an Assistant summary stamped with that version, so
+  it goes out of date like any other; edited, it is the writer's own.
 - `propose_scene_split` over MCP: an app has no chat to show the proposal card
   in, so the proposal is stored in `scene_split_proposals` (the opening words
   and the reason; five waiting per scene and app, a repeat dropped). "Split
@@ -2021,7 +2028,8 @@ Exceptions to "one toolbox for both", each with its reason:
   not check them.
 - A queries-only review offers no edit or proposal tools in the app
   (`withoutTools`: `suggest_edit`, `leave_pattern_note`,
-  `propose_scene_split`, `suggest_entity`, `suggest_entity_change`). Over MCP the tool set is the
+  `propose_scene_split`, `suggest_entity`, `suggest_entity_change`,
+  `suggest_scene_summary`). Over MCP the tool set is the
   connection's and cannot be narrowed per prompt, so a queries-only `review`
   prompt relies on its "never suggest_edit" line.
 - `stage_scene_draft` is offered over MCP only. In the app a draft is asked
