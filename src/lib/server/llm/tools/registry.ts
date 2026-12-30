@@ -47,14 +47,14 @@ export const TOOLS: ToolDef[] = [
 		kind: 'read',
 		name: 'list_scenes',
 		description:
-			"List the chapters and scenes of every story in this universe, grouped by story in reading order, with each story's series (its id and title and the story's book number in it; null when in no series), each chapter's id and label (the name the writer sees, such as its title or \"Chapter 3\") and each scene's id, title, status, and summary. A chapter that is front or back matter carries its role (dedication, foreword, prologue, epilogue, afterword, acknowledgements or authors_note). Use the scene ids with get_scene to read a scene in full.",
+			"List the chapters and scenes of every story in this universe, grouped by story in reading order, with each story's series (its id and title and the story's book number in it; null when in no series), each chapter's id and label (the name the writer sees, such as its title or \"Chapter 3\") and each scene's id, title, status, and summary (with summaryOutOfDate: true when the scene has changed since the Assistant wrote it: what it tells may have moved to another scene or be gone, so read the scene before relying on it). A chapter that is front or back matter carries its role (dedication, foreword, prologue, epilogue, afterword, acknowledgements or authors_note). Use the scene ids with get_scene to read a scene in full.",
 		parameters: obj({}, [])
 	},
 	{
 		kind: 'read',
 		name: 'get_scene',
 		description:
-			"Fetch a scene's title, status, summary, and full prose body by its id. The scene can belong to any story in this universe, so you can read across stories to check continuity.",
+			"Fetch a scene's title, status, summary (with summaryOutOfDate: true when the scene has changed since it was written: where they differ, the body is right), and full prose body by its id. The scene can belong to any story in this universe, so you can read across stories to check continuity.",
 		parameters: obj({ sceneId: str('The scene id.') }, ['sceneId'])
 	},
 	{

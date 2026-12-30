@@ -270,8 +270,8 @@ async function bookArcStates(
 	};
 }
 
-// staleSummaryStories: see ArcRequest. A refresh before their summaries pass
-// is out of date again once that pass runs.
+// staleSummaryStories: see ArcRequest; empty while the arc is current. A refresh
+// before their summaries pass is out of date again once that pass runs.
 export type PlanArc = { summaryMd: string | null; stale: boolean; staleSummaryStories: string[] };
 
 // The arc for a Plan page's selected entity: its stored text and whether it is
@@ -313,6 +313,6 @@ export async function planArc(
 	return {
 		summaryMd: stored.arcSummaryMd,
 		stale,
-		staleSummaryStories: request?.staleSummaryStories ?? []
+		staleSummaryStories: stale ? (request?.staleSummaryStories ?? []) : []
 	};
 }

@@ -172,27 +172,33 @@ export async function resolveOwnedEntity<S extends SelectedFields>(
 	return null;
 }
 
-/** The names of these entries, without any in the trash. */
-export async function namesByType(db: Database, type: EntityType, ids: string[]) {
+/** The names of these entries, without any in the trash unless asked for. */
+export async function namesByType(
+	db: Database,
+	type: EntityType,
+	ids: string[],
+	withTrashed = false
+) {
 	if (ids.length === 0) return new Map<string, string>();
 	const table = entityTable(type);
 	const rows = await db
 		.select({ id: table.id, name: entityNameColumn(table) })
 		.from(table)
-		.where(and(inArray(table.id, ids), isNull(table.deletedAt)));
+		.where(and(inArray(table.id, ids), withTrashed ? undefined : isNull(table.deletedAt)));
 	return new Map(rows.map((row) => [row.id, row.name]));
 }
 
 // An entity's universe-wide relationships in both directions, each with the
 // label as seen from this entity's side (forward when it is the source or the
 // relation is symmetric) and the other end's current name. One to an entry in
-// the trash is left out until that entry is back.
+// the trash is left out until that entry is back, unless asked for.
 export async function entityRelationshipRows(
 	db: Database,
 	universeId: string,
 	type: EntityType,
 	id: string,
-	order: SQL[]
+	order: SQL[],
+	withTrashed = false
 ) {
 	const rows = await db
 		.select({
@@ -237,7 +243,7 @@ export async function entityRelationshipRows(
 	});
 	for (const otherType of ENTITY_TYPES) {
 		const ids = related.filter((row) => row.otherType === otherType).map((row) => row.otherId);
-		const names = await namesByType(db, otherType, ids);
+		const names = await namesByType(db, otherType, ids, withTrashed);
 		for (const row of related) {
 			if (row.otherType === otherType) row.otherName = names.get(row.otherId) ?? '';
 		}

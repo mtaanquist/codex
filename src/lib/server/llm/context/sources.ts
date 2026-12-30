@@ -20,7 +20,7 @@ import type { EntityDetail } from '#lib/entity-snapshot';
 import { storyAssistantOn } from '../../universe-scope.ts';
 import { arcsInScope } from '../arc-scope.ts';
 import { chapterSummaryToSend } from '../chapter-summary-request.ts';
-import { sceneSummaryToSend } from '../../summary-currency.ts';
+import { sceneSummaryOutOfDate, sceneSummaryToSend } from '../../summary-currency.ts';
 import { laterBookThan, seriesPlaces, storyReadingOrder, type SeriesPlace } from '../../series.ts';
 import { isUuid } from '../../../slug.ts';
 
@@ -247,6 +247,7 @@ export type SceneSummary = {
 	id: string;
 	title: string | null;
 	summaryMd: string | null;
+	summaryOutOfDate?: boolean;
 	status: string;
 };
 
@@ -300,6 +301,7 @@ export async function storySkeleton(
 			id: scene.id,
 			title: scene.title,
 			summaryMd: sceneSummaryToSend(scene),
+			summaryOutOfDate: sceneSummaryOutOfDate(scene),
 			status: scene.status
 		};
 		if (scene.chapterId) {

@@ -217,9 +217,10 @@ async function snapshotRelationships(
 	type: EntityType,
 	id: string
 ): Promise<SnapshotRelationship[]> {
-	const rows = await entityRelationshipRows(db, universeId, type, id, [
-		asc(entityRelationships.id)
-	]);
+	// One to an entry in the trash is still the writer's: left out here, a later
+	// restore of this revision would delete it.
+	const order = [asc(entityRelationships.id)];
+	const rows = await entityRelationshipRows(db, universeId, type, id, order, true);
 	return rows.map((row): SnapshotRelationship => ({
 		relationTypeId: row.relationTypeId,
 		role: row.isFrom ? 'from' : 'to',
@@ -556,6 +557,8 @@ async function reconcileRelationships(
 	const desiredKeys = new Set(desired.map(keyOf));
 	for (const entry of current) {
 		if (desiredKeys.has(entry.key)) continue;
+		// The other entry is in the trash: this comes back with it, whole.
+		if (!(await entityInUniverse(db, context.universeId, entry.otherType, entry.otherId))) continue;
 		await db.delete(entityRelationships).where(eq(entityRelationships.id, entry.row.id));
 		touched.set(`${entry.otherType}:${entry.otherId}`, {
 			type: entry.otherType,

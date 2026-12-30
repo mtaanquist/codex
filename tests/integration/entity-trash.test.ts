@@ -37,6 +37,7 @@ import { getEntityCard, planEntityLists, resolvePlanEntity } from '../../src/lib
 import { listEntityRelationships } from '../../src/lib/server/relationships';
 import { recordEntityRevision, restoreRevision } from '../../src/lib/server/revisions';
 import { saveCategories, universeContents } from '../../src/lib/server/categories';
+import { getDraft, saveDraft } from '../../src/lib/server/story-drafts';
 import { searchAll } from '../../src/lib/server/search';
 import { readChanges } from '../../src/lib/server/sync-changes';
 import type { Database } from '../../src/lib/server/auth';
@@ -249,6 +250,43 @@ describe('entity trash', () => {
 		});
 		await restoreEntity(db, ownerId, universeId, foxId);
 		expect(await denRelations()).toHaveLength(1);
+	});
+
+	// Both ways round: the revision was made while the other entry was in the
+	// trash, and is restored before or after that entry is back.
+	it.each([true, false])(
+		'keeps the relationship across a revision made meanwhile (other entry back first: %s)',
+		async (backFirst) => {
+			await trash();
+			await recordEntityRevision(db, 'place', denId);
+			const [revision] = await db.select().from(revisions).where(eq(revisions.entityId, denId));
+			await db.update(places).set({ bodyMd: 'Dug deeper.' }).where(eq(places.id, denId));
+			if (backFirst) await restoreEntity(db, ownerId, universeId, foxId);
+			expect(await restoreRevision(db, ownerId, revision.id, 'place', denId)).toMatchObject({
+				ok: true
+			});
+			if (!backFirst) await restoreEntity(db, ownerId, universeId, foxId);
+			expect(await denRelations()).toHaveLength(1);
+		}
+	);
+
+	it('keeps a relationship changed since the revision while the other entry is in the trash', async () => {
+		await recordEntityRevision(db, 'place', denId);
+		const [revision] = await db.select().from(revisions).where(eq(revisions.entityId, denId));
+		await db.update(entityRelationships).set({ notesMd: 'Since spring.' });
+		await trash();
+		await restoreRevision(db, ownerId, revision.id, 'place', denId);
+		await restoreEntity(db, ownerId, universeId, foxId);
+		expect(await denRelations()).toMatchObject([{ notesMd: 'Since spring.' }]);
+	});
+
+	it('is left out of a draft saved meanwhile, with its relationships', async () => {
+		await trash();
+		const saved = await saveDraft(db, ownerId, storyId, { label: 'Without', note: '' });
+		if (!saved.ok) throw new Error('The draft was not saved');
+		const draft = await getDraft(db, storyId, saved.id);
+		expect(draft?.content.entities.map((entity) => entity.id)).toEqual([denId]);
+		expect(draft?.content.relationships).toEqual([]);
 	});
 
 	it('holds its category while in the trash', async () => {
