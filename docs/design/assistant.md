@@ -1874,7 +1874,13 @@ scene has it now. A rejected follow-up that an undo of the edit it follows
 withdrew carries `withdrawn: true`, so the caller does not read it as the
 writer turning it down; the listing counts such edits as `withdrawn`, apart
 from `rejected`. A guest
-reviewer's comments and another program's replies are left out.
+reviewer's comments and another program's replies are left out of these.
+With `everyone: true` (#3067) the listing adds `others`: the notes and
+suggested edits the caller did not write, each marked by kind (writer, guest
+reviewer, Assistant, app), read only. Mads decided that guest reviewers'
+notes are included without their names. A review pass in the app is given the
+open ones on its scene the same way, within its budget for carried notes.
+`get_review_note` reads one of them in full with its replies (`yours: false`).
 `writerRepliedLast` in the listing marks a note the writer wrote last on, on
 the note or under one of the caller's own edits. Talk under an edit someone
 else linked to the note (the Assistant's follow-up on an app's note) is left
@@ -2227,7 +2233,8 @@ all (`MAX_BUDGET_PASSES`). The count is kept in the state (`budgetStops`) and
 the scene stays out of the completed list until it finishes, so a retry or a
 continuation that picks the run up part-way carries on with it under the same
 bound. A later pass is shown the notes still open on or covering the scene
-(its own open notes and the chapter pattern notes that cover it). The list
+(its own open notes, everyone else's on the scene and the chapter pattern
+notes that cover it). The list
 has its own budget, 15% of the model's whole window (`priorNotesBudget`), or
 12,000 tokens when the window is unknown (`UNKNOWN_WINDOW_PRIOR_NOTES_TOKENS`),
 since the gateway has no context guard then. The unknown-window figure is for
