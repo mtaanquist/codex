@@ -266,9 +266,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	const order = event.locals.user ? await readSaveOrder(event.request) : null;
 	// Lets the script in app.html load the page again when Back finds it outdated.
-	// Not one that answers a form, which would be sent again, nor a signed-out
-	// one, where the browser puts back what was typed.
-	const mark = event.locals.user && event.request.method === 'GET';
+	// Only where text saves itself: elsewhere the browser puts back what was typed
+	// and not sent. Not one that answers a form, which would be sent again.
+	const mark =
+		event.request.method === 'GET' &&
+		/^\/(stories|universes|notes|account)(\/|$)/.test(event.url.pathname);
 	const answer = () =>
 		resolve(event, {
 			transformPageChunk: ({ html }) =>

@@ -163,12 +163,11 @@ describe('handle without a session', () => {
 		expect(response.headers.get('set-cookie')).toMatch(/codex-signed-out=s1/);
 	});
 
-	it('has Back load a kept page again only when signed in and not an answered form', async () => {
+	it('has Back load a kept page again only where text saves itself', async () => {
 		const page = readFileSync('src/app.html', 'utf8');
-		const marked = async (method: string, signedIn = true) => {
-			if (signedIn)
-				vi.mocked(validateSession).mockResolvedValueOnce({ user: {}, session: {} } as never);
-			const { event, resolve } = request('/', 'token', undefined, { method });
+		const marked = async (method: string, path = '/stories/s') => {
+			vi.mocked(validateSession).mockResolvedValueOnce({ user: {}, session: {} } as never);
+			const { event, resolve } = request(path, 'token', undefined, { method });
 			await handle({ event, resolve } as never);
 			const [, options] = resolve.mock.calls[0] as unknown as [unknown, ResolveOptions];
 			return String(await options.transformPageChunk!({ html: page, done: true })).includes(
@@ -177,7 +176,7 @@ describe('handle without a session', () => {
 		};
 		expect(await marked('GET')).toBe(true);
 		expect(await marked('POST')).toBe(false);
-		expect(await marked('GET', false)).toBe(false);
+		expect(await marked('GET', '/@mara/a-story/report')).toBe(false);
 	});
 
 	it('passes a sign-out of an ended session to its route', async () => {
