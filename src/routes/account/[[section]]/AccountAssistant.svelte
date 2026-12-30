@@ -735,7 +735,9 @@
 							/>
 							<p class="field-hint">
 								A background run stops once it has spent about this much. Leave it empty for no cap.
-								<a href={resolve('/docs/[topic]', { topic: 'account' })}>How the cap works</a>
+								<a href={resolve('/docs/[topic]', { topic: 'assistant-setup' })}>
+									How the cap works
+								</a>
 							</p>
 						</div>
 						<div class="field">
@@ -918,7 +920,7 @@
 		<div class="settings-group">
 			<header class="settings-group-header">
 				<h2 class="settings-group-title">
-					Embeddings <HelpLink topic="account" label="embeddings" />
+					Embeddings <HelpLink topic="search-by-meaning" label="embeddings" />
 				</h2>
 				<p class="settings-group-subtitle">
 					A second model that turns passages of your writing into numbers, so Codex can find text by
@@ -1059,7 +1061,7 @@
 			<div class="settings-group">
 				<header class="settings-group-header">
 					<h2 class="settings-group-title">
-						Search index <HelpLink topic="account" label="the search index" />
+						Search index <HelpLink topic="search-by-meaning" label="the search index" />
 					</h2>
 					<p class="settings-group-subtitle">
 						Index a universe so Codex can find passages in your stories there by what they mean.

@@ -163,14 +163,22 @@
 					? 'connecting-apps'
 					: active === 'connections'
 						? 'connections'
-						: 'account'}
+						: active === 'assistant'
+							? 'assistant-setup'
+							: active === 'voice'
+								? 'listening'
+								: 'account'}
 			helpLabel={active === 'security'
 				? 'account security'
 				: active === 'apps'
 					? 'connecting an app'
 					: active === 'connections'
 						? 'connections'
-						: 'your account'}
+						: active === 'assistant'
+							? 'the Assistant'
+							: active === 'voice'
+								? 'listening'
+								: 'your account'}
 		/>
 	{/snippet}
 	{#snippet sidebar()}

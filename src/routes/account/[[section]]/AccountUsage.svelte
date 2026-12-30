@@ -69,7 +69,7 @@
 	<p class="admin-lede">
 		Every request Codex sends to your Assistant and embeddings models and to your voice service,
 		with the tokens or characters each one counted. Costs are estimates, shown where a price is set.
-		<HelpLink topic="account" label="usage and cost" />
+		<HelpLink topic="assistant-setup" label="usage and cost" />
 	</p>
 </div>
 

@@ -61,6 +61,13 @@
 		font-size: 1.2rem;
 		margin: 1.75rem 0 0.5rem;
 	}
+	.prose :global(h3) {
+		font-size: 1.05rem;
+		margin: 1.25rem 0 0.4rem;
+	}
+	.prose :global(a) {
+		color: var(--accent-ink);
+	}
 	.prose :global(p),
 	.prose :global(li) {
 		color: var(--text);
@@ -81,6 +88,17 @@
 		background: var(--bg-inset);
 		padding: 0.1em 0.35em;
 		border-radius: var(--radius-sm);
+	}
+	.prose :global(table) {
+		border-collapse: collapse;
+		margin: 1rem 0;
+	}
+	.prose :global(th),
+	.prose :global(td) {
+		padding: 0.4rem 0.75rem 0.4rem 0;
+		border-bottom: 1px solid var(--border);
+		text-align: left;
+		vertical-align: top;
 	}
 	.more {
 		margin-top: var(--space-10);

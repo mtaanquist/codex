@@ -21,55 +21,48 @@ function headingOf(markdown: string): string {
 	return match ? match[1].trim() : 'Help';
 }
 
-export type DocTopic = { slug: string; title: string; summary: string };
+// assistant: about the Assistant, listed in a group of its own.
+export type DocTopic = { slug: string; title: string; summary: string; assistant: boolean };
 
-// Ordered for the help index. Summaries are the index blurbs; titles are read
-// from the files so a renamed heading cannot drift from the article.
-const REGISTRY: { slug: string; summary: string }[] = [
+// Ordered for the help index, the Assistant's articles last. Summaries are the
+// index blurbs; titles are read from the files so a renamed heading cannot
+// drift from the article.
+const REGISTRY: { slug: string; summary: string; assistant?: true }[] = [
 	{
 		slug: 'getting-started',
-		summary: 'Universes, stories, and scenes, and how to make your first one.'
+		summary: 'Your first story, finding things, importing, and exporting.'
 	},
-	{ slug: 'editor', summary: 'Drafting scenes, mentions, and marks in the editor.' },
-	{ slug: 'offline', summary: 'Writing with no connection, and how your changes are sent later.' },
-	{
-		slug: 'desktop',
-		summary: 'Writing in the desktop app, on your computer alone, and moving your work there.'
-	},
-	{ slug: 'drafts', summary: 'Keeping a copy of the whole story you can always go back to.' },
-	{ slug: 'planning', summary: 'Characters, places, lore, the outline, and relationships.' },
-	{ slug: 'series', summary: 'Grouping stories into a series and setting their reading order.' },
+	{ slug: 'editor', summary: 'Scenes, chapters, formatting, and History.' },
+	{ slug: 'notes', summary: 'Write something down on any page and find it again.' },
+	{ slug: 'planning', summary: 'Characters, places, lore, and the scene board.' },
+	{ slug: 'series', summary: 'Put stories in a reading order.' },
+	{ slug: 'drafts', summary: 'Keep a copy of the whole story that never changes.' },
+	{ slug: 'reviewing', summary: 'Invite people to comment on a story.' },
+	{ slug: 'publishing', summary: 'Put a story on a public page.' },
+	{ slug: 'listening', summary: 'Have your scenes read aloud.' },
+	{ slug: 'offline', summary: 'Keep writing without a connection.' },
+	{ slug: 'desktop', summary: 'Install the app and write on your own computer.' },
+	{ slug: 'account', summary: 'What is on your account page.' },
+	{ slug: 'security', summary: 'Password, two-factor, sessions, and your data.' },
+	{ slug: 'connections', summary: 'The services the Assistant and voices use.' },
+	{ slug: 'connecting-apps', summary: 'Let an AI app you already use read your writing.' },
+	{ slug: 'shortcuts', summary: 'Every keyboard shortcut.' },
+	{ slug: 'assistant', summary: 'Chat, commands, and drafting.', assistant: true },
+	{ slug: 'assistant-setup', summary: 'Keys, models, and what it costs.', assistant: true },
+	{ slug: 'assistant-review', summary: 'Have the Assistant review a story.', assistant: true },
+	{ slug: 'search-by-meaning', summary: 'Find scenes by what happens in them.', assistant: true },
 	{
 		slug: 'established-settings',
-		summary: 'Writing in a published world, and checking a draft against its canon.'
-	},
-	{ slug: 'publishing', summary: 'Turning a finished story into a public reading page.' },
-	{ slug: 'reviewing', summary: 'Asking someone to read a story and leave comments.' },
-	{
-		slug: 'connecting-apps',
-		summary: 'Letting an AI app you already use read your writing and leave suggestions.'
-	},
-	{ slug: 'account', summary: 'Your profile, public page, appearance, and editor defaults.' },
-	{
-		slug: 'connections',
-		summary: 'Saved connections to model services for the Assistant, search and listening.'
-	},
-	{ slug: 'security', summary: 'Password, two-factor, passkeys, sessions, export, and deletion.' },
-	{
-		slug: 'sign-in-provider',
-		summary: 'Signing in with an account from another service, when this site offers one.'
-	},
-	{ slug: 'shortcuts', summary: 'The keyboard shortcuts worth knowing.' },
-	{
-		slug: 'selfhosting',
-		summary: 'Running Codex on your own machine, and how that differs from a hosted one.'
+		summary: 'Check a story against a published world.',
+		assistant: true
 	}
 ];
 
 export function docTopics(): DocTopic[] {
-	return REGISTRY.map(({ slug, summary }) => ({
+	return REGISTRY.map(({ slug, summary, assistant = false }) => ({
 		slug,
 		summary,
+		assistant,
 		title: headingOf(bySlug(slug) ?? '')
 	}));
 }

@@ -139,8 +139,8 @@
 	{/if}
 
 	{#snippet aside()}
-		You can also
-		<a href={resolve('/docs/[topic]', { topic: 'selfhosting' })}>run Codex on your own computer</a>,
-		where there is no invite to wait for.
+		You can also write on your own computer with
+		<a href={resolve('/docs/[topic]', { topic: 'desktop' })}>the desktop app</a>. It needs no
+		account.
 	{/snippet}
 </AuthShell>

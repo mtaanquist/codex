@@ -486,7 +486,7 @@
 									'run the review again',
 									progress.overCap
 								)}
-								<HelpLink topic="account" label="usage and cost" />
+								<HelpLink topic="assistant-setup" label="usage and cost" />
 							</p>
 						{:else if progress.stoppedFailing}
 							<p class="rm-phase">
@@ -698,7 +698,10 @@
 									Look for habits that repeat in the prose
 									<span class="choice-hint">
 										one note per habit, with the fixes linked to it.
-										<a href={resolve('/docs/[topic]', { topic: 'reviewing' })} target="_blank">
+										<a
+											href={resolve('/docs/[topic]', { topic: 'assistant-review' })}
+											target="_blank"
+										>
 											How this works
 										</a>
 									</span>
