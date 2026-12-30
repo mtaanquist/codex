@@ -269,7 +269,7 @@ export async function startSummariesJob(
 		kind: 'summaries',
 		failLabel: labels.failedLabel,
 		startFallback: 'Could not start the summary pass.',
-		track: { ...labels, scope: { storyId } }
+		track: { ...labels, scope: { storyId, sceneId: scene?.id } }
 	});
 }
 

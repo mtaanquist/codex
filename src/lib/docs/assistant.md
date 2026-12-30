@@ -75,7 +75,7 @@ Select the slash button, or type `/` at the start of a message.
 
 **Character arcs**: on a character's page, select "Write arc" for a short account of what happens to them across the stories. When the story has changed, the section says the arc is out of date. Select "Refresh arc" to write it again. If scene summaries are out of date too, update those first.
 
-**Summaries**: "Update summaries" writes a line or two for each scene and chapter. They help the Assistant follow your story. It does not change a summary you wrote yourself.
+**Summaries**: "Update summaries" writes a line or two for each scene and chapter. They help the Assistant follow your story. It does not change a summary you wrote yourself. To read one scene's summary, or have it written again, right-click the scene and choose Assistant, then "Scene summary".
 
 ## Work in the background
 

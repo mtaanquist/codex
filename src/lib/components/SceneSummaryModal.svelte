@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { modal } from '#lib/modal';
 	import { apiErrorMessage } from '#lib/format';
+	import { trackedJobs } from '#lib/activity.svelte';
 	import { startSummariesJob } from '#lib/assistant-actions';
 	import Icon from './Icon.svelte';
 	import FormStatus from './FormStatus.svelte';
@@ -25,7 +26,12 @@
 		empty: boolean;
 	} | null>(null);
 	let loadError = $state('');
-	let busy = $state(false);
+	let starting = $state(false);
+	let unchanged = $state(false);
+	// Also one started before the dialog was closed and opened again.
+	const busy = $derived(
+		starting || trackedJobs.list.some((job) => job.kind === 'summaries' && job.sceneId === scene.id)
+	);
 
 	async function load() {
 		loadError = '';
@@ -45,10 +51,19 @@
 	// The job runs on in the background when the dialog is closed.
 	async function refresh() {
 		if (busy || !ready) return;
-		busy = true;
+		starting = true;
 		await startSummariesJob(storyId, scene);
+		starting = false;
+	}
+	let wasBusy = false;
+	$effect(() => {
+		if (wasBusy && !busy) void showResult();
+		wasBusy = busy;
+	});
+	async function showResult() {
+		const before = stored?.summary;
 		await load();
-		busy = false;
+		unchanged = stored?.summary === before;
 	}
 </script>
 
@@ -91,7 +106,11 @@
 			{:else if !loadError}
 				<p class="summary-note">Loading the summary...</p>
 			{/if}
-			<FormStatus error={loadError || null} live />
+			<FormStatus
+				error={loadError ||
+					(unchanged && !busy ? 'No new summary was saved. Your notifications say why.' : null)}
+				live
+			/>
 		</div>
 		<div class="modal-foot">
 			<div class="modal-foot-note">

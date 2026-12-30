@@ -287,6 +287,17 @@ describe('findRunningAssistantJobs', () => {
 		]);
 	});
 
+	it("names a single scene's summary for the scene", async () => {
+		const [scene] = await db
+			.insert(scenes)
+			.values({ storyId, globalPosition: 9, title: 'The quay' })
+			.returning({ id: scenes.id });
+		await send(ASSISTANT_SUMMARIES_QUEUE, { userId, storyId, sceneId: scene.id });
+		expect(await findRunningAssistantJobs(db, userId)).toMatchObject([
+			{ kind: 'summaries', storyId, sceneId: scene.id, title: 'The quay' }
+		]);
+	});
+
 	it('lists queued and running review and summary jobs with their names', async () => {
 		const queued = await send(ASSISTANT_REVIEW_QUEUE, {
 			userId,

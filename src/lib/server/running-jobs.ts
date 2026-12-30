@@ -32,7 +32,7 @@ export type RunningAssistantJob = {
 	mode: 'full' | 'continuity';
 	storyId: string | null;
 	chapterId: string | null;
-	// The scene a draft is for.
+	// The scene a draft or a single summary is for.
 	sceneId: string | null;
 	universeId: string | null;
 	// On a reply: the review thread it answers in, so the page can show that
@@ -48,11 +48,13 @@ export type RunningAssistantJob = {
 	patterns?: PatternScope;
 };
 
+const NAMES_SCENE = new Set<JobKind>(['draft', 'summaries']);
+
 type JobData = {
 	userId?: string;
 	storyId?: string;
 	chapterId?: string;
-	// Set with draftId on a scene draft; a chapter draft carries chapterId and
+	// Set with draftId on a scene draft, and on a single scene's summary; a chapter draft carries chapterId and
 	// draftIds instead.
 	sceneId?: string;
 	draftId?: string;
@@ -199,9 +201,11 @@ export async function findRunningAssistantJobs(
 			: []
 	);
 
-	// A draft is named for its scene, within the writer's live story.
+	// A draft or a single summary is named for its scene, within the writer's live story.
 	const sceneIds = [
-		...new Set(found.flatMap((j) => (j.kind === 'draft' && j.data.sceneId ? [j.data.sceneId] : [])))
+		...new Set(
+			found.flatMap((j) => (NAMES_SCENE.has(j.kind) && j.data.sceneId ? [j.data.sceneId] : []))
+		)
 	];
 	const sceneTitles = new Map(
 		sceneIds.length
@@ -235,7 +239,7 @@ export async function findRunningAssistantJobs(
 				title = `${title}: ${chapter.title}`;
 			}
 			// A chapter draft carries no scene and keeps its chapter's title.
-			if (job.kind === 'draft' && job.data.sceneId) {
+			if (NAMES_SCENE.has(job.kind) && job.data.sceneId) {
 				const scene = job.data.sceneId ? sceneTitles.get(job.data.sceneId) : undefined;
 				if (scene?.storyId !== storyId) title = undefined;
 				else if (scene.title) title = scene.title;
@@ -248,7 +252,7 @@ export async function findRunningAssistantJobs(
 			mode: job.data.mode === 'continuity' ? 'continuity' : 'full',
 			storyId: universeId ? null : (storyId ?? null),
 			chapterId: universeId ? null : (chapterId ?? null),
-			sceneId: job.kind === 'draft' ? (job.data.sceneId ?? null) : null,
+			sceneId: NAMES_SCENE.has(job.kind) ? (job.data.sceneId ?? null) : null,
 			universeId: universeId ?? null,
 			...(job.kind === 'reply' && job.data.threadId ? { threadId: job.data.threadId } : {}),
 			title,

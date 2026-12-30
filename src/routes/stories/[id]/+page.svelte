@@ -804,12 +804,15 @@
 
 	// "Scene summary" on a scene's menu. A new one is written from the stored
 	// text, so pending saves land first.
-	let summaryOf = $state<{ id: string; label: string } | null>(null);
+	let summarySceneId = $state<string | null>(null);
+	const summaryOf = $derived.by(() => {
+		const scene = data.scenes.find((row) => row.id === summarySceneId);
+		return scene && { id: scene.id, label: `"${scene.title ?? 'Untitled scene'}"` };
+	});
 	async function showSceneSummary(sceneId: string) {
 		closeRowMenu(true);
 		if (!(await flushEditors())) return alert(SAVE_FAILED);
-		const scene = data.scenes.find((row) => row.id === sceneId);
-		if (scene) summaryOf = { id: sceneId, label: `"${scene.title ?? 'Untitled scene'}"` };
+		summarySceneId = sceneId;
 	}
 
 	// What the narrate prompt is open for (a chapter, or the whole story with
@@ -1663,7 +1666,11 @@
 {/if}
 
 {#if summaryOf}
-	<SceneSummaryModal storyId={data.story.id} scene={summaryOf} onClose={() => (summaryOf = null)} />
+	<SceneSummaryModal
+		storyId={data.story.id}
+		scene={summaryOf}
+		onClose={() => (summarySceneId = null)}
+	/>
 {/if}
 
 {#if narrating}

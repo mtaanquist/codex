@@ -51,6 +51,10 @@ test("a scene's summary is shown, and written again when asked (#3099)", async (
 		await dialog.getByRole('button', { name: 'Refresh summary' }).click();
 		await expect(dialog).toContainText('Mira leads.');
 		expect(started).toEqual([{ storyId, sceneId: id }]);
+		// The next one comes back the same, which the dialog says.
+		await expect(dialog.getByRole('button', { name: 'Refresh summary' })).toBeEnabled();
+		await dialog.getByRole('button', { name: 'Refresh summary' }).click();
+		await expect(dialog).toContainText('No new summary was saved.');
 		await dialog.getByRole('button', { name: 'Close' }).last().click();
 		await expect(dialog).toHaveCount(0);
 

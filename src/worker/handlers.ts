@@ -936,8 +936,13 @@ export function createHandlers(deps: WorkerDeps) {
 					...(result.disabled ? { disabled: true } : {})
 				});
 				// Settled as failed, as an enrich pass that stops the same way is: a
-				// retry would be refused again.
-				if (result.noModel || result.disabled || result.stoppedFailing) {
+				// retry would be refused again. So is a scene that got no new summary.
+				if (
+					result.noModel ||
+					result.disabled ||
+					result.stoppedFailing ||
+					(sceneId && written === 0 && !result.aborted)
+				) {
 					await boss.complete(job.name, job, { failed: true });
 				}
 			}
