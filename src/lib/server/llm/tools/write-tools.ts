@@ -25,7 +25,12 @@ import {
 	updateAssistantSuggestion
 } from '../../review.ts';
 import { toLf } from '#lib/line-endings';
-import { PROPOSAL_KIND_LABEL, stageEntityProposal, stageSplitProposal } from '../../proposals.ts';
+import {
+	PROPOSAL_KIND_LABEL,
+	stageEntityProposal,
+	stageSplitProposal,
+	stageSummaryProposal
+} from '../../proposals.ts';
 import { stageEntityChange } from '../../entity-suggestions.ts';
 import { loadEntityCard } from './read-tools.ts';
 import { stageAppDraft } from '../../app-drafts.ts';
@@ -342,6 +347,25 @@ export async function suggestEntityChange(
 		return { result, staged: false };
 	}
 	const result = `Suggested the change to "${staged.name}" to the writer. The entry stays as it is until they accept it here: ${suggestionsLink(ctx)}`;
+	if (ctx.external) return { result, staged: true };
+	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
+}
+
+export async function suggestSceneSummary(
+	ctx: ToolContext,
+	sceneId: string,
+	summary: string
+): Promise<ToolOutcome> {
+	const scene = await loadScene(ctx, sceneId);
+	if (!scene) return { result: NO_SCENE, staged: false };
+	const staged = await stageSummaryProposal(ctx.db, {
+		ownerId: ctx.userId,
+		sceneId: scene.id,
+		summary,
+		author: stagingAuthor(ctx)
+	});
+	if (!staged.ok) return { result: staged.reason, staged: false };
+	const result = `Suggested the summary to the writer. The scene keeps its current one until they accept it here: ${suggestionsLink(ctx)}`;
 	if (ctx.external) return { result, staged: true };
 	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
 }

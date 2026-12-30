@@ -9,15 +9,16 @@
 	import type { listProposals } from '#lib/server/proposals';
 
 	// What the Assistant or a connected app proposed for this universe and the
-	// writer has not decided: entries it may be missing, changes to entries, and
-	// scene splits. The forms post to the page's own actions (?/decideEntity,
-	// ?/decideChange, ?/decideSplit).
+	// writer has not decided: entries it may be missing, changes to entries, scene
+	// summaries, and scene splits. The forms post to the page's own actions
+	// (?/decideEntity, ?/decideChange, ?/decideSummary, ?/decideSplit).
 	// Drafts from apps are decided on their scene, so they are only listed.
 	type Proposals = Awaited<ReturnType<typeof listProposals>>;
 	let {
 		universeId,
 		entities,
 		changes,
+		summaries,
 		splits,
 		drafts,
 		message = '',
@@ -26,6 +27,7 @@
 		universeId: string;
 		entities: Proposals['entities'];
 		changes: Proposals['changes'];
+		summaries: Proposals['summaries'];
 		splits: Proposals['splits'];
 		drafts: Proposals['drafts'];
 		// The outcome of the last decision.
@@ -179,6 +181,90 @@
 							</button>
 						</form>
 					</div>
+				{/each}
+			</div>
+		</div>
+	{/if}
+</div>
+
+<div class="admin-block">
+	<div class="admin-block-head">
+		<h2 class="admin-block-title" tabindex="-1">Suggested scene summaries</h2>
+		<p class="admin-block-sub">
+			The Assistant reads scene summaries to know what happens in your story. Accept one as it is,
+			or change it first. One you change counts as your own and is never rewritten.
+		</p>
+	</div>
+	{#if summaries.length === 0}
+		<div class="admin-card">
+			<div class="empty-state tight">
+				<p class="empty-state-text">No suggested summaries are waiting.</p>
+			</div>
+		</div>
+	{:else}
+		<div class="admin-card tight">
+			<div class="attn-list">
+				{#each summaries as item (item.id)}
+					{@const sceneName = item.sceneTitle ?? 'Untitled scene'}
+					<form
+						method="POST"
+						action="?/decideSummary"
+						class="list-row summary-row"
+						use:enhance={decide}
+					>
+						<div class="list-main">
+							<div class="list-title">
+								<a
+									href={withQuery(resolve('/stories/[id]', { id: item.storyId }), {
+										scene: item.sceneId
+									})}
+								>
+									{sceneName}
+								</a>
+								in {item.storyTitle}
+							</div>
+							<div class="list-sub">Suggested by {item.from}.</div>
+							{#if item.sceneChanged}
+								<div class="list-sub">The scene has changed since this was suggested.</div>
+							{/if}
+							<div class="list-sub keep-lines">
+								Now: {item.current.trim() || 'no summary'}
+							</div>
+							{#if item.writersOwn}
+								<div class="list-sub">
+									You wrote the current summary. Accepting replaces your text.
+								</div>
+							{/if}
+							<input type="hidden" name="id" value={item.id} />
+							<input type="hidden" name="replaces" value={item.current} />
+							<label class="field-label" for="summary-{item.id}">New summary</label>
+							<textarea class="input" id="summary-{item.id}" name="summary" rows="3"
+								>{item.summary}</textarea
+							>
+						</div>
+						<div class="list-actions">
+							<button
+								type="submit"
+								name="decision"
+								value="accept"
+								class="btn btn-primary btn-sm"
+								aria-label="{item.writersOwn
+									? 'Replace mine with'
+									: 'Accept'} the summary of {sceneName}"
+							>
+								{item.writersOwn ? 'Replace mine' : 'Accept'}
+							</button>
+							<button
+								type="submit"
+								name="decision"
+								value="dismiss"
+								class="btn btn-ghost btn-sm"
+								aria-label="Dismiss the summary of {sceneName}"
+							>
+								Dismiss
+							</button>
+						</div>
+					</form>
 				{/each}
 			</div>
 		</div>

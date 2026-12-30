@@ -269,6 +269,19 @@ export const TOOLS: ToolDef[] = [
 	},
 	{
 		kind: 'write',
+		name: 'suggest_scene_summary',
+		description:
+			'Suggest a new summary for a scene you have just read, such as when get_scene shows its summary is out of date, missing or wrong. Staged for the writer to accept, edit or dismiss beside the current one; nothing changes until then. A new one for the same scene replaces yours that is still waiting. Say plainly what happens in the scene, in the language of the story: one or two sentences, or three to five when the summaryLength preference of the story is detailed.',
+		parameters: obj(
+			{
+				sceneId: str('The scene id.'),
+				summary: str('The summary, as plain text with no heading.')
+			},
+			['sceneId', 'summary']
+		)
+	},
+	{
+		kind: 'write',
 		name: 'leave_comment',
 		description:
 			'Leave a review comment on a scene, optionally anchored to a quoted passage. Staged for the author like a guest reviewer comment.',

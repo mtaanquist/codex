@@ -261,7 +261,8 @@ describe('buildReviewMessage', () => {
 			'leave_pattern_note',
 			'propose_scene_split',
 			'suggest_entity',
-			'suggest_entity_change'
+			'suggest_entity_change',
+			'suggest_scene_summary'
 		]) {
 			expect(QUERIES_ONLY_WITHOUT).toContain(name);
 		}

@@ -12,6 +12,7 @@ import {
 	proposeSceneSplit,
 	suggestEntity,
 	suggestEntityChange,
+	suggestSceneSummary,
 	stageSceneDraft,
 	listReviewNotes,
 	getReviewNote,
@@ -244,6 +245,8 @@ async function runTool(
 				value: asString(args.value),
 				seenIn: asString(args.seenIn)
 			});
+		case 'suggest_scene_summary':
+			return await suggestSceneSummary(ctx, asString(args.sceneId), asString(args.summary));
 		case 'stage_scene_draft':
 			return await stageSceneDraft(ctx, {
 				sceneId: asString(args.sceneId),

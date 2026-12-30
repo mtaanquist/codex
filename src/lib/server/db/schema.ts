@@ -2908,6 +2908,39 @@ export const sceneSplitProposals = pgTable(
 	]
 );
 
+// A new scene summary the Assistant or a connected app suggested, waiting in
+// the universe's Suggestions for the writer to accept, edit or dismiss.
+export const sceneSummaryProposals = pgTable(
+	'scene_summary_proposals',
+	{
+		id: uuid('id').primaryKey().defaultRandom(),
+		ownerId: uuid('owner_id')
+			.references(() => users.id, { onDelete: 'cascade' })
+			.notNull(),
+		sceneId: uuid('scene_id')
+			.references(() => scenes.id, { onDelete: 'cascade' })
+			.notNull(),
+		summaryMd: text('summary_md').notNull(),
+		// The scene's updated_at when it was suggested: the version of the text it
+		// tells, and its summary_generated_at once accepted as it is.
+		sceneUpdatedAt: timestamp('scene_updated_at', { withTimezone: true }).notNull(),
+		// The app that suggested it; both null for the Assistant.
+		clientId: uuid('client_id').references(() => oauthClients.id, { onDelete: 'set null' }),
+		fromName: text('from_name'),
+		status: text('status', { enum: ['pending', 'accepted', 'dismissed'] })
+			.notNull()
+			.default('pending'),
+		decidedAt: timestamp('decided_at', { withTimezone: true }),
+		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+	},
+	(table) => [
+		index('scene_summary_proposals_owner_idx').on(table.ownerId, table.status),
+		// Every scene delete and every client delete checks these foreign keys.
+		index('scene_summary_proposals_scene_idx').on(table.sceneId),
+		index('scene_summary_proposals_client_idx').on(table.clientId)
+	]
+);
+
 // A universe the writer asked to index for search by meaning, with their own
 // embeddings model. The index covers the writer's own stories in it. The first
 // full index runs when the writer starts it; completedAt, model and server
