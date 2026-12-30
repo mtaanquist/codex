@@ -26,6 +26,7 @@ import {
 	scopeModelSettings,
 	shownProfileFromForm
 } from '#lib/server/llm/scope-models';
+import { decideEntitySuggestion } from '#lib/server/entity-suggestions';
 import { decideEntityProposal, decideSplitProposal, listProposals } from '#lib/server/proposals';
 import { queueSceneMentions, queueUniverseMentions } from '#lib/server/jobs';
 import { isUuid, slugAddress, withRef } from '#lib/slug';
@@ -537,6 +538,28 @@ export const actions: Actions = {
 		return {
 			action: 'suggestions',
 			done: accept ? 'Added to this universe. Find it in Plan.' : 'Dismissed.'
+		};
+	},
+	// Accept or dismiss a suggested change to an entry.
+	decideChange: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const data = await request.formData();
+		const id = formText(data, 'id');
+		const decision = formText(data, 'decision') === 'accept' ? 'accept' : 'reject';
+		const result = isUuid(id)
+			? await decideEntitySuggestion(db, locals.user!.id, id, decision, universe.id)
+			: null;
+		if (!result || (!result.ok && result.code === 'not_found')) {
+			return fail(404, {
+				action: 'suggestions',
+				message: 'That suggestion is no longer there.'
+			});
+		}
+		if (!result.ok) return fail(409, { action: 'suggestions', message: result.reason });
+		if (result.reindexUniverseId) await queueUniverseMentions(result.reindexUniverseId);
+		return {
+			action: 'suggestions',
+			done: decision === 'accept' ? 'The entry is changed.' : 'Dismissed.'
 		};
 	},
 	// Split a scene where an app proposed, or dismiss the proposal.

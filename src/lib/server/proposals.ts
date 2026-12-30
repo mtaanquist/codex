@@ -3,11 +3,13 @@ import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { createStoryEntity } from './create-entity.ts';
 import { entryNamed } from './entity-lookups.ts';
+import { changesWaiting, listEntityChanges, type EntityChangeView } from './entity-suggestions.ts';
 import { foldedSql } from './sql-like.ts';
 import { nameKey } from '../fold-quotes.ts';
 import {
 	assistantDrafts,
 	entityProposals,
+	entitySuggestions,
 	sceneSplitProposals,
 	scenes,
 	stories,
@@ -25,8 +27,8 @@ import { toLf } from '../line-endings.ts';
 import { MAX_TITLE } from '../record-fields.ts';
 
 // Things the Assistant or a connected app proposed that are not a note on a
-// scene: an entry the universe may be missing, and (from an app) a scene
-// split. Both wait in the universe's Suggestions until the writer decides.
+// scene: an entry the universe may be missing, a change to one it has (see
+// entity-suggestions.ts), and (from an app) a scene split. They wait in the universe's Suggestions until the writer decides.
 // Staging creates and changes nothing of the writer's own; accepting runs the
 // same create or split the app runs for the writer's own click. Every query
 // is scoped to the owner.
@@ -288,6 +290,7 @@ export async function listProposals(
 	universeId: string
 ): Promise<{
 	entities: EntityProposalView[];
+	changes: (EntityChangeView & { from: string })[];
 	splits: SplitProposalView[];
 	drafts: AppDraftView[];
 }> {
@@ -336,9 +339,11 @@ export async function listProposals(
 		.innerJoin(stories, eq(scenes.storyId, stories.id))
 		.where(and(appDraftWaiting(ownerId), eq(stories.universeId, universeId)))
 		.orderBy(asc(assistantDrafts.createdAt));
-	const assistant = entityRows.some((row) => row.assistant)
-		? await assistantName(db, ownerId)
-		: 'Assistant';
+	const changeRows = await listEntityChanges(db, ownerId, universeId);
+	const assistant =
+		entityRows.some((row) => row.assistant) || changeRows.some((row) => !row.from)
+			? await assistantName(db, ownerId)
+			: 'Assistant';
 	return {
 		entities: entityRows.map((row) => ({
 			id: row.id,
@@ -348,6 +353,7 @@ export async function listProposals(
 			seenIn: row.seenIn,
 			from: row.assistant ? assistant : (row.fromName ?? 'A connected app')
 		})),
+		changes: changeRows.map((row) => ({ ...row, from: row.from ?? assistant })),
 		splits: splitRows.map(({ proposal, storyTitle, sceneTitle }) => ({
 			id: proposal.id,
 			// The scene's story now, which is where the split would land.
@@ -364,7 +370,7 @@ export async function listProposals(
 }
 
 // How many things wait for the writer in each of their universes: suggested
-// entries, proposed splits and drafts from apps, by the rules listProposals
+// entries, changes to entries, proposed splits and drafts from apps, by the rules listProposals
 // lists them by. Universes with nothing waiting are left out. With a
 // universeId, only that universe is counted (a Plan page's sidebar).
 export async function countProposals(
@@ -388,6 +394,14 @@ export async function countProposals(
 				)
 			)
 			.groupBy(entityProposals.universeId)
+	);
+	add(
+		await db
+			// Never null: changesWaiting takes only the rows with a universe.
+			.select({ universeId: sql<string>`${entitySuggestions.universeId}`, n: count() })
+			.from(entitySuggestions)
+			.where(changesWaiting(ownerId, universeId))
+			.groupBy(entitySuggestions.universeId)
 	);
 	add(
 		await db

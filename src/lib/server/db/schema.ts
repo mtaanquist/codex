@@ -2140,6 +2140,9 @@ export const reviewSuggestions = pgTable(
 // FK on entity_id; owner_id scopes accept/reject and cleanup. The value carries
 // the alias text, the detail value, or the summary text by field; label is the
 // detail label, set only for field = 'detail'.
+//
+// The suggest_entity_change tool stages here too, for the Assistant and for
+// connected apps, and can correct what the entry already says.
 export const entitySuggestions = pgTable(
 	'entity_suggestions',
 	{
@@ -2149,9 +2152,21 @@ export const entitySuggestions = pgTable(
 			.notNull(),
 		entityKind: text('entity_kind', { enum: ['character', 'place', 'lore'] }).notNull(),
 		entityId: uuid('entity_id').notNull(),
-		field: text('field', { enum: ['alias', 'detail', 'summary'] }).notNull(),
+		field: text('field', { enum: ['alias', 'detail', 'summary', 'description'] }).notNull(),
 		label: text('label'),
 		value: text('value').notNull(),
+		// The words the value replaces: the detail's value, or a passage of the
+		// summary or description. Null adds something new. Accepting changes
+		// nothing unless the entry still holds them.
+		replaces: text('replaces'),
+		// Set only by suggest_entity_change: these are the rows listed in the
+		// universe's Suggestions as well as on the entry.
+		universeId: uuid('universe_id').references(() => universes.id, { onDelete: 'cascade' }),
+		// Where in the text it was seen, in the suggester's words.
+		seenIn: text('seen_in'),
+		// The app that suggested it; both null for the Assistant.
+		clientId: uuid('client_id').references(() => oauthClients.id, { onDelete: 'set null' }),
+		fromName: text('from_name'),
 		status: text('status', { enum: ['pending', 'accepted', 'rejected'] })
 			.notNull()
 			.default('pending'),
@@ -2159,7 +2174,10 @@ export const entitySuggestions = pgTable(
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 	},
 	(table) => [
-		index('entity_suggestions_entity_idx').on(table.entityKind, table.entityId, table.status)
+		index('entity_suggestions_entity_idx').on(table.entityKind, table.entityId, table.status),
+		index('entity_suggestions_universe_idx').on(table.universeId, table.status),
+		// Every client delete checks this foreign key.
+		index('entity_suggestions_client_idx').on(table.clientId)
 	]
 );
 

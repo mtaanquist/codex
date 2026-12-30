@@ -113,6 +113,13 @@
 			"when": 1798645910080,
 			"tag": "0175_mentions-any-quote-style",
 			"breakpoints": true
+		},
+		{
+			"idx": 176,
+			"version": "7",
+			"when": 1798647656203,
+			"tag": "0176_entity-change-suggestions",
+			"breakpoints": true
 		}
 	]
 }

@@ -11,6 +11,7 @@ import {
 	suggestEdit,
 	proposeSceneSplit,
 	suggestEntity,
+	suggestEntityChange,
 	stageSceneDraft,
 	listReviewNotes,
 	getReviewNote,
@@ -233,6 +234,14 @@ async function runTool(
 				kind: asString(args.kind),
 				name: asString(args.name),
 				description: asString(args.description),
+				seenIn: asString(args.seenIn)
+			});
+		case 'suggest_entity_change':
+			return await suggestEntityChange(ctx, asString(args.entityId), {
+				field: asString(args.field),
+				label: asString(args.label),
+				original: asString(args.original),
+				value: asString(args.value),
 				seenIn: asString(args.seenIn)
 			});
 		case 'stage_scene_draft':

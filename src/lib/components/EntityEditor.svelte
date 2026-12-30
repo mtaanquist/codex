@@ -7,6 +7,9 @@
 	import { proseExtensions, showNewerText } from '#lib/editor';
 	import TagInput from './TagInput.svelte';
 	import FormStatus from './FormStatus.svelte';
+	import SuggestedChange from './SuggestedChange.svelte';
+	import { replaceOnce } from '#lib/entity-snapshot';
+	import { nameKey } from '#lib/fold-quotes';
 	import EntityBadgePicker from './EntityBadgePicker.svelte';
 	import EntityGallery, { type GalleryImage } from './EntityGallery.svelte';
 	import EntityRelationships, {
@@ -128,9 +131,12 @@
 
 	type AssistantSuggestion = {
 		id: string;
-		field: 'alias' | 'detail' | 'summary';
+		field: 'alias' | 'detail' | 'summary' | 'description';
 		label: string | null;
 		value: string;
+		replaces: string | null;
+		seenIn: string | null;
+		from: string | null;
 	};
 
 	const SAVE_DEBOUNCE_MS = 800;
@@ -174,10 +180,12 @@
 	// "Suggest details" and pruned as the writer accepts or rejects each one.
 	// svelte-ignore state_referenced_locally
 	let suggestions = $state<AssistantSuggestion[]>([...assistantSuggestions]);
-	// A suggested summary is only offered while the entry has none, so accepting
+	// A suggested new summary is only offered while the entry has none, so accepting
 	// it can never replace the writer's own (typed but unsaved included).
 	const shownSuggestions = $derived(
-		summary.trim() ? suggestions.filter((s) => s.field !== 'summary') : suggestions
+		summary.trim()
+			? suggestions.filter((s) => s.field !== 'summary' || s.replaces !== null)
+			: suggestions
 	);
 	let enriching = $state(false);
 	let enrichNote = $state('');
@@ -283,7 +291,19 @@
 	// the server already persisted it, so this does not trigger a save.
 	function applyLocally(s: AssistantSuggestion) {
 		if (s.field === 'summary') {
-			if (!summary.trim()) summary = s.value;
+			summary = replaceOnce(summary, s.replaces, s.value) ?? summary;
+		} else if (s.field === 'description') {
+			const body = view?.state.doc.toString() ?? '';
+			const changed = replaceOnce(body, s.replaces, s.value);
+			if (changed === null) return;
+			const from = s.replaces === null ? 0 : body.indexOf(s.replaces);
+			const to = s.replaces === null ? body.length : from + s.replaces.length;
+			view?.dispatch({ changes: { from, to, insert: s.value } });
+		} else if (s.field === 'detail' && s.replaces !== null) {
+			const at = details.findIndex(
+				(d) => nameKey(d.label) === nameKey(s.label ?? '') && d.value === s.replaces
+			);
+			if (at !== -1) details[at].value = s.value;
 		} else if (s.field === 'detail') {
 			details = [...details, { label: s.label?.trim() || 'Detail', value: s.value }];
 		} else if (kind === 'lore') {
@@ -377,6 +397,7 @@
 
 	function suggestionLabel(s: AssistantSuggestion): string {
 		if (s.field === 'summary') return 'Summary';
+		if (s.field === 'description') return 'Description';
 		if (s.field === 'detail') return s.label ?? 'Detail';
 		return kind === 'lore' ? 'Keyword' : 'Alias';
 	}
@@ -855,14 +876,17 @@
 				{#if flow.conflict}
 					Choose a version in the notice above before you accept a suggestion.
 				{:else}
-					Drawn from where this entry appears in your prose. Accept to add it.
+					From your Assistant or a connected app. Nothing changes until you accept.
 				{/if}
 			</p>
 			<FormStatus live error={suggestNote} />
 			{#each shownSuggestions as s (s.id)}
 				<div class="assist-row">
 					<span class="assist-kind">{suggestionLabel(s)}</span>
-					<span class="assist-value">{s.value}</span>
+					<div class="assist-value">
+						<SuggestedChange change={s} />
+						{#if s.from}<div class="field-hint">Suggested by {s.from}.</div>{/if}
+					</div>
 					<span class="assist-actions">
 						<button
 							class="btn btn-primary btn-sm"

@@ -25,6 +25,8 @@ import {
 } from '../../review.ts';
 import { toLf } from '#lib/line-endings';
 import { PROPOSAL_KIND_LABEL, stageEntityProposal, stageSplitProposal } from '../../proposals.ts';
+import { stageEntityChange } from '../../entity-suggestions.ts';
+import { loadEntityCard } from './read-tools.ts';
 import { stageAppDraft } from '../../app-drafts.ts';
 import { APP_DIFF_BUDGET } from '../../mcp/constants.ts';
 import { isUuid } from '#lib/slug';
@@ -314,6 +316,31 @@ export async function suggestEntity(
 	const result = `Suggested the ${label} "${input.name.trim()}" to the writer. Nothing is created until they accept it here: ${suggestionsLink(ctx)}`;
 	// In the app the chat also shows a link under the reply, so the writer finds
 	// the entries without relying on the reply to pass the link on.
+	if (ctx.external) return { result, staged: true };
+	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
+}
+
+export async function suggestEntityChange(
+	ctx: ToolContext,
+	entityId: string,
+	change: { field: string; label: string; original: string; value: string; seenIn: string }
+): Promise<ToolOutcome> {
+	const card = await loadEntityCard(ctx, entityId);
+	if (!card) return { result: 'No entity with that id.', staged: false };
+	const staged = await stageEntityChange(ctx.db, {
+		ownerId: ctx.userId,
+		kind: card.kind,
+		entityId: card.id,
+		...change,
+		author: stagingAuthor(ctx)
+	});
+	if (!staged.ok) {
+		// As in suggestEntity, what the writer turned down is theirs to know.
+		const result =
+			ctx.external && staged.turnedDown ? 'That change cannot be suggested.' : staged.reason;
+		return { result, staged: false };
+	}
+	const result = `Suggested the change to "${staged.name}" to the writer. The entry stays as it is until they accept it here: ${suggestionsLink(ctx)}`;
 	if (ctx.external) return { result, staged: true };
 	return { result, staged: true, surface: { type: 'suggested', href: suggestionsLink(ctx) } };
 }

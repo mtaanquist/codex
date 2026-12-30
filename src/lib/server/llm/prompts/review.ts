@@ -178,7 +178,8 @@ export const QUERIES_ONLY_WITHOUT: readonly string[] = [
 	'suggest_edit',
 	'leave_pattern_note',
 	'propose_scene_split',
-	'suggest_entity'
+	'suggest_entity',
+	'suggest_entity_change'
 ];
 
 // The open notes a pass is told not to repeat. A queries-only pass sees only

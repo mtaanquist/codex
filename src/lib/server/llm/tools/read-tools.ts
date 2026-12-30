@@ -205,7 +205,7 @@ export async function listStories(ctx: ToolContext): Promise<string> {
 // An entity card, but only for an entity of the context's universe. The card
 // lookup is scoped to the owner alone, and an id from another of the writer's
 // universes must read as a miss here like any other.
-async function loadEntityCard(ctx: ToolContext, entityId: string) {
+export async function loadEntityCard(ctx: ToolContext, entityId: string) {
 	if (!isUuid(entityId)) return null;
 	const entity = await resolveOwnedEntity(ctx.db, ctx.userId, entityId, (table) => ({
 		universeId: table.universeId
