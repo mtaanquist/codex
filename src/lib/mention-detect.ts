@@ -70,6 +70,10 @@ function attribute(
 		const aMember = context.storyMembers?.has(a.target.id) ? 0 : 1;
 		const bMember = context.storyMembers?.has(b.target.id) ? 0 : 1;
 		if (aMember !== bMember) return aMember - bMember;
+		// The spelling as written before a name that only matches in another quote style.
+		const aWritten = a.target.names.some((name) => name.trim() === text) ? 0 : 1;
+		const bWritten = b.target.names.some((name) => name.trim() === text) ? 0 : 1;
+		if (aWritten !== bWritten) return aWritten - bWritten;
 		if (TYPE_RANK[a.target.type] !== TYPE_RANK[b.target.type]) {
 			return TYPE_RANK[a.target.type] - TYPE_RANK[b.target.type];
 		}

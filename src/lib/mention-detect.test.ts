@@ -125,6 +125,17 @@ describe('shared names', () => {
 	});
 });
 
+describe('names in two quote styles', () => {
+	it('gives the text to the entry spelled that way, whatever its type', () => {
+		const targets: MentionTarget[] = [
+			{ id: 'c', type: 'character', names: ["T'ren"] },
+			{ id: 'p', type: 'place', names: ['T’ren'] }
+		];
+		expect(detectMentions('To T’ren.', targets)[0].targetId).toBe('p');
+		expect(detectMentions("To T'ren.", targets)[0].targetId).toBe('c');
+	});
+});
+
 describe('mentionSnippet', () => {
 	it('clips around the match with ellipses only where text is cut', () => {
 		const body = 'x'.repeat(100) + 'Alice' + 'y'.repeat(100);
