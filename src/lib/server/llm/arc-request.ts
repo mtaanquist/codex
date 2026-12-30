@@ -35,8 +35,8 @@ export function sampleEvenly<T>(items: T[], max: number): T[] {
 
 // storyIds are the stories whose scenes the request draws on.
 // staleSummaryStories are the titles of the stories with a scene read from its
-// passage because the summary the Assistant wrote for it is out of date: a
-// summaries pass in them would change the request.
+// passage because it has no summary, or one the Assistant wrote that is out of
+// date: a summaries pass in them would change the request.
 export type ArcRequest = {
 	messages: ChatMessage[];
 	input: string;
@@ -99,7 +99,7 @@ export async function arcReader(db: Database, universeId: string, characterIds: 
 	};
 }
 
-type ArcSceneRow = ArcScene & { storyId: string; staleSummary: boolean };
+type ArcSceneRow = ArcScene & { storyId: string };
 
 // The scenes each character's arc reads, by character id, in reading order:
 // see arcRequests.
@@ -177,8 +177,7 @@ async function arcScenes(
 			storyTitle: row.storyTitle,
 			sceneTitle: row.sceneTitle,
 			text,
-			passage: !summary,
-			staleSummary: !summary && !!row.summaryMd?.trim()
+			passage: !summary
 		});
 	}
 	return found;
@@ -208,7 +207,7 @@ function buildArcRequest(
 		input: requestHash(fingerprinted),
 		storyIds: [...new Set(sampled.map((scene) => scene.storyId))],
 		staleSummaryStories: [
-			...new Set(sampled.filter((scene) => scene.staleSummary).map((scene) => scene.storyTitle))
+			...new Set(sampled.filter((scene) => scene.passage).map((scene) => scene.storyTitle))
 		]
 	};
 }

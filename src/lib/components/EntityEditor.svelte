@@ -116,7 +116,7 @@
 		if (!titles.length) return '';
 		const where = titles.map((title) => `"${title}"`).join(', ');
 		const those = titles.length === 1 ? 'that story' : 'those stories';
-		return `Some scene summaries in ${where} are out of date. Choose Update summaries from the command menu in ${those} before you refresh the arc, or it will be out of date again once they are updated.`;
+		return `Some scene summaries in ${where} are missing or out of date. Choose Update summaries from the command menu in ${those} before you refresh the arc, or it will be out of date again once they are updated.`;
 	});
 
 	// An entry's fields as the suggestion endpoint returns them.
