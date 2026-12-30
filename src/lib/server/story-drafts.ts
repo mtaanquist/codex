@@ -308,6 +308,9 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 		.where(eq(notes.storyId, story.id))
 		.orderBy(asc(notes.createdAt));
 
+	// None to an entry in the trash, which the draft does not hold either.
+	const held = new Set([...characterRows, ...placeRows, ...loreRows].map((row) => row.id));
+
 	return {
 		version: 1,
 		story: {
@@ -324,10 +327,12 @@ async function buildDraftContent(tx: Tx | Database, story: StoryRow): Promise<Dr
 			...placeRows.map(toEntity('place')),
 			...loreRows.map(toEntity('lore_entry'))
 		],
-		relationships: relationshipRows.map(({ storyId, ...row }) => ({
-			...row,
-			storyOnly: storyId !== null
-		})),
+		relationships: relationshipRows
+			.filter((row) => held.has(row.fromId) && held.has(row.toId))
+			.map(({ storyId, ...row }) => ({
+				...row,
+				storyOnly: storyId !== null
+			})),
 		notes: noteRows
 	};
 }

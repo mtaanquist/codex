@@ -44,6 +44,8 @@ export async function trashEntity(
 	entityId: string
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
+		// Before the entry's own lock, as the account purge takes them.
+		await holdEventOwner(tx, userId);
 		for (const type of ENTITY_TYPES) {
 			const table = entityTable(type);
 			const [row] = await tx
@@ -78,6 +80,8 @@ export async function restoreEntity(
 	entityId: string
 ): Promise<boolean> {
 	return db.transaction(async (tx) => {
+		// Before the entry's own lock, as the account purge takes them.
+		await holdEventOwner(tx, userId);
 		for (const type of ENTITY_TYPES) {
 			const table = entityTable(type);
 			const [row] = await tx

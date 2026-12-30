@@ -525,7 +525,15 @@
 		if (!sure) return cancel();
 		// What was typed last goes to the trash with it.
 		await Promise.all([flushSave(), galleryEditor?.autosave.flush()]);
-		if (flow.conflict) return cancel();
+		if (
+			flow.holding() ||
+			autosave.hasUnsaved() ||
+			galleryEditor?.autosave.hasUnsaved() ||
+			halfFilledDetails(details).length > 0
+		) {
+			flashActivity('failed', 'That was not deleted', 'Something on this page is not saved yet.');
+			return cancel();
+		}
 		return async ({ result, update }) => {
 			await update();
 			if (result.type === 'failure') {

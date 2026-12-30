@@ -26,6 +26,13 @@ test('a deleted entry is restored from the settings, then deleted for good', asy
 	await addEntity(page, 'Add character', 'Aria');
 	await row.first().click();
 	await page.locator('.detail .cm-content').fill('Sings at dusk.');
+	// A name left blank is not saved, so nothing is deleted under it.
+	const name = page.locator('.detail-title-input');
+	await name.fill('');
+	await page.getByRole('button', { name: 'Delete character', exact: true }).click();
+	await confirmPrompt(page, 'Delete character');
+	await expect(page.getByText('That was not deleted').first()).toBeVisible();
+	await name.fill('Aria');
 	await deleteEntry();
 
 	await gotoReady(page, `/universes/${slug}`);

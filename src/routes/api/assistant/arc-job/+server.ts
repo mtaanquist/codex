@@ -1,5 +1,5 @@
 import { error, type RequestHandler } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { characters } from '#lib/server/db/schema';
 import { inLiveUniverse } from '#lib/server/universe-scope';
@@ -25,6 +25,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			and(
 				eq(characters.id, characterId),
 				eq(characters.ownerId, userId),
+				isNull(characters.deletedAt),
 				inLiveUniverse(characters.universeId)
 			)
 		);
