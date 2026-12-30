@@ -61,15 +61,12 @@
 		};
 	};
 
-	// A summary changed here is kept only by accepting it.
-	let summaryBlock = $state<HTMLElement>();
-	const holdsLeaving = leaveGuard(() => ({
-		unsaved: summaries.some((item) => {
-			const field = summaryBlock?.querySelector<HTMLTextAreaElement>(`#summary-${item.id}`);
-			return !!field && field.value !== item.summary;
-		}),
-		saving: false
-	}));
+	// A summary changed here is kept only by accepting it. By slot, so the writer's
+	// words stay when a newer suggestion takes the place of the one they changed.
+	let edited = $state<Record<string, string>>({});
+	const changed = (item: Proposals['summaries'][number]) =>
+		(edited[item.slot] ?? item.summary) !== item.summary;
+	const holdsLeaving = leaveGuard(() => ({ unsaved: summaries.some(changed), saving: false }));
 	beforeNavigate((navigation) => void holdsLeaving(navigation));
 
 	const KIND: Record<Proposals['entities'][number]['kind'], string> = {
@@ -204,7 +201,7 @@
 	{/if}
 </div>
 
-<div class="admin-block" bind:this={summaryBlock}>
+<div class="admin-block">
 	<div class="admin-block-head">
 		<h2 class="admin-block-title" tabindex="-1">Suggested scene summaries</h2>
 		<p class="admin-block-sub">
@@ -221,13 +218,21 @@
 	{:else}
 		<div class="admin-card tight">
 			<div class="attn-list">
-				{#each summaries as item (item.id)}
+				{#each summaries as item (item.slot)}
 					{@const sceneName = item.sceneTitle ?? 'Untitled scene'}
 					<form
 						method="POST"
 						action="?/decideSummary"
 						class="list-row summary-row"
-						use:enhance={decide}
+						use:enhance={(input) => {
+							const after = decide(input);
+							return async (outcome) => {
+								if (outcome.result.type === 'success') delete edited[item.slot];
+								await (
+									await after
+								)?.(outcome);
+							};
+						}}
 					>
 						<div class="list-main">
 							<div class="list-title">
@@ -256,9 +261,17 @@
 							<input type="hidden" name="replaces" value={item.current} />
 							<input type="hidden" name="replacesOwn" value={item.writersOwn} />
 							<label class="field-label" for="summary-{item.id}">New summary of {sceneName}</label>
-							<textarea class="input" id="summary-{item.id}" name="summary" rows="3"
-								>{item.summary}</textarea
-							>
+							<textarea
+								class="input"
+								id="summary-{item.id}"
+								name="summary"
+								rows="3"
+								bind:value={
+									() => edited[item.slot] ?? item.summary, (value) => (edited[item.slot] = value)
+								}></textarea>
+							{#if changed(item)}
+								<div class="list-sub keep-lines">As suggested: {item.summary}</div>
+							{/if}
 						</div>
 						<div class="list-actions">
 							<button

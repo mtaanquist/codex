@@ -2566,6 +2566,8 @@ describe('update_suggestion', () => {
 		expect((await revise(alice, own)).text).toContain('after the writer has answered');
 		expect(await replacementOf(own)).toBe('shut');
 		await asked(alice, own);
+		// A guest's reply after the writer's does not hide it.
+		await guestSays(alice, await discussionOf(alice, own), 'So do I.');
 		expect((await revise(alice, own)).text).toContain('now proposes the revised text');
 		expect(await replacementOf(own)).toBe('closed');
 		// One revision for each thing the writer says: a second one would keep
@@ -3557,7 +3559,7 @@ describe('suggest_entity_change', () => {
 					field: 'alias',
 					label: '',
 					original: '',
-					value: 'The Quiet One',
+					value: 'The Quiet\nOne',
 					seenIn: '',
 					author
 				})

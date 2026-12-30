@@ -1865,16 +1865,17 @@ shown it (see Review in `design.md`).
 Reading its notes back. `list_review_notes` (a story's notes) and
 `get_review_note` (one note, or one edit by its id) are read tools on both
 sides: the Assistant gets its own notes, an app gets its own. A note is a
-thread the caller opened; the result carries the replies between the caller
-and the writer in order (on the note and under each edit), and for each edit
+thread the caller opened; the result carries the replies in
+order (on the note and under each edit), and for each edit
 its status, the original, the text as applied (the writer's wording when they
 changed it on accept; for a rejected edit, what was proposed, also when it was
 put back while the writer's wording was in the text) and the paragraph as the
 scene has it now. A rejected follow-up that an undo of the edit it follows
 withdrew carries `withdrawn: true`, so the caller does not read it as the
 writer turning it down; the listing counts such edits as `withdrawn`, apart
-from `rejected`. A guest
-reviewer's comments and another program's replies are left out of these.
+from `rejected`.
+Replies by a guest reviewer or another program are in the thread too, marked
+by kind and never by name.
 With `everyone: true` (#3067) the listing adds `others`: the notes and
 suggested edits the caller did not write, each marked by kind (writer, guest
 reviewer, Assistant, app), read only. Mads decided that guest reviewers'

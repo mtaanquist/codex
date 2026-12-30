@@ -18,6 +18,13 @@ describe('nameMatches', () => {
 		expect(replaceWholeWord(body, "T'ren", 'Mara').body).toBe('Mara saw Mara.');
 	});
 
+	it('leaves the quotes of speech alone when the name starts or ends with one', () => {
+		expect(starts('‘Ren, come here,’ she said.', '’Ren')).toEqual([]);
+		expect(starts('Then ’Ren left.', '’Ren')).toEqual([5]);
+		expect(starts('‘We drank at the Travellers’ she said.', "the Travellers'")).toEqual([]);
+		expect(starts('“The Kid” is what he said.', '"The Kid"')).toEqual([]);
+	});
+
 	it('matches whole words only, case-sensitively', () => {
 		expect(starts('Alice met alice in Alicester.', 'Alice')).toEqual([0]);
 	});

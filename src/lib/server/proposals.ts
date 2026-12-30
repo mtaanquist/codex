@@ -357,7 +357,10 @@ const listSummaryProposals = (db: Database, ownerId: string, universeId: string)
 			current: sql<string>`coalesce(${scenes.summaryMd}, '')`,
 			writersOwn: writersOwnSummary,
 			sceneChanged: sql<boolean>`${scenes.updatedAt} > ${sceneSummaryProposals.sceneUpdatedAt}`,
-			from: sceneSummaryProposals.fromName
+			from: sceneSummaryProposals.fromName,
+			// The same for a newer suggestion that takes this one's place: a program has
+			// one waiting per scene. An app that is gone sends no more, so its id does.
+			slot: sql<string>`concat(${scenes.id}, ' ', coalesce(${sceneSummaryProposals.clientId}, case when ${sceneSummaryProposals.fromName} is not null then ${sceneSummaryProposals.id} end))`
 		})
 		.from(sceneSummaryProposals)
 		.innerJoin(scenes, eq(sceneSummaryProposals.sceneId, scenes.id))

@@ -183,8 +183,8 @@ test('a writer edits and accepts a suggested scene summary', async ({ page }) =>
 		);
 		expect(rows).toHaveLength(1);
 		await pool.query(
-			`insert into scene_summary_proposals (owner_id, scene_id, summary_md, scene_updated_at, from_name)
-			 select st.owner_id, sc.id, 'The lamp burns.', sc.updated_at, 'E2E Desk (localhost)'
+			`insert into scene_summary_proposals (owner_id, scene_id, summary_md, scene_updated_at)
+			 select st.owner_id, sc.id, 'The lamp burns.', sc.updated_at
 			 from scenes sc join stories st on st.id = sc.story_id where sc.id = $1`,
 			[rows[0].id]
 		);
@@ -196,6 +196,17 @@ test('a writer edits and accepts a suggested scene summary', async ({ page }) =>
 		// Leaving asks first: the change is kept only by accepting it.
 		await row.getByRole('link').first().click();
 		await confirmPrompt(page, 'Cancel');
+		await expect(row.getByLabel('New summary of')).toHaveValue('The lamp goes out.');
+		// The app sends a newer one meanwhile: the writer's words stay, and can be accepted.
+		await pool.query('delete from scene_summary_proposals where scene_id = $1', [rows[0].id]);
+		await pool.query(
+			`insert into scene_summary_proposals (owner_id, scene_id, summary_md, scene_updated_at)
+			 select st.owner_id, sc.id, 'The lamp is out.', sc.updated_at
+			 from scenes sc join stories st on st.id = sc.story_id where sc.id = $1`,
+			[rows[0].id]
+		);
+		await row.getByRole('button', { name: 'Replace mine' }).click();
+		await expect(row).toContainText('As suggested: The lamp is out.');
 		await expect(row.getByLabel('New summary of')).toHaveValue('The lamp goes out.');
 		await row.getByRole('button', { name: 'Replace mine' }).click();
 		await expect(page.getByText('No suggested summaries are waiting.')).toBeVisible();

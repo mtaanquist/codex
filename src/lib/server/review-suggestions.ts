@@ -791,8 +791,8 @@ export function placeAcceptedEdit(
 // ---- a program reading back its own notes ----
 // The Assistant and a connected app can look at what became of the notes they
 // left: what the writer decided, what the text says now, and what the writer
-// answered. Only their own notes, and of the replies only the writer's and
-// their own: a guest reviewer's comments are not theirs to read.
+// answered. Replies from anyone else are marked by the kind of author, and a
+// guest reviewer is never named.
 
 // How far each side of an accepted edit a follow-up to it may reach, in
 // paragraphs.
@@ -1510,7 +1510,13 @@ export async function updateAssistantSuggestion(
 				})
 				.from(reviewComments)
 				.innerJoin(reviewThreads, eq(reviewComments.threadId, reviewThreads.id))
-				.where(eq(reviewThreads.suggestionId, own.id))
+				.where(
+					and(
+						eq(reviewThreads.suggestionId, own.id),
+						// A guest's or another program's reply does not hide the writer's.
+						or(isNotNull(reviewComments.authorUserId), writtenBy(reviewComments, author))
+					)
+				)
 				.orderBy(desc(reviewComments.createdAt))
 				.limit(1);
 			if (!last?.authorUserId) {

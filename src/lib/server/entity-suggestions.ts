@@ -123,15 +123,18 @@ async function loadEntity(
 
 // Whether the Assistant should leave the summary alone: the entity has one, a
 // suggested one is waiting, or the writer turned one down. A rejected summary
-// is never suggested again, like a rejected alias.
+// is never suggested again, like a rejected alias. A rejected correction to some
+// words of a summary says nothing about having one.
 function summaryClosed(
 	summaryMd: string | null,
-	earlier: { field: SuggestionField; status: string }[]
+	earlier: { field: SuggestionField; status: string; replaces: string | null }[]
 ): boolean {
 	return (
 		!!summaryMd?.trim() ||
 		earlier.some(
-			(p) => p.field === 'summary' && (p.status === 'pending' || p.status === 'rejected')
+			(p) =>
+				p.field === 'summary' &&
+				(p.status === 'pending' || (p.status === 'rejected' && p.replaces === null))
 		)
 	);
 }
@@ -144,7 +147,11 @@ export async function summarySuggestionClosed(
 ): Promise<boolean> {
 	if (opts.summaryMd?.trim()) return true;
 	const earlier = await db
-		.select({ field: entitySuggestions.field, status: entitySuggestions.status })
+		.select({
+			field: entitySuggestions.field,
+			status: entitySuggestions.status,
+			replaces: entitySuggestions.replaces
+		})
 		.from(entitySuggestions)
 		.where(
 			and(
@@ -177,6 +184,7 @@ export async function stageEntitySuggestions(
 			field: entitySuggestions.field,
 			label: entitySuggestions.label,
 			value: entitySuggestions.value,
+			replaces: entitySuggestions.replaces,
 			status: entitySuggestions.status
 		})
 		.from(entitySuggestions)
@@ -263,7 +271,8 @@ export async function stageEntityChange(
 		(f) => f === input.field
 	);
 	if (!field) return refuse('The field must be alias, detail, summary or description.');
-	const value = toLf(input.value).trim();
+	const typed = toLf(input.value).trim();
+	const value = field === 'alias' ? typed.replace(/\s+/g, ' ') : typed;
 	// Trimmed as the value is, so the space around the words stays.
 	const original = toLf(input.original).trim();
 	if (!value) return refuse('Give the new value.');
