@@ -1,8 +1,9 @@
 import type { SearchResult } from '#lib/wire-types';
-import { and, asc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from './auth.ts';
+import { foldQuotes } from '../fold-quotes.ts';
 import { scenes, stories, universes } from './db/schema.ts';
-import { likePattern } from './sql-like.ts';
+import { containsText, foldedSql } from './sql-like.ts';
 import { storyAssistantOn } from './universe-scope.ts';
 import {
 	entityAliasColumn,
@@ -42,7 +43,6 @@ export async function searchAll(
 ): Promise<SearchResult[]> {
 	const trimmed = query.trim();
 	if (trimmed === '') return [];
-	const like = likePattern(trimmed);
 	// Folded into every subquery's filter; undefined conditions are ignored by
 	// drizzle's and(), so an absent universe means no restriction.
 	const inUniverse = opts?.universeId ? eq(universes.id, opts.universeId) : undefined;
@@ -66,8 +66,8 @@ export async function searchAll(
 					isNull(universes.deletedAt),
 					inUniverse,
 					or(
-						ilike(name, like),
-						sql`array_to_string(${entityAliasColumn(table)}, ' ') ilike ${like}`
+						containsText(name, trimmed),
+						containsText(sql`array_to_string(${entityAliasColumn(table)}, ' ')`, trimmed)
 					)
 				)
 			)
@@ -85,7 +85,7 @@ export async function searchAll(
 			.where(
 				and(
 					eq(universes.ownerId, userId),
-					ilike(universes.name, like),
+					containsText(universes.name, trimmed),
 					isNull(universes.deletedAt),
 					inUniverse
 				)
@@ -104,7 +104,7 @@ export async function searchAll(
 			.where(
 				and(
 					eq(stories.ownerId, userId),
-					ilike(stories.title, like),
+					containsText(stories.title, trimmed),
 					isNull(stories.deletedAt),
 					isNull(universes.deletedAt),
 					inUniverse,
@@ -126,7 +126,7 @@ export async function searchAll(
 			.where(
 				and(
 					eq(stories.ownerId, userId),
-					ilike(scenes.title, like),
+					containsText(scenes.title, trimmed),
 					isNull(scenes.deletedAt),
 					isNull(stories.deletedAt),
 					isNull(universes.deletedAt),
@@ -138,7 +138,8 @@ export async function searchAll(
 			.limit(PER_TYPE),
 		// Matches inside the prose itself, shown as a snippet around the first
 		// hit. The pattern escapes ILIKE wildcards, so the match is a literal
-		// substring and strpos on the lowercased text always finds it.
+		// substring and strpos on the lowercased text always finds it. The blanks
+		// around the text tell its own edges from a cut through a word.
 		trimmed.length < MIN_PASSAGE_QUERY
 			? []
 			: db
@@ -147,7 +148,7 @@ export async function searchAll(
 						title: scenes.title,
 						storySlug: stories.slug,
 						storyTitle: stories.title,
-						snippet: sql<string>`substr(${scenes.bodyMd}, greatest(strpos(lower(${scenes.bodyMd}), lower(${trimmed})) - 40, 1), ${trimmed.length + 80})`
+						snippet: sql<string>`substr(' ' || ${scenes.bodyMd} || ' ', greatest(strpos(lower(${foldedSql(scenes.bodyMd)}), lower(${foldQuotes(trimmed)})) - 40, 1), ${trimmed.length + 82})`
 					})
 					.from(scenes)
 					.innerJoin(stories, eq(scenes.storyId, stories.id))
@@ -170,7 +171,7 @@ export async function searchAll(
 										assistantOn
 									)
 								)}))`,
-							ilike(scenes.bodyMd, like),
+							containsText(scenes.bodyMd, trimmed),
 							isNull(scenes.deletedAt)
 						)
 					)
@@ -198,7 +199,10 @@ export async function searchAll(
 		})),
 		...passageRows.map((row): SearchResult => ({
 			type: 'passage',
-			label: row.snippet.replace(/\s+/g, ' ').trim(),
+			label: row.snippet
+				.replace(/^\S{1,30}\s|\s\S{1,30}$/g, '')
+				.replace(/\s+/g, ' ')
+				.trim(),
 			sublabel: `${row.title ?? 'Untitled scene'} - ${row.storyTitle}`,
 			href: `/stories/${row.storySlug}?scene=${row.id}`
 		})),

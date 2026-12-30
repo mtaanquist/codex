@@ -7,6 +7,7 @@ import {
 	type ViewUpdate
 } from '@codemirror/view';
 import type { ChangeSet, Extension, Range, Text } from '@codemirror/state';
+import { foldQuotes } from './fold-quotes';
 import { detectMentions, type MentionContext, type MentionTarget } from './mention-detect';
 import { entityLetter } from './entity-color';
 import { QUICK_CARD_DETAILS, QUICK_CARD_RELATED } from './quick-card';
@@ -192,9 +193,11 @@ export function mentionExtensions(
 		const text = view.state.sliceDoc(match.from, match.to);
 		// The same string on another entity makes the mention ambiguous; the
 		// tooltip offers the alternatives.
+		const spelled = foldQuotes(text);
 		const others = entities.filter(
 			(candidate) =>
-				candidate.id !== entity.id && (candidate.name === text || candidate.aliases.includes(text))
+				candidate.id !== entity.id &&
+				[candidate.name, ...candidate.aliases].some((name) => foldQuotes(name.trim()) === spelled)
 		);
 		const { from, to } = match;
 		return {

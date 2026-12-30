@@ -1,3 +1,4 @@
+import { foldQuotes } from '../../../fold-quotes.ts';
 import type { ChapterRole } from '../../../chapter-role.ts';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Database } from '../../auth.ts';
@@ -609,9 +610,9 @@ function buildEntity(
 // activation rule is easy to pin down in tests. A plain case-insensitive
 // substring match for now; smarter boundary matching is a calibration concern.
 export function loreMatches(keywords: string[], scopeText: string): boolean {
-	const haystack = scopeText.toLowerCase();
+	const haystack = foldQuotes(scopeText).toLowerCase();
 	return keywords.some((keyword) => {
-		const needle = keyword.trim().toLowerCase();
+		const needle = foldQuotes(keyword.trim()).toLowerCase();
 		return needle.length > 0 && haystack.includes(needle);
 	});
 }
