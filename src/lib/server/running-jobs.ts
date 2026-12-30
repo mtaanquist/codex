@@ -178,7 +178,13 @@ export async function findRunningAssistantJobs(
 					await db
 						.select({ id: characters.id, name: characters.name })
 						.from(characters)
-						.where(and(inArray(characters.id, characterIds), eq(characters.ownerId, userId)))
+						.where(
+							and(
+								inArray(characters.id, characterIds),
+								eq(characters.ownerId, userId),
+								isNull(characters.deletedAt)
+							)
+						)
 				).map((r) => [r.id, r.name])
 			: []
 	);

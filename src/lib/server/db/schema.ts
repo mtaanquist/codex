@@ -799,6 +799,8 @@ export const characters = pgTable(
 		saveSeq: integer('save_seq'),
 		// The editor copies' saves it took, as on scenes (see LandedSave).
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
+		// In the universe's trash since then; see entity-trash.ts. Null while live.
+		deletedAt: timestamp('deleted_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -938,6 +940,8 @@ export const loreEntries = pgTable(
 		saveSeq: integer('save_seq'),
 		// The editor copies' saves it took, as on scenes (see LandedSave).
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
+		// In the universe's trash since then; see entity-trash.ts. Null while live.
+		deletedAt: timestamp('deleted_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()
@@ -1022,6 +1026,8 @@ export const places = pgTable(
 		saveSeq: integer('save_seq'),
 		// The editor copies' saves it took, as on scenes (see LandedSave).
 		landedSaves: jsonb('landed_saves').$type<LandedSave[]>().notNull().default([]),
+		// In the universe's trash since then; see entity-trash.ts. Null while live.
+		deletedAt: timestamp('deleted_at', { withTimezone: true }),
 		createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp('updated_at', { withTimezone: true })
 			.notNull()

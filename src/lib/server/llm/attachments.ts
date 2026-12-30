@@ -391,7 +391,12 @@ export async function searchContext(
 				.from(table)
 				.innerJoin(universes, eq(table.universeId, universes.id))
 				.where(
-					and(eq(table.ownerId, userId), isNull(universes.deletedAt), containsText(name, trimmed))
+					and(
+						eq(table.ownerId, userId),
+						isNull(table.deletedAt),
+						isNull(universes.deletedAt),
+						containsText(name, trimmed)
+					)
 				)
 				.orderBy(asc(name))
 				.limit(PER_KIND);

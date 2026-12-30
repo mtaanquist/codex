@@ -14,6 +14,7 @@ export type CategoryRow = {
 	entries: number;
 };
 
+// entries counts those in the trash too: they still hold the category.
 export async function listCategories(db: Database, universeId: string): Promise<CategoryRow[]> {
 	const result = await db.execute(sql`
 		select c.id, c.name, c.color,
@@ -85,7 +86,7 @@ export async function saveCategories(
 					return {
 						ok: false,
 						inUse: category.id,
-						reason: `"${category.name}" still has entries; move or delete them first.`
+						reason: `"${category.name}" still has entries; move or delete them first. Those in the trash count too.`
 					};
 				}
 			}
@@ -121,9 +122,9 @@ export async function universeContents(
 		select
 			(select count(*) from stories st
 				where st.universe_id = ${universeId} and st.deleted_at is null)::int as stories,
-			(select count(*) from characters c where c.universe_id = ${universeId})::int as characters,
-			(select count(*) from places p where p.universe_id = ${universeId})::int as places,
-			(select count(*) from lore_entries l where l.universe_id = ${universeId})::int as lore,
+			(select count(*) from characters c where c.universe_id = ${universeId} and c.deleted_at is null)::int as characters,
+			(select count(*) from places p where p.universe_id = ${universeId} and p.deleted_at is null)::int as places,
+			(select count(*) from lore_entries l where l.universe_id = ${universeId} and l.deleted_at is null)::int as lore,
 			coalesce((
 				select sum(s.word_count) from scenes s
 				join stories st on st.id = s.story_id

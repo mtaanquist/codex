@@ -96,7 +96,8 @@ export async function loadSceneLive(db: Database, sceneId: string, ownerId: stri
 				and(
 					eq(entityMentions.sourceType, 'scene'),
 					eq(entityMentions.sourceId, sceneId),
-					eq(entityMentions.targetType, targetType)
+					eq(entityMentions.targetType, targetType),
+					isNull(table.deletedAt)
 				)
 			)
 			.groupBy(table.id, nameColumn, entityCategories.color, table.badgeColor, table.badgeAssetId);

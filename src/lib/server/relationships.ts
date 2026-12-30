@@ -114,7 +114,7 @@ export async function relatedEntitySummaries(
 			.select({ id: table.id, name: entityNameColumn(table), color: entityCategories.color })
 			.from(table)
 			.leftJoin(entityCategories, eq(table.categoryId, entityCategories.id))
-			.where(inArray(table.id, ids));
+			.where(and(inArray(table.id, ids), isNull(table.deletedAt)));
 		for (const row of found) summaries.set(row.id, { name: row.name, color: row.color });
 	}
 

@@ -127,6 +127,13 @@
 			"when": 1798648374752,
 			"tag": "0177_scene-summary-proposals",
 			"breakpoints": true
+		},
+		{
+			"idx": 178,
+			"version": "7",
+			"when": 1798649302704,
+			"tag": "0178_entity-trash",
+			"breakpoints": true
 		}
 	]
 }

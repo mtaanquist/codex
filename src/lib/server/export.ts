@@ -509,19 +509,37 @@ async function gatherStoryNotes(db: Database, storyId: string): Promise<ExportNo
 		.select({ id: characters.id, name: characters.name, notesMd: characterStoryNotes.notesMd })
 		.from(characterStoryNotes)
 		.innerJoin(characters, eq(characterStoryNotes.characterId, characters.id))
-		.where(and(eq(characterStoryNotes.storyId, storyId), ne(characterStoryNotes.notesMd, '')))
+		.where(
+			and(
+				eq(characterStoryNotes.storyId, storyId),
+				ne(characterStoryNotes.notesMd, ''),
+				isNull(characters.deletedAt)
+			)
+		)
 		.orderBy(asc(characters.name));
 	const placeNotes = await db
 		.select({ id: places.id, name: places.name, notesMd: placeStoryNotes.notesMd })
 		.from(placeStoryNotes)
 		.innerJoin(places, eq(placeStoryNotes.placeId, places.id))
-		.where(and(eq(placeStoryNotes.storyId, storyId), ne(placeStoryNotes.notesMd, '')))
+		.where(
+			and(
+				eq(placeStoryNotes.storyId, storyId),
+				ne(placeStoryNotes.notesMd, ''),
+				isNull(places.deletedAt)
+			)
+		)
 		.orderBy(asc(places.name));
 	const loreNotes = await db
 		.select({ id: loreEntries.id, name: loreEntries.title, notesMd: loreStoryNotes.notesMd })
 		.from(loreStoryNotes)
 		.innerJoin(loreEntries, eq(loreStoryNotes.loreEntryId, loreEntries.id))
-		.where(and(eq(loreStoryNotes.storyId, storyId), ne(loreStoryNotes.notesMd, '')))
+		.where(
+			and(
+				eq(loreStoryNotes.storyId, storyId),
+				ne(loreStoryNotes.notesMd, ''),
+				isNull(loreEntries.deletedAt)
+			)
+		)
 		.orderBy(asc(loreEntries.title));
 	return [
 		...characterNotes.map((note) => ({ ...note, kind: 'character' as const })),
@@ -867,7 +885,7 @@ async function gatherUniverseDocs(
 					bodyMd: table.bodyMd
 				})
 				.from(table)
-				.where(eq(table.universeId, universe.id))
+				.where(and(eq(table.universeId, universe.id), isNull(table.deletedAt)))
 				.orderBy(asc(name));
 			const { dir, nameKey, tagsKey } = ARCHIVE_LAYOUT[type];
 			const fileName = uniqueNamer();
@@ -1151,6 +1169,14 @@ async function gatherRelationships(
 		names[type] = await namesByType(db, type, ids);
 	}
 
+	// One to an entry in the trash stays out with it.
+	const shown = rows.filter(
+		(row) =>
+			names[row.fromType as EntityType].has(row.fromId) &&
+			names[row.toType as EntityType].has(row.toId)
+	);
+	if (shown.length === 0) return null;
+
 	const kindLabel: Record<EntityType, string> = {
 		character: 'character',
 		place: 'place',
@@ -1158,10 +1184,10 @@ async function gatherRelationships(
 	};
 	const side = (type: string, id: string) => {
 		const entityType = type as EntityType;
-		return `${names[entityType].get(id) ?? 'Unknown'} (${kindLabel[entityType]})`;
+		return `${names[entityType].get(id)} (${kindLabel[entityType]})`;
 	};
 	const lines = ['# Relationships', ''];
-	for (const row of rows) {
+	for (const row of shown) {
 		lines.push(
 			`- ${side(row.fromType, row.fromId)} - ${row.label} - ${side(row.toType, row.toId)}`
 		);

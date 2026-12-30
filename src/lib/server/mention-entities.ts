@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import {
 	characterStoryMemberships,
@@ -69,7 +69,13 @@ export async function reviewMentionData(
 			})
 			.from(table)
 			.leftJoin(entityCategories, eq(table.categoryId, entityCategories.id))
-			.where(and(eq(table.universeId, opts.universeId), eq(table.autoDetectMentions, true)));
+			.where(
+				and(
+					eq(table.universeId, opts.universeId),
+					eq(table.autoDetectMentions, true),
+					isNull(table.deletedAt)
+				)
+			);
 	};
 
 	const [

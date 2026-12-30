@@ -37,7 +37,7 @@ export async function planEntityLists(db: Database, universeId: string) {
 			})
 			.from(table)
 			.leftJoin(entityCategories, eq(table.categoryId, entityCategories.id))
-			.where(eq(table.universeId, universeId))
+			.where(and(eq(table.universeId, universeId), isNull(table.deletedAt)))
 			.orderBy(asc(table.name));
 	};
 	const characterList = await memberList('character');
@@ -60,7 +60,7 @@ export async function planEntityLists(db: Database, universeId: string) {
 			badgeAssetId: loreEntries.badgeAssetId
 		})
 		.from(loreEntries)
-		.where(eq(loreEntries.universeId, universeId))
+		.where(and(eq(loreEntries.universeId, universeId), isNull(loreEntries.deletedAt)))
 		.orderBy(asc(loreEntries.title));
 	return { characters: characterList, places: placeList, categories, lore: loreList };
 }
@@ -71,7 +71,7 @@ export async function planEntityLists(db: Database, universeId: string) {
 // editor.
 export async function resolvePlanEntity(db: Database, universeId: string, entityId: string) {
 	const inUniverse = (table: EntityTable) =>
-		and(eq(table.id, entityId), eq(table.universeId, universeId));
+		and(eq(table.id, entityId), eq(table.universeId, universeId), isNull(table.deletedAt));
 	const [row] = await db
 		.select({ character: characters, place: places, lore: loreEntries })
 		.from(sql`(select 1) as one`)

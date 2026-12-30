@@ -734,6 +734,7 @@ async function entitiesToEnrich(db: Database, userId: string, universeId: string
 				and(
 					eq(table.universeId, universeId),
 					eq(table.ownerId, userId),
+					isNull(table.deletedAt),
 					eq(stories.universeId, universeId),
 					isNull(stories.deletedAt),
 					isNull(scenes.deletedAt),

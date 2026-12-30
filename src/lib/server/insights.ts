@@ -102,17 +102,17 @@ export async function entityHeat(db: Database, universeId: string): Promise<Enti
 			select 'character' as type, c.id, c.name, cat.color, btrim(c.body_md) <> '' as has_body
 			from characters c
 			left join entity_categories cat on cat.id = c.category_id
-			where c.universe_id = ${universeId}
+			where c.universe_id = ${universeId} and c.deleted_at is null
 			union all
 			select 'place', p.id, p.name, cat.color, btrim(p.body_md) <> ''
 			from places p
 			left join entity_categories cat on cat.id = p.category_id
-			where p.universe_id = ${universeId}
+			where p.universe_id = ${universeId} and p.deleted_at is null
 			union all
 			select 'lore_entry', l.id, l.title, cat.color, btrim(l.body_md) <> ''
 			from lore_entries l
 			left join entity_categories cat on cat.id = l.category_id
-			where l.universe_id = ${universeId}
+			where l.universe_id = ${universeId} and l.deleted_at is null
 		) x
 		left join (
 			entity_mentions m

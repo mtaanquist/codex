@@ -484,7 +484,7 @@ export async function universeEntities(db: Database, universeId: string): Promis
 		const rows = await db
 			.select({ id: table.id })
 			.from(table)
-			.where(eq(table.universeId, universeId));
+			.where(and(eq(table.universeId, universeId), isNull(table.deletedAt)));
 		return rows.map((row) => row.id);
 	};
 	return buildScopeEntities(db, universeId, await idsIn('character'), await idsIn('place'));
@@ -515,7 +515,7 @@ async function buildScopeEntities(
 				arcSummaryStories: 'arcSummaryStories' in table ? table.arcSummaryStories : sql<null>`null`
 			})
 			.from(table)
-			.where(inArray(table.id, ids))
+			.where(and(inArray(table.id, ids), isNull(table.deletedAt)))
 			.orderBy(asc(table.name));
 	};
 	const characterRows = await detailRows('character', characterIds);
@@ -652,6 +652,7 @@ export async function activeLore(
 		.where(
 			and(
 				eq(loreEntries.universeId, universeId),
+				isNull(loreEntries.deletedAt),
 				inArray(loreEntries.activationMode, ['always', 'keyword'])
 			)
 		)

@@ -379,6 +379,7 @@ export async function listEntities(
 				and(
 					eq(table.universeId, ctx.universeId),
 					eq(table.ownerId, ctx.userId),
+					isNull(table.deletedAt),
 					storyId ? addedToStory(type, table.id, storyId) : undefined
 				)
 			)

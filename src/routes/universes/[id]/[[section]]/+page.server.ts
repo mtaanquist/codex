@@ -7,6 +7,7 @@ import { saveUniverseDetails } from '#lib/server/universe-details';
 import { TIMELINE_FILTERS, universeTimeline, universeRevisionCount } from '#lib/server/revisions';
 import { listCategories, saveCategories, universeContents } from '#lib/server/categories';
 import { trashUniverse, UNIVERSE_TRASH_DAYS } from '#lib/server/universe-lifecycle';
+import { destroyEntity, listTrashedEntities, restoreEntity } from '#lib/server/entity-trash';
 import type { ImportPlan } from '#lib/import-markdown';
 import { parseDocumentInWorker, DocumentImportError } from '#lib/server/import-document';
 import { previewImport, runImport } from '#lib/server/import-story';
@@ -152,6 +153,8 @@ async function planFromUpload(userId: string, data: FormData) {
 	}
 }
 
+const ENTRY_NOT_IN_TRASH = 'That entry is not in the trash.';
+
 const TIMELINE_ROWS = 100;
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
@@ -224,6 +227,11 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		timelineCut: timeline.length === TIMELINE_ROWS,
 		revisionCount,
 		trashDays: UNIVERSE_TRASH_DAYS,
+		// Only Details shows them.
+		trashedEntities:
+			params.section === undefined
+				? await listTrashedEntities(db, locals.user!.id, universe.id)
+				: [],
 		assetsConfigured: (await effectiveAssetConfig(db)) !== null,
 		searchIndex: searchIndexShown,
 		// Details lists the series and the stories outside them; the
@@ -514,6 +522,23 @@ export const actions: Actions = {
 		const universe = await ownedUniverse(params.id, locals.user!.id);
 		await trashUniverse(db, locals.user!.id, universe.id);
 		redirect(303, '/');
+	},
+	restoreEntity: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const id = formText(await request.formData(), 'id');
+		if (!isUuid(id) || !(await restoreEntity(db, locals.user!.id, universe.id, id))) {
+			return fail(404, { action: 'trash', message: ENTRY_NOT_IN_TRASH });
+		}
+		await queueUniverseMentions(universe.id);
+		return { action: 'trash', done: 'Restored.' };
+	},
+	destroyEntity: async ({ request, params, locals }) => {
+		const universe = await ownedUniverse(params.id, locals.user!.id);
+		const id = formText(await request.formData(), 'id');
+		if (!isUuid(id) || !(await destroyEntity(db, locals.user!.id, universe.id, id))) {
+			return fail(404, { action: 'trash', message: ENTRY_NOT_IN_TRASH });
+		}
+		return { action: 'trash', done: 'Deleted for good.' };
 	},
 	// Accept or dismiss a suggested entry. Accepting adds it to the universe.
 	decideEntity: async ({ request, params, locals }) => {
