@@ -134,13 +134,21 @@ describe('planEntityLists', () => {
 			{
 				id: aliceId,
 				name: 'Alice',
+				aliases: [],
 				color: 'var(--cat-blue)',
 				badgeColor: null,
 				badgeAssetId: null
 			}
 		]);
 		expect(lists.places).toEqual([
-			{ id: haldenId, name: 'Halden', color: null, badgeColor: null, badgeAssetId: null }
+			{
+				id: haldenId,
+				name: 'Halden',
+				aliases: [],
+				color: null,
+				badgeColor: null,
+				badgeAssetId: null
+			}
 		]);
 		expect(lists.lore.map((entry) => entry.name)).toEqual(['Toll-pass']);
 		expect(lists.categories).toHaveLength(1);
