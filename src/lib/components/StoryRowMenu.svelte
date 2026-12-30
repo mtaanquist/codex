@@ -59,6 +59,7 @@
 		onRenameChapter,
 		onOpenReview,
 		onSuggestSplit,
+		onSceneSummary,
 		onDraftScene,
 		onDraftChapter,
 		onDuplicateScene,
@@ -79,6 +80,8 @@
 		onOpenReview: (request: { sceneId?: string; chapterId?: string }) => void;
 		// Write only: Review's Assistant tab cannot confirm a split proposal.
 		onSuggestSplit?: (sceneId: string) => void;
+		// Write only: shows the scene's summary, to have it written again.
+		onSceneSummary?: (sceneId: string) => void;
 		// Write only: opens the scene draft form in the Assistant panel.
 		onDraftScene?: (sceneId: string) => void;
 		// Write only: opens the chapter draft form in the Assistant panel.
@@ -380,6 +383,16 @@
 								onclick={() => onSuggestSplit(target.id)}
 							>
 								Suggest where to split
+							</button>
+						{/if}
+						{#if onSceneSummary}
+							<button
+								class="menu-item"
+								type="button"
+								role="menuitem"
+								onclick={() => onSceneSummary(target.id)}
+							>
+								Scene summary...
 							</button>
 						{/if}
 						{#if onDraftScene}

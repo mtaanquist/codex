@@ -211,6 +211,22 @@ describe('summariseStory', () => {
 		expect(scenePrompt()).not.toContain('Write in the same language as the scene.');
 	});
 
+	it("writes one scene's summary again when asked, and only that one", async () => {
+		await summariseStory(db, { userId: ownerId, storyId }, deps);
+		const first = await readScene(sceneAId);
+		calls = 10;
+		expect(
+			await summariseStory(db, { userId: ownerId, storyId, sceneId: sceneAId }, deps)
+		).toMatchObject({ scenes: 1, chapters: 0 });
+		expect(first.summaryMd).not.toBe('SUMMARY-11');
+		expect(await readScene(sceneAId)).toEqual({ ...first, summaryMd: 'SUMMARY-11' });
+
+		// The writer's own stays, also when asked.
+		await summariseStory(db, { userId: ownerId, storyId, sceneId: sceneBId }, deps);
+		expect(calls).toBe(11);
+		expect((await readScene(sceneBId)).summaryMd).toBe('My own note.');
+	});
+
 	it('is a no-op on a second run when nothing changed', async () => {
 		await summariseStory(db, { userId: ownerId, storyId }, deps);
 		const again = await summariseStory(db, { userId: ownerId, storyId }, deps);

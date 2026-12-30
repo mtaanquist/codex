@@ -326,17 +326,19 @@ export async function queueAssistantReview(input: {
 	}
 }
 
-// Queues a whole-story summary-maintenance pass. The singleton key (the story)
-// coalesces a repeat request into the pass already queued or running, so a
-// writer cannot pile up duplicate passes over the same scenes.
+// Queues a whole-story summary-maintenance pass, or with a sceneId a new summary
+// of that scene alone. The singleton key (the story, or the scene) coalesces a
+// repeat request into the pass already queued or running, so a writer cannot pile
+// up duplicate passes over the same scenes.
 export async function queueAssistantSummaries(input: {
 	userId: string;
 	storyId: string;
+	sceneId?: string;
 }): Promise<string | 'coalesced' | null> {
 	try {
 		const boss = await getBoss();
 		const jobId = await boss.send(ASSISTANT_SUMMARIES_QUEUE, input, {
-			singletonKey: input.storyId,
+			singletonKey: input.sceneId ?? input.storyId,
 			...assistantSendOptions(input.userId)
 		});
 		return jobId ?? 'coalesced';

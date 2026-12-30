@@ -328,6 +328,20 @@ describe('assistant notices link by id', () => {
 		]);
 	});
 
+	it('settles a single summary that could not be written as failed', async () => {
+		const { owner, story } = await seedStory();
+		const { handlers, completed } = harness({
+			summariseStory: async () => ({ scenes: 0, chapters: 0, failed: 1 })
+		});
+
+		await handlers.assistantSummaries([
+			job({ userId: owner.id, storyId: story.id, sceneId: crypto.randomUUID() })
+		]);
+
+		expect((await titles(owner.id))[0]).toContain('could not summarise');
+		expect(completed.map((c) => c.data)).toEqual([{ failed: true }]);
+	});
+
 	it('says no model is chosen when that stopped an arc, without retrying', async () => {
 		const { owner, universe } = await seedStory();
 		const [character] = await db
