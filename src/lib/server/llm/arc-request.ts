@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
@@ -13,12 +13,15 @@ import type { SummaryLength } from './prompts/summary.ts';
 import { requestHash } from './request-hash.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { usableSceneSummary } from '../summary-currency.ts';
+import { mentionPassage } from '../../mention-detect.ts';
 
 // The request a character's arc is written from, and the check that a stored
 // arc still matches it. Kept apart from the job (arc-summary.ts) so the
 // context builders can check an arc without loading the gateway.
 
 const MAX_ARC_SCENES = 60;
+// The most text read on either side of a mention's snippet.
+const PASSAGE_REACH = 300;
 
 // Up to max items spread evenly from first to last, so a long-running
 // character keeps their opening and their latest scene. Exported for unit
@@ -128,6 +131,18 @@ async function arcScenes(
 			asc(entityMentions.position)
 		)
 		.as('first_mention');
+	// Found by the snippet, not the stored position: that counts UTF-16 units and Postgres
+	// counts characters. Not read for a scene whose summary is used.
+	const body = sql`(E'\\n' || ${scenes.bodyMd} || E'\\n')`;
+	const snippet = sql`regexp_replace(${first.snippet}, '^\\.\\.\\.|\\.\\.\\.$', '', 'g')`;
+	const at = sql`strpos(${body}, ${snippet})`;
+	const start = sql`greatest(${at} - ${PASSAGE_REACH}::int, 1)`;
+	const window = sql<string | null>`case
+		when btrim(coalesce(${scenes.summaryMd}, '')) <> ''
+			and coalesce(${scenes.summaryGeneratedAt} >= ${scenes.updatedAt}, true) then null
+		when ${at} > 0
+			then substr(${body}, ${start}, ${at} - ${start} + length(${snippet}) + ${PASSAGE_REACH}::int)
+	end`;
 	const rows = await db
 		.select({
 			characterId: first.characterId,
@@ -137,7 +152,8 @@ async function arcScenes(
 			updatedAt: scenes.updatedAt,
 			storyId: stories.id,
 			storyTitle: stories.title,
-			snippet: first.snippet
+			snippet: first.snippet,
+			window
 		})
 		.from(first)
 		.innerJoin(scenes, eq(scenes.id, first.sceneId))
@@ -156,7 +172,7 @@ async function arcScenes(
 		// A summary the Assistant wrote before the scene last changed tells an
 		// older scene, so the passage is read instead until it is rewritten.
 		const summary = usableSceneSummary(row);
-		const text = summary || row.snippet.trim();
+		const text = summary || mentionPassage(row.window, row.snippet);
 		if (!text) continue;
 		let arcScenes = found.get(row.characterId);
 		if (!arcScenes) found.set(row.characterId, (arcScenes = []));
@@ -165,6 +181,7 @@ async function arcScenes(
 			storyTitle: row.storyTitle,
 			sceneTitle: row.sceneTitle,
 			text,
+			passage: !summary,
 			staleSummary: !summary && !!row.summaryMd?.trim()
 		});
 	}
@@ -179,10 +196,11 @@ function buildArcRequest(
 ): ArcRequest | null {
 	const sampled = sampleEvenly(all, MAX_ARC_SCENES);
 	if (sampled.length === 0) return null;
-	const arcScenes = sampled.map(({ storyTitle, sceneTitle, text }) => ({
+	const arcScenes = sampled.map(({ storyTitle, sceneTitle, text, passage }) => ({
 		storyTitle,
 		sceneTitle,
-		text
+		text,
+		passage
 	}));
 	const messages: ChatMessage[] = [
 		{ role: 'user', content: buildArcMessage(name, arcScenes, length) }

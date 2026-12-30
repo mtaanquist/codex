@@ -159,7 +159,34 @@ export function mentionSnippet(
 ): string {
 	const start = Math.max(0, position - radius);
 	const end = Math.min(body.length, position + length + radius);
+	let before = body.slice(start, position);
+	let after = body.slice(position + length, end);
+	// A word the cut goes through is dropped: half a name reads as another name.
+	if (start > 0 && /\S/.test(body[start - 1])) before = before.replace(/^\S+(?=\s)/, '');
+	if (end < body.length && /\S/.test(body[end])) after = after.replace(/(?<=\s)\S+$/, '');
 	const prefix = start > 0 ? '...' : '';
 	const suffix = end < body.length ? '...' : '';
-	return `${prefix}${body.slice(start, end)}${suffix}`;
+	return `${prefix}${before}${body.slice(position, position + length)}${after}${suffix}`;
+}
+
+// The paragraph around a mention (two when its snippet runs into the next), from a window of the scene text that holds its stored
+// snippet. An edge of the window with no line break before it is a cut, so the word
+// there is dropped. The snippet itself when the window does not hold it.
+export function mentionPassage(window: string | null, snippet: string): string {
+	const found = snippetText(snippet);
+	const at = found ? (window ?? '').indexOf(found) : -1;
+	const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
+	if (!window || at < 0) return tidy(snippet);
+	const start = window.lastIndexOf('\n', at);
+	const end = window.indexOf('\n', at + found.length - 1);
+	let before = window.slice(start + 1, Math.max(at, start + 1));
+	let after = window.slice(at + found.length, end < 0 ? undefined : end);
+	if (start < 0) before = `...${before.replace(/^\S+(?=\s)/, '').trimStart()}`;
+	if (end < 0) after = `${after.replace(/(?<=\s)\S+$/, '').trimEnd()}...`;
+	return tidy(`${before}${found}${after}`);
+}
+
+// A stored snippet without the dots that mark where it was cut.
+export function snippetText(snippet: string): string {
+	return snippet.replace(/^\.\.\.|\.\.\.$/g, '');
 }
