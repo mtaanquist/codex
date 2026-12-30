@@ -37,11 +37,12 @@ export async function arcsInScope(
 ): Promise<Map<string, ScopeArc>> {
 	const out = new Map<string, ScopeArc>();
 	const shown = characters.filter((c) => c.arcSummaryMd);
-	// One read of the scenes serves the universe arcs and the book's arcs.
+	// One read of the scenes serves the universe arcs and the book's arcs, which a character
+	// with no universe arc can have.
 	const reader = await arcReader(
 		db,
 		universeId,
-		characters.map((c) => c.id)
+		(storyId ? characters : shown).map((c) => c.id)
 	);
 	const arcs = await reader.requests(shown);
 	const outOfDate = new Set(

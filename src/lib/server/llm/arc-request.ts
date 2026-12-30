@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { entityMentions, scenes, stories } from '../db/schema.ts';
 import { storyAssistantOn } from '../universe-scope.ts';
@@ -13,12 +13,15 @@ import type { SummaryLength } from './prompts/summary.ts';
 import { requestHash } from './request-hash.ts';
 import type { ChatMessage } from './providers/types.ts';
 import { usableSceneSummary } from '../summary-currency.ts';
+import { mentionPassage } from '../../mention-detect.ts';
 
 // The request a character's arc is written from, and the check that a stored
 // arc still matches it. Kept apart from the job (arc-summary.ts) so the
 // context builders can check an arc without loading the gateway.
 
 const MAX_ARC_SCENES = 60;
+// How much text is read on either side of a mention.
+const PASSAGE_REACH = 350;
 
 // Up to max items spread evenly from first to last, so a long-running
 // character keeps their opening and their latest scene. Exported for unit
@@ -32,8 +35,8 @@ export function sampleEvenly<T>(items: T[], max: number): T[] {
 
 // storyIds are the stories whose scenes the request draws on.
 // staleSummaryStories are the titles of the stories with a scene read from its
-// passage because the summary the Assistant wrote for it is out of date: a
-// summaries pass in them would change the request.
+// passage because it has no summary, or one the Assistant wrote that is out of
+// date: a summaries pass in them would change the request.
 export type ArcRequest = {
 	messages: ChatMessage[];
 	input: string;
@@ -96,7 +99,7 @@ export async function arcReader(db: Database, universeId: string, characterIds: 
 	};
 }
 
-type ArcSceneRow = ArcScene & { storyId: string; staleSummary: boolean };
+type ArcSceneRow = ArcScene & { storyId: string };
 
 // The scenes each character's arc reads, by character id, in reading order:
 // see arcRequests.
@@ -112,6 +115,7 @@ async function arcScenes(
 		.selectDistinctOn([entityMentions.targetId, entityMentions.sourceId], {
 			characterId: entityMentions.targetId,
 			sceneId: entityMentions.sourceId,
+			position: entityMentions.position,
 			snippet: entityMentions.surroundingText
 		})
 		.from(entityMentions)
@@ -128,6 +132,13 @@ async function arcScenes(
 			asc(entityMentions.position)
 		)
 		.as('first_mention');
+	// A window of the text around the mention, in which mentionPassage finds the snippet. The
+	// stored position counts UTF-16 units and substr counts characters, so emoji before it
+	// move the window a little. Not read for a scene whose summary is used.
+	const window = sql<string | null>`case
+		when btrim(coalesce(${scenes.summaryMd}, '')) = '' or ${scenes.summaryGeneratedAt} < ${scenes.updatedAt}
+			then substr(E'\\n' || ${scenes.bodyMd} || E'\\n', greatest(${first.position} - ${PASSAGE_REACH}::int, 1), ${2 * PASSAGE_REACH}::int)
+	end`;
 	const rows = await db
 		.select({
 			characterId: first.characterId,
@@ -137,7 +148,8 @@ async function arcScenes(
 			updatedAt: scenes.updatedAt,
 			storyId: stories.id,
 			storyTitle: stories.title,
-			snippet: first.snippet
+			snippet: first.snippet,
+			window
 		})
 		.from(first)
 		.innerJoin(scenes, eq(scenes.id, first.sceneId))
@@ -156,7 +168,7 @@ async function arcScenes(
 		// A summary the Assistant wrote before the scene last changed tells an
 		// older scene, so the passage is read instead until it is rewritten.
 		const summary = usableSceneSummary(row);
-		const text = summary || row.snippet.trim();
+		const text = summary || mentionPassage(row.window, row.snippet);
 		if (!text) continue;
 		let arcScenes = found.get(row.characterId);
 		if (!arcScenes) found.set(row.characterId, (arcScenes = []));
@@ -165,7 +177,7 @@ async function arcScenes(
 			storyTitle: row.storyTitle,
 			sceneTitle: row.sceneTitle,
 			text,
-			staleSummary: !summary && !!row.summaryMd?.trim()
+			passage: !summary
 		});
 	}
 	return found;
@@ -179,10 +191,11 @@ function buildArcRequest(
 ): ArcRequest | null {
 	const sampled = sampleEvenly(all, MAX_ARC_SCENES);
 	if (sampled.length === 0) return null;
-	const arcScenes = sampled.map(({ storyTitle, sceneTitle, text }) => ({
+	const arcScenes = sampled.map(({ storyTitle, sceneTitle, text, passage }) => ({
 		storyTitle,
 		sceneTitle,
-		text
+		text,
+		passage
 	}));
 	const messages: ChatMessage[] = [
 		{ role: 'user', content: buildArcMessage(name, arcScenes, length) }
@@ -194,7 +207,7 @@ function buildArcRequest(
 		input: requestHash(fingerprinted),
 		storyIds: [...new Set(sampled.map((scene) => scene.storyId))],
 		staleSummaryStories: [
-			...new Set(sampled.filter((scene) => scene.staleSummary).map((scene) => scene.storyTitle))
+			...new Set(sampled.filter((scene) => scene.passage).map((scene) => scene.storyTitle))
 		]
 	};
 }

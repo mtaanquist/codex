@@ -119,6 +119,13 @@ describe('searchAll', () => {
 		expect(passages[0].href).toMatch(/^\/stories\/book-of-ash\?scene=[0-9a-f-]{36}$/);
 	});
 
+	it('leaves a word cut at the edge out of the snippet (#3064)', async () => {
+		const [passage] = await searchAll(db, ownerId, 'coins');
+		expect(passage.label).toBe(
+			'guttered. Marra counted the obsidian coins twice before the gate opened.'
+		);
+	});
+
 	it('finds names, aliases and prose whatever the style of an apostrophe', async () => {
 		const [story] = await db.select({ id: stories.id }).from(stories);
 		await db.insert(characters).values([

@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { detectMentions, mentionSnippet, type MentionTarget } from './mention-detect';
+import {
+	detectMentions,
+	mentionPassage,
+	mentionSnippet,
+	type MentionTarget
+} from './mention-detect';
 
 const alice: MentionTarget = {
 	id: 'a',
@@ -142,6 +147,38 @@ describe('mentionSnippet', () => {
 		const snippet = mentionSnippet(body, 100, 5, 10);
 		expect(snippet).toBe('...' + 'x'.repeat(10) + 'Alice' + 'y'.repeat(10) + '...');
 		expect(mentionSnippet('Alice waits.', 0, 5)).toBe('Alice waits.');
+	});
+
+	it('keeps the text around a name in a language written without spaces', () => {
+		const kana = 'あ'.repeat(60);
+		expect(mentionSnippet(`${kana}。 Alice ${kana}`, 62, 5)).toBe(
+			`...${'あ'.repeat(38)}。 Alice ${'あ'.repeat(39)}...`
+		);
+	});
+
+	it('leaves out a word the cut goes through (#3064)', () => {
+		const body = 'Unhappily Alice said it was Westerhaven to blame.';
+		expect(mentionSnippet(body, 10, 5, 17)).toBe('Unhappily Alice said it was ...');
+		expect(mentionSnippet(body, 28, 11, 16)).toBe('... said it was Westerhaven to blame.');
+	});
+});
+
+describe('mentionPassage', () => {
+	it('gives the paragraph around the snippet', () => {
+		const window = '\nBefore.\n\nFirst line. Alice said it was Westerhaven.\n\nAfter.\n';
+		expect(mentionPassage(window, '...line. Alice said...')).toBe(
+			'First line. Alice said it was Westerhaven.'
+		);
+	});
+
+	it('drops a word cut at the edge of the window', () => {
+		expect(mentionPassage('erhaven fell. Alice wept for Wester', '... Alice wept...')).toBe(
+			'...fell. Alice wept for...'
+		);
+	});
+
+	it('falls back to the snippet when the text no longer holds it', () => {
+		expect(mentionPassage(null, '...Alice\nwept')).toBe('...Alice wept');
 	});
 });
 

@@ -2134,8 +2134,9 @@ scene summary is itself only current while its scene has not changed
 (`summary_generated_at` against `updated_at`). So both builders take a scene
 summary only while it is usable (`usableSceneSummary` in
 `summary-currency.ts`: the writer's own, or the Assistant's while current).
-For an arc the passage around the first mention stands in; for a chapter the
-scene is left out. An edit to a scene therefore puts what was written from
+For an arc the paragraph around the first mention stands in, marked "passage
+only" (at most about 350 characters either side, cut between words); for a chapter
+the scene is left out. An edit to a scene therefore puts what was written from
 its summary out of date at once, without waiting for a summaries pass. The
 pass rewrites scene summaries first and chapters from the result, so it
 converges in one run, and a rewritten summary that comes out the same puts
@@ -2144,9 +2145,11 @@ the arc and chapter back to current. The other readers of scene summaries
 an attached story outline, `list_scenes` and `get_scene`, which MCP clients
 share, and the review survey) send an out-of-date Assistant summary with a
 note in front saying so (`sceneSummaryToSend`, the one source of that note),
-as an out-of-date arc is sent (#1321). The summaries pass clears an Assistant
-summary whose scene has been emptied, under the same compare-and-set as a
-write; the writer's own summary is never labelled or cleared.
+as an out-of-date arc is sent (#1321); `list_scenes` and `get_scene` also set
+`summaryOutOfDate`. The summaries pass clears an Assistant summary whose scene
+has been emptied, under the same compare-and-set as a write, and splitting a
+scene clears it at once (#3066); the writer's own summary is never labelled or
+cleared.
 
 So a save runs no Assistant bookkeeping and takes no Assistant lock, the same
 request is never paid for twice, and a change that is undone reads as current

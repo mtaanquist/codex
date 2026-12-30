@@ -16,7 +16,7 @@ import { liveWarnings } from '../../assistant-preferences.ts';
 import { chapterLabels } from '#lib/chapter-role';
 import { universeSkeleton, type SceneSummary } from '../context/sources.ts';
 import { arcsInScope } from '../arc-scope.ts';
-import { sceneSummaryToSend } from '../../summary-currency.ts';
+import { sceneSummaryOutOfDate, sceneSummaryToSend } from '../../summary-currency.ts';
 import { MODEL_IMAGE_TYPES, type ImagePart } from '../providers/types.ts';
 import {
 	effectiveAssetConfig,
@@ -212,7 +212,8 @@ export async function listScenes(ctx: ToolContext): Promise<string> {
 		id: s.id,
 		title: s.title,
 		status: s.status,
-		summary: s.summaryMd
+		summary: s.summaryMd,
+		...(s.summaryOutOfDate && { summaryOutOfDate: true })
 	});
 	return JSON.stringify({
 		stories: stories.map((story) => {
@@ -250,6 +251,7 @@ export async function getScene(ctx: ToolContext, sceneId: string): Promise<strin
 		title: scene.title,
 		status: scene.status,
 		summary: sceneSummaryToSend(scene),
+		...(sceneSummaryOutOfDate(scene) && { summaryOutOfDate: true }),
 		body
 	});
 }
