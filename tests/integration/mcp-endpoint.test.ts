@@ -1,3 +1,4 @@
+import { textHash } from '#lib/text-hash';
 import { openOthersNotes } from '../../src/lib/server/llm/scene-review-notes';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -3568,20 +3569,28 @@ describe('suggest_entity_change', () => {
 });
 
 describe('suggest_scene_summary', () => {
-	const suggest = async (summary: string, who: World | string = alice) =>
+	const suggest = async (summary: string, who: World | string = alice, version?: string) =>
 		(
 			await call(who, 'suggest_scene_summary', {
 				universeId: alice.universeId,
 				sceneId: alice.sceneId,
-				summary
+				summary,
+				version: version ?? textHash((await scene()).bodyMd)
 			})
 		).text;
 	const waiting = async () => (await listProposals(db, alice.userId, alice.universeId)).summaries;
-	const accept = async (id: string, summary: string, replaces: string, who = alice) =>
+	const accept = async (
+		id: string,
+		summary: string,
+		replaces: string,
+		who = alice,
+		replacesOwn = true
+	) =>
 		decideSummaryProposal(db, who.userId, alice.universeId, id, {
 			accept: true,
 			summary,
-			replaces
+			replaces,
+			replacesOwn
 		});
 	const scene = async () => (await db.select().from(scenes).where(eq(scenes.id, alice.sceneId)))[0];
 	// Raw, as the summaries pass writes one: updated_at stays.
@@ -3639,12 +3648,24 @@ describe('suggest_scene_summary', () => {
 		expect(summaryIsCurrent(stale.summaryGeneratedAt, stale.updatedAt)).toBe(false);
 	});
 
+	it('refuses a summary of text that has changed since it was read', async () => {
+		const read = JSON.parse(
+			(await call(alice, 'get_scene', { universeId: alice.universeId, sceneId: alice.sceneId }))
+				.text
+		) as { version: string };
+		await setBody(alice, 'The lantern burns no more.');
+		expect(await suggest('The lantern burns.', alice, read.version)).toContain('Read it again');
+		expect(await waiting()).toEqual([]);
+	});
+
 	it('edited, is the writers own, and never replaces one they have not seen', async () => {
 		await setSummary('Mine.', false);
 		await suggest('The lantern goes out.');
 		const [item] = await waiting();
 		expect(item.writersOwn).toBe(true);
 		expect(await accept(item.id, 'x', 'Something else.')).toMatchObject({ code: 'conflict' });
+		// The same words, but not known to be the writer's.
+		expect(await accept(item.id, 'x', 'Mine.', alice, false)).toMatchObject({ code: 'conflict' });
 		expect(await accept(item.id, ' ', 'Mine.')).toMatchObject({ code: 'invalid' });
 		expect((await accept(item.id, 'x', 'Mine.', bob)).ok).toBe(false);
 		expect((await scene()).summaryMd).toBe('Mine.');
@@ -3673,7 +3694,11 @@ describe('suggest_scene_summary', () => {
 			{
 				id: 'call',
 				name: 'suggest_scene_summary',
-				arguments: JSON.stringify({ sceneId: alice.sceneId, summary: 'It goes out.' })
+				arguments: JSON.stringify({
+					sceneId: alice.sceneId,
+					summary: 'It goes out.',
+					version: textHash((await scene()).bodyMd)
+				})
 			}
 		);
 		expect(outcome).toMatchObject({ staged: true, surface: { type: 'suggested' } });
@@ -4397,7 +4422,7 @@ describe('with a personal access token', () => {
 		},
 		suggest_scene_summary: {
 			names: ['sceneId'],
-			args: ({ sceneId }) => ({ sceneId, summary: 'The lantern goes out.' })
+			args: ({ sceneId }) => ({ sceneId, summary: 'The lantern goes out.', version: 'x' })
 		},
 		// Takes no id: it can only ever stage in the universe of the call.
 		suggest_entity: {

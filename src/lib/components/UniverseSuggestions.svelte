@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import type { SubmitFunction } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { enhance } from '#lib/enhance';
 	import { withQuery } from '#lib/href';
@@ -45,6 +46,8 @@
 		const index = row ? Array.from(block?.querySelectorAll('.list-row') ?? []).indexOf(row) : -1;
 		return async ({ result, update }) => {
 			await update();
+			// A refusal means the row shows something older: update() reloads only on success.
+			if (result.type === 'failure') await invalidateAll();
 			await tick();
 			const lost = !document.activeElement || document.activeElement === document.body;
 			if (result.type !== 'success' && !lost) return;
@@ -239,7 +242,8 @@
 							{/if}
 							<input type="hidden" name="id" value={item.id} />
 							<input type="hidden" name="replaces" value={item.current} />
-							<label class="field-label" for="summary-{item.id}">New summary</label>
+							<input type="hidden" name="replacesOwn" value={item.writersOwn} />
+							<label class="field-label" for="summary-{item.id}">New summary of {sceneName}</label>
 							<textarea class="input" id="summary-{item.id}" name="summary" rows="3"
 								>{item.summary}</textarea
 							>

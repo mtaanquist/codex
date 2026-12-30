@@ -275,9 +275,10 @@ export const TOOLS: ToolDef[] = [
 		parameters: obj(
 			{
 				sceneId: str('The scene id.'),
-				summary: str('The summary, as plain text with no heading.')
+				summary: str('The summary, as plain text with no heading.'),
+				version: str('The version get_scene gave with the text you read.')
 			},
-			['sceneId', 'summary']
+			['sceneId', 'summary', 'version']
 		)
 	},
 	{

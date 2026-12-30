@@ -702,7 +702,7 @@ This supersedes the single-row annotation placeholder that earlier drafts reserv
 
 ### Proposals from the Assistant and connected apps
 
-Two things a program may propose that are not notes on a scene. Both wait in the universe's settings under Suggestions until the owner decides (`src/lib/server/proposals.ts`).
+Three things a program may propose that are not notes on a scene. Both wait in the universe's settings under Suggestions until the owner decides (`src/lib/server/proposals.ts`).
 
 ```sql
 entity_proposals (
@@ -734,6 +734,19 @@ scene_split_proposals (
   status      text not null default 'pending',  -- 'pending' | 'confirmed' | 'dismissed'
   decided_at  timestamptz,
   created_at  timestamptz not null
+)
+
+scene_summary_proposals (
+  id                uuid primary key,
+  owner_id          uuid not null references users(id) on delete cascade,
+  scene_id          uuid not null references scenes(id) on delete cascade,
+  summary_md        text not null,
+  scene_updated_at  timestamptz not null,   -- the scene version it tells; stamps the summary on accept
+  client_id         uuid references oauth_clients(id) on delete set null,
+  from_name         text,                   -- both null for the Assistant
+  status            text not null default 'pending',  -- 'pending' | 'accepted' | 'dismissed'
+  decided_at        timestamptz,
+  created_at        timestamptz not null
 )
 ```
 

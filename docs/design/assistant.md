@@ -1928,7 +1928,8 @@ kinds wait in the universe's settings under Suggestions
   or turned down is refused.
 - `suggest_scene_summary` (both surfaces, #3070): a new summary for a scene,
   stored in `scene_summary_proposals` with the scene's `updated_at`, the
-  version it tells. One waiting per scene and program (a new one replaces
+  version it tells. The call names the version `get_scene` gave (a hash of the
+  text), and is refused when the text has changed since. One waiting per scene and program (a new one replaces
   it), 50 per universe. The card shows the current summary, says when the
   scene has changed since and when accepting replaces the writer's own text.
   Accepted as it is, it is an Assistant summary stamped with that version, so

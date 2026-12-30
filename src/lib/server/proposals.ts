@@ -24,6 +24,7 @@ import { ownedUniverseRow, storyIsLive } from './universe-scope.ts';
 import { BY_ASSISTANT, recordActivityEvent } from './activity-events.ts';
 import { isUniqueViolation } from './db-errors.ts';
 import { locateSplitBefore } from '../scene-split-locate.ts';
+import { textHash } from '../text-hash.ts';
 import { toLf } from '../line-endings.ts';
 import { MAX_TITLE } from '../record-fields.ts';
 
@@ -239,7 +240,14 @@ export async function stageSplitProposal(
 // and reachable.
 export async function stageSummaryProposal(
 	db: Database,
-	input: { ownerId: string; sceneId: string; summary: string; author: MachineAuthor }
+	input: {
+		ownerId: string;
+		sceneId: string;
+		summary: string;
+		// The textHash of the scene's text it was written from.
+		version: string;
+		author: MachineAuthor;
+	}
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
 	const summary = toLf(input.summary).trim();
 	if (!summary) return { ok: false, reason: 'Give the text of the summary.' };
@@ -261,6 +269,13 @@ export async function stageSummaryProposal(
 			.for('update', { of: scenes });
 		if (!scene?.bodyMd.trim()) {
 			return { ok: false, reason: 'That scene has no text to summarise.' };
+		}
+		if (textHash(scene.bodyMd) !== input.version) {
+			return {
+				ok: false,
+				reason:
+					'The text of the scene is not the one with that version. Read it again with get_scene and give the version it shows.'
+			};
 		}
 		const mine = and(
 			eq(sceneSummaryProposals.ownerId, input.ownerId),
@@ -308,6 +323,8 @@ const summaryWaiting = (ownerId: string, universeId?: string) =>
 		universeId ? eq(stories.universeId, universeId) : undefined
 	);
 
+const writersOwnSummary = sql<boolean>`${scenes.summaryGeneratedAt} is null and btrim(coalesce(${scenes.summaryMd}, '')) <> ''`;
+
 const listSummaryProposals = (db: Database, ownerId: string, universeId: string) =>
 	db
 		.select({
@@ -319,7 +336,7 @@ const listSummaryProposals = (db: Database, ownerId: string, universeId: string)
 			summary: sceneSummaryProposals.summaryMd,
 			// The scene's summary now, and whether the writer wrote it.
 			current: sql<string>`coalesce(${scenes.summaryMd}, '')`,
-			writersOwn: sql<boolean>`${scenes.summaryGeneratedAt} is null and btrim(coalesce(${scenes.summaryMd}, '')) <> ''`,
+			writersOwn: writersOwnSummary,
 			sceneChanged: sql<boolean>`${scenes.updatedAt} > ${sceneSummaryProposals.sceneUpdatedAt}`,
 			from: sceneSummaryProposals.fromName
 		})
@@ -701,19 +718,27 @@ export async function decideSplitProposal(
 // unchanged, it counts as an Assistant summary of the scene version it was
 // written from, and goes out of date like one; edited, it is the writer's own.
 // `replaces` is the summary they were shown, so one that changed since is not
-// replaced unseen.
+// replaced unseen; `replacesOwn` is whether they were told it is their own.
 export async function decideSummaryProposal(
 	db: Database,
 	ownerId: string,
 	universeId: string,
 	proposalId: string,
-	decision: { accept: false } | { accept: true; summary: string; replaces: string }
+	decision:
+		{ accept: false } | { accept: true; summary: string; replaces: string; replacesOwn: boolean }
 ): Promise<{ ok: true } | ActionFailure> {
 	return await db.transaction(async (tx) => {
+		// The scene before the suggestion, as stageSummaryProposal locks them.
+		await tx.execute(sql`
+			select id from scenes
+			where id = (select scene_id from scene_summary_proposals where id = ${proposalId} and owner_id = ${ownerId})
+			for update
+		`);
 		const [found] = await tx
 			.select({
 				summary: sceneSummaryProposals.summaryMd,
 				current: scenes.summaryMd,
+				writersOwn: writersOwnSummary,
 				sceneId: scenes.id
 			})
 			.from(sceneSummaryProposals)
@@ -731,7 +756,10 @@ export async function decideSummaryProposal(
 					reason: 'Write a summary, or dismiss the suggestion.'
 				};
 			}
-			if (toLf(found.current ?? '') !== toLf(decision.replaces)) {
+			if (
+				toLf(found.current ?? '') !== toLf(decision.replaces) ||
+				(found.writersOwn && !decision.replacesOwn)
+			) {
 				return {
 					ok: false,
 					code: 'conflict',

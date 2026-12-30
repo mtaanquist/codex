@@ -354,7 +354,8 @@ export async function suggestEntityChange(
 export async function suggestSceneSummary(
 	ctx: ToolContext,
 	sceneId: string,
-	summary: string
+	summary: string,
+	version: string
 ): Promise<ToolOutcome> {
 	const scene = await loadScene(ctx, sceneId);
 	if (!scene) return { result: NO_SCENE, staged: false };
@@ -362,6 +363,7 @@ export async function suggestSceneSummary(
 		ownerId: ctx.userId,
 		sceneId: scene.id,
 		summary,
+		version,
 		author: stagingAuthor(ctx)
 	});
 	if (!staged.ok) return { result: staged.reason, staged: false };

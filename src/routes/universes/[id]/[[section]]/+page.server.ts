@@ -580,7 +580,12 @@ export const actions: Actions = {
 					universe.id,
 					id,
 					accept
-						? { accept, summary: formText(data, 'summary'), replaces: formText(data, 'replaces') }
+						? {
+								accept,
+								summary: formText(data, 'summary'),
+								replaces: formText(data, 'replaces'),
+								replacesOwn: formText(data, 'replacesOwn') === 'true'
+							}
 						: { accept }
 				)
 			: null;

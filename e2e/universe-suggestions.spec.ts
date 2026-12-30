@@ -191,7 +191,7 @@ test('a writer edits and accepts a suggested scene summary', async ({ page }) =>
 		const row = page.locator('.list-row', { hasText: 'The quay' });
 		await expect(row).toContainText('Now: Mine.');
 		await expect(row).toContainText('Accepting replaces your text.');
-		await row.getByLabel('New summary').fill('The lamp goes out.');
+		await row.getByLabel('New summary of').fill('The lamp goes out.');
 		await row.getByRole('button', { name: 'Replace mine' }).click();
 		await expect(page.getByText('No suggested summaries are waiting.')).toBeVisible();
 		const stored = await pool.query('select summary_md from scenes where id = $1', [rows[0].id]);

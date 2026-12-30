@@ -246,7 +246,12 @@ async function runTool(
 				seenIn: asString(args.seenIn)
 			});
 		case 'suggest_scene_summary':
-			return await suggestSceneSummary(ctx, asString(args.sceneId), asString(args.summary));
+			return await suggestSceneSummary(
+				ctx,
+				asString(args.sceneId),
+				asString(args.summary),
+				asString(args.version)
+			);
 		case 'stage_scene_draft':
 			return await stageSceneDraft(ctx, {
 				sceneId: asString(args.sceneId),
