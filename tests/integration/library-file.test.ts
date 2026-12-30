@@ -273,9 +273,10 @@ describe('a library file', () => {
 
 	it('has the History of one moment, also when it changes while it is read', async () => {
 		await emptyLibrary();
+		// More of each than one read fetches.
 		const entries = `insert into revisions (entity_type, entity_id, body_md)
 			select 'scene', entity_id, unnest(array['Kept.', 'Changed.', 'Deleted.'])
-			from revisions where body_md = 'Mara.' and id::text like '%a114'`;
+			from revisions, generate_series(1, 11) where body_md = 'Mara.' and id::text like '%a114'`;
 		await source.query(entries);
 		// The History is read before the transaction that reads the rest.
 		const db = drizzle(source, { schema });
@@ -295,10 +296,10 @@ describe('a library file', () => {
 		const rows = await rowsOf(target, history);
 		expect(rows).toEqual(await rowsOf(source, history));
 		expect(rows.map((row) => JSON.parse(row).body_md).sort()).toEqual([
-			'Changed since.',
-			'Kept.',
+			...Array(11).fill('Changed since.'),
+			...Array(11).fill('Kept.'),
 			'Mara.',
-			'New.'
+			...Array(11).fill('New.')
 		]);
 	}, 60_000);
 
