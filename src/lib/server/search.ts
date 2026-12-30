@@ -79,7 +79,7 @@ export async function searchAll(
 					)
 				)
 			)
-			.orderBy(asc(name))
+			.orderBy(asc(name), asc(table.id))
 			.limit(perType);
 	};
 
