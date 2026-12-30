@@ -21,6 +21,16 @@ const open = (server = root, /** @type {number | undefined} */ newMs = undefined
 		newMs
 	);
 
+test('a process that cannot start is a failed start, not a wait without end', async () => {
+	const { execPath } = process;
+	process.execPath = join(folder, 'not-there');
+	try {
+		await assert.rejects(open(), { code: 'ENOENT' });
+	} finally {
+		process.execPath = execPath;
+	}
+});
+
 // Before the test below, which goes on with what is left of it.
 test('a new library that is never done is given up, and can be tried again', async () => {
 	const server = join(folder, 'stuck');

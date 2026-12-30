@@ -135,8 +135,8 @@ async function startDatabase({ folder, server, version, log, onCrash, signal, on
 		onStart?.(basename(path));
 		const child = fork(path, args, { ...options, signal, killSignal: 'SIGKILL' });
 		child.on('error', (error) => {
-			// Ended by the signal, which whoever waits for it hears too.
-			if (!signal?.aborted) throw error;
+			// Whoever waits for it hears it too, unless this throws first.
+			if (!signal?.aborted && child.listenerCount('error') === 1) throw error;
 		});
 		return child;
 	};
