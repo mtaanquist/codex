@@ -2,6 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { db } from './db';
 import { createStoryEntity, nameTakenMessage } from './create-entity';
 import { entryNamed, type EntityType } from './entity-lookups';
+import { trashEntity } from './entity-trash';
 import { queueUniverseMentions } from './jobs';
 import { formText } from './validation';
 import { isUuid } from '../slug';
@@ -26,7 +27,7 @@ type PlanEvent = {
 	locals: App.Locals;
 };
 
-// The create actions behind a Plan sidebar, shared by the story and
+// The create actions behind a Plan sidebar and the open entry's delete, shared by the story and
 // universe scopes. resolveScope owns the access check and 404s on a
 // foreign id; the actions themselves only differ by scope.
 export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScope>) {
@@ -68,6 +69,15 @@ export function planActions(resolveScope: (event: PlanEvent) => Promise<PlanScop
 	return {
 		createCharacter: create('character', 'Give the character a name.'),
 		createPlace: create('place', 'Give the place a name.'),
-		createLoreEntry: create('lore_entry', 'Give the entry a title.')
+		createLoreEntry: create('lore_entry', 'Give the entry a title.'),
+		deleteEntity: async (event: PlanEvent) => {
+			const { planPath, universeId, ownerId } = await resolveScope(event);
+			const entityId = formText(await event.request.formData(), 'entityId');
+			if (!isUuid(entityId) || !(await trashEntity(db, ownerId, universeId, entityId))) {
+				return fail(404, { kind: 'delete', message: 'This entry no longer exists.' });
+			}
+			await queueUniverseMentions(universeId);
+			redirect(303, planPath);
+		}
 	};
 }

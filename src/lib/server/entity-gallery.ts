@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, max, or } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, max, or } from 'drizzle-orm';
 import type { Database } from './auth.ts';
 import { assets, entityGalleryImages } from './db/schema.ts';
 import {
@@ -365,6 +365,7 @@ export async function searchGalleryImages(
 					eq(entityGalleryImages.ownerId, userId),
 					eq(entityGalleryImages.universeId, universeId),
 					eq(table.ownerId, userId),
+					isNull(table.deletedAt),
 					inLiveUniverse(table.universeId),
 					or(
 						containsText(entityGalleryImages.caption, find),

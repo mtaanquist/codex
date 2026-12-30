@@ -3,6 +3,7 @@ import type { ActionFailure } from './action-result.ts';
 import type { Database } from './auth.ts';
 import { entitySuggestions } from './db/schema.ts';
 import {
+	ENTITY_TYPES,
 	entityAliasColumn,
 	entityNameColumn,
 	entityTable,
@@ -389,15 +390,19 @@ export async function stageEntityChange(
 	});
 }
 
-// The changes waiting that the universe's Suggestions lists; every caller
-// scopes them to the owner here.
+// The changes waiting that the universe's Suggestions lists, without those to
+// an entry in the trash; every caller scopes them to the owner here.
 export function changesWaiting(ownerId: string, universeId?: string): SQL {
 	return and(
 		eq(entitySuggestions.ownerId, ownerId),
 		eq(entitySuggestions.status, 'pending'),
 		universeId
 			? eq(entitySuggestions.universeId, universeId)
-			: isNotNull(entitySuggestions.universeId)
+			: isNotNull(entitySuggestions.universeId),
+		...ENTITY_TYPES.map((type) => {
+			const table = entityTable(type);
+			return sql`not exists (select 1 from ${table} where ${table.id} = ${entitySuggestions.entityId} and ${table.deletedAt} is not null)`;
+		})
 	)!;
 }
 

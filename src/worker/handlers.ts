@@ -36,6 +36,11 @@ import {
 } from '../lib/server/universe-lifecycle.ts';
 import { listStoriesDueForPurge, STORY_TRASH_DAYS } from '../lib/server/story-lifecycle.ts';
 import { purgeStory } from '../lib/server/story-delete.ts';
+import {
+	ENTITY_TRASH_DAYS,
+	listEntitiesDueForPurge,
+	purgeEntity
+} from '../lib/server/entity-trash.ts';
 import { sweepUnusedAssets } from '../lib/server/unused-assets.ts';
 import { sweepUnusedSpeechAudio } from '../lib/server/tts/audio-sweep.ts';
 import { narrate, type NarrationExpect } from '../lib/server/tts/narrate.ts';
@@ -1124,7 +1129,7 @@ export function createHandlers(deps: WorkerDeps) {
 			}
 		},
 
-		// Trashed universes and stories past their restore window go for good.
+		// Trashed universes, stories and entries past their restore window go for good.
 		// Universes first: their purge takes every story inside, trashed or not.
 		async purgeUniverses() {
 			for (const universeId of await listUniversesDueForPurge(db)) {
@@ -1145,7 +1150,16 @@ export function createHandlers(deps: WorkerDeps) {
 					logEvent('error', 'purge.story_failed', { storyId, ...errorFields(error) });
 				}
 			}
-			// The images only those stories used are marked by the nightly
+			for (const { type, id } of await listEntitiesDueForPurge(db)) {
+				try {
+					if (await purgeEntity(db, type, id, { dueAfterDays: ENTITY_TRASH_DAYS })) {
+						logEvent('info', 'purge.entity', { type, entityId: id });
+					}
+				} catch (error) {
+					logEvent('error', 'purge.entity_failed', { type, entityId: id, ...errorFields(error) });
+				}
+			}
+			// The images only those stories and entries used are marked by the nightly
 			// unused-image sweep; none is due to go sooner than that anyway.
 		},
 

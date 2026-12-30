@@ -1,4 +1,4 @@
-import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
 import type { Database } from '../auth.ts';
 import { characterBookArcs, characters } from '../db/schema.ts';
 import { isForeignKeyViolation } from '../db-errors.ts';
@@ -53,6 +53,7 @@ export async function summariseCharacterArc(
 			and(
 				eq(characters.id, characterId),
 				eq(characters.ownerId, userId),
+				isNull(characters.deletedAt),
 				inLiveUniverse(characters.universeId)
 			)
 		);

@@ -71,6 +71,7 @@ export async function searchAll(
 			.where(
 				and(
 					eq(table.ownerId, userId),
+					isNull(table.deletedAt),
 					isNull(universes.deletedAt),
 					inUniverse,
 					or(

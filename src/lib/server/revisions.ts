@@ -866,7 +866,8 @@ export async function universeTimeline(
 			entities: sql`
 				select ${table.id} as entity_id, ${entityNameColumn(table)} as entity_name,
 					null::text as story_title, null::text as story_slug
-				from ${table} where ${table.universeId} = ${universeId}`
+				from ${table} where ${table.universeId} = ${universeId}
+					and ${table.deletedAt} is null`
 		};
 	};
 	return recentRevisions(
@@ -901,7 +902,8 @@ export async function universeRevisionCount(db: Database, universeId: string): P
 			const table = entityTable(type);
 			return sql`+ (select count(*) from ${table}
 				join revisions r on r.entity_type = ${type} and r.entity_id = ${table.id}
-				where ${table.universeId} = ${universeId} and r.reason is distinct from 'import')`;
+				where ${table.universeId} = ${universeId} and ${table.deletedAt} is null
+					and r.reason is distinct from 'import')`;
 		}),
 		sql` `
 	);

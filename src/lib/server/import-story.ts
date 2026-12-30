@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { Database } from './auth';
 import {
 	assistantDrafts,
@@ -100,7 +100,7 @@ async function resolveNotes(
 		return db
 			.select({ id: table.id, name: entityNameColumn(table) })
 			.from(table)
-			.where(eq(table.universeId, universeId));
+			.where(and(eq(table.universeId, universeId), isNull(table.deletedAt)));
 	};
 	const lists = {
 		character: await namesIn('character'),
@@ -266,7 +266,7 @@ async function scenePeopleFinder(
 		const rows = await tx
 			.select({ id: table.id, name: table.name })
 			.from(table)
-			.where(eq(table.universeId, universeId));
+			.where(and(eq(table.universeId, universeId), isNull(table.deletedAt)));
 		for (const { id, name } of rows) {
 			const key = nameKey(name);
 			ids.set(key, ids.has(key) ? null : id);

@@ -128,6 +128,7 @@ export async function entryNamed(
 			.where(
 				and(
 					eq(table.universeId, universeId),
+					isNull(table.deletedAt),
 					sql`(${isName} or exists (select 1 from unnest(${entityAliasColumn(table)}) as tag where lower(${foldedSql(sql`tag`)}) = ${wanted}))`
 				)
 			)
@@ -139,10 +140,15 @@ export async function entryNamed(
 	return byAlias;
 }
 
-/** A where-clause condition: the row is this user's entity and its universe
- * is not in the trash. */
+/** A where-clause condition: the row is this user's entity and neither it
+ * nor its universe is in the trash. */
 export function ownedLiveEntity(table: EntityTable, entityId: string, userId: string): SQL {
-	return and(eq(table.id, entityId), eq(table.ownerId, userId), inLiveUniverse(table.universeId))!;
+	return and(
+		eq(table.id, entityId),
+		eq(table.ownerId, userId),
+		isNull(table.deletedAt),
+		inLiveUniverse(table.universeId)
+	)!;
 }
 
 /** Resolves an entity id to whichever table holds it, owner-scoped and live,
@@ -166,19 +172,21 @@ export async function resolveOwnedEntity<S extends SelectedFields>(
 	return null;
 }
 
+/** The names of these entries, without any in the trash. */
 export async function namesByType(db: Database, type: EntityType, ids: string[]) {
 	if (ids.length === 0) return new Map<string, string>();
 	const table = entityTable(type);
 	const rows = await db
 		.select({ id: table.id, name: entityNameColumn(table) })
 		.from(table)
-		.where(inArray(table.id, ids));
+		.where(and(inArray(table.id, ids), isNull(table.deletedAt)));
 	return new Map(rows.map((row) => [row.id, row.name]));
 }
 
 // An entity's universe-wide relationships in both directions, each with the
 // label as seen from this entity's side (forward when it is the source or the
-// relation is symmetric) and the other end's current name.
+// relation is symmetric) and the other end's current name. One to an entry in
+// the trash is left out until that entry is back.
 export async function entityRelationshipRows(
 	db: Database,
 	universeId: string,
@@ -231,10 +239,10 @@ export async function entityRelationshipRows(
 		const ids = related.filter((row) => row.otherType === otherType).map((row) => row.otherId);
 		const names = await namesByType(db, otherType, ids);
 		for (const row of related) {
-			if (row.otherType === otherType) row.otherName = names.get(row.otherId) ?? 'Unknown';
+			if (row.otherType === otherType) row.otherName = names.get(row.otherId) ?? '';
 		}
 	}
-	return related;
+	return related.filter((row) => row.otherName);
 }
 
 // Shared guards for the entity-save path: a category and a story-note target
@@ -282,6 +290,6 @@ export async function entityInUniverse(
 	const [row] = await db
 		.select({ id: table.id })
 		.from(table)
-		.where(and(eq(table.id, id), eq(table.universeId, universeId)));
+		.where(and(eq(table.id, id), eq(table.universeId, universeId), isNull(table.deletedAt)));
 	return Boolean(row);
 }

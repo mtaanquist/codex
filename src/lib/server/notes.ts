@@ -351,7 +351,7 @@ async function ownsOrigin(tx: Tx, userId: string, { kind, id }: NewNote['origin'
 	const rows = await tx
 		.select({ id: table.id })
 		.from(table)
-		.where(and(eq(table.id, id), eq(table.ownerId, userId)));
+		.where(and(eq(table.id, id), eq(table.ownerId, userId), isNull(table.deletedAt)));
 	return rows.length > 0;
 }
 

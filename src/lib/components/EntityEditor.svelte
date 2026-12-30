@@ -40,6 +40,9 @@
 	import { guardConflictLeaving } from '#lib/conflict-leave';
 	import type { SaveStatus } from '#lib/autosave';
 	import { post, put } from '#lib/api';
+	import { askConfirm } from '#lib/confirm.svelte';
+	import { enhance } from '#lib/enhance';
+	import type { SubmitFunction } from '$app/forms';
 	import { flashActivity } from '#lib/activity.svelte';
 	import { apiErrorMessage, formatNumber, pluralSuffix } from '#lib/format';
 	import { startArcJob, startDetailsJob } from '#lib/assistant-actions';
@@ -511,6 +514,25 @@
 		if (result.ok) await refreshAll();
 		else flashActivity('failed', 'That was not changed', result.message);
 	}
+
+	const deleteEntry: SubmitFunction = async ({ cancel }) => {
+		const sure = await askConfirm({
+			title: `Delete "${name.trim() || entity.name}"?`,
+			body: "It goes to the trash with its details, relationships, pictures, story notes and History. You can restore it from the universe's settings.",
+			confirmLabel: `Delete ${noun}`,
+			danger: true
+		});
+		if (!sure) return cancel();
+		// What was typed last goes to the trash with it.
+		await Promise.all([flushSave(), galleryEditor?.autosave.flush()]);
+		if (flow.conflict) return cancel();
+		return async ({ result, update }) => {
+			await update();
+			if (result.type === 'failure') {
+				flashActivity('failed', 'That was not deleted', String(result.data?.message ?? ''));
+			}
+		};
+	};
 
 	// Rename propagation: once a rename settles (a save lands and no edit
 	// followed), offer to sweep the old name out of the universe's prose.
@@ -1131,9 +1153,19 @@
 			autocomplete="off"
 			oninput={scheduleSave}></textarea>
 	{/if}
+
+	<form class="delete-row" method="POST" action="?/deleteEntity" use:enhance={deleteEntry}>
+		<input type="hidden" name="entityId" value={entityId} />
+		<button class="btn btn-danger btn-sm" type="submit" disabled={flow.conflict !== null}>
+			Delete {noun}
+		</button>
+	</form>
 </div>
 
 <style>
+	.delete-row {
+		margin-top: 28px;
+	}
 	.assist-enrich {
 		display: flex;
 		align-items: center;

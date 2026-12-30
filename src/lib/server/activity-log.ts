@@ -54,15 +54,15 @@ function ownedItems(userId: string) {
 		union all
 		select 'character', x.id, x.name, u.name, null, u.slug
 		from characters x join universes u on u.id = x.universe_id
-		where x.owner_id = ${userId} and u.deleted_at is null
+		where x.owner_id = ${userId} and x.deleted_at is null and u.deleted_at is null
 		union all
 		select 'place', x.id, x.name, u.name, null, u.slug
 		from places x join universes u on u.id = x.universe_id
-		where x.owner_id = ${userId} and u.deleted_at is null
+		where x.owner_id = ${userId} and x.deleted_at is null and u.deleted_at is null
 		union all
 		select 'lore_entry', x.id, x.title, u.name, null, u.slug
 		from lore_entries x join universes u on u.id = x.universe_id
-		where x.owner_id = ${userId} and u.deleted_at is null`;
+		where x.owner_id = ${userId} and x.deleted_at is null and u.deleted_at is null`;
 }
 
 // Local midnight ACTIVITY_DAYS - 1 days back, so the window holds today. A
