@@ -97,6 +97,7 @@ const {
 } = await import('#lib/server/proposals');
 const { decideEntitySuggestion, listPendingForEntity, stageEntityChange } =
 	await import('#lib/server/entity-suggestions');
+const { getRevision, listRevisions } = await import('#lib/server/revisions');
 const { discardSceneDraft, sceneDraftFor } = await import('#lib/server/scene-drafts');
 const { saveSceneBody } = await import('#lib/server/scene-save');
 const { readGate, stagingGate, stagingKey } = await import('#lib/server/mcp/call-gate');
@@ -3464,13 +3465,18 @@ describe('suggest_entity_change', () => {
 			'more than once'
 		);
 		expect(await suggest({ field: 'description', value: 'All new.' })).toContain('exact words');
-		await suggest({ field: 'description', original: 'green eyes', value: 'grey eyes' });
+		await suggest({ field: 'description', original: 'green eyes. ', value: 'grey eyes. ' });
 		await suggest({ field: 'summary', original: 'green', value: 'grey' });
 		for (const change of await waiting()) expect((await accept(change.id)).ok).toBe(true);
 		expect(await entry()).toMatchObject({
 			summaryMd: 'A sailor with grey eyes.',
 			bodyMd: 'Bram has grey eyes. Bram sings.'
 		});
+		// The entry had no History: the words replaced are in it now.
+		const kept = await listRevisions(db, 'character', alice.characterId);
+		expect(kept).toHaveLength(3);
+		const first = await getRevision(db, kept[2].id, 'character', alice.characterId);
+		expect(first?.bodyMd).toBe('Bram has green eyes. Bram sings.');
 	});
 
 	it('changes nothing when the writer has changed those words since', async () => {
@@ -3496,16 +3502,22 @@ describe('suggest_entity_change', () => {
 
 	it('refuses a repeat, one turned down, and one the entry already has', async () => {
 		await suggest();
-		expect(await suggest({ value: 'Grey' })).toContain('already suggested');
+		// An app is not told whether it waits or was turned down.
+		expect(await suggest({ value: 'Grey' })).toBe('That change cannot be suggested.');
 		const [change] = await waiting();
 		await decideEntitySuggestion(db, alice.userId, change.id, 'reject');
-		// An app is not told that the writer turned it down.
 		expect(await suggest()).toBe('That change cannot be suggested.');
 		expect(await suggest({ value: 'green' })).toContain('already says that');
 		expect(await suggest({ field: 'name', value: 'Bran' })).toContain('validation');
 		expect(await suggest({ value: ' ' })).toContain('Give the new value');
 		expect(await suggest({ value: 'x'.repeat(401) })).toContain('too long');
 		expect(await waiting()).toEqual([]);
+		// The same value for another one it now has is a new change.
+		await db
+			.update(characters)
+			.set({ details: [{ label: 'Eyes', value: 'hazel' }] })
+			.where(eq(characters.id, alice.characterId));
+		expect(await suggest()).toContain('Suggested the change');
 	});
 
 	it('stages a change once when it is suggested several times at once', async () => {

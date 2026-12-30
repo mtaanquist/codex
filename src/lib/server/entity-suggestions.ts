@@ -240,8 +240,8 @@ const SEEN_IN_MAX = 500;
 
 // Stages one change to an entity for suggest_entity_change. `original` is the
 // text being replaced: required for a summary or description that has any,
-// needed for a detail only when several share the label. turnedDown: the writer
-// rejected this very change before, which an outside app is not told.
+// needed for a detail only when several share the label. repeat: this very change
+// is waiting or was turned down before; an outside app is not told which.
 export async function stageEntityChange(
 	db: Database,
 	input: {
@@ -255,7 +255,7 @@ export async function stageEntityChange(
 		seenIn: string;
 		author: MachineAuthor;
 	}
-): Promise<{ ok: true; name: string } | { ok: false; reason: string; turnedDown?: true }> {
+): Promise<{ ok: true; name: string } | { ok: false; reason: string; repeat?: true }> {
 	const { ownerId, kind, entityId } = input;
 	const refuse = (reason: string) => ({ ok: false as const, reason });
 	const field = (['alias', 'detail', 'summary', 'description'] as const).find(
@@ -263,6 +263,8 @@ export async function stageEntityChange(
 	);
 	if (!field) return refuse('The field must be alias, detail, summary or description.');
 	const value = toLf(input.value).trim();
+	// Trimmed as the value is, so the space around the words stays.
+	const original = toLf(input.original).trim();
 	if (!value) return refuse('Give the new value.');
 	const label = field === 'detail' ? input.label.trim() : null;
 	if (label === '') return refuse('Give the label of the detail.');
@@ -281,10 +283,10 @@ export async function stageEntityChange(
 			}
 		} else if (field === 'detail') {
 			const labelled = entity.details.filter((d) => nameKey(d.label) === nameKey(label!));
-			const same = input.original
-				? labelled.filter((d) => nameKey(d.value) === nameKey(input.original))
+			const same = original
+				? labelled.filter((d) => nameKey(d.value) === nameKey(original))
 				: labelled;
-			if (input.original && same.length === 0) {
+			if (original && same.length === 0) {
 				return refuse('The entry has no such detail with that value. Read it with get_entity.');
 			}
 			if (same.length > 1) {
@@ -299,7 +301,7 @@ export async function stageEntityChange(
 		} else {
 			const text = toLf((field === 'summary' ? entity.summaryMd : entity.bodyMd) ?? '');
 			if (text.trim()) {
-				const found = locateQuote(text, toLf(input.original));
+				const found = locateQuote(text, original);
 				if (!found.ok) {
 					return refuse(
 						found.reason === 'missing'
@@ -308,7 +310,7 @@ export async function stageEntityChange(
 					);
 				}
 				replaces = text.slice(found.start, found.end);
-			} else if (input.original) {
+			} else if (original) {
 				return refuse(`The entry has no ${field} yet. Leave out original to suggest one.`);
 			}
 		}
@@ -331,21 +333,23 @@ export async function stageEntityChange(
 					inArray(entitySuggestions.status, ['pending', 'rejected'])
 				)
 			);
-		// The same words may be suggested for another passage of a text.
-		const passage = field === 'summary' || field === 'description';
+		// The same value in place of other words is another change.
 		const same = earlier.filter(
 			(row) =>
 				nameKey(row.value) === nameKey(value) &&
 				nameKey(row.label ?? '') === nameKey(label ?? '') &&
-				(!passage || row.replaces === replaces)
+				row.replaces === replaces
 		);
 		if (same.some((row) => row.status === 'pending')) {
-			return refuse('That change is already suggested and waiting for the writer.');
+			return {
+				...refuse('That change is already suggested and waiting for the writer.'),
+				repeat: true
+			};
 		}
 		if (same.length > 0) {
 			return {
 				...refuse('The writer has turned that change down before. Do not suggest it again.'),
-				turnedDown: true
+				repeat: true
 			};
 		}
 		const client = 'client' in input.author ? input.author.client : null;
@@ -549,6 +553,8 @@ async function applyToEntity(
 	// rewritten rather than overwritten by them.
 	const entity = await loadEntity(tx, ownerId, kind, entityId, { lock: true });
 	if (!entity) throw new Error('entity not found');
+	// An entry can have no History yet: what is about to be replaced goes in it.
+	if (s.replaces !== null) await recordEntityRevision(tx, REVISION_TYPE[kind], entityId);
 
 	const set: {
 		aliases?: string[];
